@@ -12,6 +12,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +39,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -75,7 +75,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.OutlinedTextField
@@ -101,12 +100,15 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.astracode.connectors.AiCapabilitySupport
 import com.astracode.connectors.AiConversationMessage
 import com.astracode.connectors.AiConversationRole
@@ -128,6 +130,92 @@ import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.Locale
 import java.util.Calendar
+
+private data class ChatSlashCommand(val name: String, val description: String)
+
+private val CHAT_SLASH_COMMANDS = listOf(
+    ChatSlashCommand("/help", "Show available commands"),
+    ChatSlashCommand("/new", "Start a new conversation"),
+    ChatSlashCommand("/models", "Choose an AI provider and model"),
+    ChatSlashCommand("/provider", "Manage provider connection"),
+    ChatSlashCommand("/history", "Open conversation history"),
+    ChatSlashCommand("/settings", "Open AI workspace settings"),
+    ChatSlashCommand("/explain", "Explain code or a concept"),
+    ChatSlashCommand("/review", "Review code for issues"),
+    ChatSlashCommand("/fix", "Diagnose a problem and suggest a fix"),
+    ChatSlashCommand("/tests", "Generate focused tests"),
+)
+
+private val CHAT_AI_COMMAND_INSTRUCTIONS = mapOf(
+    "/explain" to "Explain the following code or request clearly and step by step. Define important concepts and include a concise example where useful.",
+    "/review" to "Review the following code for correctness, bugs, security issues, performance, and maintainability. Rank findings by severity and give specific fixes.",
+    "/fix" to "Diagnose the following problem. Identify its likely root cause, explain why it occurs, and propose the smallest safe fix with exact code where possible.",
+    "/tests" to "Create focused tests for the following code or behavior. Cover normal cases, edge cases, and failure cases, and explain how to run them.",
+)
+
+internal fun expandChatSlashCommand(raw: String): String? {
+    val trimmed = raw.trim()
+    val command = trimmed.substringBefore(' ').lowercase(Locale.ROOT)
+    val arguments = trimmed.substringAfter(' ', "").trim()
+    val instruction = CHAT_AI_COMMAND_INSTRUCTIONS[command] ?: return null
+    if (arguments.isBlank()) return null
+    return instruction + "\n\n" + arguments
+}
+
+internal fun parseChatMarkdown(content: String): AnnotatedString {
+    val builder = AnnotatedString.Builder()
+    appendChatMarkdown(builder, content, 0, content.length)
+    return builder.toAnnotatedString()
+}
+
+private fun appendChatMarkdown(
+    builder: AnnotatedString.Builder,
+    source: String,
+    start: Int,
+    end: Int,
+) {
+    var index = start
+    while (index < end) {
+        val strongDelimiter = when {
+            index + 2 <= end && source.startsWith("**", index) -> "**"
+            index + 2 <= end && source.startsWith("__", index) -> "__"
+            else -> null
+        }
+        if (strongDelimiter != null) {
+            val closing = source.indexOf(strongDelimiter, index + 2)
+            if (closing > index + 2 && closing + 2 <= end) {
+                builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+                appendChatMarkdown(builder, source, index + 2, closing)
+                builder.pop()
+                index = closing + 2
+                continue
+            }
+        }
+
+        val delimiter = source[index]
+        if (delimiter == '*' || delimiter == '_') {
+            val closing = source.indexOf(delimiter, index + 1)
+            val underscoreIsPartOfWord = delimiter == '_' &&
+                index > start && index + 1 < end &&
+                source[index - 1].isLetterOrDigit() && source[index + 1].isLetterOrDigit()
+            val closingUnderscoreIsPartOfWord = delimiter == '_' &&
+                closing > index && closing + 1 < end &&
+                source[closing - 1].isLetterOrDigit() && source[closing + 1].isLetterOrDigit()
+            if (closing > index + 1 && closing < end &&
+                !underscoreIsPartOfWord && !closingUnderscoreIsPartOfWord
+            ) {
+                builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+                appendChatMarkdown(builder, source, index + 1, closing)
+                builder.pop()
+                index = closing + 1
+                continue
+            }
+        }
+
+        builder.append(source[index])
+        index++
+    }
+}
 
 @Composable
 internal fun AiChatScreen(
@@ -175,7 +263,6 @@ internal fun AiChatScreen(
     var loadingModels by remember { mutableStateOf(false) }
     var modelError by remember { mutableStateOf<String?>(null) }
     var showAttachmentTray by remember { mutableStateOf(false) }
-    var showPromptMenu by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameValue by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<AiConversationThread?>(null) }
@@ -195,6 +282,14 @@ internal fun AiChatScreen(
     var usage by remember { mutableStateOf<AiTokenUsage?>(null) }
     var attachmentNotice by remember {
         mutableStateOf("Text documents up to 24 KiB can be attached. Image, video and audio input are not available in the current provider request bridge.")
+    }
+    val slashSuggestions = remember(draft) {
+        val token = draft.takeIf { it.startsWith("/") && !it.contains('\n') }
+            ?.takeIf { value -> value.none { character -> character.isWhitespace() } }
+        val query = token?.removePrefix("/") ?: ""
+        if (token == null) emptyList() else CHAT_SLASH_COMMANDS
+            .filter { it.name.removePrefix("/").startsWith(query, ignoreCase = true) }
+            .take(6)
     }
 
     fun persistProvider(provider: AiProvider) {
@@ -328,7 +423,56 @@ internal fun AiChatScreen(
     suspend fun sendCurrentMessage() {
         val raw = draft.trim()
         if (raw.isBlank() || isSending) return
-        if (raw.length > 30_000) {
+        val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
+        if (raw.startsWith("/")) {
+            when (commandName) {
+                "/help" -> {
+                    draft = ""
+                    chatError = "Commands: /help, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
+                    return
+                }
+                "/new" -> {
+                    createNewConversation()
+                    chatError = "Started a new conversation."
+                    return
+                }
+                "/models", "/model" -> {
+                    draft = ""
+                    showModelSheet = true
+                    return
+                }
+                "/provider" -> {
+                    draft = ""
+                    showKeyDialog = true
+                    return
+                }
+                "/history" -> {
+                    draft = ""
+                    historySearch = ""
+                    refreshHistory("")
+                    scope.launch { drawerState.open() }
+                    return
+                }
+                "/settings" -> {
+                    draft = ""
+                    onOpenWorkspacePlanner()
+                    return
+                }
+            }
+        }
+        val requestPrompt = if (raw.startsWith("/")) {
+            val expanded = expandChatSlashCommand(raw)
+            if (expanded == null) {
+                chatError = if (commandName in CHAT_AI_COMMAND_INSTRUCTIONS) {
+                    "Usage: " + commandName + " followed by the code or request."
+                } else {
+                    "Unknown command: " + commandName + ". Type /help to see available commands."
+                }
+                return
+            }
+            expanded
+        } else raw
+        if (requestPrompt.length > 30_000) {
             chatError = "Keep a message and its attachments under 30,000 characters."
             return
         }
@@ -342,7 +486,7 @@ internal fun AiChatScreen(
             showModelSheet = true
             return
         }
-        val safePrompt = AiSecretRedactor.redact(raw).content
+        val safePrompt = AiSecretRedactor.redact(requestPrompt).content
         val provider = selectedProvider
         val model = selectedModel
         val baseUrl = customBaseUrl
@@ -590,6 +734,23 @@ internal fun AiChatScreen(
                 QuickChip(label = "@ Mention tools/files") { draft = (draft.trimEnd() + " @").trimStart() }
                 QuickChip(label = "/ Commands") { draft = (draft.trimEnd() + " /").trimStart() }
             }
+            if (slashSuggestions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .horizontalScroll(androidx.compose.foundation.rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    slashSuggestions.forEach { command ->
+                        QuickChip(
+                            label = command.name,
+                            modifier = Modifier.testTag("ai-slash-" + command.name.removePrefix("/")),
+                        ) {
+                            draft = command.name + " "
+                        }
+                    }
+                }
+            }
             ChatComposer(
                 value = draft,
                 enabled = !isSending,
@@ -602,34 +763,9 @@ internal fun AiChatScreen(
             ChatBottomNavigation(
                 onChat = { scope.launch { drawerState.close() } },
                 onModels = { showModelSheet = true },
-                onPrompts = { showPromptMenu = true },
                 onHistory = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
             )
         }
-    }
-
-    if (showPromptMenu) {
-        AlertDialog(
-            onDismissRequest = { showPromptMenu = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Prompt library", color = MaterialTheme.colorScheme.onSurface) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        "Explain this code clearly.",
-                        "Review this code for bugs and security issues.",
-                        "Find the root cause and suggest a minimal fix.",
-                        "Generate unit tests for this code.",
-                        "Explain this build error and provide exact repair steps.",
-                    ).forEach { template ->
-                        Surface(onClick = { draft = template; showPromptMenu = false }, color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp)) {
-                            Text(template, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().padding(12.dp))
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showPromptMenu = false }) { Text("Close") } },
-        )
     }
 
     if (showModelSheet) {
@@ -1077,19 +1213,19 @@ private fun MessageBody(content: String) {
     val codeBlock = Regex("\\x60\\x60\\x60([A-Za-z0-9_+.-]*)\\s*\\n([\\s\\S]*?)\\x60\\x60\\x60")
     val matches = codeBlock.findAll(content).toList()
     if (matches.isEmpty()) {
-        Text(content, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+        Text(parseChatMarkdown(content), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         var cursor = 0
         matches.forEach { match ->
             if (match.range.first > cursor) {
-                Text(content.substring(cursor, match.range.first).trim(), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+                Text(parseChatMarkdown(content.substring(cursor, match.range.first).trim()), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
             }
             CodeMessageCard(language = match.groupValues[1].ifBlank { "code" }, code = match.groupValues[2].trimEnd())
             cursor = match.range.last + 1
         }
-        if (cursor < content.length) Text(content.substring(cursor).trim(), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+        if (cursor < content.length) Text(parseChatMarkdown(content.substring(cursor).trim()), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -1201,8 +1337,13 @@ private fun AttachmentOption(label: String, icon: ImageVector, onClick: () -> Un
 }
 
 @Composable
-private fun QuickChip(label: String, icon: ImageVector? = null, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = CircleShape) {
+private fun QuickChip(
+    label: String,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(onClick = onClick, modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = CircleShape) {
         Row(modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(14.dp))
             Text(label, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall)
@@ -1231,7 +1372,7 @@ private fun ChatComposer(
                     value = value,
                     onValueChange = onValueChange,
                     enabled = enabled,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.onSurface),
                     maxLines = 4,
@@ -1253,11 +1394,10 @@ private fun ChatComposer(
 }
 
 @Composable
-private fun ChatBottomNavigation(onChat: () -> Unit, onModels: () -> Unit, onPrompts: () -> Unit, onHistory: () -> Unit) {
+private fun ChatBottomNavigation(onChat: () -> Unit, onModels: () -> Unit, onHistory: () -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 8.dp, vertical = 3.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         BottomNavItem("Chat", Icons.Filled.ChatBubbleOutline, true, onChat)
         BottomNavItem("Models", Icons.Filled.Psychology, false, onModels)
-        BottomNavItem("Prompts", Icons.Filled.AutoAwesome, false, onPrompts)
         BottomNavItem("History", Icons.Filled.FolderOpen, false, onHistory)
     }
 }
@@ -1301,15 +1441,20 @@ private fun ModelPickerSheet(
                 model.capabilitySummary().contains(search, true))
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 720.dp).padding(horizontal = 15.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(max = 720.dp)
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    .padding(horizontal = 15.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
@@ -1502,7 +1647,8 @@ private fun ModelPickerSheet(
                     ) { Text("Use") }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(8.dp))
+            }
         }
     }
 }

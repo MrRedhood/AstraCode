@@ -1,17 +1,23 @@
 package com.astracode.app
 
 import android.content.Context
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.connectors.AiConversationStore
 import com.astracode.connectors.WorkspaceAiAssistant
 import com.astracode.ui.theme.AstraCodeTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -41,6 +47,7 @@ class AiChatScreenUiTest {
             }
 
             composeRule.onNodeWithText("Chat Stream").assertIsDisplayed()
+            composeRule.onAllNodesWithText("Prompts").assertCountEquals(0)
             composeRule.onNodeWithContentDescription("AI settings").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Provider connection").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Close AI chat").assertIsDisplayed()
@@ -65,5 +72,68 @@ class AiChatScreenUiTest {
         } finally {
             store.close()
         }
+    }
+
+    @Test
+    fun slashCommandsRunLocallyAndOpenProviderModelPopups() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val preferences = context.getSharedPreferences("ai_chat_slash_test", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        val assistant = WorkspaceAiAssistant(context)
+        val store = AiConversationStore(context)
+
+        try {
+            composeRule.setContent {
+                AstraCodeTheme {
+                    AiChatScreen(
+                        activeWorkspaceId = "slash-test-workspace",
+                        assistant = assistant,
+                        conversationStore = store,
+                        preferences = preferences,
+                        onOpenWorkspacePlanner = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/help")
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.onNodeWithText(
+                "Commands: /help, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests",
+            ).assertIsDisplayed()
+
+            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/models")
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.onNodeWithText("AI model").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("Close model selector").performClick()
+
+            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/provider")
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.onNodeWithText("Provider connection").assertIsDisplayed()
+            composeRule.onNodeWithText("Cancel").performClick()
+
+            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/new")
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.onNodeWithText("Started a new conversation.").assertIsDisplayed()
+        } finally {
+            store.close()
+        }
+    }
+
+    @Test
+    fun generatedMarkdownEmphasisIsConvertedToStyledText() {
+        val parsed = parseChatMarkdown("**bold** *italic* _also italic_ plain_name")
+
+        assertEquals("bold italic also italic plain_name", parsed.text)
+        assertTrue(parsed.spanStyles.any { it.item.fontWeight == FontWeight.Bold && it.start == 0 && it.end == 4 })
+        assertTrue(parsed.spanStyles.any { it.item.fontStyle == FontStyle.Italic })
+    }
+
+    @Test
+    fun aiSlashPromptCommandsExpandIntoActualInstructions() {
+        val expanded = expandChatSlashCommand("/review fun main() {}")
+
+        assertTrue(expanded?.contains("Review the following code") == true)
+        assertTrue(expanded?.endsWith("fun main() {}") == true)
+        assertEquals(null, expandChatSlashCommand("/review"))
     }
 }
