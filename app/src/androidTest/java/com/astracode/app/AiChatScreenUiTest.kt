@@ -113,6 +113,10 @@ class AiChatScreenUiTest {
 
             composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/new")
             composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText("Started a new conversation.")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithText("Started a new conversation.").assertIsDisplayed()
         } finally {
             store.close()
