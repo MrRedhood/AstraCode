@@ -11,10 +11,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -32,8 +30,6 @@ sealed class Screen(val route: String, val title: String) {
     data object Editor : Screen("editor", "Editor")
     data object Files : Screen("files", "Files")
     data object Search : Screen("search", "Search")
-    data object Safety : Screen("safety", "Safety")
-    data object Trash : Screen("trash", "Trash")
 }
 
 @Composable
@@ -75,8 +71,6 @@ fun AstraCodeBottomNav(
                         Screen.Editor -> Icons.Outlined.Code
                         Screen.Files -> Icons.Outlined.FolderOpen
                         Screen.Search -> Icons.Outlined.Search
-                        Screen.Safety -> Icons.Outlined.VerifiedUser
-                        Screen.Trash -> Icons.Outlined.DeleteOutline
                     }
                     Icon(imageVector = icon, contentDescription = null, tint = contentColor)
                     Text(

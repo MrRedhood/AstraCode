@@ -1,0 +1,5 @@
+{
+  "package.json": "{\n  \"name\": \"first-project\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"scripts\": {\n    \"build\": \"node index.js\"\n  }\n}\n",
+  "package-lock.json": "{\n  \"name\": \"first-project\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": { \"name\": \"first-project\", \"version\": \"1.0.0\" }\n  }\n}\n",
+  "index.js": "const message = \"Hello from AstraCode\";\nconsole.log(message);\n"
+}

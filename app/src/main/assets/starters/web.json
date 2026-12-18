@@ -1,0 +1,4 @@
+{
+  "index.html": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>First page</title>\n  <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n  <main>\n    <p>01 / First page</p>\n    <h1>Hello from AstraCode</h1>\n    <details>\n      <summary>Try an edit</summary>\n      <p>Change the heading in index.html and save to refresh this preview.</p>\n    </details>\n  </main>\n</body>\n</html>\n",
+  "style.css": "body {\n  margin: 0;\n  display: grid;\n  place-items: center;\n  min-height: 100vh;\n  background: #0d131d;\n  color: #e7edf7;\n  font: 1rem/1.6 system-ui;\n}\nmain { max-width: 32rem; padding: 2rem; }\nmain > p { color: #a3b2c6; letter-spacing: 0.1em; text-transform: uppercase; }\nh1 { font-size: clamp(2.4rem, 10vw, 5rem); line-height: 1.05; }\nsummary { color: #71e0cc; cursor: pointer; }\n"
+}

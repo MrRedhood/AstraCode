@@ -1,4 +1,6 @@
 import io
+import json
+import shutil
 import os
 from pathlib import Path
 import socket
@@ -12,8 +14,17 @@ import zipfile
 WORKER = Path(__file__).resolve().parents[2] / "app/src/main/assets/local_build.py"
 
 
+def starter(name):
+    return json.loads((WORKER.parent / "starters" / (name + ".json")).read_text())
+
+
+def has_android_sdk():
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    return sdk and Path(sdk, "platforms/android-36/android.jar").is_file() and shutil.which("javac")
+
+
 class PhoneBuildTest(unittest.TestCase):
-    def run_worker(self, files, profile="debug", env=None):
+    def run_worker(self, files, profile="debug", env=None, timeout=8):
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as project:
             for name, body in files.items():
@@ -30,7 +41,7 @@ class PhoneBuildTest(unittest.TestCase):
                 process.stdin.close()
                 sock, _ = listener.accept()
                 with sock, sock.makefile("rb") as response:
-                    sock.settimeout(8)
+                    sock.settimeout(timeout)
                     self.assertEqual(response.read(19), b"one-use-test-ticket")
                     sock.sendall(struct.pack(">Q", len(source)) + source)
                     while True:
@@ -40,6 +51,33 @@ class PhoneBuildTest(unittest.TestCase):
                             break
                 self.assertEqual(process.wait(timeout=5), int(kind == b"E"))
         return frames
+
+    @unittest.skipUnless(shutil.which("npm"), "Node.js is required for the Node starter")
+    def test_real_node_build_is_offline(self):
+        frames = self.run_worker(starter("node"), "node", dict(os.environ, npm_config_offline="true"), timeout=45)
+        output = b"".join(data for kind, data in frames if kind in (b"L", b"E"))
+        self.assertEqual(frames[-1][0], b"D", output[-1500:])
+        self.assertIn(b"Hello from AstraCode", output)
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("c++"), "CMake and a C++ compiler are required")
+    def test_real_native_starter(self):
+        frames = self.run_worker(starter("cpp"), "native", timeout=45)
+        output = b"".join(data for kind, data in frames if kind in (b"L", b"E"))
+        self.assertEqual(frames[-1][0], b"D", output[-1500:])
+        self.assertIn(b"Hello from AstraCode", output)
+
+    @unittest.skipUnless(has_android_sdk(), "Android SDK 36 and a JDK are required")
+    def test_real_kotlin_apk_from_starter(self):
+        files = starter("android")
+        for name in ("gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties"):
+            files[name] = (WORKER.parents[4] / name).read_bytes()
+        frames = self.run_worker(files, "debug", timeout=480)
+        output = b"".join(data for kind, data in frames if kind in (b"L", b"E"))
+        self.assertEqual(frames[-1][0], b"D", output[-2500:])
+        with zipfile.ZipFile(io.BytesIO(dict(frames)[b"A"])) as apk:
+            self.assertIn("AndroidManifest.xml", apk.namelist())
+            self.assertIn("classes.dex", apk.namelist())
+            self.assertIsNone(apk.testzip())
 
     def test_editor_exports_independent_workspaces(self):
         with tempfile.TemporaryDirectory() as home:

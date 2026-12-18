@@ -143,6 +143,25 @@ class StudioDeviceTest {
         } finally { journal.clear() }
     }
 
+    @Test fun startersUseFreshFoldersAndProvideTheGradleWrapper() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        for (starter in listOf(ProjectStarter.ANDROID, ProjectStarter.CPP, ProjectStarter.WEB, ProjectStarter.NODE)) {
+            val root = Files.createTempDirectory(context.cacheDir.toPath(), "starter").toFile()
+            try {
+                FileManagementSystem(root.toPath()).use { files ->
+                    starter.populate(files, context.assets)
+                    assertFalse(files.listDirectory().isEmpty())
+                    assertTrue(runCatching { starter.populate(files, context.assets) }.isFailure)
+                    if (starter == ProjectStarter.ANDROID) {
+                        assertTrue(files.readText("app/build.gradle.kts").text.contains("dev.astra.starter.p"))
+                        assertTrue(files.readBytes("gradle/wrapper/gradle-wrapper.jar").size > 1024)
+                        assertTrue(files.readText("gradlew").text.contains("gradle-wrapper.jar"))
+                    }
+                }
+            } finally { root.deleteRecursively() }
+        }
+    }
+
     @Test fun modelChoicesRemainIndependentAcrossThreads() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("route_test", Context.MODE_PRIVATE)

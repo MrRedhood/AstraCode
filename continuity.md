@@ -1,27 +1,43 @@
 # AstraCode — Development Continuity
 
 Updated: 2026-12-18  
-Baseline: [bd2a3a4](https://github.com/MrRedhood/AstraCode/commit/bd2a3a448226dade9559b8cc872a98dbe1eb2892)  
+The last tested baseline for the queue and build history is [9a44b35](https://github.com/MrRedhood/AstraCode/commit/9a44b3501800f9a122ffa000fecb1998f485da5a).
 Requirements: [Project.md](Project.md)
 
 ## Status and evidence
 
-This is a handoff document, not a replacement for Project.md. Implemented below means changes are recorded in repository history; it does not mean every workflow has passed device testing. The latest commit diff and recent commit history were reviewed, but a full source audit, CI run and physical-device build were not performed for this document. Unconfirmed requirements are verification tasks, not assertions that code is absent.
+[Project.md](Project.md) describes the target product. The table below separates code in the repository from outstanding verification. See [main branch runs](https://github.com/MrRedhood/AstraCode/actions?query=branch%3Amain) for each revision.
+
+- [Android 16 UI tests](https://github.com/MrRedhood/AstraCode/actions/runs/50227588585) passed on the earlier chat, editor and build revision. [Android 8 instrumentation](https://github.com/MrRedhood/AstraCode/actions/runs/50285245001), [module tests and assembly](https://github.com/MrRedhood/AstraCode/actions/runs/50285245233) and [repository and JVM checks](https://github.com/MrRedhood/AstraCode/actions/runs/50285244941) passed at 9a44b35. This covers the Android cache path fix, journal privacy and Git commit on API 26.
+- The starter batch adds a new project chooser, an offline guide in Settings and removes two unused screens. File recovery is still reachable directly from Settings while editing. Opening a new starter allocates a separate private workspace. The Android starter uses the repository’s Gradle wrapper.
+- Run `python3 -m unittest discover -s tools -t . -p 'test_*.py'` from the repository root. The offline Node.js starter passed through `local_build.py`. The C++ and Android starter checks need CMake with a C++ compiler and SDK 36 with a JDK respectively. A skipped check provides no device evidence.
+- A host build cannot exercise Termux command authorization, hardware limits or vendor login. Test these on ARM64 Android with a disposable starter workspace before relying on a phone build for release.
+
+## Feature coverage and boundaries
+
+| Workflow | Code and entry point | What still needs work |
+|---|---|---|
+| Model selection and accounts | `ChatModels.kt` stores per-thread routing. OpenAI, Gemini, Anthropic, OpenRouter, DeepSeek, Groq, Mistral, xAI and custom HTTPS endpoints are API routes. `PhoneRuntime.kt` calls agy, Claude Code, Codex, OpenCode or DeepSeek Harness. | Exercise authenticated requests and quotas with real accounts. Antigravity switching uses CLI logout followed by login, one account at a time. |
+| Teams and skills | Chat → Team runs two to four independent answers with up to three running at once. Agents → Plan a workspace change uses `AiAgentOrchestrator.kt` with API workers, task dependencies, scoped files, proposal merging and a review step. `AiTaskGate.kt` pauses new batches. | `AgentRuns.kt` keeps status and tool names for the last eight runs. Resuming after process death would require additional checkpoint storage and revalidation of edited files. CLI answers cannot directly modify the private workspace. |
+| Local development | Build → Toolchains connects Termux. Install Python and the selected toolchain. `PhoneBuild.kt` transfers saved files, skips recovery and common secret files, and validates a returned debug APK or bundle. `BuildHistory.kt` keeps up to twelve outcomes and the most recent successful binary while cached. | Verify Flutter, SDK and native binaries on the target architecture. Package availability depends on enabled repositories. Build cancellation and optional notifications are tied to the running app. There is no persistent job service or release signing wizard. |
+| Plugins and preview | `DeveloperExtensions.kt` reads snippet contributions from compatible VSIX files and instructions from Markdown or ZIP skills. `ExtensionHost.kt` manages compatible extensions in code-server on a separate Termux copy. `WorkspacePreview.kt` handles saved static sites. | Edits in the host copy do not sync back. Test specific extensions and runtimes. General desktop extension compatibility, signed updates, rollback and a full MCP host remain open. |
+| Source control | `WorkspaceGit.kt` supports private local repositories, diffs, staging, commit and recent history. `WorkspaceHub.kt` provides GitHub browsing. `SourceControl.kt` launches SSH and SFTP in Termux. | Integrated push, pull, merge conflict resolution, GitHub mutations, remote agent sessions and automatic transfer reconciliation remain open. |
+| Additional reference features | The app includes speech input, optional floating controls, appearance export and an isolated preview. | The reference app also covers on-device GPU inference, a bundled Linux desktop, device integrations, remote execution, widgets and richer voice and media workflows. These are outside the current implementation. |
 
 ## Implemented or substantially advanced
 
 | Area | Recorded implementation | Remaining validation / gaps |
 |---|---|---|
-| App shell and UI | Mobile workspace redesign, navigation/drawer, monochrome theme, boxless editor, draggable floating AI assistant, modal handling, appearance settings, folder sorting | Audit all screens for clutter, accessibility, keyboard and small-screen regressions; remove only demonstrably obsolete UI |
+| App shell and UI | Mobile workspace redesign, navigation/drawer, three dark themes, boxless editor, draggable floating AI assistant, modal handling, appearance settings, folder sorting | Audit all screens for clutter, accessibility, keyboard and small-screen regressions; remove only demonstrably obsolete UI |
 | Workspace/filesystem | Bounded binary/text reads, weighted LRU cache, safe move semantics, SAF verification, code-server workspace export | Verify complete project lifecycle, atomic writes, external change reconciliation, indexing and recovery |
 | Editor | Piece Table edits and undo/redo, language-aware completion, configurable local LSP, completion/hover/navigation, references and rename protocol work | Verify large-file performance, formatting, refactoring UI, diagnostics navigation, draft recovery and language coverage |
 | Terminal | Managed process lifecycle, output limits, cleanup, Toybox-compatible launcher, Android API 26 smoke-test coverage added | Verify interactive shell behavior, process recreation, background tasks and runtime installation on real devices |
 | Git | Local review and commits, Android 8 compatibility | Verify staging/unstaging, branch operations, remote authentication, push/pull and conflict resolution |
-| GitHub | Project browser | Verify repository authentication, pagination, PRs, issues, Actions logs/artifacts and releases |
+| GitHub | Read-only project browser | Verify repository authentication, pagination, PRs, issues, Actions logs/artifacts and releases |
 | SSH | Connection profiles and target validation | Verify host-key handling, remote shell, transfer/sync, tunnels and reconnect |
-| AI providers | Additional chat APIs, explicit agent routes, simplified provider/model selection | Inventory exact providers and capabilities; verify dynamic catalogs, streaming, fallback and credential handling |
+| AI providers | Additional chat APIs, explicit agent routes, simplified provider/model selection | Check provider capabilities, streaming, fallback and credential handling with real accounts |
 | AI chat | Native chat, rich text, per-thread model switching, isolated in-memory drafts, selected-file AI tools | Verify persistent conversation lifecycle, context budgets, secret filtering, attachments, usage and draft recovery across process death |
-| AI agents | Local CLI account bridge, shared skills, team comparison, mixed API/CLI routes; latest test covers parallelism cap of three and isolated agent failure | Implement or verify dependency-aware execution, shared task state, coordinated edits, checkpoints, cancellation, review and recovery; comparison alone is not full autonomous orchestration |
+| AI agents | CLI account bridge, shared skills, API/CLI comparison, dependency scheduling, queue pause, review and run history | Verify cross-provider plan execution, recovery and partial checkpoints on real projects |
 | Antigravity | Debian/Termux setup, installer flow, CLI model listing and quota UI | Verify actual supported CLI sign-in, account switching and isolation, model discovery, quota and execution on ARM64; do not assume unofficial authentication works |
 | Plugins/skills | Bounded VSIX and skill importers, extensions UI, shared skills for CLI agents | Verify compatible extension types; implement or verify executable extension host, permissions, lifecycle, updates, rollback and catalog. Importing VSIX is not full VS Code compatibility |
 | Local builds | On-device transport, phone build profiles, React Native path, artifact discovery, build history and last-good artifact tracking | Validate real APK/AAB builds, Gradle/JDK/SDK/NDK and framework toolchains, cancellation, signing, install and low-memory behavior |
@@ -66,10 +82,11 @@ This is a handoff document, not a replacement for Project.md. Implemented below 
 - Use supported authentication; never expose tokens or bypass provider restrictions.
 - Preserve user files, existing functionality and backward compatibility; avoid destructive migrations.
 - Keep this file updated after each implementation batch. Move tasks to completed only with evidence, and record blockers and the next concrete action.
-- Next action: establish the P0 baseline before claiming feature completeness.
+- Next, run the Kotlin starter through Build on a physical ARM64 phone and record SDK, JDK, Gradle and package versions along with the result.
 
 ## Recent implementation history
 
+- [9a44b35](https://github.com/MrRedhood/AstraCode/commit/9a44b3501800f9a122ffa000fecb1998f485da5a) fixed cached artifact lookup on Android 8 and added queue pause, run records and code-server extension management.
 - [bd2a3a4](https://github.com/MrRedhood/AstraCode/commit/bd2a3a448226dade9559b8cc872a98dbe1eb2892): Improve chat, mixed CLI teams, Antigravity setup, workspace appearance, file sorting and phone builds
 - [5d2ce82](https://github.com/MrRedhood/AstraCode/commit/5d2ce82b786276335a8d8c1ec83b0b66f51a9c58): Support Git on Android 8, add code-server workspace exports and extend AI tools for selected files
 - [0cb21c1](https://github.com/MrRedhood/AstraCode/commit/0cb21c1a47db2183b7014eac9dd06334f1cf0167): Add local Git review and commits, GitHub project browser, SSH profiles and phone diagnostics

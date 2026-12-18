@@ -679,6 +679,36 @@ class MainActivityUiTest {
     }
 
     @Test
+    fun webStarterCanBeFilteredAndRecoveryOpensWhileEditing() {
+        composeRule.onNodeWithTag("bottom-nav-editor").performClick()
+        composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
+        composeRule.onNodeWithTag("starter-WEB").performScrollTo().performClick()
+        composeRule.onNodeWithTag("workspace-create-name").performTextInput("Site")
+        composeRule.onNodeWithTag("workspace-create-confirm").performClick()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("Site").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bottom-nav-files").performClick()
+        composeRule.waitUntil(10_000) {
+            runCatching { composeRule.onNodeWithTag("entry-style.css").assertIsDisplayed() }.isSuccess
+        }
+        composeRule.onNodeWithContentDescription("Filter this folder").performClick()
+        composeRule.onNodeWithTag("folder-filter").performTextInput("index")
+        composeRule.onAllNodesWithTag("entry-style.css").assertCountEquals(0)
+        composeRule.onNodeWithTag("entry-index.html").performClick()
+        composeRule.waitUntil(10_000) {
+            runCatching { composeRule.onNodeWithTag("file-editor-input")
+                .assertTextContains("Hello from AstraCode", substring = true) }.isSuccess
+        }
+        composeRule.onNodeWithTag("open-editor-drawer-button").performClick()
+        composeRule.onNodeWithTag("drawer-Settings").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("File recovery").performScrollTo().performClick()
+        composeRule.onNodeWithTag("workspace-refresh-trash").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace-safety-close").performClick()
+        composeRule.onNodeWithTag("file-editor-input").assertExists()
+    }
+
+    @Test
     fun buildAndExtensionToolsAreReachableWithoutRecoveryTabs() {
         composeRule.onAllNodesWithTag("bottom-nav-trash").assertCountEquals(0)
         composeRule.onAllNodesWithTag("bottom-nav-safety").assertCountEquals(0)

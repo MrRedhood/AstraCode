@@ -9,7 +9,18 @@ plugins {
 group = "com.astracode"
 version = "0.1.0"
 
+// Bundle the same pinned Gradle wrapper we test, without maintaining a second binary in source.
+val starterAssets = layout.buildDirectory.dir("generated/starterAssets")
+val bundleStarterWrapper by tasks.registering(Sync::class) {
+    from(rootProject.projectDir) {
+        include("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties")
+        into("starter-wrapper")
+    }
+    into(starterAssets)
+}
+
 android {
+    sourceSets.getByName("main").assets.srcDir(starterAssets)
     namespace = "com.astracode.app"
     compileSdk = 36
 
@@ -35,6 +46,8 @@ android {
         animationsDisabled = true
     }
 }
+
+tasks.named("preBuild") { dependsOn(bundleStarterWrapper) }
 
 kotlin {
     compilerOptions {

@@ -23,6 +23,7 @@ fun EditorWelcomeScreen(
     onOpenExternalFile: () -> Unit,
     onManageFiles: () -> Unit,
     onNewFile: () -> Unit,
+    onNewProject: () -> Unit,
     onBuild: () -> Unit,
     onTerminal: () -> Unit,
     recent: List<String>,
@@ -52,6 +53,11 @@ fun EditorWelcomeScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 HomeTile("Build", Icons.Outlined.PlayArrow, onBuild, Modifier.weight(1f).testTag("home-build"))
                 HomeTile("Terminal", Icons.Outlined.Terminal, onTerminal, Modifier.weight(1f))
+            }
+            TextButton(onNewProject, Modifier.testTag("home-new-project")) {
+                Icon(Icons.Outlined.Add, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("New project")
             }
             if (recent.isNotEmpty()) {
                 Text("Continue editing", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)

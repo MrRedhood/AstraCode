@@ -197,13 +197,9 @@ import com.astracode.ui.models.AtelierDuplicateGroup
 import com.astracode.ui.models.AtelierFileItem
 import com.astracode.ui.models.AtelierPreview
 import com.astracode.ui.models.AtelierSearchResult
-import com.astracode.ui.models.AtelierStorageHealth
-import com.astracode.ui.models.AtelierTrashItem
 import com.astracode.ui.screens.EditorWelcomeScreen
 import com.astracode.ui.screens.FilesScreen
-import com.astracode.ui.screens.SafetyScreen
 import com.astracode.ui.screens.SearchScreen
-import com.astracode.ui.screens.TrashScreen
 import com.astracode.ui.theme.AstraCodeTheme
 import com.astracode.ui.theme.LocalAppearance
 import kotlinx.coroutines.CancellationException
@@ -455,7 +451,7 @@ class MainActivity : ComponentActivity() {
                     }
             }
 
-            fun createManagedWorkspaceFromName(rawName: String): Boolean {
+            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectStarter): Boolean {
                 val name = rawName.trim()
                 if (name.isBlank()) {
                     workspaceNotice = "Enter a workspace name."
@@ -474,8 +470,25 @@ class MainActivity : ComponentActivity() {
                     id = "managed-" + UUID.randomUUID().toString(),
                     name = name,
                 )
-                return runCatching { createManagedWorkspace(bookmark) }
-                    .fold(
+                var allocated: FileManagementSystem? = null
+                return runCatching {
+                    withContext(Dispatchers.IO) {
+                        val target = filesDir.toPath().resolve("named-workspaces").resolve(bookmark.id)
+                        java.nio.file.Files.createDirectories(target.parent)
+                        java.nio.file.Files.createDirectory(target)
+                        createManagedWorkspace(bookmark).also { next ->
+                            allocated = next
+                            starter.populate(next, assets)
+                        }
+                    }
+                }.onFailure { failure ->
+                    // Only this fresh, unpublished workspace belongs to this operation.
+                    allocated?.let { pending ->
+                        pending.close()
+                        pending.rootDirectory.toFile().deleteRecursively()
+                    }
+                    if (failure is kotlinx.coroutines.CancellationException) throw failure
+                }.fold(
                         onSuccess = { nextStorage ->
                             val previous = storage
                             storage = nextStorage
@@ -746,7 +759,7 @@ class MainActivity : ComponentActivity() {
                             else -> storage.displayName
                         },
                         onSelectManagedWorkspace = { bookmark -> activateManagedWorkspace(bookmark) },
-                        onCreateManagedWorkspace = { name -> createManagedWorkspaceFromName(name) },
+                        onCreateManagedWorkspace = { name, starter -> createManagedWorkspaceFromName(name, starter) },
                         onRenameWorkspaceEntry = { entry, name -> renameWorkspaceEntry(entry, name) },
                         onDeleteWorkspaceEntry = { entry -> deleteWorkspaceEntry(entry) },
                     )
@@ -1075,7 +1088,7 @@ private fun FileManagementScreen(
     privateWorkspaceName: String,
     workspaceDisplayName: String,
     onSelectManagedWorkspace: (ManagedWorkspaceBookmark) -> Unit,
-    onCreateManagedWorkspace: (String) -> Boolean,
+    onCreateManagedWorkspace: suspend (String, ProjectStarter) -> Boolean,
     onRenameWorkspaceEntry: (WorkspaceTreeWorkspace, String) -> Boolean,
     onDeleteWorkspaceEntry: (WorkspaceTreeWorkspace) -> Unit,
 ) {
@@ -1325,6 +1338,7 @@ private fun FileManagementScreen(
     var statusMessage by remember(storage) { mutableStateOf<String?>(null) }
     var showWorkspaceManager by remember(storage) { mutableStateOf(false) }
     var showSavedDocuments by remember(storage) { mutableStateOf(false) }
+    var recoveryOnly by remember(storage) { mutableStateOf(false) }
     var showWorkspaceSafety by remember(storage) { mutableStateOf(false) }
     var showWorkspaceTree by remember(storage) { mutableStateOf(false) }
     var showEditorDrawer by remember(storage) { mutableStateOf(false) }
@@ -1356,6 +1370,8 @@ private fun FileManagementScreen(
     val editorWordWrap = LocalAppearance.current.wrap
     var treeWorkspaceContextEntry by remember(storage) { mutableStateOf<WorkspaceTreeWorkspace?>(null) }
     var showCreateWorkspaceDialog by remember(storage) { mutableStateOf(false) }
+    var projectStarter by remember(storage) { mutableStateOf(ProjectStarter.EMPTY) }
+    var creatingProject by remember(storage) { mutableStateOf(false) }
     var newWorkspaceName by remember(storage) { mutableStateOf("") }
     var renameWorkspaceEntry by remember(storage) { mutableStateOf<WorkspaceTreeWorkspace?>(null) }
     var renameWorkspaceName by remember(storage) { mutableStateOf("") }
@@ -1372,13 +1388,6 @@ private fun FileManagementScreen(
     var duplicatesScanned by remember(storage) { mutableStateOf(false) }
     var skippedDuplicateFiles by remember(storage) { mutableStateOf(0) }
 
-    var healthReport by remember(storage) { mutableStateOf<AtelierStorageHealth?>(null) }
-    var healthLoading by remember(storage) { mutableStateOf(false) }
-    var healthMessage by remember(storage) { mutableStateOf<String?>(null) }
-
-    var trashScreenItems by remember(storage) { mutableStateOf(emptyList<AtelierTrashItem>()) }
-    var trashScreenLoading by remember(storage) { mutableStateOf(false) }
-    var trashScreenMessage by remember(storage) { mutableStateOf<String?>(null) }
     var bulkActionInProgress by remember(storage) { mutableStateOf(false) }
     var standaloneDocumentLoading by remember(selectedDocument?.id) {
         mutableStateOf(selectedDocument != null)
@@ -3649,58 +3658,6 @@ private fun FileManagementScreen(
         syncEntry = entry
     }
 
-    fun refreshTrashScreen() {
-        val requestedStorage = storage
-        trashScreenLoading = true
-        trashScreenMessage = null
-        scope.launch {
-            val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) { WorkspaceSafety.listTrash(requestedStorage) }
-            }
-            if (storage === requestedStorage) {
-                result.onSuccess { records ->
-                    trashScreenItems = records.map { record ->
-                        AtelierTrashItem(
-                            id = record.id,
-                            originalPath = record.originalPath,
-                            deletedAtMillis = record.deletedAtMillis,
-                            deletedLabel = formatAtelierTimestamp(record.deletedAtMillis),
-                        )
-                    }
-                    trashScreenMessage = if (records.isEmpty()) "Trash is empty." else null
-                }.onFailure { error ->
-                    trashScreenMessage = "Could not load Trash: " + (error.message ?: "storage error")
-                }
-                trashScreenLoading = false
-            }
-        }
-    }
-
-    fun refreshHealthScreen() {
-        val requestedStorage = storage
-        healthLoading = true
-        healthMessage = null
-        scope.launch {
-            val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) { WorkspaceSafety.healthReport(requestedStorage) }
-            }
-            if (storage === requestedStorage) {
-                result.onSuccess { report ->
-                    healthReport = AtelierStorageHealth(
-                        totalBytes = report.totalBytes,
-                        fileCount = report.fileCount,
-                        directoryCount = report.directoryCount,
-                        largestFiles = report.largestFiles,
-                        storageLabel = requestedStorage.displayName,
-                    )
-                }.onFailure { error ->
-                    healthMessage = "Storage scan failed: " + (error.message ?: "storage error")
-                }
-                healthLoading = false
-            }
-        }
-    }
-
     LaunchedEffect(storage, currentDirectory, refreshKey) {
         try {
             val listedEntries = withContext(Dispatchers.IO) {
@@ -4106,11 +4063,6 @@ private fun FileManagementScreen(
                 activeMainScreen = previousScreen ?: Screen.Editor
                 selectionMode = false
                 selectedPaths = emptySet()
-                when (activeMainScreen) {
-                    Screen.Safety -> refreshHealthScreen()
-                    Screen.Trash -> refreshTrashScreen()
-                    else -> Unit
-                }
             }
             activeMainScreen != Screen.Editor -> {
                 activeMainScreen = Screen.Editor
@@ -4245,6 +4197,11 @@ private fun FileManagementScreen(
                             newFileName = ""
                             showNewFileDialog = true
                         },
+                        onNewProject = {
+                            projectStarter = ProjectStarter.EMPTY
+                            newWorkspaceName = ""
+                            showCreateWorkspaceDialog = true
+                        },
                         onBuild = { studioPage = StudioPage.BUILD },
                         onTerminal = { showTerminalPanel = true },
                         modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
@@ -4287,6 +4244,7 @@ private fun FileManagementScreen(
                         onOpenStandaloneFile = { requestNavigation(onOpenStandaloneFile) },
                         onManageSavedDocuments = { showSavedDocuments = true },
                         onOpenSafetyTools = {
+                            recoveryOnly = false
                             showWorkspaceSafety = true
                         },
                         onSelectionModeChanged = { enabled ->
@@ -4418,60 +4376,6 @@ private fun FileManagementScreen(
                         onClosePreview = { searchPreview = null },
                     )
 
-                    Screen.Safety -> SafetyScreen(
-                        modifier = Modifier.weight(1f),
-                        health = healthReport,
-                        isLoading = healthLoading,
-                        message = healthMessage,
-                        onRefresh = ::refreshHealthScreen,
-                        onOpenAdvancedTools = { showWorkspaceSafety = true },
-                    )
-
-                    Screen.Trash -> TrashScreen(
-                        modifier = Modifier.weight(1f),
-                        items = trashScreenItems,
-                        isLoading = trashScreenLoading,
-                        message = trashScreenMessage,
-                        onRefresh = ::refreshTrashScreen,
-                        onRestore = { item, alternateDestination ->
-                            val requestedStorage = storage
-                            trashScreenLoading = true
-                            trashScreenMessage = "Restoring item…"
-                            scope.launch {
-                                val result = runCatchingCancellable {
-                                    withContext(Dispatchers.IO) {
-                                        WorkspaceSafety.restoreFromTrash(
-                                            requestedStorage,
-                                            item.id,
-                                            alternateDestination,
-                                        )
-                                    }
-                                }
-                                if (storage === requestedStorage) {
-                                    result.onSuccess { restoredPath ->
-                                        trashScreenItems = trashScreenItems.filterNot { it.id == item.id }
-                                        trashScreenMessage = "Restored " + restoredPath
-                                        refreshKey++
-                                        scope.launch {
-                                            val syncResult = runCatchingCancellable { propagateChangedPath(restoredPath) }
-                                            syncResult.onSuccess { updatedLinks ->
-                                                syncLinks = updatedLinks
-                                            }.onFailure { error ->
-                                                notify(
-                                                    "Restored locally, but the linked copy could not be updated: " +
-                                                        (error.message ?: "storage error"),
-                                                )
-                                            }
-                                        }
-                                    }.onFailure { error ->
-                                        trashScreenMessage = "Restore failed: " + (error.message ?: "storage error") +
-                                            ". The item remains in Trash."
-                                    }
-                                    trashScreenLoading = false
-                                }
-                            }
-                        },
-                    )
                 }
 
                 AstraCodeBottomNav(
@@ -4482,11 +4386,6 @@ private fun FileManagementScreen(
                         activeMainScreen = screen
                         selectionMode = false
                         selectedPaths = emptySet()
-                        when (screen) {
-                            Screen.Safety -> refreshHealthScreen()
-                            Screen.Trash -> refreshTrashScreen()
-                            else -> Unit
-                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -4657,6 +4556,7 @@ private fun FileManagementScreen(
                         }
                         DrawerAction.Recovery -> {
                             showEditorDrawer = false
+                            recoveryOnly = true
                             showWorkspaceSafety = true
                         }
                         DrawerAction.Build, DrawerAction.Toolchains, DrawerAction.Agents,
@@ -4672,6 +4572,7 @@ private fun FileManagementScreen(
                         }
                         DrawerAction.CreateWorkspace -> {
                             showEditorDrawer = false
+                            projectStarter = ProjectStarter.EMPTY
                             newWorkspaceName = ""
                             showCreateWorkspaceDialog = true
                         }
@@ -5035,6 +4936,7 @@ private fun FileManagementScreen(
             onCreateWorkspace = {
                 showWorkspaceTree = false
                 treeWorkspaceContextEntry = null
+                projectStarter = ProjectStarter.EMPTY
                 newWorkspaceName = ""
                 showCreateWorkspaceDialog = true
             },
@@ -5109,13 +5011,16 @@ private fun FileManagementScreen(
         )
     }
 
+    if (creatingProject) {
+        AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text("Creating project…") })
+    }
     if (showCreateWorkspaceDialog) {
         AlertDialog(
             onDismissRequest = { showCreateWorkspaceDialog = false },
             title = { Text("Create workspace") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Create an empty workspace. You can start adding source files immediately.")
+                    StarterChooser(projectStarter) { projectStarter = it }
                     OutlinedTextField(
                         value = newWorkspaceName,
                         onValueChange = { newWorkspaceName = it },
@@ -5138,12 +5043,18 @@ private fun FileManagementScreen(
                             }.any { it.equals(name, ignoreCase = true) }) {
                             notify("A workspace with that name already exists.")
                         } else {
+                            val selectedStarter = projectStarter
                             showCreateWorkspaceDialog = false
                             requestWorkspaceSwitch {
-                                if (onCreateManagedWorkspace(name)) {
-                                    newWorkspaceName = ""
-                                } else {
-                                    showCreateWorkspaceDialog = true
+                                scope.launch {
+                                    creatingProject = true
+                                    try {
+                                        if (onCreateManagedWorkspace(name, selectedStarter)) {
+                                            newWorkspaceName = ""
+                                        } else {
+                                            showCreateWorkspaceDialog = true
+                                        }
+                                    } finally { creatingProject = false }
                                 }
                             }
                         }
@@ -5273,8 +5184,9 @@ private fun FileManagementScreen(
         )
     }
 
-    if (showWorkspaceSafety && openedFile == null && selectedDocument == null) {
+    if (showWorkspaceSafety) {
         WorkspaceSafetyDialog(
+            recoveryOnly = recoveryOnly || openedFile != null || selectedDocument != null,
             storage = storage,
             currentDirectory = currentDirectory,
             onDismiss = { showWorkspaceSafety = false },

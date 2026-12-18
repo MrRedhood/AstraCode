@@ -2,16 +2,14 @@ package com.astracode.app.ui.drawer
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +30,8 @@ fun AstraDrawerContent(
     modifier: Modifier = Modifier,
 ) {
     fun run(action: DrawerAction) = onEvent(DrawerEvent.Action(action))
+    var showGuide by remember { mutableStateOf(false) }
+    if (showGuide) WorkspaceGuide({ showGuide = false }, ::run)
     val colors = MaterialTheme.colorScheme
     Surface(modifier = modifier, color = colors.surfaceContainerLow, shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)) {
         Column(Modifier.safeDrawingPadding()) {
@@ -41,7 +41,7 @@ fun AstraDrawerContent(
                     style = MaterialTheme.typography.titleMedium)
                 IconButton(onClose) { Icon(Icons.Filled.Close, "Close drawer") }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 DrawerSection.entries.forEach { section ->
                     val label = when (section) {
                         DrawerSection.Files -> "Files"
@@ -49,8 +49,19 @@ fun AstraDrawerContent(
                         DrawerSection.Lsp -> "LSP"
                         DrawerSection.Prefs -> "Settings"
                     }
-                    FilterChip(state.selectedSection == section, { onEvent(DrawerEvent.SectionSelected(section)) },
-                        { Text(label, style = MaterialTheme.typography.labelMedium) }, modifier = Modifier.testTag("drawer-$label"))
+                    val active = state.selectedSection == section
+                    Surface(
+                        selected = active, onClick = { onEvent(DrawerEvent.SectionSelected(section)) },
+                        modifier = Modifier.weight(if (section == DrawerSection.Prefs) 1.3f else 1f)
+                            .heightIn(min = 48.dp).testTag("drawer-$label"),
+                        color = if (active) colors.primaryContainer else colors.surfaceContainerLow,
+                        contentColor = if (active) colors.primary else colors.onSurfaceVariant,
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
             HorizontalDivider(color = colors.outlineVariant)
@@ -151,6 +162,7 @@ fun AstraDrawerContent(
                         Link(Icons.Filled.Download, "Toolchains") { run(DrawerAction.Toolchains) }
                         Link(Icons.Filled.Extension, "Extensions & skills") { run(DrawerAction.Extensions) }
                         Link(Icons.Filled.Restore, "File recovery") { run(DrawerAction.Recovery) }
+                        Link(Icons.Filled.HelpOutline, "Help & updates") { showGuide = true }
                     }
                 }
             }

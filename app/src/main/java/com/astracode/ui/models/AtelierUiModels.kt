@@ -27,21 +27,6 @@ data class AtelierDuplicateGroup(
     val paths: List<String>,
 )
 
-data class AtelierTrashItem(
-    val id: String,
-    val originalPath: String,
-    val deletedAtMillis: Long,
-    val deletedLabel: String,
-)
-
-data class AtelierStorageHealth(
-    val totalBytes: Long,
-    val fileCount: Int,
-    val directoryCount: Int,
-    val largestFiles: List<Pair<String, Long>>,
-    val storageLabel: String,
-)
-
 data class AtelierPreview(
     val path: String,
     val sizeBytes: Long,
