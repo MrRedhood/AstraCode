@@ -80,6 +80,18 @@ internal object PhoneRuntime {
 
     private const val PATH = "export PATH=\"\$HOME/.local/bin:\$HOME/.antigravity/bin:\$HOME/.opencode/bin:\$PATH\"\n"
 
+    fun validTarget(value: String): Boolean =
+        value.matches(Regex("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}@[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}:[0-9]{1,5}")) &&
+            value.substringAfterLast(':').toIntOrNull() in 1..65535
+
+    fun ssh(context: Context, target: String, transfer: Boolean) {
+        require(validTarget(target))
+        val args = arrayOf(if (transfer) "-P" else "-p", target.substringAfterLast(':'),
+            "-o", "StrictHostKeyChecking=ask", target.substringBeforeLast(':'))
+        launch(context, intent(if (transfer) "sftp" else "ssh", args, false))
+        openTerminal(context)
+    }
+
     fun openTerminal(context: Context) {
         val activity = context.packageManager.getLaunchIntentForPackage(TERMUX) ?: error("Install Termux first")
         context.startActivity(activity)
@@ -151,13 +163,13 @@ internal object PhoneRuntime {
             val data = withTimeoutOrNull(timeout) { result.await() }
                 ?: error("Termux timed out. Check allow-external-apps and the running session.")
             val output = data.getString("stdout").orEmpty()
-            if (data.getInt("exitCode", -1) != 0 || data.getInt("err", 0) != 0) {
+            if (data.getInt("exitCode", -1) != 0 || data.getInt("err", android.app.Activity.RESULT_OK) != android.app.Activity.RESULT_OK) {
                 val detail = listOf("errmsg", "stderr", "stdout").firstNotNullOfOrNull {
                     data.getString(it)?.trim()?.takeIf(String::isNotBlank)
                 }
                 error(AiSecretRedactor.redact(detail?.takeLast(700) ?: "Termux command failed").content)
             }
-            require(data.getInt("stdout_original_length", output.length) <= output.length) {
+            require((data.getString("stdout_original_length")?.toIntOrNull() ?: output.length) <= output.length) {
                 "Termux truncated the reply. Request a shorter answer."
             }
             return AiSecretRedactor.redact(output.take(60_000)).content

@@ -60,7 +60,7 @@ data class Snippet(val title: String, val prefix: String, val body: String, val 
     }
 
     private companion object {
-        val TOKEN = Regex("""\$(?:\{(\d+|TM_SELECTED_TEXT)(?::([^{}]*))?}|(\d+|TM_SELECTED_TEXT))""")
+        val TOKEN = Regex("""\$(?:\{(\d+|TM_SELECTED_TEXT)(?::([^{}]*))?\}|(\d+|TM_SELECTED_TEXT))""")
     }
 }
 
