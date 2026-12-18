@@ -27,7 +27,7 @@ import kotlin.coroutines.coroutineContext
 internal enum class PhoneBuild(val label: String, val output: String? = null) {
     DEBUG("Debug APK", "apk"), BUNDLE("Debug bundle", "aab"), TEST("Tests"),
     DEPENDENCIES("Gradle dependencies"), FLUTTER("Flutter APK", "apk"),
-    NATIVE("CMake"), NODE("npm ci & build")
+    NATIVE("CMake"), NODE("npm ci & build"), EDITOR("VS Code workspace copy")
 }
 
 private const val MAX_BYTES = 256 * 1024 * 1024
@@ -69,7 +69,8 @@ internal suspend fun snapshotForBuild(storage: WorkspaceStorage, destination: Fi
 }
 
 internal suspend fun assembleOnPhone(
-    context: Context, storage: WorkspaceStorage, profile: PhoneBuild, log: (String) -> Unit,
+    context: Context, storage: WorkspaceStorage, profile: PhoneBuild,
+    onExport: (String) -> Unit = {}, log: (String) -> Unit,
 ): File? = withContext(Dispatchers.IO) {
     val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
     val active = AtomicReference<Socket?>()
@@ -113,6 +114,12 @@ internal suspend fun assembleOnPhone(
                             val text = ByteArray(length).also { input.readFully(it) }.decodeToString()
                             if (type == 'E') error(text)
                             log(text)
+                        }
+                        'W' -> {
+                            require(profile == PhoneBuild.EDITOR && length in 1..80)
+                            val name = ByteArray(length).also { input.readFully(it) }.decodeToString()
+                            require(name.matches(Regex("project-[a-z0-9_]{6,64}")))
+                            onExport(name)
                         }
                         'A' -> {
                             val extension = requireNotNull(profile.output)

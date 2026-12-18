@@ -105,6 +105,21 @@ def build(sock, profile):
         workspace = Path(tmp)
         with sock.makefile("rb") as reader:
             unpack(reader, workspace)
+        if profile == "editor":
+            if not shutil.which("code-server"):
+                raise ValueError("Install code-server in Toolchains first")
+            # Dedicated, non-overwriting copy. Never pass the source of a path to the client.
+            projects = Path.home() / "AstraCode"
+            projects.mkdir(exist_ok=True)
+            dest = Path(tempfile.mkdtemp(prefix="project-", dir=projects))
+            try:
+                shutil.copytree(workspace, dest, dirs_exist_ok=True)
+            except Exception:
+                shutil.rmtree(dest, ignore_errors=True)
+                raise
+            frame(sock, b"W", dest.name.encode("ascii"))
+            frame(sock, b"D")
+            return
         env = dict(os.environ)
         commands = [command(profile, workspace, env)]
         if profile == "native":

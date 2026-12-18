@@ -16,6 +16,24 @@ class AiToolRegistryTest {
     )
 
     @Test
+    fun outlineAndDependencyToolsUseOnlyApprovedContent() {
+        val tools = AiToolRegistry(listOf(
+            WorkspaceFileSnapshot("Code.kt", "// fun ignore()\nprivate suspend fun compute() = Unit"),
+            WorkspaceFileSnapshot("build.gradle.kts", "dependencies {\n    implementation(libs.coroutines)\n}"),
+        ))
+        val outline = tools.execute(AiToolCall("a", "outline_workspace_file", JSONObject().put("path", "Code.kt")))
+        val first = JSONObject(outline.content).getJSONArray("matches").getJSONObject(0)
+        assertEquals(2, first.getInt("line"))
+        assertTrue(first.getString("text").contains("compute"))
+        val deps = tools.execute(AiToolCall("b", "list_workspace_dependencies", JSONObject()))
+        assertTrue(deps.content.contains("libs.coroutines"))
+        assertFalse(deps.content.contains("compute"))
+        for (name in listOf("list_workspace_files", "list_workspace_dependencies", "outline_workspace_file")) {
+            assertFalse(tools.execute(AiToolCall("c", name, JSONObject().put("path", "outside"))).succeeded)
+        }
+    }
+
+    @Test
     fun listsOnlyFilesInTheApprovedContext() {
         val result = registry.execute(AiToolCall("1", "list_workspace_files", JSONObject()))
         assertTrue(result.succeeded)

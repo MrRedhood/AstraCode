@@ -55,6 +55,8 @@ internal object PhoneRuntime {
         PackageGroup("Node.js", "nodejs-lts", "npm --version"),
         PackageGroup("Git & SSH", "git openssh", "git --version"),
         PackageGroup("Linux", "proot-distro", "proot-distro --version"),
+        PackageGroup("Termux User Repository", "tur-repo", "pkg update -y"),
+        PackageGroup("VS Code host", "code-server", "code-server --version"),
         PackageGroup("Go", "golang", "go version"),
         PackageGroup("Rust", "rust", "rustc --version"),
     )
@@ -111,6 +113,21 @@ internal object PhoneRuntime {
         val args = if (linux) arrayOf("login", "debian", "--", "bash", "-lc", script) else arrayOf("-lc", script)
         launch(context, intent(if (linux) "proot-distro" else "bash", args, false))
         openTerminal(context)
+    }
+
+    fun startEditor(context: Context, project: String) {
+        require(project.matches(Regex("project-[a-z0-9_]{6,64}")))
+        val arguments = arrayOf("--bind-addr", "127.0.0.1:8080", "--auth", "password",
+            "--disable-telemetry", "--open", "$HOME/AstraCode/$project")
+        launch(context, intent("code-server", arguments, false))
+        openTerminal(context)
+    }
+
+    suspend fun installExtension(context: Context, id: String): String {
+        require(id.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_-]{0,89}[.][a-zA-Z0-9][a-zA-Z0-9_-]{0,89}"))) {
+            "Enter a publisher.extension ID"
+        }
+        return background(context, arrayOf("-lc", "code-server --install-extension \"\$1\"", "astracode", id), "", 300_000L)
     }
 
     fun startBuild(context: Context, port: Int, profile: String, ticket: String) {

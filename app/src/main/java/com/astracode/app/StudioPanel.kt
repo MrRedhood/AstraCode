@@ -69,7 +69,7 @@ internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: 
 
 @Composable
 internal fun StudioPanel(
-    initial: StudioPage, storage: WorkspaceStorage, shelf: ExtensionShelf,
+    initial: StudioPage, workspaceId: String, storage: WorkspaceStorage, shelf: ExtensionShelf,
     assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
     onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onDismiss: () -> Unit,
 ) {
@@ -81,6 +81,8 @@ internal fun StudioPanel(
     var installing by remember { mutableStateOf<PackageGroup?>(null) }
     var status by remember { mutableStateOf("") }
     var logs by remember { mutableStateOf("") }
+    val exportKey = "last_editor_copy_$workspaceId"
+    var exported by remember(workspaceId) { mutableStateOf(preferences.getString(exportKey, null)) }
     var artifact by remember { mutableStateOf<File?>(null) }
     var granted by remember { mutableStateOf(PhoneRuntime.granted(context)) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -138,7 +140,7 @@ internal fun StudioPanel(
                             }
                         }
                         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium)
-                        if (job != null && pending != null) TextButton({ job?.cancel() }) { Text("Stop build") }
+                        if (job != null && pending != null) TextButton({ job?.cancel() }) { Text(if (pending == PhoneBuild.EDITOR) "Stop copy" else "Stop build") }
                         if (logs.isNotBlank()) {
                             val scroll = rememberScrollState()
                             LaunchedEffect(logs) { scroll.scrollTo(scroll.maxValue) }
@@ -158,7 +160,7 @@ internal fun StudioPanel(
                                 Note("Uses a temporary copy in Termux. Install the Python bridge and required tools first.")
                                 if (dirty) Note("Save open edits first. Builds use files on disk.")
                                 SectionHeading("Android")
-                                PhoneBuild.entries.forEach { profile ->
+                                PhoneBuild.entries.filterNot { it == PhoneBuild.EDITOR }.forEach { profile ->
                                     if (profile == PhoneBuild.FLUTTER) SectionHeading("Other projects")
                                     ActionRow(profile.label, when (profile) {
                                         PhoneBuild.DEBUG -> "assembleDebug"
@@ -175,7 +177,7 @@ internal fun StudioPanel(
                                 OutlinedButton({ runCatching { PhoneRuntime.openTerminal(context) }.onFailure { status = it.message.orEmpty() } },
                                     Modifier.fillMaxWidth()) { Text("Open Termux") }
                                 SectionHeading("Packages")
-                                Note("Uses your configured package repositories. Android SDK and Flutter need compatible ARM64 packages. No repositories are added automatically.")
+                                Note("Uses your configured package repositories. Android SDK and Flutter need compatible ARM64 packages. For code-server, install the Termux User Repository first.")
                                 PhoneRuntime.packages.forEach { group ->
                                     ActionRow(group.label, group.packages, { installing = group }) {
                                         Icon(Icons.Filled.Download, "Install " + group.label)
@@ -193,7 +195,13 @@ internal fun StudioPanel(
                                 SectionHeading("CLI accounts")
                                 CliAccounts(preferences)
                             }
-                            StudioPage.EXTENSIONS -> ExtensionsPanel(shelf)
+                            StudioPage.EXTENSIONS -> {
+                                ExtensionsPanel(shelf)
+                                if (dirty) Note("Save edits before copying the project.")
+                                ExtensionHost(exported, onCopy = {
+                                    if (granted) pending = PhoneBuild.EDITOR else page = StudioPage.TOOLS
+                                })
+                            }
                             StudioPage.GIT -> SourceControl(storage, dirty)
                             else -> Unit
                         }
@@ -204,7 +212,8 @@ internal fun StudioPanel(
     }
     installing?.let { group ->
         AlertDialog(onDismissRequest = { installing = null }, title = { Text("Install " + group.label + "?") },
-            text = { Text("Termux will download packages and dependencies from its configured repositories.\n\npkg install " + group.packages) },
+            text = { Text("Termux will download packages and dependencies. " +
+                (if (group.packages == "tur-repo") "This adds the community Termux User Repository as a package source." else "Uses your existing repositories.") + "\n\npkg install " + group.packages) },
             confirmButton = { TextButton({
                 installing = null
                 job = scope.launch {
@@ -221,7 +230,9 @@ internal fun StudioPanel(
     }
     pending?.takeIf { job == null }?.let { profile ->
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("Run " + profile.label + "?") },
-            text = { Text("This copies saved project files into Termux. Build scripts can access its files, credentials and network. Only run trusted projects. The temporary copy is removed after the build.") },
+            text = { Text(if (profile == PhoneBuild.EDITOR) {
+                "This saves a separate copy of the project in Termux. Extensions can access files and the network. Edits stay in the copy."
+            } else "This copies saved project files into Termux. Build scripts can access its files, credentials and network. Only run trusted projects. The temporary copy is removed after the build.") },
             confirmButton = { TextButton({
                 job = scope.launch {
                     status = "Running " + profile.label
@@ -230,7 +241,8 @@ internal fun StudioPanel(
                     val recent = StringBuilder()
                     var published = 0L
                     try {
-                        artifact = assembleOnPhone(context, storage, profile) { chunk ->
+                        var destination: String? = null
+                        artifact = assembleOnPhone(context, storage, profile, { destination = it }) { chunk ->
                             recent.append(chunk)
                             if (recent.length > 32_768) recent.delete(0, recent.length - 24_576)
                             val now = android.os.SystemClock.elapsedRealtime()
@@ -240,17 +252,21 @@ internal fun StudioPanel(
                                 scope.launch { logs = display }
                             }
                         }
+                        destination?.let {
+                            exported = it
+                            preferences.edit().putString(exportKey, it).apply()
+                        }
                         status = profile.label + " completed"
                     } catch (cancelled: CancellationException) { status = "Build stopped" }
                     catch (e: Exception) { status = AiSecretRedactor.redact(e.message ?: "Build failed").content }
                     finally {
                         logs = AiSecretRedactor.redact(recent.toString()).content
-                        onBuildLog(logs)
+                        if (profile != PhoneBuild.EDITOR) onBuildLog(logs)
                         pending = null
                         job = null
                     }
                 }
-            }) { Text("Run build") } },
+            }) { Text(if (profile == PhoneBuild.EDITOR) "Copy" else "Run build") } },
             dismissButton = { TextButton({ pending = null }) { Text("Cancel") } })
     }
 }

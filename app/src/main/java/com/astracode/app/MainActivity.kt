@@ -1604,8 +1604,14 @@ private fun FileManagementScreen(
                 ?.takeIf { it.isNotBlank() },
             allowedToolNames = buildSet {
                 if (aiAgentAllowListFiles) add("list_workspace_files")
-                if (aiAgentAllowReadFile) add("read_workspace_file")
-                if (aiAgentAllowSearch) add("search_workspace_files")
+                if (aiAgentAllowReadFile) {
+                    add("read_workspace_file")
+                    add("outline_workspace_file")
+                }
+                if (aiAgentAllowSearch) {
+                    add("search_workspace_files")
+                    add("list_workspace_dependencies")
+                }
             },
             maxAgentTasks = (aiAgentMaxTasksText.toIntOrNull() ?: 4).coerceIn(1, 4),
             maxToolRounds = (aiAgentMaxRoundsText.toIntOrNull() ?: 4).coerceIn(0, 8),
@@ -4484,7 +4490,7 @@ private fun FileManagementScreen(
     }
     studioPage?.let { page ->
         StudioPanel(
-            initial = page, storage = storage, shelf = shelf,
+            initial = page, workspaceId = activeWorkspaceId, storage = storage, shelf = shelf,
             preferences = aiPreferences, assistant = workspaceAiAssistant, dirty = dirtyWorkspaceBufferCount > 0,
             onBuildLog = { output ->
                 buildOutput = output
@@ -6878,7 +6884,7 @@ private fun FileManagementScreen(
                                         },
                                         enabled = !aiBusy,
                                     )
-                                    Text("Read selected files")
+                                    Text("Read files and outline symbols")
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(
@@ -6889,7 +6895,7 @@ private fun FileManagementScreen(
                                         },
                                         enabled = !aiBusy,
                                     )
-                                    Text("Search selected files")
+                                    Text("Search files and dependencies")
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedTextField(

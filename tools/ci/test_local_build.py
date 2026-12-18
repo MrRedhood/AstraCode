@@ -5,6 +5,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 import zipfile
 
@@ -12,7 +13,7 @@ WORKER = Path(__file__).resolve().parents[2] / "app/src/main/assets/local_build.
 
 
 class PhoneBuildTest(unittest.TestCase):
-    def run_worker(self, files, profile="debug"):
+    def run_worker(self, files, profile="debug", env=None):
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as project:
             for name, body in files.items():
@@ -24,7 +25,7 @@ class PhoneBuildTest(unittest.TestCase):
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
             args = [sys.executable, "-I", "-c", WORKER.read_text(), str(listener.getsockname()[1]), profile]
-            with subprocess.Popen(args, stdin=subprocess.PIPE, env=dict(os.environ)) as process:
+            with subprocess.Popen(args, stdin=subprocess.PIPE, env=env) as process:
                 process.stdin.write(b"one-use-test-ticket\n")
                 process.stdin.close()
                 sock, _ = listener.accept()
@@ -39,6 +40,21 @@ class PhoneBuildTest(unittest.TestCase):
                             break
                 self.assertEqual(process.wait(timeout=5), int(kind == b"E"))
         return frames
+
+    def test_editor_exports_independent_workspaces(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, HOME=home, PATH=home)
+            self.assertEqual(self.run_worker({"main.kt": "original"}, "editor", env)[0][0], b"E")
+            host = Path(home, "code-server")
+            host.touch(mode=0o700)
+            copies = []
+            for content in ("original", "replacement"):
+                frames = self.run_worker({"src/main.kt": content}, "editor", env)
+                self.assertEqual([part[0] for part in frames], [b"W", b"D"])
+                folder = frames[0][1].decode()
+                self.assertRegex(folder, r"^project-[a-z0-9_]{6,64}$")
+                copies.append(Path(home, "AstraCode", folder, "src/main.kt"))
+            self.assertEqual([p.read_text() for p in copies], ["original", "replacement"])
 
     def test_debug_copy_log_and_binary_return(self):
         frames = self.run_worker({"gradlew": """

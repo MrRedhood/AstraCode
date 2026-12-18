@@ -58,6 +58,18 @@ class AiToolRegistry(
             ),
         ),
         AiToolDefinition(
+            name = "outline_workspace_file",
+            description = "Find likely symbol declarations and their line numbers in one selected source file.",
+            permission = AiToolPermission.READ_WORKSPACE_CONTEXT,
+            parameters = objectSchema(JSONObject().put("path", JSONObject().put("type", "string")), listOf("path")),
+        ),
+        AiToolDefinition(
+            name = "list_workspace_dependencies",
+            description = "Show dependency declaration lines from selected Gradle, npm, Cargo, Python or Flutter manifests.",
+            permission = AiToolPermission.READ_WORKSPACE_CONTEXT,
+            parameters = objectSchema(JSONObject(), emptyList()),
+        ),
+        AiToolDefinition(
             name = "search_workspace_files",
             description = "Search text inside the safe workspace context. Returns a limited set of matching lines.",
             permission = AiToolPermission.READ_WORKSPACE_CONTEXT,
@@ -88,7 +100,21 @@ class AiToolRegistry(
                 "This tool is not permitted by the active agent profile"
             }
             val result = when (call.name) {
-                "list_workspace_files" -> listFiles()
+                "list_workspace_files" -> {
+                    requireExactKeys(call.arguments, emptySet())
+                    listFiles()
+                }
+                "outline_workspace_file" -> {
+                    requireExactKeys(call.arguments, setOf("path"))
+                    val path = call.arguments.getString("path")
+                    validateWorkspacePath(path)
+                    val file = requireNotNull(snapshots[path]) { "Select that file first" }
+                    collectLines(listOf(file)) { _, line -> DECLARATION.containsMatchIn(line) }
+                }
+                "list_workspace_dependencies" -> {
+                    requireExactKeys(call.arguments, emptySet())
+                    collectLines(snapshots.values.sortedBy { it.path }, ::isDependency)
+                }
                 "read_workspace_file" -> readFile(call.arguments)
                 "search_workspace_files" -> searchFiles(call.arguments)
                 else -> throw IllegalArgumentException("This tool is not available")
@@ -115,7 +141,7 @@ class AiToolRegistry(
 
     private fun readFile(arguments: JSONObject): String {
         requireExactKeys(arguments, setOf("path"))
-        val path = arguments.optString("path")
+        val path = arguments.getString("path")
         validateWorkspacePath(path)
         val file = snapshots[path] ?: throw IllegalArgumentException(
             "That file is outside the approved context or was not included in this request",
@@ -127,16 +153,37 @@ class AiToolRegistry(
 
     private fun searchFiles(arguments: JSONObject): String {
         requireExactKeys(arguments, setOf("query"))
-        val query = arguments.optString("query").trim()
+        val query = arguments.getString("query").trim()
         require(query.length in 2..MAX_SEARCH_QUERY_LENGTH) {
             "Search query must contain 2 to " + MAX_SEARCH_QUERY_LENGTH + " characters"
         }
+        return collectLines(snapshots.values.sortedBy { it.path }) { _, line ->
+            line.contains(query, ignoreCase = true)
+        }.let { JSONObject(it).put("query", query).toString() }
+    }
+
+    private fun isDependency(path: String, line: String): Boolean {
+        val content = line.trim()
+        if (content.isEmpty() || content.startsWith("#") || content.startsWith("//")) return false
+        return when (path.substringAfterLast('/')) {
+            "build.gradle", "build.gradle.kts" -> GRADLE.containsMatchIn(content)
+            "requirements.txt" -> content.first().isLetterOrDigit()
+            "pubspec.yaml" -> line.startsWith("  ") && ':' in content
+            "package.json" -> content.startsWith('"') && ':' in content && content.substringAfter(':').trim().startsWith('"')
+            "Cargo.toml", "pyproject.toml", "libs.versions.toml" -> '=' in content || content.startsWith('"')
+            else -> false
+        }
+    }
+
+    private fun collectLines(
+        files: List<WorkspaceFileSnapshot>, include: (String, String) -> Boolean,
+    ): String {
         val results = JSONArray()
         var count = 0
         var truncated = false
-        search@ for (file in snapshots.values.sortedBy { it.path }) {
+        search@ for (file in files) {
             for ((lineNumber, line) in file.content.lineSequence().withIndex()) {
-                if (!line.contains(query, ignoreCase = true)) continue
+                if (!include(file.path, line)) continue
                 if (count == MAX_SEARCH_RESULTS) {
                     truncated = true
                     break@search
@@ -151,7 +198,6 @@ class AiToolRegistry(
             }
         }
         return JSONObject()
-            .put("query", query)
             .put("matches", results)
             .put("truncated", truncated)
             .toString()
@@ -184,7 +230,14 @@ class AiToolRegistry(
             "list_workspace_files",
             "read_workspace_file",
             "search_workspace_files",
+            "outline_workspace_file",
+            "list_workspace_dependencies",
         )
+
+        private val DECLARATION = Regex(
+            """^\s*(?:(?:override|public|private|internal|protected|open|data|inline|suspend|abstract|final|static|export|default|async|pub)\s+)*(?:class|fun|function|def|fn|interface|object|enum|struct|trait|typealias|type|record|protocol)\s+"""
+        )
+        private val GRADLE = Regex("""^(?:[a-zA-Z]*[iI]mplementation|api|runtimeOnly|compileOnly|kapt|ksp|classpath|id|alias)[\s(]""")
 
         private const val MAX_LISTED_PATHS = 200
         private const val MAX_TOOL_FILE_BYTES = 64 * 1024
