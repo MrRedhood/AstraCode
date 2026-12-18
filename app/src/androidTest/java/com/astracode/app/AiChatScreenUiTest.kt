@@ -51,7 +51,7 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithContentDescription("AI settings").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Provider connection").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Close AI chat").assertIsDisplayed()
-            composeRule.onNodeWithText("Ask anything, @ files/tools, / commands…").assertExists()
+            composeRule.onNodeWithText("Message or /command").assertExists()
 
             composeRule.onNodeWithText("Models").performClick()
             composeRule.onNodeWithText("AI model").assertIsDisplayed()
@@ -121,6 +121,39 @@ class AiChatScreenUiTest {
         } finally {
             store.close()
         }
+    }
+
+    @Test
+    fun modelSwitchIsExplicitAndKeepsDraft() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("chat_switch_test", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val store = AiConversationStore(context)
+        val assistant = WorkspaceAiAssistant(context)
+        try {
+            composeRule.setContent {
+                AstraCodeTheme {
+                    AiChatScreen("switch-test", assistant = assistant, conversationStore = store,
+                        preferences = prefs, onOpenWorkspacePlanner = {})
+                }
+            }
+            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("unsent")
+            composeRule.onNodeWithTag("chat-active-model").performClick()
+            composeRule.onNodeWithTag("ai-provider-openai").performClick()
+            composeRule.onNodeWithTag("provider-option-groq").performClick()
+            composeRule.onNodeWithContentDescription("Close model selector").performClick()
+            assertEquals(null, prefs.getString("provider", null))
+            composeRule.onNodeWithText("Models").performClick()
+            composeRule.onNodeWithTag("ai-provider-openai").performClick()
+            composeRule.onNodeWithTag("provider-option-groq").performClick()
+            composeRule.onNodeWithTag("ai-manual-model-toggle").performClick()
+            composeRule.onNodeWithTag("ai-manual-model-input").performTextInput("custom-test")
+            composeRule.onNodeWithText("Use").performClick()
+            composeRule.onNodeWithText("unsent").assertExists()
+            composeRule.onNodeWithText("Groq · custom-test").assertExists()
+            assertEquals("groq", prefs.getString("provider", null))
+            assertEquals("custom-test", prefs.getString("model_groq", null))
+        } finally { store.close() }
     }
 
     @Test

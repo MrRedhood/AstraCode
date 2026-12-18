@@ -2,6 +2,12 @@
 
 package com.astracode.app
 
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.AutoAwesome
+import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.ensureActive
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -225,6 +231,8 @@ internal fun AiChatScreen(
     conversationStore: AiConversationStore,
     preferences: android.content.SharedPreferences,
     onOpenWorkspacePlanner: () -> Unit,
+    shelf: ExtensionShelf? = null,
+    onManageAgents: (() -> Unit)? = null,
     onClose: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -237,31 +245,14 @@ internal fun AiChatScreen(
         onDispose { assistant.cancelActiveRequests() }
     }
 
-    var selectedProvider by remember(activeWorkspaceId) {
-        mutableStateOf(AiProvider.fromId(preferences.getString("provider", "openai")))
-    }
-    var selectedModel by remember(activeWorkspaceId) {
-        mutableStateOf(preferences.getString("model_" + selectedProvider.id, "").orEmpty())
-    }
-    var customBaseUrl by remember(activeWorkspaceId) {
-        mutableStateOf(preferences.getString("base_url_" + selectedProvider.id, "").orEmpty())
-    }
-    var keyRevision by remember { mutableStateOf(0) }
-    var apiKeyInput by remember { mutableStateOf("") }
+    var route by remember(activeWorkspaceId) { mutableStateOf(ChatRoute.read(preferences)) }
     var showKeyDialog by remember { mutableStateOf(false) }
-    var hasApiKey by remember(selectedProvider, keyRevision) {
-        mutableStateOf(runCatching { assistant.hasApiKey(selectedProvider) }.getOrDefault(false))
-    }
-    val connectedProviders = remember(assistant, keyRevision) {
-        AiProvider.entries.filter { provider ->
-            runCatching { assistant.hasApiKey(provider) }.getOrDefault(false)
-        }.toSet()
-    }
     var showModelSheet by remember { mutableStateOf(false) }
-    var modelSearch by remember { mutableStateOf("") }
-    var modelCatalog by remember { mutableStateOf(emptyList<AiModelCapabilities>()) }
-    var loadingModels by remember { mutableStateOf(false) }
-    var modelError by remember { mutableStateOf<String?>(null) }
+    var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var compare by remember { mutableStateOf(false) }
+    var showTeam by remember { mutableStateOf(false) }
+    val workers = remember(showTeam) { configuredWorkers(preferences) }
+    var deleting by remember { mutableStateOf<AiConversationMessage?>(null) }
     var showAttachmentTray by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameValue by remember { mutableStateOf("") }
@@ -280,8 +271,9 @@ internal fun AiChatScreen(
     var activityStatus by remember { mutableStateOf("") }
     var activityEvents by remember { mutableStateOf(emptyList<String>()) }
     var usage by remember { mutableStateOf<AiTokenUsage?>(null) }
-    var attachmentNotice by remember {
-        mutableStateOf("Text documents up to 24 KiB can be attached. Image, video and audio input are not available in the current provider request bridge.")
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val spoken = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!spoken.isNullOrBlank()) draft = (draft.trimEnd() + " " + spoken).trimStart()
     }
     val slashSuggestions = remember(draft) {
         val token = draft.takeIf { it.startsWith("/") && !it.contains('\n') }
@@ -292,18 +284,16 @@ internal fun AiChatScreen(
             .take(6)
     }
 
-    fun persistProvider(provider: AiProvider) {
-        selectedProvider = provider
-        selectedModel = preferences.getString("model_" + provider.id, "").orEmpty()
-        customBaseUrl = preferences.getString("base_url_" + provider.id, "").orEmpty()
-        preferences.edit().putString("provider", provider.id).apply()
-        modelCatalog = emptyList()
-        modelError = null
-        keyRevision++
-    }
 
     suspend fun openThread(thread: AiConversationThread) {
+        if (isSending) return
         val loaded = withContext(Dispatchers.IO) { conversationStore.loadMessages(thread.id) }
+        if (isSending) return
+        route = ChatRoute.read(preferences, thread.id)
+        compare = false
+        usage = null
+        activityEvents = emptyList()
+        activityStatus = ""
         currentThread = thread
         messages = loaded
         streamedText = ""
@@ -334,44 +324,12 @@ internal fun AiChatScreen(
         usage = null
         chatError = null
         activityStatus = ""
+        compare = false
         activityEvents = emptyList()
         preferences.edit().remove("active_ai_thread_" + activeWorkspaceId).apply()
         scope.launch { drawerState.close() }
     }
 
-    fun selectModel(model: AiModelCapabilities) {
-        if (selectedProvider != model.provider) {
-            customBaseUrl = preferences.getString("base_url_" + model.provider.id, "").orEmpty()
-            keyRevision++
-        }
-        selectedProvider = model.provider
-        selectedModel = model.modelId
-        preferences.edit()
-            .putString("provider", model.provider.id)
-            .putString("model_" + model.provider.id, model.modelId)
-            .apply()
-        showModelSheet = false
-    }
-
-    fun loadModels(provider: AiProvider) {
-        if (!runCatching { assistant.hasApiKey(provider) }.getOrDefault(false)) {
-            modelError = "Add an API key for " + provider.displayName + " before loading its model catalogue."
-            showKeyDialog = true
-            return
-        }
-        loadingModels = true
-        modelError = null
-        scope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) { assistant.fetchModelCatalog(provider, customBaseUrl) }
-            }
-            if (selectedProvider == provider) {
-                result.onSuccess { modelCatalog = it }
-                    .onFailure { modelError = it.message ?: "Could not load models from this provider." }
-                loadingModels = false
-            }
-        }
-    }
 
     val documentPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -404,16 +362,6 @@ internal fun AiChatScreen(
         }
     }
 
-    LaunchedEffect(showModelSheet, selectedProvider, keyRevision, loadingModels) {
-        if (
-            showModelSheet &&
-            !loadingModels &&
-            modelCatalog.none { it.provider == selectedProvider } &&
-            hasApiKey
-        ) {
-            loadModels(selectedProvider)
-        }
-    }
 
     LaunchedEffect(messages.size, streamedText.length / 128, isSending) {
         val count = messages.size + if (streamedText.isNotBlank() || isSending) 1 else 0
@@ -476,20 +424,30 @@ internal fun AiChatScreen(
             chatError = "Keep a message and its attachments under 30,000 characters."
             return
         }
-        if (!hasApiKey) {
-            chatError = "Connect " + selectedProvider.displayName + " before sending a message."
-            showKeyDialog = true
-            return
+        val selected = route
+        val provider = selected.provider
+        val model = selected.model
+        val local = selected.cli
+        val team = if (compare) workers else emptyList()
+        val baseUrl = preferences.getString("base_url_" + provider.id, "").orEmpty()
+        if (team.isEmpty() && local == null) {
+            if (!runCatching { assistant.hasApiKey(provider) }.getOrDefault(false)) {
+                showKeyDialog = true
+                return
+            }
+            if (model.isBlank()) {
+                showModelSheet = true
+                return
+            }
         }
-        if (selectedModel.isBlank()) {
-            chatError = "Choose a model from the selected provider before sending."
-            showModelSheet = true
+        if (local != null && team.isEmpty() && !PhoneRuntime.granted(context)) {
+            chatError = "Connect Termux under Tools → Toolchains first."
             return
         }
         val safePrompt = AiSecretRedactor.redact(requestPrompt).content
-        val provider = selectedProvider
-        val model = selectedModel
-        val baseUrl = customBaseUrl
+        val question = shelf?.withSkills(safePrompt) ?: safePrompt
+        val actualId = if (team.isEmpty()) selected.id else "team"
+        val actualModel = if (team.isEmpty()) selected.modelLabel else team.joinToString { it.role }.take(200)
         val workspaceId = activeWorkspaceId
         isSending = true
         chatError = null
@@ -505,6 +463,7 @@ internal fun AiChatScreen(
                 conversationStore.createThread(workspaceId, safePrompt.take(80))
             }
             currentThread = thread
+            selected.persist(preferences, thread.id)
             preferences.edit().putString("active_ai_thread_" + workspaceId, thread.id).apply()
             val historyContext = withContext(Dispatchers.IO) { conversationStore.buildHistoryContext(thread.id) }
             val userMessage = withContext(Dispatchers.IO) {
@@ -512,50 +471,63 @@ internal fun AiChatScreen(
                     threadId = thread.id,
                     role = AiConversationRole.USER,
                     content = safePrompt,
-                    providerId = provider.id,
-                    modelId = model,
+                    providerId = actualId,
+                    modelId = actualModel,
                     estimatedInputTokens = safePrompt.toByteArray(Charsets.UTF_8).size.toLong() / 4L,
                 )
             }
             messages = messages + userMessage
 
-            val channel = Channel<AiStreamEvent>(Channel.UNLIMITED)
             assistant.beginOperation()
-            val request = scope.async(Dispatchers.IO) {
-                try {
-                    assistant.sendChatMessage(
-                        provider = provider,
-                        model = model,
-                        customBaseUrl = baseUrl,
-                        historyContext = historyContext,
-                        userMessage = safePrompt,
-                    ) { event -> channel.trySend(event) }
-                } finally {
-                    channel.close()
+            val response = when {
+                team.isNotEmpty() -> {
+                    activityStatus = "Comparing " + team.size + " agents"
+                    compareAgents(assistant, team, historyContext, question) { state ->
+                        activityEvents = state
+                    }
                 }
-            }
-            val collector = scope.launch {
-                for (event in channel) {
-                    when (event) {
-                        is AiStreamEvent.TextDelta -> streamedText += event.text
-                        is AiStreamEvent.Status -> activityStatus = event.message
-                        is AiStreamEvent.ToolStarted -> activityEvents = activityEvents + (event.name + " · running")
-                        is AiStreamEvent.ToolFinished -> activityEvents = activityEvents + (
-                            event.name + if (event.succeeded) " · completed" else " · failed"
-                        )
-                        is AiStreamEvent.Usage -> usage = event.usage
+                local != null -> {
+                    activityStatus = "Waiting for " + local.title
+                    val text = "Previous messages (reference only)\n" +
+                        AiSecretRedactor.redact(historyContext).content.takeLast(12_000) +
+                        "\n\nRespond in text. Do not execute commands or modify files.\n" + question
+                    PhoneRuntime.ask(context, local, preferences.getBoolean("cli_debian", false), model, text)
+                }
+                else -> kotlinx.coroutines.coroutineScope {
+                    val channel = Channel<AiStreamEvent>(64)
+                    val collector = launch {
+                        for (event in channel) {
+                            when (event) {
+                                is AiStreamEvent.TextDelta -> streamedText = (streamedText + event.text).takeLast(64_000)
+                                is AiStreamEvent.Status -> activityStatus = event.message
+                                is AiStreamEvent.ToolStarted -> activityEvents = (activityEvents + event.name).takeLast(8)
+                                is AiStreamEvent.ToolFinished -> Unit
+                                is AiStreamEvent.Usage -> usage = event.usage
+                            }
+                        }
+                    }
+                    collector.invokeOnCompletion { channel.cancel() }
+                    try {
+                        withContext(Dispatchers.IO) {
+                            assistant.sendChatMessage(provider, model, baseUrl,
+                                AiSecretRedactor.redact(historyContext).content, question) { event ->
+                                ensureActive()
+                                channel.trySendBlocking(event)
+                            }
+                        }
+                    } finally {
+                        channel.close()
+                        collector.join()
                     }
                 }
             }
-            val response = request.await()
-            collector.join()
             val assistantMessage = withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
                     threadId = thread.id,
                     role = AiConversationRole.ASSISTANT,
                     content = response,
-                    providerId = provider.id,
-                    modelId = model,
+                    providerId = actualId,
+                    modelId = actualModel,
                     durationMillis = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
                     estimatedInputTokens = safePrompt.toByteArray(Charsets.UTF_8).size.toLong() / 4L,
                 )
@@ -566,9 +538,18 @@ internal fun AiChatScreen(
             activityStatus = "Response complete"
             refreshHistory()
         } catch (cancelled: AiRequestCancelledException) {
+            draft = raw
+            streamedText = ""
             chatError = cancelled.message ?: "The AI request was cancelled."
             activityStatus = "Request cancelled"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            draft = raw
+            streamedText = ""
+            activityStatus = if (local != null) "Reply detached. The CLI may still finish in Termux." else "Stopped"
+            throw cancelled
         } catch (error: Exception) {
+            draft = raw
+            streamedText = ""
             chatError = error.message ?: "The AI request did not complete."
             if (streamedText.isBlank()) activityStatus = "Request failed"
         } finally {
@@ -578,7 +559,7 @@ internal fun AiChatScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = true,
+        gesturesEnabled = !isSending,
         drawerContent = {
             ModalDrawerSheet(
                 modifier = Modifier.fillMaxHeight().fillMaxWidth(0.88f),
@@ -610,82 +591,52 @@ internal fun AiChatScreen(
             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding(),
         ) {
             ChatTopBar(
-                providerName = selectedProvider.displayName,
-                modelName = modelCatalog.firstOrNull {
-                    it.provider == selectedProvider && it.modelId == selectedModel
-                }?.displayName ?: selectedModel.ifBlank { "Choose model" },
-                onMenu = {
-                    scope.launch {
-                        historySearch = ""
-                        refreshHistory("")
-                        drawerState.open()
-                    }
-                },
+                providerName = if (compare) "Team" else route.label,
+                modelName = if (compare) "${workers.size} agents" else route.modelLabel,
+                enabled = !isSending,
+                title = currentThread?.title ?: "Chat Stream",
                 onSelectModel = { showModelSheet = true },
                 onSettings = onOpenWorkspacePlanner,
                 onProviderSettings = { showKeyDialog = true },
                 onClose = onClose,
             )
             Divider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.7.dp)
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(if (isSending) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline))
-                        Text(
-                            currentThread?.title ?: "New conversation",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                if (messages.isEmpty() && !isSending && chatError == null) {
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(top = 36.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("What are you building?", style = MaterialTheme.typography.titleLarge)
+                            TextButton(onClick = onOpenWorkspacePlanner) { Text("Plan a workspace change") }
+                        }
+                    }
+                }
                 items(messages, key = { it.id }) { message ->
                     ChatMessageItem(
                         message = message,
-                        providerName = message.providerId?.let { AiProvider.fromId(it).displayName } ?: "AstraCode",
+                        providerName = message.providerId?.let {
+                            if (it == "team") "Team" else ChatRoute.cli(it)?.title ?: AiProvider.fromId(it).displayName
+                        } ?: "AstraCode",
                         onCopy = {
                             clipboard.setText(AnnotatedString(message.content))
                             chatError = "Message copied."
                         },
                         onShare = { shareText(context, message.content) },
                         onEdit = {
-                            val thread = currentThread ?: return@ChatMessageItem
-                            scope.launch {
-                                withContext(Dispatchers.IO) { conversationStore.removeMessagesFrom(thread.id, message.id) }
-                                messages = withContext(Dispatchers.IO) { conversationStore.loadMessages(thread.id) }
-                                currentThread = withContext(Dispatchers.IO) { conversationStore.getThread(thread.id) }
+                            if (!isSending) {
                                 draft = message.content
-                                refreshHistory()
-                                chatError = "Edit the message and send it again. Later messages were removed."
+                                chatError = "Editing a copy. Send to add a new turn."
                             }
                         },
                         onDelete = {
-                            val thread = currentThread ?: return@ChatMessageItem
-                            scope.launch {
-                                runCatching {
-                                    withContext(Dispatchers.IO) { conversationStore.removeMessagesFrom(thread.id, message.id) }
-                                }.onSuccess {
-                                    messages = withContext(Dispatchers.IO) { conversationStore.loadMessages(thread.id) }
-                                    currentThread = withContext(Dispatchers.IO) { conversationStore.getThread(thread.id) }
-                                    refreshHistory()
-                                    chatError = "This message and later turns were deleted."
-                                }.onFailure { chatError = it.message ?: "Message could not be deleted." }
-                            }
+                            if (!isSending) deleting = message
                         },
                     )
                 }
@@ -696,7 +647,7 @@ internal fun AiChatScreen(
                 }
                 if (streamedText.isNotBlank()) {
                     item(key = "streaming-response") {
-                        StreamingMessage(providerName = selectedProvider.displayName, modelName = selectedModel, text = streamedText)
+                        StreamingMessage(providerName = route.label, modelName = route.modelLabel, text = streamedText)
                     }
                 }
                 if (activityEvents.isNotEmpty() || activityStatus.isNotBlank() || usage != null) {
@@ -710,29 +661,22 @@ internal fun AiChatScreen(
             }
 
             if (showAttachmentTray) {
-                AttachmentTray(
-                    notice = attachmentNotice,
-                    onClose = { showAttachmentTray = false },
-                    onDocuments = {
+                Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickChip("Attach text", Icons.Filled.Description) {
                         showAttachmentTray = false
-                        documentPicker.launch(arrayOf("text/*", "application/json", "application/xml", "application/yaml", "application/x-yaml"))
-                    },
-                    onImages = { attachmentNotice = "Image input is not supported by the current provider request bridge." },
-                    onVideo = { attachmentNotice = "Video input is not supported by the current provider request bridge." },
-                    onAudio = { attachmentNotice = "Audio input is not supported by the current provider request bridge." },
-                    onFiles = {
+                        documentPicker.launch(arrayOf("text/*", "application/json", "application/xml", "application/yaml"))
+                    }
+                    QuickChip("Dictate", Icons.Filled.Mic) {
                         showAttachmentTray = false
-                        documentPicker.launch(arrayOf("text/*", "application/json", "application/xml"))
-                    },
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                QuickChip(label = "Media & docs", icon = Icons.Filled.Add) { showAttachmentTray = !showAttachmentTray }
-                QuickChip(label = "@ Mention tools/files") { draft = (draft.trimEnd() + " @").trimStart() }
-                QuickChip(label = "/ Commands") { draft = (draft.trimEnd() + " /").trimStart() }
+                        runCatching {
+                            voice.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+                        }.onFailure { chatError = "Install a speech recognizer to dictate messages." }
+                    }
+                    QuickChip("Commands", Icons.Filled.Code) { showAttachmentTray = false; draft = "/" + draft }
+                }
             }
             if (slashSuggestions.isNotEmpty()) {
                 Row(
@@ -756,132 +700,62 @@ internal fun AiChatScreen(
                 enabled = !isSending,
                 onValueChange = { draft = it },
                 onAttach = { showAttachmentTray = !showAttachmentTray },
-                onSend = { scope.launch { sendCurrentMessage() } },
-                onStop = { assistant.cancelActiveRequests() },
+                onSend = { showAttachmentTray = false; sendJob = scope.launch { sendCurrentMessage() } },
+                onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },
                 sending = isSending,
             )
-            ChatBottomNavigation(
-                onChat = { scope.launch { drawerState.close() } },
-                onModels = { showModelSheet = true },
-                onHistory = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
-            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton({ showModelSheet = true }, enabled = !isSending) { Text("Models") }
+                TextButton({ showTeam = true }, enabled = !isSending) { Text(if (compare) "Team on" else "Team") }
+                TextButton({ scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
+                    enabled = !isSending) { Text("History") }
+            }
         }
     }
 
-    if (showModelSheet) {
-        ModelPickerSheet(
-            selectedProvider = selectedProvider,
-            selectedModel = selectedModel,
-            search = modelSearch,
-            models = modelCatalog,
-            connectedProviders = connectedProviders,
-            loading = loadingModels,
-            error = modelError,
-            onDismiss = { showModelSheet = false },
-            onSearch = { modelSearch = it },
-            onSelectProvider = { provider ->
-                if (provider != selectedProvider) {
-                    persistProvider(provider)
-                    if (provider !in connectedProviders) {
-                        modelError = "Connect " + provider.displayName + " to load its model list."
-                        showKeyDialog = true
-                    }
-                }
-            },
-            onSelect = ::selectModel,
-            onRefresh = { loadModels(selectedProvider) },
-            onManualModel = { id ->
-                selectedModel = id
-                preferences.edit().putString("model_" + selectedProvider.id, id).apply()
+    if (showModelSheet || showKeyDialog) {
+        ChatModels(route, preferences, assistant, showKeyDialog,
+            onSelect = { chosen ->
+                route = chosen
+                route.persist(preferences, currentThread?.id)
+                showKeyDialog = false
                 showModelSheet = false
+                compare = false
+                chatError = null
             },
-            onConfigureKey = { showKeyDialog = true },
-        )
+            onDismiss = { showKeyDialog = false; showModelSheet = false })
     }
-
-    if (showKeyDialog) {
-        AlertDialog(
-            onDismissRequest = { showKeyDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Provider connection", color = MaterialTheme.colorScheme.onSurface) },
+    if (showTeam) {
+        AlertDialog(onDismissRequest = { showTeam = false }, title = { Text("Compare answers") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(selectedProvider.displayName, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (selectedProvider.customEndpoint) {
-                        OutlinedTextField(
-                            value = customBaseUrl,
-                            onValueChange = { customBaseUrl = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            label = { Text("HTTPS base URL") },
-                            colors = darkChatFieldColors(),
-                        )
-                    }
-                    OutlinedTextField(
-                        value = apiKeyInput,
-                        onValueChange = { apiKeyInput = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text(if (hasApiKey) "Replace API key (optional)" else selectedProvider.keyLabel) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        colors = darkChatFieldColors(),
-                    )
-                    Text(
-                        if (hasApiKey) "An API key is stored for this provider." else "No API key is stored for this provider.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Note("The same prompt, skills and recent history go to each model. Each reply may incur charges.")
+                    workers.forEach { Text(it.role + " · " + it.provider.displayName + " / " + it.model) }
+                    if (workers.size < 2) Note("Add at least two workers in Agents.")
+                    if (onManageAgents != null) TextButton({ showTeam = false; onManageAgents() }) { Text("Manage team") }
                 }
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            val provider = selectedProvider
-                            val key = apiKeyInput
-                            val url = customBaseUrl
-                            val result = runCatching {
-                                withContext(Dispatchers.IO) {
-                                    if (key.isNotBlank()) assistant.saveApiKey(provider, key)
-                                    if (provider.customEndpoint && url.isNotBlank()) {
-                                        require(url.startsWith("https://", ignoreCase = true)) { "Custom API endpoints must use HTTPS." }
-                                    }
-                                    if (url.isNotBlank()) preferences.edit().putString("base_url_" + provider.id, url).apply()
-                                    assistant.hasApiKey(provider)
-                                }
-                            }
-                            result.onSuccess {
-                                hasApiKey = it
-                                apiKeyInput = ""
-                                keyRevision++
-                                chatError = "Provider settings saved."
-                                showKeyDialog = false
-                                showModelSheet = true
-                            }.onFailure { chatError = it.message ?: "Provider settings could not be saved." }
-                        }
-                    },
-                    enabled = apiKeyInput.isNotBlank() || (selectedProvider.customEndpoint && customBaseUrl.isNotBlank()),
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                Row {
-                    if (hasApiKey) {
-                        TextButton(onClick = {
-                            scope.launch {
-                                runCatching { withContext(Dispatchers.IO) { assistant.removeApiKey(selectedProvider) } }
-                                    .onSuccess {
-                                        hasApiKey = false
-                                        keyRevision++
-                                        modelCatalog = emptyList()
-                                    }
-                                    .onFailure { chatError = it.message ?: "API key could not be removed." }
-                            }
-                        }) { Text("Remove key") }
-                    }
-                    TextButton(onClick = { showKeyDialog = false }) { Text("Cancel") }
+            confirmButton = { TextButton({ compare = !compare; showTeam = false }, enabled = compare || workers.size >= 2) {
+                Text(if (compare) "Use one model" else "Use team")
+            } },
+            dismissButton = { TextButton({ showTeam = false }) { Text("Cancel") } })
+    }
+    deleting?.let { target ->
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Delete from here?") },
+            text = { Text("This removes this message and all later turns in the conversation.") },
+            confirmButton = { TextButton({
+                val thread = currentThread ?: return@TextButton
+                deleting = null
+                scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) { conversationStore.removeMessagesFrom(thread.id, target.id) }
+                        if (currentThread?.id == thread.id) openThread(thread)
+                        refreshHistory()
+                    }.onFailure { chatError = it.message ?: "Could not delete messages" }
                 }
-            },
-        )
+            }) { Text("Delete") } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } })
     }
 
     if (showRenameDialog && renameTarget != null) {
@@ -904,7 +778,7 @@ internal fun AiChatScreen(
                     scope.launch {
                         runCatching { withContext(Dispatchers.IO) { conversationStore.renameThread(target.id, renameValue) } }
                             .onSuccess {
-                                currentThread = withContext(Dispatchers.IO) { conversationStore.getThread(target.id) }
+                                if (currentThread?.id == target.id) currentThread = withContext(Dispatchers.IO) { conversationStore.getThread(target.id) }
                                 refreshHistory("")
                                 showRenameDialog = false
                             }.onFailure { chatError = it.message ?: "Conversation could not be renamed." }
@@ -928,6 +802,7 @@ internal fun AiChatScreen(
                             .onSuccess {
                                 if (currentThread?.id == target.id) createNewConversation()
                                 refreshHistory("")
+                                preferences.edit().remove("chat_route_" + target.id).remove("chat_model_" + target.id).apply()
                                 deleteTarget = null
                             }.onFailure { chatError = it.message ?: "Conversation could not be deleted." }
                     }
@@ -940,86 +815,30 @@ internal fun AiChatScreen(
 
 @Composable
 private fun ChatTopBar(
+    enabled: Boolean,
+    title: String,
     providerName: String,
     modelName: String,
-    onMenu: () -> Unit,
     onSelectModel: () -> Unit,
     onSettings: () -> Unit,
     onProviderSettings: () -> Unit,
     onClose: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        IconButton(onClick = onMenu, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Filled.Menu, contentDescription = "Open conversation history", tint = MaterialTheme.colorScheme.onSurface)
-        }
-        Column(
-            modifier = Modifier.width(82.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface))
-                Text(
-                    "Chat Stream",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
-            Text(
-                providerName,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Surface(
-            onClick = onSelectModel,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(13.dp),
-            modifier = Modifier.weight(1f).heightIn(min = 42.dp),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(
-                    Icons.Filled.Psychology,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(17.dp),
-                )
-                Text(
-                    modelName,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    Icons.Filled.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClose) { Icon(Icons.Filled.Close, "Close AI chat") }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Surface(onSelectModel, enabled = enabled, shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.testTag("chat-active-model")) {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("$providerName · $modelName", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Filled.ExpandMore, "Switch model", Modifier.size(18.dp))
+                }
             }
         }
-        IconButton(onClick = onSettings, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Filled.Tune, contentDescription = "AI settings", tint = MaterialTheme.colorScheme.onSurface)
-        }
-        IconButton(onClick = onProviderSettings, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Filled.Person, contentDescription = "Provider connection", tint = MaterialTheme.colorScheme.onSurface)
-        }
-        IconButton(onClick = onClose, modifier = Modifier.size(34.dp).testTag("chat-close-button")) {
-            Icon(Icons.Filled.Close, contentDescription = "Close AI chat", tint = MaterialTheme.colorScheme.onSurface)
-        }
+        IconButton(onProviderSettings, enabled = enabled) { Icon(Icons.Filled.Key, "Provider connection") }
+        IconButton(onSettings, enabled = enabled) { Icon(Icons.Filled.Tune, "AI settings") }
     }
 }
 
@@ -1130,7 +949,7 @@ private fun HistoryDrawer(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Provider settings are available from the model selector.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+
             }
             Surface(onClick = onWorkspacePlan, color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1295,46 +1114,6 @@ private fun ActivityPill(text: String, icon: ImageVector) {
     }
 }
 
-@Composable
-private fun AttachmentTray(
-    notice: String,
-    onClose: () -> Unit,
-    onDocuments: () -> Unit,
-    onImages: () -> Unit,
-    onVideo: () -> Unit,
-    onAudio: () -> Unit,
-    onFiles: () -> Unit,
-) {
-    Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("CONTEXTUAL ATTACHMENTS", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-                IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close attachments", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                AttachmentOption("Doc", Icons.Filled.Description, onDocuments, Modifier.weight(1f))
-                AttachmentOption("Image", Icons.Filled.Image, onImages, Modifier.weight(1f), enabled = false)
-                AttachmentOption("Video", Icons.Filled.Movie, onVideo, Modifier.weight(1f), enabled = false)
-                AttachmentOption("Audio", Icons.Filled.Mic, onAudio, Modifier.weight(1f), enabled = false)
-                AttachmentOption("Files", Icons.Filled.FolderOpen, onFiles, Modifier.weight(1f))
-            }
-            Text(notice, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-        }
-    }
-}
-
-@Composable
-private fun AttachmentOption(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    Surface(onClick = onClick, enabled = enabled, color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline, shape = RoundedCornerShape(12.dp), modifier = modifier.height(64.dp)) {
-        Column(modifier = Modifier.fillMaxSize().padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp))
-            Spacer(Modifier.height(4.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
-        }
-    }
-}
 
 @Composable
 private fun QuickChip(
@@ -1363,11 +1142,11 @@ private fun ChatComposer(
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            IconButton(onClick = onAttach, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.Add, contentDescription = "Attach media and documents", tint = MaterialTheme.colorScheme.onSurface)
+            IconButton(onClick = onAttach, enabled = enabled, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Filled.Add, contentDescription = "Attach text or dictate", tint = MaterialTheme.colorScheme.onSurface)
             }
             Box(modifier = Modifier.weight(1f).heightIn(min = 40.dp, max = 108.dp), contentAlignment = Alignment.CenterStart) {
-                if (value.isBlank()) Text("Ask anything, @ files/tools, / commands…", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                if (value.isBlank()) Text("Message or /command", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
@@ -1393,272 +1172,6 @@ private fun ChatComposer(
     }
 }
 
-@Composable
-private fun ChatBottomNavigation(onChat: () -> Unit, onModels: () -> Unit, onHistory: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 8.dp, vertical = 3.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        BottomNavItem("Chat", Icons.Filled.ChatBubbleOutline, true, onChat)
-        BottomNavItem("Models", Icons.Filled.Psychology, false, onModels)
-        BottomNavItem("History", Icons.Filled.FolderOpen, false, onHistory)
-    }
-}
-
-@Composable
-private fun BottomNavItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = Color.Transparent, shape = RoundedCornerShape(12.dp), modifier = Modifier.height(52.dp).width(76.dp)) {
-        Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Icon(icon, contentDescription = null, tint = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
-            Spacer(Modifier.height(2.dp))
-            Text(label, color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-        }
-    }
-}
-
-@Composable
-private fun ModelPickerSheet(
-    selectedProvider: AiProvider,
-    selectedModel: String,
-    search: String,
-    models: List<AiModelCapabilities>,
-    connectedProviders: Set<AiProvider>,
-    loading: Boolean,
-    error: String?,
-    onDismiss: () -> Unit,
-    onSearch: (String) -> Unit,
-    onSelectProvider: (AiProvider) -> Unit,
-    onSelect: (AiModelCapabilities) -> Unit,
-    onRefresh: () -> Unit,
-    onManualModel: (String) -> Unit,
-    onConfigureKey: () -> Unit,
-) {
-    var manualModel by remember(selectedProvider) { mutableStateOf(selectedModel) }
-    var showManualModel by remember(selectedProvider) { mutableStateOf(false) }
-    val providerConnected = selectedProvider in connectedProviders
-    val filteredModels = models.filter { model ->
-        model.provider == selectedProvider &&
-            (search.isBlank() ||
-                model.displayName.contains(search, true) ||
-                model.modelId.contains(search, true) ||
-                model.capabilitySummary().contains(search, true))
-    }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth()
-                    .heightIn(max = 720.dp)
-                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
-                    .padding(horizontal = 15.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Psychology, contentDescription = null, modifier = Modifier.size(19.dp))
-                    }
-                }
-                Spacer(Modifier.width(9.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("AI model", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("Choose a provider, then choose its model", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close model selector")
-                }
-            }
-
-            Text("PROVIDER", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                AiProvider.entries.forEach { provider ->
-                    val connected = provider in connectedProviders
-                    FilterChip(
-                        selected = selectedProvider == provider,
-                        onClick = { onSelectProvider(provider) },
-                        modifier = Modifier.testTag("ai-provider-${provider.id}"),
-                        label = { Text(provider.displayName + if (connected) " ✓" else "") },
-                    )
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(13.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        Modifier.size(8.dp).clip(CircleShape)
-                            .background(if (providerConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            if (providerConnected) "Connected" else "Not connected",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            selectedProvider.displayName,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                    TextButton(onClick = onConfigureKey) {
-                        Text(if (providerConnected) "Manage" else "Connect")
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = search,
-                onValueChange = onSearch,
-                modifier = Modifier.fillMaxWidth().testTag("ai-model-search"),
-                singleLine = true,
-                placeholder = { Text("Search this provider's models") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                colors = darkChatFieldColors(),
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("MODELS", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                    Text(
-                        if (selectedModel.isBlank()) "No model selected" else "Current: " + selectedModel,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (loading) CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp)
-                TextButton(onClick = onRefresh, enabled = providerConnected && !loading) {
-                    Text(if (models.any { it.provider == selectedProvider }) "Refresh" else "Load models")
-                }
-            }
-
-            when {
-                !providerConnected -> {
-                    Text(
-                        "Connect this provider to load its model list. Your key is stored in the app's protected credential store.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                filteredModels.isEmpty() && !loading -> {
-                    Text(
-                        if (models.any { it.provider == selectedProvider }) {
-                            "No models match this search. Try another name or refresh the list."
-                        } else {
-                            "No model list loaded yet. Tap Load models, or enter a model ID below."
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-            if (error != null) {
-                Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
-
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(filteredModels, key = { it.provider.id + ":" + it.modelId }) { model ->
-                    val selected = model.modelId == selectedModel && model.provider == selectedProvider
-                    Surface(
-                        onClick = { onSelect(model) },
-                        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(
-                            if (selected) 1.dp else 0.5.dp,
-                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(model.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    model.modelId,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    model.contextWindowTokens?.let { ModelBadge(formatCount(it) + " context") }
-                                    when (model.supportsStreaming) {
-                                        AiCapabilitySupport.SUPPORTED -> ModelBadge("Streaming")
-                                        AiCapabilitySupport.UNSUPPORTED -> ModelBadge("No streaming")
-                                        else -> Unit
-                                    }
-                                    if (model.supportsToolCalling == AiCapabilitySupport.SUPPORTED) ModelBadge("Tools")
-                                }
-                            }
-                            if (selected) {
-                                Icon(Icons.Filled.CheckCircle, contentDescription = "Selected model", tint = MaterialTheme.colorScheme.primary)
-                            } else {
-                                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
-
-            TextButton(
-                onClick = { showManualModel = !showManualModel },
-                modifier = Modifier.fillMaxWidth().testTag("ai-manual-model-toggle"),
-            ) {
-                Text(if (showManualModel) "Hide custom model ID" else "Use a custom model ID")
-            }
-            if (showManualModel) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = manualModel,
-                        onValueChange = { manualModel = it.take(256) },
-                        modifier = Modifier.weight(1f).testTag("ai-manual-model-input"),
-                        singleLine = true,
-                        label = { Text("Model ID") },
-                        placeholder = { Text("Paste the exact model ID") },
-                        colors = darkChatFieldColors(),
-                    )
-                    Button(
-                        onClick = { onManualModel(manualModel.trim()) },
-                        enabled = manualModel.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.onSurface,
-                            contentColor = MaterialTheme.colorScheme.background,
-                        ),
-                    ) { Text("Use") }
-                }
-            }
-                Spacer(Modifier.height(8.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModelBadge(text: String) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = CircleShape) {
-        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-    }
-}
 
 private fun historyGroup(epochMillis: Long): String {
     val now = Calendar.getInstance()

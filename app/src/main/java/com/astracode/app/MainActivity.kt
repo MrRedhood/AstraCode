@@ -4528,6 +4528,8 @@ private fun FileManagementScreen(
                 preferences = aiPreferences,
                 initialPrompt = aiPrompt,
                 onClose = { showAiChat = false },
+                shelf = shelf,
+                onManageAgents = { showAiChat = false; studioPage = StudioPage.AGENTS },
                 onOpenWorkspacePlanner = ::openPlanner,
             )
         }

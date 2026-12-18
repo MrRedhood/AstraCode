@@ -679,6 +679,20 @@ class MainActivityUiTest {
     }
 
     @Test
+    fun buildAndExtensionToolsAreReachableWithoutRecoveryTabs() {
+        composeRule.onAllNodesWithTag("bottom-nav-trash").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("bottom-nav-safety").assertCountEquals(0)
+        composeRule.onNodeWithTag("bottom-nav-build").performClick()
+        composeRule.onNodeWithText("Debug APK").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Back to workspace").performClick()
+        composeRule.onNodeWithTag("open-editor-drawer-button").performClick()
+        composeRule.onNodeWithTag("drawer-Tools").performClick()
+        composeRule.onNodeWithText("Extensions & skills").performScrollTo().performClick()
+        composeRule.onNodeWithTag("import-extension").assertIsDisplayed()
+        composeRule.onNodeWithText("Kotlin essentials").assertIsDisplayed()
+    }
+
+    @Test
     fun emptyWorkspaceExplainsHowToCreateAFile() {
         composeRule.onNodeWithText("A clean workspace.").assertIsDisplayed()
         composeRule.onNodeWithText("Create your first file").assertIsDisplayed()
