@@ -685,13 +685,22 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("starter-WEB").performScrollTo().performClick()
         composeRule.onNodeWithTag("workspace-create-name").performTextInput("Site")
         composeRule.onNodeWithTag("workspace-create-confirm").performClick()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("astracode_workspace", android.content.Context.MODE_PRIVATE)
         composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithText("Site").fetchSemanticsNodes().isNotEmpty()
+            preferences.getString("active_workspace_id", null)?.startsWith("managed-") == true &&
+                composeRule.onAllNodesWithTag("workspace-create-name").fetchSemanticsNodes().isEmpty()
         }
-        composeRule.onNodeWithTag("bottom-nav-files").performClick()
+        val project = File(context.filesDir, "named-workspaces/" + preferences.getString("active_workspace_id", null))
+        assertTrue("Expected starter stylesheet", File(project, "style.css").isFile)
+        assertTrue("Expected starter page", File(project, "index.html").isFile)
+        composeRule.onNodeWithText("Site").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom-nav-files").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("App-managed workspace").assertIsDisplayed()
         composeRule.waitUntil(10_000) {
             runCatching { composeRule.onNodeWithTag("entry-style.css").assertIsDisplayed() }.isSuccess
         }
+        composeRule.onNodeWithTag("entry-index.html").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Filter this folder").performClick()
         composeRule.onNodeWithTag("folder-filter").performTextInput("index")
         composeRule.onAllNodesWithTag("entry-style.css").assertCountEquals(0)

@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -494,6 +495,7 @@ class MainActivity : ComponentActivity() {
                             storage = nextStorage
                             activeStorage = nextStorage
                             activeWorkspaceId = bookmark.id
+                            if (activeDocument != null) closeActiveDocument()
                             persistManagedWorkspaceFolders(managedWorkspaceFolders + bookmark)
                             preferences.edit().putString(ACTIVE_WORKSPACE_KEY, bookmark.id).apply()
                             previous.close()
@@ -3907,7 +3909,7 @@ private fun FileManagementScreen(
     val hasModalUi = studioPage != null || showNewFileDialog || showNewFolderDialog || pendingDeletePath != null ||
         showWorkspaceTree || showEditorDrawer || showRecentFilesDialog || showGoToLineDialog ||
         contextMenuEntry != null || treeContextEntry != null || changePathEntry != null || operationEntry != null || syncEntry != null ||
-        treeWorkspaceContextEntry != null || showCreateWorkspaceDialog || renameWorkspaceEntry != null ||
+        treeWorkspaceContextEntry != null || showCreateWorkspaceDialog || creatingProject || renameWorkspaceEntry != null ||
         pendingDeleteWorkspaceEntry != null || showDiscardDialog || showEditorTabDiscardDialog ||
         showWorkspaceManager || showSavedDocuments || showWorkspaceSafety ||
         inspectorEntry != null || showLspHoverDialog || showLspReferencesDialog || showLspConfigureDialog ||
@@ -4085,6 +4087,22 @@ private fun FileManagementScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.systemBars,
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        // Reserve the tab bar's measured height so notices never intercept its taps.
+        bottomBar = {
+            if (openedFile == null && selectedDocument == null) {
+                AstraCodeBottomNav(
+                    onBuild = { studioPage = StudioPage.BUILD },
+                    currentScreen = activeMainScreen,
+                    onTabSelected = { screen ->
+                        if (screen != activeMainScreen) screenBackStack.add(activeMainScreen)
+                        activeMainScreen = screen
+                        selectionMode = false
+                        selectedPaths = emptySet()
+                    },
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                )
+            }
+        },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -4377,18 +4395,6 @@ private fun FileManagementScreen(
                     )
 
                 }
-
-                AstraCodeBottomNav(
-                    onBuild = { studioPage = StudioPage.BUILD },
-                    currentScreen = activeMainScreen,
-                    onTabSelected = { screen ->
-                        if (screen != activeMainScreen) screenBackStack.add(activeMainScreen)
-                        activeMainScreen = screen
-                        selectionMode = false
-                        selectedPaths = emptySet()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
         }
     }

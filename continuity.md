@@ -1,7 +1,7 @@
 # AstraCode — Development Continuity
 
 Updated: 2026-12-18  
-The last tested baseline for the queue and build history is [9a44b35](https://github.com/MrRedhood/AstraCode/commit/9a44b3501800f9a122ffa000fecb1998f485da5a).
+The baseline for the queue and build history is [9a44b35](https://github.com/MrRedhood/AstraCode/commit/9a44b3501800f9a122ffa000fecb1998f485da5a).
 Requirements: [Project.md](Project.md)
 
 ## Status and evidence
@@ -9,6 +9,7 @@ Requirements: [Project.md](Project.md)
 [Project.md](Project.md) describes the target product. The table below separates code in the repository from outstanding verification. See [main branch runs](https://github.com/MrRedhood/AstraCode/actions?query=branch%3Amain) for each revision.
 
 - [Android 16 UI tests](https://github.com/MrRedhood/AstraCode/actions/runs/50227588585) passed on the earlier chat, editor and build revision. [Android 8 instrumentation](https://github.com/MrRedhood/AstraCode/actions/runs/50285245001), [module tests and assembly](https://github.com/MrRedhood/AstraCode/actions/runs/50285245233) and [repository and JVM checks](https://github.com/MrRedhood/AstraCode/actions/runs/50285244941) passed at 9a44b35. This covers the Android cache path fix, journal privacy and Git commit on API 26.
+- [8e5fbc2](https://github.com/MrRedhood/AstraCode/commit/8e5fbc29c9cad8abbf7881a11248a92ee0305ab5) passed [20 Android 8 device tests](https://github.com/MrRedhood/AstraCode/actions/runs/50286598290), [JVM tests and debug assembly](https://github.com/MrRedhood/AstraCode/actions/runs/50286598455) and [26 Python checks](https://github.com/MrRedhood/AstraCode/actions/runs/50286598356), including Android APK, CMake and Node builds on Linux. The [Android 16 suite](https://github.com/MrRedhood/AstraCode/actions/runs/50286598378) passed 49/50 with the new starter test timing out after tapping Files. The subsequent change places the tab bar in the Scaffold bottom bar, clear of transient messages, and checks both starter files on disk before tapping Files. Check the current branch run for the rerun.
 - The starter batch adds a new project chooser, an offline guide in Settings and removes two unused screens. File recovery is still reachable directly from Settings while editing. Opening a new starter allocates a separate private workspace. The Android starter uses the repository’s Gradle wrapper.
 - Run `python3 -m unittest discover -s tools -t . -p 'test_*.py'` from the repository root. The offline Node.js starter passed through `local_build.py`. The C++ and Android starter checks need CMake with a C++ compiler and SDK 36 with a JDK respectively. A skipped check provides no device evidence.
 - A host build cannot exercise Termux command authorization, hardware limits or vendor login. Test these on ARM64 Android with a disposable starter workspace before relying on a phone build for release.
@@ -63,7 +64,7 @@ Requirements: [Project.md](Project.md)
 - [ ] Extend multi-agent comparison into coordinated planning, execution, review and testing with bounded concurrency, ownership of edits, task dependencies, cancellation and resumable checkpoints.
 
 ### P2 — Local development and extensibility
-- [ ] Compare Antigem (https://github.com/antigem/antigem) feature by feature against AstraCode; maintain a parity matrix and independently designed improvements. No complete parity audit has been performed here.
+- [ ] Compare Antigem (https://github.com/antigem/antigem) feature by feature against AstraCode; maintain a parity matrix and independently designed improvements. The workflow matrix above covers major areas. Individual feature verification remains open.
 - [ ] Verify end-to-end local build and artifact installation for Android, then supported Flutter, React Native, Node and native profiles; clearly distinguish local from remote execution.
 - [ ] Finish runtime/toolchain discovery, dependency caching, build diagnostics, signing, artifact validation and recovery.
 - [ ] Define plugin/skill compatibility and execution contracts; enable supported skills across AI routes, with permission checks and resource limits.
