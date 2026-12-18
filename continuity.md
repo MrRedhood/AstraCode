@@ -1,0 +1,102 @@
+# AstraCode — Development Continuity
+
+Updated: 2026-12-18  
+Baseline: [bd2a3a4](https://github.com/MrRedhood/AstraCode/commit/bd2a3a448226dade9559b8cc872a98dbe1eb2892)  
+Requirements: [Project.md](Project.md)
+
+## Status and evidence
+
+This is a handoff document, not a replacement for Project.md. Implemented below means changes are recorded in repository history; it does not mean every workflow has passed device testing. The latest commit diff and recent commit history were reviewed, but a full source audit, CI run and physical-device build were not performed for this document. Unconfirmed requirements are verification tasks, not assertions that code is absent.
+
+## Implemented or substantially advanced
+
+| Area | Recorded implementation | Remaining validation / gaps |
+|---|---|---|
+| App shell and UI | Mobile workspace redesign, navigation/drawer, monochrome theme, boxless editor, draggable floating AI assistant, modal handling, appearance settings, folder sorting | Audit all screens for clutter, accessibility, keyboard and small-screen regressions; remove only demonstrably obsolete UI |
+| Workspace/filesystem | Bounded binary/text reads, weighted LRU cache, safe move semantics, SAF verification, code-server workspace export | Verify complete project lifecycle, atomic writes, external change reconciliation, indexing and recovery |
+| Editor | Piece Table edits and undo/redo, language-aware completion, configurable local LSP, completion/hover/navigation, references and rename protocol work | Verify large-file performance, formatting, refactoring UI, diagnostics navigation, draft recovery and language coverage |
+| Terminal | Managed process lifecycle, output limits, cleanup, Toybox-compatible launcher, Android API 26 smoke-test coverage added | Verify interactive shell behavior, process recreation, background tasks and runtime installation on real devices |
+| Git | Local review and commits, Android 8 compatibility | Verify staging/unstaging, branch operations, remote authentication, push/pull and conflict resolution |
+| GitHub | Project browser | Verify repository authentication, pagination, PRs, issues, Actions logs/artifacts and releases |
+| SSH | Connection profiles and target validation | Verify host-key handling, remote shell, transfer/sync, tunnels and reconnect |
+| AI providers | Additional chat APIs, explicit agent routes, simplified provider/model selection | Inventory exact providers and capabilities; verify dynamic catalogs, streaming, fallback and credential handling |
+| AI chat | Native chat, rich text, per-thread model switching, isolated in-memory drafts, selected-file AI tools | Verify persistent conversation lifecycle, context budgets, secret filtering, attachments, usage and draft recovery across process death |
+| AI agents | Local CLI account bridge, shared skills, team comparison, mixed API/CLI routes; latest test covers parallelism cap of three and isolated agent failure | Implement or verify dependency-aware execution, shared task state, coordinated edits, checkpoints, cancellation, review and recovery; comparison alone is not full autonomous orchestration |
+| Antigravity | Debian/Termux setup, installer flow, CLI model listing and quota UI | Verify actual supported CLI sign-in, account switching and isolation, model discovery, quota and execution on ARM64; do not assume unofficial authentication works |
+| Plugins/skills | Bounded VSIX and skill importers, extensions UI, shared skills for CLI agents | Verify compatible extension types; implement or verify executable extension host, permissions, lifecycle, updates, rollback and catalog. Importing VSIX is not full VS Code compatibility |
+| Local builds | On-device transport, phone build profiles, React Native path, artifact discovery, build history and last-good artifact tracking | Validate real APK/AAB builds, Gradle/JDK/SDK/NDK and framework toolchains, cancellation, signing, install and low-memory behavior |
+| Preview | Live preview redesign/workspace integration recorded | Verify supported frameworks, refresh, port handling, WebView isolation and diagnostics |
+| Settings | Workspace appearance settings and validated display-only backup | Verify broader settings/profile export, restore, migration and exclusion of credentials |
+| Reliability | ICU startup fix, Termux result handling, bounded output and secret redaction, pinned CI actions, UI and device regression tests added | Run CI and instrumentation; audit security/privacy, storage, recovery, notifications, performance and cross-feature integration |
+
+## Remaining work — proposed priority order
+
+### P0 — Establish a reliable baseline
+- [ ] Inspect the full source tree against all 30 sections of Project.md; record exact files and test evidence for each requirement.
+- [ ] Run the repository's existing CI checks, Gradle unit tests, lint, debug assembly, Python tests and Android instrumentation.
+- [ ] Test on API 26 and a current ARM64 Android device; reproduce and fix crashes, ANRs, build failures and lifecycle regressions.
+- [ ] Audit obsolete UI, dead code, dependencies and duplicate controls. Keep credential protection, permission boundaries and safe file operations even when removing security-related UI clutter.
+- [ ] Confirm no regression in project opening, editing, terminal, Git, chat, preview or builds.
+
+### P1 — Complete the mobile UX and AI workflow
+- [ ] Review every screen, simplify hamburger navigation and provider/model switcher, and remove redundant labels without hiding errors or important approvals.
+- [ ] Verify per-chat model switching preserves history, drafts, attachments and explicit routing.
+- [ ] Complete provider capability inventory, secure multi-account management, connection validation and error handling; add useful missing providers through supported APIs.
+- [ ] Verify Antigravity installation, login/logout, account switching, model selection and quotas using supported CLI mechanisms. Document device and service limitations.
+- [ ] Complete AI context controls, patch preview, atomic application, conflict detection, undo and permissioned tools.
+- [ ] Extend multi-agent comparison into coordinated planning, execution, review and testing with bounded concurrency, ownership of edits, task dependencies, cancellation and resumable checkpoints.
+
+### P2 — Local development and extensibility
+- [ ] Compare Antigem (https://github.com/antigem/antigem) feature by feature against AstraCode; maintain a parity matrix and independently designed improvements. No complete parity audit has been performed here.
+- [ ] Verify end-to-end local build and artifact installation for Android, then supported Flutter, React Native, Node and native profiles; clearly distinguish local from remote execution.
+- [ ] Finish runtime/toolchain discovery, dependency caching, build diagnostics, signing, artifact validation and recovery.
+- [ ] Define plugin/skill compatibility and execution contracts; enable supported skills across AI routes, with permission checks and resource limits.
+- [ ] Complete Git/GitHub/SSH workflows, preview and code-server interoperability.
+
+### P3 — Full specification and future roadmap
+- [ ] Close remaining Project.md gaps in workspace lifecycle, editor/LSP, settings, notifications/background execution, security/privacy, diagnostics, storage and resource management.
+- [ ] Add learning/release information and cross-feature integration tests.
+- [ ] Evaluate advanced debugging, database/API tools, collaboration/cloud workspaces, expanded language support, extension catalog, advanced AI automation and deployment workflows from Project.md §26.
+- [ ] Publish verified release notes, supported-device/toolchain matrix and known limitations.
+
+## Acceptance and handoff rules
+
+- Do not mark a feature verified solely because a commit, UI button or test exists.
+- Record implementation paths, test commands/results, device/API level and commit SHA.
+- Use supported authentication; never expose tokens or bypass provider restrictions.
+- Preserve user files, existing functionality and backward compatibility; avoid destructive migrations.
+- Keep this file updated after each implementation batch. Move tasks to completed only with evidence, and record blockers and the next concrete action.
+- Next action: establish the P0 baseline before claiming feature completeness.
+
+## Recent implementation history
+
+- [bd2a3a4](https://github.com/MrRedhood/AstraCode/commit/bd2a3a448226dade9559b8cc872a98dbe1eb2892): Improve chat, mixed CLI teams, Antigravity setup, workspace appearance, file sorting and phone builds
+- [5d2ce82](https://github.com/MrRedhood/AstraCode/commit/5d2ce82b786276335a8d8c1ec83b0b66f51a9c58): Support Git on Android 8, add code-server workspace exports and extend AI tools for selected files
+- [0cb21c1](https://github.com/MrRedhood/AstraCode/commit/0cb21c1a47db2183b7014eac9dd06334f1cf0167): Add local Git review and commits, GitHub project browser, SSH profiles and phone diagnostics
+- [bf12424](https://github.com/MrRedhood/AstraCode/commit/bf12424d813f41549eacfecc3891b19421d85edc): Fix Android ICU snippet startup crash and Termux result handling, validate SSH targets
+- [d79e1f2](https://github.com/MrRedhood/AstraCode/commit/d79e1f20c569667b166489f798e4e038f0ef8c15): Switch chat models per thread, compare team replies and use local CLI accounts with shared skills
+- [b1a887a](https://github.com/MrRedhood/AstraCode/commit/b1a887a62047e7aead23c8ddf0d58c4fd02c5077): Rework mobile workspace, navigation, editor, agent settings, extensions, local builds and live preview
+- [e9bc1e8](https://github.com/MrRedhood/AstraCode/commit/e9bc1e8517d0f65721fb91e2d864b4d4819c8066): Add on-device build transport, CLI account bridge and bounded VSIX and skill importers
+- [7bb36a4](https://github.com/MrRedhood/AstraCode/commit/7bb36a4acfc4f3bdc9138fa66dfeacf81dca5f2d): Support four more chat APIs and explicit agent routes, respect task limits and allow Project.md in CI
+- [785452d](https://github.com/MrRedhood/AstraCode/commit/785452d499058b13d2fea6e5d25d9d693041a072): Add comprehensive AstraCode project specification
+- [948e57f](https://github.com/MrRedhood/AstraCode/commit/948e57fb3a3e382a9f3edfb4c94a40a15a46323c): Wait for slash command UI status in test
+- [b983c30](https://github.com/MrRedhood/AstraCode/commit/b983c30f46fbbd8d9cbcd0c75f2eae2f952bec2b): Improve AI chat controls and rich text rendering
+- [2aa29bb](https://github.com/MrRedhood/AstraCode/commit/2aa29bb36c7ed69fce6df8344e360f9f378d1be0): Test floating AI assistant drag persistence
+- [a3f3614](https://github.com/MrRedhood/AstraCode/commit/a3f3614b4b515ddaa9b56c4862164d5f04d97402): Correct stale editor UI test expectations
+- [7109b56](https://github.com/MrRedhood/AstraCode/commit/7109b56bcea1f49dc74aa1eefbbfe966f3d85b75): Hide floating AI assistant behind all modal surfaces
+- [8bb9106](https://github.com/MrRedhood/AstraCode/commit/8bb910641b45f2befd4d46793c3a17c10ebc2762): Fix Compose UI test absence assertions
+- [e825dab](https://github.com/MrRedhood/AstraCode/commit/e825dab3c01c5f90914b530b039370ae1fbe5f69): Keep floating AI button clear of modal screens
+- [a568e24](https://github.com/MrRedhood/AstraCode/commit/a568e24b04b960dfccd63fe4e83e83c328c2c985): Remove legacy AI controls from the editor drawer
+- [8ddec54](https://github.com/MrRedhood/AstraCode/commit/8ddec5492cbea728473b7ac4f49d426b5bbdd1b7): Remove unused saveable-state import
+- [4d0b0e0](https://github.com/MrRedhood/AstraCode/commit/4d0b0e0fa09090e31ddac3578f8edc75908146fa): Persist floating assistant position without saveable state
+- [e25b726](https://github.com/MrRedhood/AstraCode/commit/e25b72645e05efa7f1c5ad6725955b4817abc584): Clarify the AI control center entry
+- [95fb383](https://github.com/MrRedhood/AstraCode/commit/95fb383057a83ff9b1806fe955557662debd8b82): Fix Compose imports for floating AI assistant
+- [0adc903](https://github.com/MrRedhood/AstraCode/commit/0adc903aca7e1a9dcd3b5e647f991d2f7df5504f): Test floating AI launch and refine drag interaction
+- [72f70ff](https://github.com/MrRedhood/AstraCode/commit/72f70ff84189ae9b99002be6f900789e02daaa71): Simplify provider and model selection in AI chat
+- [801ab6d](https://github.com/MrRedhood/AstraCode/commit/801ab6d43ffa9dc8e213ab20b9e590f31498c347): Move AI access into a draggable floating assistant
+- [079da9a](https://github.com/MrRedhood/AstraCode/commit/079da9aa49376d894a19e35f38a209bdcf400a59): Polish the full-screen boxless code editor
+- [655b1d3](https://github.com/MrRedhood/AstraCode/commit/655b1d3b208bf4efe321c5d7d1080c49928d6ac9): Fix Compose UI test API imports
+- [bf9b1e0](https://github.com/MrRedhood/AstraCode/commit/bf9b1e08e21e8cc33e90bd1fcbb9a2514074a9db): Fix theme-aware workspace drawer compilation
+- [325392c](https://github.com/MrRedhood/AstraCode/commit/325392c9064c1b2972ed37519787460ef16e8fe1): Build native AI chat interface and monochrome theme
+- [bd194f5](https://github.com/MrRedhood/AstraCode/commit/bd194f58fe0e71c000b90a99a9a7052b58b5cab6): Remove duplicated terminal runner closing brace
+- [292a1eb](https://github.com/MrRedhood/AstraCode/commit/292a1eba0ab43a784ae8454d3d2f64e821233d5e): Fix terminal supervisor script construction
