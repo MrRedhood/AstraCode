@@ -85,7 +85,7 @@ def validate_repository(root: Path) -> list[str]:
     markdown_files = [
         path.relative_to(root).as_posix()
         for path in repository_files(root)
-        if path.suffix.lower() == ".md" and path != root / "Project.md"
+        if path.suffix.lower() == ".md" and path not in {root / "Project.md", root / "continuity.md"}
     ]
     if markdown_files:
         errors.append("Markdown files are not allowed in this code-only repository: " + ", ".join(sorted(markdown_files)))

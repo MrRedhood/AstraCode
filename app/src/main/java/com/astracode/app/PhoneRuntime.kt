@@ -155,11 +155,22 @@ internal object PhoneRuntime {
         openTerminal(context)
     }
 
-    suspend fun installExtension(context: Context, id: String): String {
-        require(id.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_-]{0,89}[.][a-zA-Z0-9][a-zA-Z0-9_-]{0,89}"))) {
-            "Enter a publisher.extension ID"
-        }
-        return background(context, arrayOf("-lc", "code-server --install-extension \"\$1\"", "astracode", id), "", 300_000L)
+    private val extensionName = Regex("[a-zA-Z0-9][a-zA-Z0-9_-]{0,89}[.][a-zA-Z0-9][a-zA-Z0-9_-]{0,89}")
+
+    fun parseExtensions(output: String): List<Pair<String, String>> = output.lineSequence().mapNotNull { line ->
+        val id = line.substringBefore('@').trim()
+        val version = line.substringAfter('@', "").trim()
+        if (id.matches(extensionName) && version.matches(Regex("[0-9][a-zA-Z0-9.+_-]{0,80}"))) id to version else null
+    }.distinctBy { it.first }.sortedBy { it.first.lowercase() }.take(250).toList()
+
+    suspend fun installedExtensions(context: Context) = parseExtensions(
+        background(context, arrayOf("-lc", "code-server --list-extensions --show-versions"), "", 60_000L),
+    )
+
+    suspend fun changeExtension(context: Context, id: String, remove: Boolean): String {
+        require(id.matches(extensionName)) { "Enter a publisher.extension ID" }
+        val action = if (remove) "--uninstall-extension" else "--install-extension"
+        return background(context, arrayOf("-lc", "code-server $action \"\$1\"", "astracode", id), "", 300_000L)
     }
 
     fun startBuild(context: Context, port: Int, profile: String, ticket: String) {

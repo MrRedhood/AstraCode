@@ -52,7 +52,7 @@ internal class BuildHistory(context: Context, private val workspace: String) {
 
     private fun cacheFile(name: String?): File? {
         if (name == null || !name.matches(Regex("debug-[A-Za-z0-9_-]+[.](apk|aab)"))) return null
-        return File(cache, name).takeIf { it.isFile && it.canonicalFile == it.absoluteFile }
+        return File(cache, name).takeIf { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
     }
 
     fun recentArtifact(): File? = cacheFile(records.firstNotNullOfOrNull { it.artifact })

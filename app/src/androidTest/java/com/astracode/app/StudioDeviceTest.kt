@@ -122,6 +122,27 @@ class StudioDeviceTest {
         } finally { file.delete() }
     }
 
+    @Test fun extensionListSeparatesIdsFromVersionsAndSkipsDiagnostics() {
+        val listing = "loading extensions\nvendor.lang@1.2.3\nvendor.lang@1.2.3\nunknown\nabc.ts@2.0.0-dev"
+        assertEquals(listOf("abc.ts" to "2.0.0-dev", "vendor.lang" to "1.2.3"), PhoneRuntime.parseExtensions(listing))
+    }
+
+    @Test fun journalRestoresOnlyStatesAndRecognizedToolNames() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val key = "journal-" + java.util.UUID.randomUUID()
+        val journal = AgentJournal(context, key)
+        try {
+            journal.record(com.astracode.connectors.AiAgentAuditEntry(1, "private-agent", "started", "private-prompt", 1L))
+            journal.record(com.astracode.connectors.AiAgentAuditEntry(2, "private-id", "tool_started", "read_workspace_file private-file", 2L))
+            journal.finish(null)
+            val restored = AgentJournal(context, key).read()
+            assertEquals(1, restored.length())
+            assertFalse(restored.toString().contains("private-"))
+            assertTrue(restored.toString().contains("read_workspace_file"))
+            assertEquals("Failed", restored.getJSONObject(0).getString("status"))
+        } finally { journal.clear() }
+    }
+
     @Test fun modelChoicesRemainIndependentAcrossThreads() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("route_test", Context.MODE_PRIVATE)

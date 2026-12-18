@@ -1081,7 +1081,15 @@ private fun FileManagementScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val workspaceAiAssistant = remember(context) { WorkspaceAiAssistant(context) }
+    val workspaceAiAssistant = remember(context, storage) { WorkspaceAiAssistant(context) }
+    val agentGate = remember(storage) { com.astracode.connectors.AiTaskGate() }
+    var pausedAgents by remember(storage) { mutableStateOf(false) }
+    DisposableEffect(workspaceAiAssistant) {
+        onDispose {
+            workspaceAiAssistant.cancelActiveRequests()
+            agentGate.setPaused(false)
+        }
+    }
     val shelf = remember(context) { ExtensionShelf(context) }
     LaunchedEffect(shelf) { shelf.reload() }
     var studioPage by remember(storage) { mutableStateOf<StudioPage?>(null) }
@@ -1585,6 +1593,8 @@ private fun FileManagementScreen(
             provider.id to aiPreferences.getString("base_url_" + provider.id, "").orEmpty()
         }
         val requestedAgentWorkflow = aiUseAgentWorkflow
+        pausedAgents = false
+        agentGate.setPaused(false)
         val requestedReadOnlyToolsEnabled = aiReadOnlyToolsEnabled
         val requestedAgentProvider = aiAgentProviderOverrideId
             .takeIf { it.isNotBlank() }
@@ -1834,19 +1844,28 @@ private fun FileManagementScreen(
 
                     val requestResult = try {
                         if (requestedAgentWorkflow) {
-                            val report = AiAgentOrchestrator(workspaceAiAssistant).execute(
-                            profile = requestedAgentProfile,
-                            provider = requestedProvider,
-                            model = requestedModel,
-                            customBaseUrl = requestedBaseUrl,
-                            objective = effectiveTask,
-                            files = snapshots,
-                            fallbackPolicy = requestedFallbackPolicy,
-                            fallbackModels = requestedFallbackModels,
-                            fallbackBaseUrls = requestedFallbackBaseUrls,
-                            enableReadOnlyTools = requestedReadOnlyToolsEnabled,
-                            onEvent = ::onAiStreamEvent,
-                        )
+                            val journal = AgentJournal(context, requestedWorkspaceId)
+                            val report = try {
+                                AiAgentOrchestrator(workspaceAiAssistant).execute(
+                                    profile = requestedAgentProfile,
+                                    provider = requestedProvider,
+                                    model = requestedModel,
+                                    customBaseUrl = requestedBaseUrl,
+                                    objective = effectiveTask,
+                                    files = snapshots,
+                                    fallbackPolicy = requestedFallbackPolicy,
+                                    fallbackModels = requestedFallbackModels,
+                                    fallbackBaseUrls = requestedFallbackBaseUrls,
+                                    enableReadOnlyTools = requestedReadOnlyToolsEnabled,
+                                    gate = agentGate,
+                                    onAudit = journal::record,
+                                    onEvent = ::onAiStreamEvent,
+                                )
+                            } catch (failure: Exception) {
+                                journal.finish(null)
+                                throw failure
+                            }
+                            journal.finish(report)
                         AiWorkspaceRequestResult(
                             baselines,
                             snapshots.size,
@@ -1960,6 +1979,8 @@ private fun FileManagementScreen(
                     aiMessage = error.message ?: "The AI request failed."
                     }
                 }
+                pausedAgents = false
+                agentGate.setPaused(false)
                 aiBusy = false
             }
         }
@@ -7274,8 +7295,15 @@ private fun FileManagementScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text("Working…", style = MaterialTheme.typography.bodySmall)
+                            Text(if (pausedAgents) "Queue paused" else "Working…", style = MaterialTheme.typography.bodySmall)
+                            if (aiUseAgentWorkflow && proposal == null) {
+                                TextButton({
+                                    pausedAgents = !pausedAgents
+                                    agentGate.setPaused(pausedAgents)
+                                }) { Text(if (pausedAgents) "Resume" else "Pause queue") }
+                            }
                         }
+                        if (pausedAgents) Note("Active tasks can finish. Queued tasks wait here until resumed.")
                     }
                 }
             },
@@ -7302,6 +7330,8 @@ private fun FileManagementScreen(
                         TextButton(
                             onClick = {
                                 workspaceAiAssistant.cancelActiveRequests()
+                                agentGate.setPaused(false)
+                                pausedAgents = false
                                 aiMessage = if (aiUseAgentWorkflow) {
                                     "Cancellation requested. Completed agent results will remain in the review plan."
                                 } else {

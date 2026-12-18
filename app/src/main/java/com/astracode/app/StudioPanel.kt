@@ -206,6 +206,7 @@ internal fun StudioPanel(
                             StudioPage.AGENTS -> {
                                 Button(onOpenPlanner, Modifier.fillMaxWidth()) { Text("Plan a workspace change") }
                                 WorkerSettings(preferences, assistant)
+                                AgentHistory(workspaceId)
                                 SectionHeading("CLI accounts")
                                 CliAccounts(preferences)
                             }

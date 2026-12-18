@@ -116,6 +116,8 @@ class AiAgentOrchestrator(
         fallbackModels: Map<String, String> = emptyMap(),
         fallbackBaseUrls: Map<String, String> = emptyMap(),
         enableReadOnlyTools: Boolean = true,
+        gate: AiTaskGate = AiTaskGate(),
+        onAudit: (AiAgentAuditEntry) -> Unit = {},
         onEvent: (AiStreamEvent) -> Unit = {},
     ): AiAgentRunReport {
         require(objective.isNotBlank()) { "Describe the task for the agent" }
@@ -136,9 +138,11 @@ class AiAgentOrchestrator(
         fun record(agentId: String, action: String, detail: String) {
             synchronized(audit) {
                 sequence++
-                audit += AiAgentAuditEntry(
+                val entry = AiAgentAuditEntry(
                     sequence, agentId, action, detail.take(1_000), System.currentTimeMillis(),
                 )
+                audit += entry
+                onAudit(entry)
             }
         }
 
@@ -189,6 +193,7 @@ class AiAgentOrchestrator(
         )
 
         val routes = tasks.mapIndexed { index, task ->
+            record(task.id, "queued", "Waiting for " + task.dependsOn.size + " dependencies")
             task.id to profile.workers.getOrNull(index)
         }.toMap()
         val completed = linkedMapOf<String, AiAgentTaskResult>()
@@ -211,7 +216,7 @@ class AiAgentOrchestrator(
             }
 
             for (wave in ready.chunked(profile.maxParallelAgents)) {
-                if (assistant.isCancellationRequested()) break
+                if (!gate.awaitReady { assistant.isCancellationRequested() }) break
                 val executor = Executors.newFixedThreadPool(wave.size)
                 try {
                     val futures = executor.invokeAll(wave.map { task ->
@@ -375,6 +380,7 @@ class AiAgentOrchestrator(
         val merge = AiAgentProposalMerger.merge(files, tasks, results)
         val finalResults = results.map { result ->
             if (result.task.id in merge.conflictedTaskIds) {
+                record(result.task.id, "conflicted", "Conflicting changes excluded")
                 result.copy(status = AiAgentTaskStatus.CONFLICTED)
             } else result
         }

@@ -17,6 +17,8 @@ internal fun ExtensionHost(project: String?, onCopy: () -> Unit) {
     var extensionId by remember { mutableStateOf("") }
     var installing by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<String?>(null) }
+    var remove by remember { mutableStateOf(false) }
+    var installed by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     var message by remember { mutableStateOf("") }
     SectionHeading("VS Code extensions")
     Note("Install Python and code-server in Toolchains. Compatible extensions run in Termux on a separate workspace copy.")
@@ -44,22 +46,49 @@ internal fun ExtensionHost(project: String?, onCopy: () -> Unit) {
             label = { Text("publisher.extension") }, singleLine = true)
         OutlinedButton({ confirmation = extensionId }, enabled = !installing && extensionId.isNotBlank()) { Text("Install by ID") }
     }
+    TextButton({
+        if (installed != null) installed = null else {
+            installing = true
+            message = ""
+            scope.launch {
+                try { installed = PhoneRuntime.installedExtensions(context) }
+                catch (e: Exception) { message = e.message ?: "Couldn’t read installed extensions" }
+                finally { installing = false }
+            }
+        }
+    }, enabled = !installing) {
+        Text(if (installed == null) "Installed extensions" else "Hide installed extensions")
+    }
+    installed?.let { entries ->
+        if (entries.isEmpty()) Note("No extensions reported by code-server")
+        entries.forEach { (id, version) ->
+            ActionRow(id, "v$version", { if (!installing) { remove = true; confirmation = id } }) {
+                Text("Uninstall", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
     if (installing) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (message.isNotBlank()) Note(message)
     confirmation?.let { id ->
-        AlertDialog(onDismissRequest = { confirmation = null }, title = { Text("Install $id?") },
-            text = { Text("This uses the code-server registry in Termux. Extensions run with Termux permissions and can read its files and use the network. Only install trusted publishers.") },
+        val action = if (remove) "Uninstall" else "Install"
+        val dismiss = { confirmation = null; remove = false }
+        AlertDialog(onDismissRequest = dismiss, title = { Text("$action $id?") },
+            text = { Text(if (remove) "This removes the extension from code-server for all your Termux projects."
+                else "This uses the code-server registry in Termux. Extensions run with Termux permissions and can read its files and use the network. Only install trusted publishers.") },
             confirmButton = { TextButton({
-                confirmation = null
+                val removing = remove
+                dismiss()
                 installing = true
                 message = ""
                 scope.launch {
                     try {
-                        message = PhoneRuntime.installExtension(context, id).takeLast(500).ifBlank { "Installed $id" }
-                    } catch (e: Exception) { message = e.message ?: "Installation failed" }
+                        message = PhoneRuntime.changeExtension(context, id, removing).takeLast(500)
+                            .ifBlank { if (removing) "Uninstalled $id" else "Installed $id" }
+                        installed = null
+                    } catch (e: Exception) { message = e.message ?: "Extension change failed" }
                     finally { installing = false }
                 }
-            }) { Text("Install") } },
-            dismissButton = { TextButton({ confirmation = null }) { Text("Cancel") } })
+            }) { Text(action) } },
+            dismissButton = { TextButton(dismiss) { Text("Cancel") } })
     }
 }
