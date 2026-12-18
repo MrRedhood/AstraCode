@@ -29,6 +29,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("org.eclipse.jgit:org.eclipse.jgit:6.10.1.202505221210-r")
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
     // Android's stub org.json throws in local JVM tests; use the reference implementation.

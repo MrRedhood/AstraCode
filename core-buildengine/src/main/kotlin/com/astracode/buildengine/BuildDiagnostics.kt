@@ -25,8 +25,12 @@ class BuildDiagnosticParser {
         """^(?:e|w):\s*(.+?\.(?:kt|java)):\s*\((\d+),\s*(\d+)\):\s*(.*)$""",
         RegexOption.IGNORE_CASE,
     )
+    private val modernKotlinDiagnostic = Regex(
+        """^(?:e|w):\s*(.+?\.(?:kts?|java)):(\d+):(\d+):?\s+(.+)$""",
+        RegexOption.IGNORE_CASE,
+    )
     private val javaDiagnostic = Regex(
-        """^(.+?\.(?:java|kt)):(\d+)(?::(\d+))?:\s*(error|warning):\s*(.*)$""",
+        """^(.+?\.(?:java|kts?|c|cc|cpp|h|hpp)):(\d+)(?::(\d+))?:\s*(error|warning):\s*(.*)$""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -38,7 +42,7 @@ class BuildDiagnosticParser {
         output.lineSequence().forEach { raw ->
             if (diagnostics.size >= MAX_DIAGNOSTICS) return@forEach
             val line = raw.trim()
-            val kotlinMatch = kotlinDiagnostic.matchEntire(line)
+            val kotlinMatch = kotlinDiagnostic.matchEntire(line) ?: modernKotlinDiagnostic.matchEntire(line)
             if (kotlinMatch != null) {
                 val path = resolveWorkspacePath(root, kotlinMatch.groupValues[1]) ?: return@forEach
                 diagnostics += BuildDiagnostic(

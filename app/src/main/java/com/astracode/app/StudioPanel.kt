@@ -36,7 +36,7 @@ import java.io.File
 import kotlinx.coroutines.*
 
 internal enum class StudioPage(val title: String) {
-    BUILD("Build"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview")
+    BUILD("Build"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
 }
 
 @Composable
@@ -71,7 +71,7 @@ internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: 
 internal fun StudioPanel(
     initial: StudioPage, storage: WorkspaceStorage, shelf: ExtensionShelf,
     assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
-    onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onDismiss: () -> Unit,
+    onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -117,7 +117,7 @@ internal fun StudioPanel(
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioPage.entries.forEach { target ->
+                    StudioPage.entries.sortedByDescending { it == initial }.forEach { target ->
                         FilterChip(page == target, { page = target; status = ""; logs = "" },
                             { Text(target.title) }, enabled = job == null, modifier = Modifier.testTag("studio-${target.name}"))
                     }
@@ -127,7 +127,7 @@ internal fun StudioPanel(
                 } else key(page) {
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (page != StudioPage.EXTENSIONS && job == null) {
+                        if (page !in setOf(StudioPage.EXTENSIONS, StudioPage.GIT) && job == null) {
                             if (!PhoneRuntime.installed(context)) {
                                 ActionRow("Get Termux", "For phone builds and CLI agents", {
                                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/termux/termux-app/releases"))) }
@@ -194,6 +194,7 @@ internal fun StudioPanel(
                                 CliAccounts(preferences)
                             }
                             StudioPage.EXTENSIONS -> ExtensionsPanel(shelf)
+                            StudioPage.GIT -> SourceControl(storage, dirty)
                             else -> Unit
                         }
                     }
@@ -244,6 +245,7 @@ internal fun StudioPanel(
                     catch (e: Exception) { status = AiSecretRedactor.redact(e.message ?: "Build failed").content }
                     finally {
                         logs = AiSecretRedactor.redact(recent.toString()).content
+                        onBuildLog(logs)
                         pending = null
                         job = null
                     }
@@ -267,6 +269,7 @@ internal fun configuredWorkers(prefs: SharedPreferences): List<AiWorker> =
 private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssistant) {
     var team by remember { mutableStateOf(configuredWorkers(prefs)) }
     var adding by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<Int?>(null) }
     val choices = remember(adding) { AiProvider.entries.filter {
         runCatching { assistant.hasApiKey(it) }.getOrDefault(false)
     } }
@@ -288,9 +291,14 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
     SectionHeading("Workspace team")
     Note("In team mode, tasks go to these models in order. Extra tasks use the lead model. Workers receive their assigned files for review.")
     team.forEachIndexed { index, worker ->
-        ActionRow(worker.role, worker.provider.displayName + " · " + worker.model, { update(team - worker) }) {
-            IconButton({ update(team.filterIndexed { i, _ -> i != index }) }) { Icon(Icons.Filled.RemoveCircleOutline, "Remove " + worker.role) }
+        ActionRow(worker.role, worker.provider.displayName + " · " + worker.model, { removing = index }) {
+            IconButton({ removing = index }) { Icon(Icons.Filled.RemoveCircleOutline, "Remove " + worker.role) }
         }
+    }
+    removing?.let { index ->
+        AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove " + team[index].role + "?") },
+            confirmButton = { TextButton({ removing = null; update(team.filterIndexed { i, _ -> i != index }) }) { Text("Remove") } },
+            dismissButton = { TextButton({ removing = null }) { Text("Cancel") } })
     }
     if (!adding && team.size < 4) OutlinedButton({ adding = true }) { Text("Add worker") }
     if (adding) {

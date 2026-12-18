@@ -43,6 +43,21 @@ class BuildDiagnosticsTest {
     }
 
     @Test
+    fun recognizesModernKotlinAndClangLocations() {
+        val root = java.nio.file.Files.createTempDirectory("diagnostics").toFile()
+        try {
+            val result = BuildDiagnosticParser().parse(
+                "e: app/build.gradle.kts:4:18 Unresolved symbol\n" +
+                    "w: src/App.kt:12:1: Deprecated\n" +
+                    "src/hello.cpp:7:3: error: missing include", root,
+            )
+            assertEquals(listOf("app/build.gradle.kts", "src/App.kt", "src/hello.cpp"), result.map { it.path })
+            assertEquals(listOf(18, 1, 3), result.map { it.column })
+            assertEquals(BuildDiagnosticSeverity.WARNING, result[1].severity)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun ignoresMalformedAndExternalCompilerLines() {
         val root = java.nio.file.Files.createTempDirectory("astracode-diagnostics-").toFile()
         try {

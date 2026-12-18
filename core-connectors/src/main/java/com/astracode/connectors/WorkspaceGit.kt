@@ -1,0 +1,149 @@
+package com.astracode.connectors
+
+import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.lib.CommitBuilder
+import org.eclipse.jgit.lib.Constants
+import org.eclipse.jgit.lib.ObjectId
+import org.eclipse.jgit.lib.PersonIdent
+import org.eclipse.jgit.lib.RefUpdate
+import org.eclipse.jgit.lib.RepositoryState
+import org.eclipse.jgit.treewalk.filter.PathFilter
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+
+data class GitSummary(
+    val branch: String,
+    val staged: List<String>,
+    val changed: List<String>,
+    val conflicts: List<String>,
+    val history: List<String>,
+    val head: String?,
+    val indexHash: Int,
+)
+
+/** Local index and object database operations. No implicit network or shell commands. */
+class WorkspaceGit(directory: File) {
+    private val root = directory.canonicalFile
+    private val metadata = File(root, ".git")
+
+    fun initialized() = metadata.isDirectory && !Files.isSymbolicLink(metadata.toPath()) &&
+        File(metadata, "HEAD").isFile
+
+    fun initialize() {
+        require(root.isDirectory && !metadata.exists() && !Files.isSymbolicLink(metadata.toPath()))
+        Git.init().setDirectory(root).setInitialBranch("main").call().use { git ->
+            val excludes = File(git.repository.directory, "info/exclude")
+            excludes.parentFile.mkdirs()
+            excludes.appendText("\n.astracode-*\n.gradle/\nbuild/\nlocal.properties\n.env*\n*.jks\n*.keystore\n")
+        }
+    }
+
+    private fun <T> read(action: (Git) -> T): T {
+        require(initialized()) { "No local repository" }
+        return Git.open(root).use { git ->
+            require(git.repository.workTree.canonicalFile == root && git.repository.directory.canonicalFile == metadata)
+            action(git)
+        }
+    }
+
+    private fun validate(path: String) {
+        require(path.split('/').none { it.isBlank() || it == "." || it == ".." || it == ".git" || it.startsWith(".astracode-") })
+        require('\\' !in path && '\u0000' !in path)
+        val file = File(root, path)
+        require(file.canonicalFile == file.absoluteFile && !file.isDirectory && !Files.isSymbolicLink(file.toPath()))
+    }
+
+    fun summary(): GitSummary = read { git ->
+        val repo = git.repository
+        val status = git.status().call()
+        val head = repo.resolve(Constants.HEAD)
+        val commits = if (head == null) emptyList() else git.log().setMaxCount(15).call().map {
+            it.name.take(8) + "  " + it.shortMessage.take(150)
+        }
+        GitSummary(repo.branch, (status.added + status.changed + status.removed).sorted(),
+            (status.modified + status.missing + status.untracked).filterNot {
+                it.split('/').any { name -> name.startsWith(".astracode-") }
+            }.sorted(), status.conflicting.sorted(), commits, head?.name,
+            repo.readDirCache().let { cache -> (0 until cache.entryCount).fold(1) { hash, i ->
+                val item = cache.getEntry(i)
+                31 * hash + listOf(item.pathString, item.fileMode.bits, item.objectId.name).hashCode()
+            } })
+    }
+
+    fun stage(path: String) {
+        validate(path)
+        require(File(root, path).length() <= 16L * 1024 * 1024) { "File exceeds the 16 MiB staging limit" }
+        read { git ->
+            require(path in summary().changed) { "Refresh changes before staging" }
+            git.add().addFilepattern(path).setUpdate(!File(root, path).exists()).call()
+        }
+    }
+
+    fun unstage(path: String) {
+        validate(path)
+        read { git ->
+            require(path in summary().staged)
+            if (git.repository.resolve(Constants.HEAD) == null) git.rm().setCached(true).addFilepattern(path).call()
+            else git.reset().addPath(path).call()
+        }
+    }
+
+    fun diff(path: String, staged: Boolean): String {
+        validate(path)
+        return read { git ->
+            val file = File(root, path)
+            val initial = git.repository.resolve(Constants.HEAD) == null
+            if (!staged && path in git.status().call().untracked) {
+                require(file.length() <= 256 * 1024) { "File is too large to preview" }
+                return@read file.bufferedReader().use { it.readText().take(64000) }
+            }
+            if (initial && staged) {
+                val entry = git.repository.readDirCache().getEntry(path) ?: error("File is no longer staged")
+                return@read git.repository.open(entry.objectId).getBytes(256 * 1024).decodeToString().take(64000)
+            }
+            val output = object : ByteArrayOutputStream() {
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    if (size() < 64000) super.write(b, off, minOf(64000 - size(), len))
+                }
+                override fun write(b: Int) { if (size() < 64000) super.write(b) }
+            }
+            git.diff().setCached(staged).setPathFilter(PathFilter.create(path)).setOutputStream(output).call()
+            output.toString("UTF-8") + if (output.size() == 64000) "\n[Truncated]" else ""
+        }
+    }
+
+    /** Lock the index, verify the reviewed paths and parent, and advance HEAD only on a fast-forward. */
+    fun commit(reviewed: GitSummary, name: String, email: String, message: String): String = read { git ->
+        require(name.isNotBlank() && '@' in email && message.isNotBlank())
+        val repo = git.repository
+        check(repo.repositoryState == RepositoryState.SAFE && reviewed.conflicts.isEmpty()) { "Resolve Git conflicts first" }
+        require(reviewed.staged.isNotEmpty())
+        reviewed.staged.forEach { validate(it) }
+        val index = repo.lockDirCache()
+        try {
+            val current = summary()
+            check(current.head == reviewed.head && current.branch == reviewed.branch && current.staged == reviewed.staged && current.indexHash == reviewed.indexHash) {
+                "The index or branch changed. Review again."
+            }
+            val parent = repo.resolve(Constants.HEAD)
+            val identity = PersonIdent(name.trim(), email.trim())
+            val id = repo.newObjectInserter().use { writer ->
+                val commit = CommitBuilder()
+                commit.setTreeId(index.writeTree(writer))
+                if (parent != null) commit.setParentId(parent)
+                commit.setAuthor(identity)
+                commit.setCommitter(identity)
+                commit.setMessage(message.trim())
+                writer.insert(commit).also { writer.flush() }
+            }
+            val update = repo.updateRef(Constants.HEAD)
+            update.setExpectedOldObjectId(parent ?: ObjectId.zeroId())
+            update.setNewObjectId(id)
+            update.setRefLogIdent(identity)
+            update.setRefLogMessage("commit: " + message.lineSequence().first().take(100), false)
+            check(update.update() in setOf(RefUpdate.Result.NEW, RefUpdate.Result.FAST_FORWARD)) { "Branch moved. Review again." }
+            id.name
+        } finally { index.unlock() }
+    }
+}

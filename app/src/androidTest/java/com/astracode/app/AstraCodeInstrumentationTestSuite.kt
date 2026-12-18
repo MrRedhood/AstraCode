@@ -10,5 +10,6 @@ import org.junit.runners.Suite
     FileManagementSystemAndroidTest::class,
     TerminalCommandRunnerAndroidTest::class,
     AiChatScreenUiTest::class,
+    StudioDeviceTest::class,
 )
 class AstraCodeInstrumentationTestSuite

@@ -109,6 +109,7 @@ fun AstraDrawerContent(
                         SectionHeading("Develop")
                         Link(Icons.Filled.PlayArrow, "Build & test") { run(DrawerAction.Build) }
                         Link(Icons.Filled.Terminal, "Terminal") { run(DrawerAction.OpenTerminal) }
+                        Link(Icons.Filled.AccountTree, "Source control") { run(DrawerAction.OpenGitChanges) }
                         Link(Icons.Filled.Language, "Preview") { run(DrawerAction.Preview) }
                         Link(Icons.Filled.Download, "Toolchains") { run(DrawerAction.Toolchains) }
                         Link(Icons.Filled.Extension, "Extensions & skills") { run(DrawerAction.Extensions) }

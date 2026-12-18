@@ -1712,10 +1712,13 @@ private fun FileManagementScreen(
                             if (visitedItems > 2_000) break
                             when (entry.type) {
                                 FileEntryType.DIRECTORY -> {
-                                    if (depth < 8) pendingFolders += entry.path to depth + 1
+                                    if (depth < 8 && !WorkspaceSafety.isReservedPath(entry.path) &&
+                                        entry.name.lowercase() !in setOf(".git", ".gradle", "build", "node_modules", ".idea", ".dart_tool")) {
+                                        pendingFolders += entry.path to depth + 1
+                                    }
                                 }
                                 FileEntryType.FILE -> {
-                                                    if (
+                                    if (
                                         entry.readable &&
                                         entry.sizeBytes <= 96L * 1024L &&
                                         entry.name == ".gitignore" &&
@@ -4483,6 +4486,17 @@ private fun FileManagementScreen(
         StudioPanel(
             initial = page, storage = storage, shelf = shelf,
             preferences = aiPreferences, assistant = workspaceAiAssistant, dirty = dirtyWorkspaceBufferCount > 0,
+            onBuildLog = { output ->
+                buildOutput = output
+                buildDiagnostics = emptyList()
+                buildArtifacts = emptyList()
+                scope.launch {
+                    val parsed = withContext(Dispatchers.IO) {
+                        com.astracode.buildengine.BuildDiagnosticParser().parse(output, terminalWorkspaceRoot)
+                    }
+                    if (buildOutput == output) buildDiagnostics = parsed
+                }
+            },
             onOpenPlanner = ::openPlanner,
             onAdvanced = { studioPage = null; showBuildPanel = true },
             onDismiss = { studioPage = null },
@@ -4735,7 +4749,10 @@ private fun FileManagementScreen(
                             showEditorDrawer = false
                             showTerminalPanel = true
                         }
-                        DrawerAction.OpenGitChanges -> notify("Git integration is not connected in this build.")
+                        DrawerAction.OpenGitChanges -> {
+                            showEditorDrawer = false
+                            studioPage = StudioPage.GIT
+                        }
                         DrawerAction.RunTests -> {
                             showEditorDrawer = false
                             buildOutput = ""
@@ -8744,7 +8761,8 @@ private fun isAiWorkspaceTextFile(path: String): Boolean {
     if (segments.any { segment ->
         segment in setOf(".git", ".gradle", "build", "node_modules", ".astracode") ||
             segment.startsWith(".astracode-", ignoreCase = true) ||
-            segment.equals(".env", ignoreCase = true) ||
+            segment.lowercase() in setOf("local.properties", "key.properties", "keystore.properties") ||
+            segment.startsWith(".env", ignoreCase = true) ||
             segment.contains("secret", ignoreCase = true) ||
             segment.contains("credential", ignoreCase = true)
     }) return false

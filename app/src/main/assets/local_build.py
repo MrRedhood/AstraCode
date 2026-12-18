@@ -52,6 +52,9 @@ def command(profile, workspace, env):
     if sdk:
         env["ANDROID_HOME"] = sdk
     aapt = shutil.which("aapt2")
+    if sdk and not aapt:
+        binaries = sorted(Path(sdk, "build-tools").glob("*/aapt2"), reverse=True)
+        aapt = next((str(tool) for tool in binaries if os.access(tool, os.X_OK)), None)
     if profile == "flutter":
         if aapt:
             props = workspace / "android/gradle.properties"
@@ -84,6 +87,7 @@ def execute(sock, args, workspace, env):
                 data = os.read(process.stdout.fileno(), 8192)
                 if not data:
                     return process.wait(timeout=max(1, deadline - time.monotonic()))
+                data = data.replace(workspace.as_uri().encode() + b"/", b"").replace(os.fsencode(workspace) + b"/", b"")
                 frame(sock, b"L", data)
         raise TimeoutError("Build timed out")
     finally:
