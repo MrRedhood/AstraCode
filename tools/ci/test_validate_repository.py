@@ -62,6 +62,7 @@ class RepositoryValidatorTests(unittest.TestCase):
             root = Path(temporary)
             self.create_repository(root)
             (root / "build").mkdir()
+            (root / "Project.md").write_text("Project specification", encoding="utf-8")
             (root / "build/generated.md").write_text("generated", encoding="utf-8")
             self.assertEqual([], validate_repository(root))
             (root / "Architecture.md").write_text("not permitted", encoding="utf-8")

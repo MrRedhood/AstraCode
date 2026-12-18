@@ -15,6 +15,20 @@ data class AiAgentTask(
     val expectedOutput: String = "",
 )
 
+/** Explicit destinations chosen by the user, never by the planner's output. */
+data class AiWorker(
+    val role: String,
+    val provider: AiProvider,
+    val model: String,
+    val baseUrl: String = "",
+) {
+    init {
+        require(role.isNotBlank() && role.length <= 120)
+        require(model.isNotBlank() && model.length <= 256)
+        if (provider.customEndpoint) AiProviderAdapters.forProvider(provider).validateBaseUrl(baseUrl)
+    }
+}
+
 data class AiAgentProfile(
     val id: String = "workspace-developer",
     val name: String = "Workspace developer",
@@ -23,6 +37,7 @@ data class AiAgentProfile(
     val modelOverride: String? = null,
     val customBaseUrlOverride: String? = null,
     val allowedToolNames: Set<String> = AiToolRegistry.DEFAULT_TOOL_NAMES,
+    val workers: List<AiWorker> = emptyList(),
     val maxAgentTasks: Int = 4,
     val maxToolRounds: Int = 4,
     val maxParallelAgents: Int = 3,
@@ -31,6 +46,7 @@ data class AiAgentProfile(
     val maxDependencyContextBytes: Long = 600L * 1024L,
 ) {
     init {
+        require(workers.size <= 4)
         require(maxAgentTasks in 1..4)
         require(maxToolRounds in 0..8)
         require(maxParallelAgents in 1..3)
@@ -75,7 +91,7 @@ data class AiAgentRunReport(
     val conflictingPaths: Set<String>,
     val auditTrail: List<AiAgentAuditEntry>,
 ) {
-    val succeeded: Boolean get() = taskResults.all {
+    val succeeded: Boolean get() = taskResults.isNotEmpty() && taskResults.all {
         it.status == AiAgentTaskStatus.COMPLETED
     }
 }
@@ -140,6 +156,7 @@ class AiAgentOrchestrator(
                 model = agentModel,
                 customBaseUrl = agentBaseUrl,
                 objective = objective,
+                maximumTasks = profile.maxAgentTasks,
                 files = files,
                 fallbackPolicy = fallbackPolicy,
                 fallbackModels = fallbackModels,
@@ -171,6 +188,9 @@ class AiAgentOrchestrator(
             },
         )
 
+        val routes = tasks.mapIndexed { index, task ->
+            task.id to profile.workers.getOrNull(index)
+        }.toMap()
         val completed = linkedMapOf<String, AiAgentTaskResult>()
         val pending = tasks.toMutableList()
         while (pending.isNotEmpty()) {
@@ -224,6 +244,9 @@ class AiAgentOrchestrator(
                                 availableFiles = taskFiles,
                                 completedResults = completed,
                             )
+                            val worker = routes[task.id]
+                            val destination = worker?.provider ?: agentProvider
+                            val chosenModel = worker?.model ?: agentModel
                             val prompt = buildString {
                                 appendLine("Main objective:")
                                 appendLine(objective)
@@ -244,15 +267,17 @@ class AiAgentOrchestrator(
                                 }
                                 appendLine()
                                 appendLine("Profile: " + profile.name + ". " + profile.role)
+                                worker?.let { appendLine("Specialty: " + it.role) }
                                 appendLine("Only return changes required for this assignment.")
                             }
-                            record(task.id, "started", task.title)
-                            onEvent(AiStreamEvent.Status("Agent " + task.title + " started", task.id))
+                            val label = listOfNotNull(worker?.role, destination.displayName, chosenModel).joinToString(" · ")
+                            record(task.id, "started", "$label — ${task.title}")
+                            onEvent(AiStreamEvent.Status("$label · ${task.title}", task.id))
                             try {
                                 val proposal = assistant.createWorkspaceProposal(
-                                    provider = agentProvider,
-                                    model = agentModel,
-                                    customBaseUrl = agentBaseUrl,
+                                    provider = destination,
+                                    model = chosenModel,
+                                    customBaseUrl = worker?.baseUrl ?: agentBaseUrl,
                                     task = prompt,
                                     files = scopedFiles,
                                     fallbackPolicy = fallbackPolicy,
@@ -277,6 +302,7 @@ class AiAgentOrchestrator(
                                     },
                                 )
                                 record(task.id, "completed", proposal.summary)
+                                onEvent(AiStreamEvent.Status("$label · complete", task.id))
                                 AiAgentTaskResult(task, AiAgentTaskStatus.COMPLETED, proposal)
                             } catch (cancelled: AiRequestCancelledException) {
                                 record(task.id, "cancelled", cancelled.message ?: "Request cancelled")
@@ -290,6 +316,7 @@ class AiAgentOrchestrator(
                                 throw cancelled
                             } catch (error: Exception) {
                                 record(task.id, "failed", error.message ?: error.javaClass.simpleName)
+                                onEvent(AiStreamEvent.Status("$label · failed", task.id))
                                 AiAgentTaskResult(
                                     task, AiAgentTaskStatus.FAILED, null,
                                     error.message ?: "Agent task failed",

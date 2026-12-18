@@ -36,7 +36,11 @@ enum class AiProvider(
     GOOGLE_GEMINI("google", "Google Gemini", "Google AI Studio API key"),
     ANTHROPIC("anthropic", "Anthropic Claude", "Anthropic API key"),
     OPENROUTER("openrouter", "OpenRouter", "OpenRouter API key"),
-    OPENAI_COMPATIBLE("custom", "OpenAI-compatible endpoint", "Provider API key", customEndpoint = true);
+    DEEPSEEK("deepseek", "DeepSeek", "DeepSeek API key"),
+    GROQ("groq", "Groq", "Groq API key"),
+    MISTRAL("mistral", "Mistral", "Mistral API key"),
+    XAI("xai", "xAI", "xAI API key"),
+    OPENAI_COMPATIBLE("custom", "Custom API", "Provider API key", customEndpoint = true);
 
     companion object {
         fun fromId(id: String?): AiProvider = entries.firstOrNull { it.id == id } ?: OPENAI
@@ -598,7 +602,9 @@ class WorkspaceAiAssistant(context: Context) {
         fallbackModels: Map<String, String> = emptyMap(),
         fallbackBaseUrls: Map<String, String> = emptyMap(),
         onEvent: (AiStreamEvent) -> Unit = {},
+        maximumTasks: Int = MAX_AGENT_TASKS,
     ): List<AiAgentTask> {
+        require(maximumTasks in 1..MAX_AGENT_TASKS)
         require(objective.isNotBlank()) { "Describe the task for the agent planner" }
         require(objective.length <= MAX_TASK_CHARS) { "The request is too long" }
         require(files.size <= MAX_FILES) { "Too many files were included in the agent context" }
@@ -607,14 +613,14 @@ class WorkspaceAiAssistant(context: Context) {
         val fileList = files.joinToString("\n") { "- " + it.path }
             .take(MAX_PLANNER_FILE_LIST_CHARS)
         val system = "You are AstraCode's task planner. Break a software development objective into " +
-            "one to four small, independently reviewable tasks. Use one task when work is tightly coupled. " +
+            "1 to $maximumTasks small, independently reviewable tasks. Use one task when work is tightly coupled. " +
             "Only create dependencies when a later task genuinely needs an earlier task's result. " +
             "Return only JSON with a tasks array. Every task must have id, title, instructions, expectedOutput, inputPaths, and dependsOn. " +
             "inputPaths must contain only exact paths from the provided list. Assign the smallest set of files needed for each task. " +
             "expectedOutput must describe a concrete, reviewable result."
         val user = "Objective:\n" + objective + "\n\nAvailable workspace files:\n" + fileList +
             "\n\nDo not propose shell commands, secrets, or direct file writes. Each agent returns a reviewable proposal."
-        val schema = agentPlanSchema()
+        val schema = agentPlanSchema(maximumTasks)
         val estimatedTokens = (
             user.toByteArray(StandardCharsets.UTF_8).size.toLong() +
                 system.toByteArray(StandardCharsets.UTF_8).size.toLong()
@@ -764,6 +770,7 @@ class WorkspaceAiAssistant(context: Context) {
                 AiProviderAdapters.forProvider(provider).streamingUrl(),
                 key, model, system, userContext, registry, enableTools, maxToolRounds, provider, onEvent,
             )
+            AiProvider.DEEPSEEK, AiProvider.GROQ, AiProvider.MISTRAL, AiProvider.XAI,
             AiProvider.OPENAI_COMPATIBLE -> chatToolLoop(
                 AiProviderAdapters.forProvider(provider).streamingUrl(customBaseUrl),
                 key, model, system, userContext, registry, enableTools, maxToolRounds, provider, onEvent,
@@ -1074,6 +1081,7 @@ class WorkspaceAiAssistant(context: Context) {
                     AiProviderAdapters.forProvider(provider).streamingUrl(), key, provider, body, onEvent,
                 )
             }
+            AiProvider.DEEPSEEK, AiProvider.GROQ, AiProvider.MISTRAL, AiProvider.XAI,
             AiProvider.OPENAI_COMPATIBLE -> {
                 val body = JSONObject().put("model", model).put("max_tokens", maxOutputTokens)
                     .put("messages", JSONArray()
@@ -1567,7 +1575,7 @@ class WorkspaceAiAssistant(context: Context) {
             .put("additionalProperties", false)
     }
 
-    private fun agentPlanSchema(): JSONObject {
+    private fun agentPlanSchema(maximumTasks: Int): JSONObject {
         val task = JSONObject().put("type", "object")
             .put(
                 "properties",
@@ -1591,7 +1599,7 @@ class WorkspaceAiAssistant(context: Context) {
             .put("type", "object")
             .put(
                 "properties",
-                JSONObject().put("tasks", JSONObject().put("type", "array").put("items", task)),
+                JSONObject().put("tasks", JSONObject().put("type", "array").put("maxItems", maximumTasks).put("items", task)),
             )
             .put("required", JSONArray().put("tasks"))
             .put("additionalProperties", false)

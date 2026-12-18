@@ -66,7 +66,7 @@ internal data class AiProviderAdapter(
             ) {
                 "The custom API base URL must use HTTPS and cannot contain credentials, query, or fragment"
             }
-            return value.trim().trimEnd('/')
+            return value.trim().trimEnd('/').removeSuffix("/chat/completions").removeSuffix("/models")
         }
 
         private fun appendEndpoint(baseUrl: String, suffix: String): String {
@@ -81,7 +81,15 @@ internal data class AiProviderAdapter(
 internal object AiProviderAdapters {
     private const val ANTHROPIC_API_VERSION = "2026-10-21"
 
+    private fun chatApi(provider: AiProvider, base: String) = provider to AiProviderAdapter(
+        provider, "$base/models", "$base/chat/completions", "Authorization", "Bearer ",
+    )
+
     private val adapters = mapOf(
+        chatApi(AiProvider.DEEPSEEK, "https://api.deepseek.com"),
+        chatApi(AiProvider.GROQ, "https://api.groq.com/openai/v1"),
+        chatApi(AiProvider.MISTRAL, "https://api.mistral.ai/v1"),
+        chatApi(AiProvider.XAI, "https://api.x.ai/v1"),
         AiProvider.OPENAI to AiProviderAdapter(
             provider = AiProvider.OPENAI,
             modelCatalogEndpoint = "https://api.openai.com/v1/models",

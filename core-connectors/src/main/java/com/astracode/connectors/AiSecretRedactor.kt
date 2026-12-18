@@ -36,6 +36,7 @@ object AiSecretRedactor {
         Regex("""(?i)\bnpm_[A-Za-z0-9]{30,}\b"""),
         Regex("""(?i)\bhf_[A-Za-z0-9]{20,}\b"""),
         Regex("""\bya29\.[A-Za-z0-9_-]{20,}\b"""),
+        Regex("""(?i)\b(?:gsk_|xai-)[A-Za-z0-9_-]{20,}\b"""),
         Regex("""(?i)\bshpat_[A-Za-z0-9]{20,}\b"""),
     )
 
