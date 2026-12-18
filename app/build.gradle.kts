@@ -9,18 +9,7 @@ plugins {
 group = "com.astracode"
 version = "0.1.0"
 
-// Bundle the same pinned Gradle wrapper we test, without maintaining a second binary in source.
-val starterAssets = layout.buildDirectory.dir("generated/starterAssets")
-val bundleStarterWrapper by tasks.registering(Sync::class) {
-    from(rootProject.projectDir) {
-        include("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties")
-        into("starter-wrapper")
-    }
-    into(starterAssets)
-}
-
 android {
-    sourceSets.getByName("main").assets.srcDir(starterAssets)
     namespace = "com.astracode.app"
     compileSdk = 36
 
@@ -47,7 +36,39 @@ android {
     }
 }
 
-tasks.named("preBuild") { dependsOn(bundleStarterWrapper) }
+// Build each starter from the exact wrapper shipped in this repository.
+abstract class BundleStarterWrapper : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val wrapperFiles: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        val root = outputDirectory.get().asFile.resolve("starter-wrapper")
+        for (source in wrapperFiles.files) {
+            val folder = if (source.name.startsWith("gradle-wrapper.")) root.resolve("gradle/wrapper") else root
+            folder.mkdirs()
+            source.copyTo(folder.resolve(source.name), overwrite = true)
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val wrapper = tasks.register<BundleStarterWrapper>("bundle${variant.name.replaceFirstChar { it.uppercase() }}StarterWrapper") {
+            wrapperFiles.from(
+                rootProject.file("gradlew"),
+                rootProject.file("gradlew.bat"),
+                rootProject.file("gradle/wrapper/gradle-wrapper.jar"),
+                rootProject.file("gradle/wrapper/gradle-wrapper.properties"),
+            )
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(wrapper, BundleStarterWrapper::outputDirectory)
+    }
+}
 
 kotlin {
     compilerOptions {
