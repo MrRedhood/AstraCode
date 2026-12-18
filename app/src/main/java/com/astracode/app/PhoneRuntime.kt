@@ -130,7 +130,7 @@ internal object PhoneRuntime {
         val args = arrayOf("-lc", script, "astracode") +
             (if (model.isEmpty()) emptyArray<String>() else arrayOf("--model", model))
         val output = background(context, args, request, 260_000L, linux)
-        return output.trim().ifBlank { error("No reply from \${agent.title}") }
+        return output.trim().ifBlank { error("No reply from ${agent.title}") }
     }
 
     private suspend fun background(

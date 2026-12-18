@@ -1,0 +1,356 @@
+package com.astracode.app
+
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.astracode.connectors.AiProvider
+import com.astracode.connectors.AiSecretRedactor
+import com.astracode.connectors.AiWorker
+import com.astracode.connectors.WorkspaceAiAssistant
+import com.astracode.filesystem.WorkspaceStorage
+import java.io.File
+import kotlinx.coroutines.*
+
+internal enum class StudioPage(val title: String) {
+    BUILD("Build"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview")
+}
+
+@Composable
+internal fun Note(text: String) {
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+internal fun SectionHeading(title: String) {
+    Text(title, Modifier.padding(top = 10.dp, bottom = 2.dp), color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: @Composable () -> Unit = {
+    Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (detail.isNotBlank()) Note(detail)
+            }
+            end()
+        }
+    }
+}
+
+@Composable
+internal fun StudioPanel(
+    initial: StudioPage, storage: WorkspaceStorage, shelf: ExtensionShelf,
+    assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
+    onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var page by remember { mutableStateOf(initial) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var pending by remember { mutableStateOf<PhoneBuild?>(null) }
+    var installing by remember { mutableStateOf<PackageGroup?>(null) }
+    var status by remember { mutableStateOf("") }
+    var logs by remember { mutableStateOf("") }
+    var artifact by remember { mutableStateOf<File?>(null) }
+    var granted by remember { mutableStateOf(PhoneRuntime.granted(context)) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = it
+        if (!it) status = "Enable Termux command permission in Android settings."
+    }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val file = artifact
+        if (uri != null && file != null) job = scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { out ->
+                        file.inputStream().use { check(it.copyTo(out) == file.length()) }
+                    }
+                }
+                status = "Exported debug ${file.extension.uppercase()}"
+            } catch (e: Exception) { status = e.message ?: "Export failed" }
+            finally { job = null }
+        }
+    }
+    DisposableEffect(artifact) {
+        val file = artifact
+        onDispose { file?.delete() }
+    }
+
+    Dialog(onDismissRequest = { if (job == null) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onDismiss, enabled = job == null) { Icon(Icons.Filled.ArrowBack, "Back to workspace") }
+                    Text(page.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    if (job != null) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioPage.entries.forEach { target ->
+                        FilterChip(page == target, { page = target; status = ""; logs = "" },
+                            { Text(target.title) }, enabled = job == null, modifier = Modifier.testTag("studio-${target.name}"))
+                    }
+                }
+                if (page == StudioPage.PREVIEW) {
+                    WorkspacePreview(storage)
+                } else key(page) {
+                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (page != StudioPage.EXTENSIONS && job == null) {
+                            if (!PhoneRuntime.installed(context)) {
+                                ActionRow("Get Termux", "For phone builds and CLI agents", {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/termux/termux-app/releases"))) }
+                                        .onFailure { status = "Open github.com/termux/termux-app/releases" }
+                                })
+                            } else if (!granted) {
+                                ActionRow("Connect Termux", "Allow local command execution", { permission.launch(RUN_PERMISSION) })
+                            }
+                        }
+                        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium)
+                        if (job != null && pending != null) TextButton({ job?.cancel() }) { Text("Stop build") }
+                        if (logs.isNotBlank()) {
+                            val scroll = rememberScrollState()
+                            LaunchedEffect(logs) { scroll.scrollTo(scroll.maxValue) }
+                            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                                SelectionContainer {
+                                    Text(logs, Modifier.fillMaxWidth().heightIn(max = 270.dp).verticalScroll(scroll).padding(12.dp),
+                                        fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        if (job == null) when (page) {
+                            StudioPage.BUILD -> {
+                                val binary = artifact
+                                if (binary != null) Button({ save.launch("app-debug." + binary.extension) }, Modifier.fillMaxWidth()) {
+                                    Text("Export " + binary.extension.uppercase())
+                                }
+                                Note("Uses a temporary copy in Termux. Install the Python bridge and required tools first.")
+                                if (dirty) Note("Save open edits first. Builds use files on disk.")
+                                SectionHeading("Android")
+                                PhoneBuild.entries.forEach { profile ->
+                                    if (profile == PhoneBuild.FLUTTER) SectionHeading("Other projects")
+                                    ActionRow(profile.label, when (profile) {
+                                        PhoneBuild.DEBUG -> "assembleDebug"
+                                        PhoneBuild.BUNDLE -> "bundleDebug"
+                                        else -> ""
+                                    }, {
+                                        if (granted) pending = profile else page = StudioPage.TOOLS
+                                    }) { Icon(Icons.Filled.PlayArrow, "Run " + profile.label) }
+                                }
+                                TextButton(onAdvanced) { Text("App runtime & custom Gradle tasks") }
+                            }
+                            StudioPage.TOOLS -> {
+                                Note("In Termux set allow-external-apps=true in ~/.termux/termux.properties, then run termux-reload-settings. Only grant access to apps you trust.")
+                                OutlinedButton({ runCatching { PhoneRuntime.openTerminal(context) }.onFailure { status = it.message.orEmpty() } },
+                                    Modifier.fillMaxWidth()) { Text("Open Termux") }
+                                SectionHeading("Packages")
+                                Note("Uses your configured package repositories. Android SDK and Flutter need compatible ARM64 packages. No repositories are added automatically.")
+                                PhoneRuntime.packages.forEach { group ->
+                                    ActionRow(group.label, group.packages, { installing = group }) {
+                                        Icon(Icons.Filled.Download, "Install " + group.label)
+                                    }
+                                }
+                                ActionRow("Android & Flutter setup", "TermuxVoid package guide", {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
+                                        Uri.parse("https://github.com/termuxvoid/flutter-termux/blob/main/BUILDING_APPS.md"))) }
+                                        .onFailure { status = it.message.orEmpty() }
+                                })
+                            }
+                            StudioPage.AGENTS -> {
+                                Button(onOpenPlanner, Modifier.fillMaxWidth()) { Text("Plan a workspace change") }
+                                WorkerSettings(preferences, assistant)
+                                SectionHeading("CLI accounts")
+                                CliAccounts(preferences)
+                            }
+                            StudioPage.EXTENSIONS -> ExtensionsPanel(shelf)
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+        }
+    }
+    installing?.let { group ->
+        AlertDialog(onDismissRequest = { installing = null }, title = { Text("Install " + group.label + "?") },
+            text = { Text("Termux will download packages and dependencies from its configured repositories.\n\npkg install " + group.packages) },
+            confirmButton = { TextButton({
+                installing = null
+                job = scope.launch {
+                    status = "Installing " + group.label
+                    logs = ""
+                    try {
+                        logs = PhoneRuntime.install(context, group)
+                        status = group.label + " ready"
+                    } catch (e: Exception) { status = e.message ?: "Installation failed" }
+                    finally { job = null }
+                }
+            }) { Text("Install") } },
+            dismissButton = { TextButton({ installing = null }) { Text("Cancel") } })
+    }
+    pending?.takeIf { job == null }?.let { profile ->
+        AlertDialog(onDismissRequest = { pending = null }, title = { Text("Run " + profile.label + "?") },
+            text = { Text("This copies saved project files into Termux. Build scripts can access its files, credentials and network. Only run trusted projects. The temporary copy is removed after the build.") },
+            confirmButton = { TextButton({
+                job = scope.launch {
+                    status = "Running " + profile.label
+                    logs = ""
+                    artifact = null
+                    val recent = StringBuilder()
+                    var published = 0L
+                    try {
+                        artifact = assembleOnPhone(context, storage, profile) { chunk ->
+                            recent.append(chunk)
+                            if (recent.length > 32_768) recent.delete(0, recent.length - 24_576)
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - published >= 250) {
+                                published = now
+                                val display = AiSecretRedactor.redact(recent.toString()).content
+                                scope.launch { logs = display }
+                            }
+                        }
+                        status = profile.label + " completed"
+                    } catch (cancelled: CancellationException) { status = "Build stopped" }
+                    catch (e: Exception) { status = AiSecretRedactor.redact(e.message ?: "Build failed").content }
+                    finally {
+                        logs = AiSecretRedactor.redact(recent.toString()).content
+                        pending = null
+                        job = null
+                    }
+                }
+            }) { Text("Run build") } },
+            dismissButton = { TextButton({ pending = null }) { Text("Cancel") } })
+    }
+}
+
+internal fun configuredWorkers(prefs: SharedPreferences): List<AiWorker> =
+    (0 until 4).mapNotNull { index ->
+        val provider = AiProvider.entries.firstOrNull { it.id == prefs.getString("worker_provider_$index", null) }
+            ?: return@mapNotNull null
+        val role = prefs.getString("worker_role_$index", null).orEmpty()
+        val model = prefs.getString("worker_model_$index", null).orEmpty()
+        val base = prefs.getString("worker_url_$index", null).orEmpty()
+        runCatching { AiWorker(role, provider, model, base) }.getOrNull()
+    }
+
+@Composable
+private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssistant) {
+    var team by remember { mutableStateOf(configuredWorkers(prefs)) }
+    var adding by remember { mutableStateOf(false) }
+    val choices = remember(adding) { AiProvider.entries.filter {
+        runCatching { assistant.hasApiKey(it) }.getOrDefault(false)
+    } }
+    var provider by remember { mutableStateOf(choices.firstOrNull() ?: AiProvider.OPENAI) }
+    var model by remember(provider) { mutableStateOf(prefs.getString("model_" + provider.id, "").orEmpty()) }
+    var role by remember(team) { mutableStateOf(listOf("Developer", "Test engineer", "Reviewer", "Maintainer", "").get(team.size)) }
+    var message by remember { mutableStateOf("") }
+    fun update(next: List<AiWorker>) {
+        val edit = prefs.edit()
+        repeat(4) { index ->
+            edit.putString("worker_provider_$index", next.getOrNull(index)?.provider?.id)
+            edit.putString("worker_role_$index", next.getOrNull(index)?.role)
+            edit.putString("worker_model_$index", next.getOrNull(index)?.model)
+            edit.putString("worker_url_$index", next.getOrNull(index)?.baseUrl)
+        }
+        edit.apply()
+        team = next
+    }
+    SectionHeading("Workspace team")
+    Note("In team mode, tasks go to these models in order. Extra tasks use the lead model. Workers receive their assigned files for review.")
+    team.forEachIndexed { index, worker ->
+        ActionRow(worker.role, worker.provider.displayName + " · " + worker.model, { update(team - worker) }) {
+            IconButton({ update(team.filterIndexed { i, _ -> i != index }) }) { Icon(Icons.Filled.RemoveCircleOutline, "Remove " + worker.role) }
+        }
+    }
+    if (!adding && team.size < 4) OutlinedButton({ adding = true }) { Text("Add worker") }
+    if (adding) {
+        if (choices.isEmpty()) Note("Connect a provider in Chat first.")
+        else {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                choices.forEach { option -> FilterChip(provider == option, { provider = option }, { Text(option.displayName) }) }
+            }
+            OutlinedTextField(role, { role = it.take(120) }, Modifier.fillMaxWidth(), label = { Text("Role") }, singleLine = true)
+            OutlinedTextField(model, { model = it.take(256) }, Modifier.fillMaxWidth(), label = { Text("Model ID") }, singleLine = true)
+            if (message.isNotEmpty()) Note(message)
+            Button({
+                val base = prefs.getString("base_url_" + provider.id, "").orEmpty()
+                runCatching { AiWorker(role.trim(), provider, model.trim(), base) }
+                    .onSuccess { update(team + it); adding = false }
+                    .onFailure { message = it.message.orEmpty() }
+            }, enabled = model.isNotBlank() && role.isNotBlank()) { Text("Add to team") }
+        }
+        TextButton({ adding = false }) { Text("Cancel") }
+    }
+}
+
+@Composable
+internal fun CliAccounts(prefs: SharedPreferences, selected: LocalAgent? = null) {
+    val context = LocalContext.current
+    var linux by remember { mutableStateOf(prefs.getBoolean("cli_debian", false)) }
+    var message by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf<AccountAction?>(null) }
+    fun launch(agent: LocalAgent, action: AccountAction) {
+        runCatching { PhoneRuntime.account(context, agent, action, linux) }
+            .onFailure { message = it.message ?: "Could not start CLI" }
+    }
+    Note("Install the vendor CLI in Termux or Debian first. Account credentials stay with the CLI.")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Use proot-distro Debian", Modifier.weight(1f))
+        Switch(linux, { linux = it; prefs.edit().putBoolean("cli_debian", it).apply() })
+    }
+    LocalAgent.entries.filter { selected == null || selected == it }.forEach { agent ->
+        ActionRow(agent.title, agent.command, { launch(agent, AccountAction.SIGN_IN) }) {
+            Text("Sign in", color = MaterialTheme.colorScheme.primary)
+        }
+        if (agent == LocalAgent.ANTIGRAVITY) {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                TextButton({ confirm = AccountAction.SWITCH }) { Text("Switch account") }
+                TextButton({ launch(agent, AccountAction.STATUS) }) { Text("Status") }
+                TextButton({ launch(agent, AccountAction.MODELS) }) { Text("Models") }
+                TextButton({ confirm = AccountAction.SIGN_OUT }) { Text("Sign out") }
+            }
+            TextButton({
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://antigravity.google/docs/install/?tab=cli"))) }
+                    .onFailure { message = it.message.orEmpty() }
+            }) { Text("Antigravity setup") }
+        }
+    }
+    if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
+    confirm?.let { action ->
+        AlertDialog(onDismissRequest = { confirm = null }, title = { Text("Sign out of Antigravity?") },
+            text = { Text("This signs out the current agy account in this environment." +
+                if (action == AccountAction.SWITCH) " You can then sign in with another Google account." else "") },
+            confirmButton = { TextButton({ confirm = null; launch(LocalAgent.ANTIGRAVITY, action) }) { Text("Continue") } },
+            dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } })
+    }
+}

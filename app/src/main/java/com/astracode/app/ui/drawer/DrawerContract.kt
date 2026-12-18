@@ -17,6 +17,7 @@ enum class DrawerAction {
     GoToDefinition, FindReferences, Hover,
     ConfigureLanguageServer, ConnectLanguageServer, DisconnectLanguageServer,
     OpenTerminal, OpenGitChanges, RunTests, OpenConfig, OpenExplorer,
+    Build, Chat, Agents, Extensions, Toolchains, Preview, Recovery,
 }
 
 @Immutable

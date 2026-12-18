@@ -55,6 +55,7 @@ fun SearchScreen(
     onPreviewPath: (String) -> Unit,
     onClosePreview: () -> Unit,
 ) {
+    val filters = remember { androidx.compose.runtime.mutableStateOf(false) }
     var query = remember { androidx.compose.runtime.mutableStateOf("") }
     var extension = remember { androidx.compose.runtime.mutableStateOf("") }
     var minimumSize = remember { androidx.compose.runtime.mutableStateOf("") }
@@ -71,9 +72,7 @@ fun SearchScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("FIND IN WORKSPACE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.5.sp)
             Text("Search & inspect", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            Text("Search names and paths, then inspect files before changing anything.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
 
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
@@ -86,35 +85,40 @@ fun SearchScreen(
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                 )
-                OutlinedTextField(
-                    value = extension.value,
-                    onValueChange = { extension.value = it.removePrefix(".") },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Extension (optional, e.g. kt)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = minimumSize.value,
-                        onValueChange = { minimumSize.value = it.filter(Char::isDigit) },
-                        modifier = Modifier.weight(1f),
-                        label = { Text("Min bytes") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    OutlinedTextField(
-                        value = maximumSize.value,
-                        onValueChange = { maximumSize.value = it.filter(Char::isDigit) },
-                        modifier = Modifier.weight(1f),
-                        label = { Text("Max bytes") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                    )
+                TextButton(onClick = { filters.value = !filters.value }) {
+                    Text(if (filters.value) "Hide filters" else "File type & size")
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = includeHidden.value, onCheckedChange = { includeHidden.value = it })
-                    Text("Include hidden files and folders", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                if (filters.value) {
+                    OutlinedTextField(
+                        value = extension.value,
+                        onValueChange = { extension.value = it.removePrefix(".") },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Extension (optional, e.g. kt)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = minimumSize.value,
+                            onValueChange = { minimumSize.value = it.filter(Char::isDigit) },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("Min bytes") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        OutlinedTextField(
+                            value = maximumSize.value,
+                            onValueChange = { maximumSize.value = it.filter(Char::isDigit) },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("Max bytes") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = includeHidden.value, onCheckedChange = { includeHidden.value = it })
+                        Text("Include hidden files and folders", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 Button(
                     onClick = { onSearch(query.value, extension.value, minimumSize.value, maximumSize.value, includeHidden.value) },

@@ -1080,6 +1080,9 @@ private fun FileManagementScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val workspaceAiAssistant = remember(context) { WorkspaceAiAssistant(context) }
+    val shelf = remember(context) { ExtensionShelf(context) }
+    LaunchedEffect(shelf) { shelf.reload() }
+    var studioPage by remember(storage) { mutableStateOf<StudioPage?>(null) }
     val aiConversationStore = remember(context) { AiConversationStore(context) }
     val aiPreferences = remember(context) {
         context.getSharedPreferences("astracode_ai_preferences", Context.MODE_PRIVATE)
@@ -1586,7 +1589,9 @@ private fun FileManagementScreen(
         val requestedAgentProvider = aiAgentProviderOverrideId
             .takeIf { it.isNotBlank() }
             ?.let { AiProvider.fromId(it) }
+        val taskWithSkills = shelf.withSkills(task)
         val requestedAgentProfile = AiAgentProfile(
+            workers = if (requestedAgentWorkflow) configuredWorkers(aiPreferences) else emptyList(),
             name = aiAgentProfileName.trim().ifBlank { "Workspace developer" }.take(80),
             role = aiAgentProfileRole.trim().ifBlank {
                 "Inspect the workspace, implement the assigned changes, and return reviewable proposals."
@@ -1799,7 +1804,7 @@ private fun FileManagementScreen(
                             appendLine()
                         }
                         appendLine("Current user request (this request takes priority):")
-                        appendLine(task)
+                        appendLine(taskWithSkills)
                     }
                     val estimatedInputTokens = (
                         effectiveTask.toByteArray(Charsets.UTF_8).size.toLong() +
@@ -3912,7 +3917,7 @@ private fun FileManagementScreen(
         statusMessage = null
     }
 
-    val hasModalUi = showNewFileDialog || showNewFolderDialog || pendingDeletePath != null ||
+    val hasModalUi = studioPage != null || showNewFileDialog || showNewFolderDialog || pendingDeletePath != null ||
         showWorkspaceTree || showEditorDrawer || showRecentFilesDialog || showGoToLineDialog ||
         contextMenuEntry != null || treeContextEntry != null || changePathEntry != null || operationEntry != null || syncEntry != null ||
         treeWorkspaceContextEntry != null || showCreateWorkspaceDialog || renameWorkspaceEntry != null ||
@@ -4143,6 +4148,7 @@ private fun FileManagementScreen(
                     val panelKey = panelDocumentId?.let { "document:$it" } ?: "workspace:$panelPath"
                     key(panelKey) {
                         EditorPanel(
+                            shelf = shelf,
                             path = panelPath,
                             text = editorText,
                             readOnly = replacingOldestTab || selectedDocument?.writable == false,
@@ -4203,6 +4209,15 @@ private fun FileManagementScreen(
             } else {
                 when (activeMainScreen) {
                     Screen.Editor -> EditorWelcomeScreen(
+                        recent = editorTabs.asReversed().filterNot { it.isLoading }.map { it.path },
+                        onResume = { openWorkspaceEditorPath(it) },
+                        onNewFile = {
+                            newItemParentDirectory = currentDirectory
+                            newFileName = ""
+                            showNewFileDialog = true
+                        },
+                        onBuild = { studioPage = StudioPage.BUILD },
+                        onTerminal = { showTerminalPanel = true },
                         modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
                         workspaceName = workspaceDisplayName,
                         onOpenProjectFiles = { showWorkspaceTree = true },
@@ -4431,6 +4446,7 @@ private fun FileManagementScreen(
                 }
 
                 AstraCodeBottomNav(
+                    onBuild = { studioPage = StudioPage.BUILD },
                     currentScreen = activeMainScreen,
                     onTabSelected = { screen ->
                         if (screen != activeMainScreen) screenBackStack.add(activeMainScreen)
@@ -4449,6 +4465,29 @@ private fun FileManagementScreen(
         }
     }
 
+    fun openPlanner() {
+        if (aiBusy) return
+        val provider = AiProvider.fromId(aiPreferences.getString("provider", "openai"))
+        aiProvider = provider
+        aiModel = aiPreferences.getString("model_" + provider.id, "").orEmpty()
+        aiCustomBaseUrl = aiPreferences.getString("base_url_" + provider.id, "").orEmpty()
+        aiApiKeyInput = ""
+        aiKeyRefresh++
+        aiModelCatalog = emptyList()
+        aiModels = emptyList()
+        showAiChat = false
+        studioPage = null
+        showAiWorkspacePlanner = true
+    }
+    studioPage?.let { page ->
+        StudioPanel(
+            initial = page, storage = storage, shelf = shelf,
+            preferences = aiPreferences, assistant = workspaceAiAssistant, dirty = dirtyWorkspaceBufferCount > 0,
+            onOpenPlanner = ::openPlanner,
+            onAdvanced = { studioPage = null; showBuildPanel = true },
+            onDismiss = { studioPage = null },
+        )
+    }
     if (!hasModalUi) {
         FloatingAiAssistantButton(
             preferences = aiPreferences,
@@ -4489,12 +4528,7 @@ private fun FileManagementScreen(
                 preferences = aiPreferences,
                 initialPrompt = aiPrompt,
                 onClose = { showAiChat = false },
-                onOpenWorkspacePlanner = {
-                    if (!aiBusy) {
-                        showAiChat = false
-                        showAiWorkspacePlanner = true
-                    }
-                },
+                onOpenWorkspacePlanner = ::openPlanner,
             )
         }
     }
@@ -4572,6 +4606,25 @@ private fun FileManagementScreen(
                         else requestCloseEditorTab(event.path)
                     }
                     is DrawerEvent.Action -> when (event.action) {
+                        DrawerAction.Chat -> {
+                            showEditorDrawer = false
+                            showAiChat = true
+                        }
+                        DrawerAction.Recovery -> {
+                            showEditorDrawer = false
+                            showWorkspaceSafety = true
+                        }
+                        DrawerAction.Build, DrawerAction.Toolchains, DrawerAction.Agents,
+                        DrawerAction.Extensions, DrawerAction.Preview -> {
+                            showEditorDrawer = false
+                            studioPage = when (event.action) {
+                                DrawerAction.Build -> StudioPage.BUILD
+                                DrawerAction.Toolchains -> StudioPage.TOOLS
+                                DrawerAction.Agents -> StudioPage.AGENTS
+                                DrawerAction.Preview -> StudioPage.PREVIEW
+                                else -> StudioPage.EXTENSIONS
+                            }
+                        }
                         DrawerAction.CreateWorkspace -> {
                             showEditorDrawer = false
                             newWorkspaceName = ""
@@ -6131,7 +6184,7 @@ private fun FileManagementScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        "Runs the Gradle wrapper for the active private workspace. It requires a compatible ARM64 JDK in the app runtime folder. SAF Document Tree workspaces are not supported by this first build path.",
+                        "Private workspaces only. Requires a compatible JDK in the app runtime folder.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -6352,692 +6405,710 @@ private fun FileManagementScreen(
         val containsDelete = proposal?.changes?.any {
             it.operation == AiChangeOperation.DELETE
         } == true
+        var plannerPage by remember { mutableStateOf("Task") }
         AlertDialog(
             onDismissRequest = { if (!aiBusy) showAiWorkspacePlanner = false },
-            title = { Text("AI settings & workspace agent") },
+            title = {
+                Column {
+                    Text("Workspace agent")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf("Task", "Model", "Team", "Context").forEach { page ->
+                            androidx.compose.material3.FilterChip(plannerPage == page, { plannerPage = page },
+                                { Text(page) }, enabled = !aiBusy)
+                        }
+                    }
+                }
+            },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 580.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(key(plannerPage) { rememberScrollState() }),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = { aiProviderMenuExpanded = true },
-                            enabled = !aiBusy && !aiCapabilitySaving,
-                        ) { Text("Provider: " + aiProvider.displayName + " ▾") }
-                        DropdownMenu(
-                            expanded = aiProviderMenuExpanded,
-                            onDismissRequest = { aiProviderMenuExpanded = false },
+                    if (plannerPage == "Model") {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            AiProvider.entries.forEach { provider ->
-                                DropdownMenuItem(
-                                    text = { Text(provider.displayName) },
-                                    onClick = {
-                                        aiProvider = provider
-                                        aiPreferences.edit().putString("provider", provider.id).apply()
-                                        aiProviderMenuExpanded = false
-                                        aiApiKeyInput = ""
-                                        aiModels = emptyList()
-                                        aiModelCatalog = emptyList()
-                                        aiModelMenuExpanded = false
-                                        aiLoadingModels = false
-                                        aiStreamingPreview = ""
-                                        aiProgressEvents = emptyList()
-                                        aiProposal = null
-                                        aiMessage = null
-                                        aiKeyRefresh++
+                            TextButton(
+                                onClick = { aiProviderMenuExpanded = true },
+                                enabled = !aiBusy && !aiCapabilitySaving,
+                            ) { Text("Provider: " + aiProvider.displayName + " ▾") }
+                            DropdownMenu(
+                                expanded = aiProviderMenuExpanded,
+                                onDismissRequest = { aiProviderMenuExpanded = false },
+                            ) {
+                                AiProvider.entries.forEach { provider ->
+                                    DropdownMenuItem(
+                                        text = { Text(provider.displayName) },
+                                        onClick = {
+                                            aiProvider = provider
+                                            aiPreferences.edit().putString("provider", provider.id).apply()
+                                            aiProviderMenuExpanded = false
+                                            aiApiKeyInput = ""
+                                            aiModels = emptyList()
+                                            aiModelCatalog = emptyList()
+                                            aiModelMenuExpanded = false
+                                            aiLoadingModels = false
+                                            aiStreamingPreview = ""
+                                            aiProgressEvents = emptyList()
+                                            aiProposal = null
+                                            aiMessage = null
+                                            aiKeyRefresh++
+                                        },
+                                    )
+                                }
+                            }
+                            Text(
+                                if (aiHasApiKey) "Connected" else "Not connected",
+                                color = if (aiHasApiKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        if (aiProvider.customEndpoint) {
+                            OutlinedTextField(
+                                value = aiCustomBaseUrl,
+                                onValueChange = {
+                                    aiCustomBaseUrl = it
+                                    aiPreferences.edit().putString("base_url_" + aiProvider.id, it).apply()
+                                    aiModels = emptyList()
+                                    aiModelCatalog = emptyList()
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("ai-custom-endpoint-input"),
+                                label = { Text("OpenAI-compatible HTTPS API base URL") },
+                                placeholder = { Text("https://api.example.com/v1") },
+                                singleLine = true,
+                                enabled = !aiBusy,
+                            )
+                        }
+                        OutlinedTextField(
+                            value = aiModel,
+                            onValueChange = {
+                                aiModel = it
+                                aiPreferences.edit().putString("model_" + aiProvider.id, it).apply()
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("ai-model-input"),
+                            label = { Text("Model ID") },
+                            placeholder = { Text("Load models or enter a model ID") },
+                            singleLine = true,
+                            enabled = !aiBusy,
+                        )
+                        selectedCapability?.let { capability ->
+                            Text(
+                                "Selected model: " + capability.capabilitySummary() +
+                                    " · source: " + capability.source.name.lowercase().replace("_", " "),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        } ?: Text(
+                            "Model capability data is not available for this manually entered or unlisted model. Unknown does not mean unsupported.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (aiModel.isNotBlank()) {
+                            Text(
+                                "Manual verification (only confirm values you checked in the provider's model documentation)",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            OutlinedTextField(
+                                value = aiManualContextTokens,
+                                onValueChange = { value ->
+                                    if (value.length <= 10 && value.all { it.isDigit() }) {
+                                        aiManualContextTokens = value
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("ai-model-context-input"),
+                                label = { Text("Verified context window in tokens") },
+                                placeholder = { Text("Example: 200000") },
+                                singleLine = true,
+                                enabled = !aiBusy && !aiCapabilitySaving,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = aiManualToolCalling,
+                                    onCheckedChange = { checked ->
+                                        aiManualToolCalling = checked
                                     },
+                                    enabled = !aiBusy && !aiCapabilitySaving &&
+                                        selectedCapabilityBase?.supportsToolCalling != AiCapabilitySupport.SUPPORTED &&
+                                        selectedCapabilityBase?.supportsToolCalling != AiCapabilitySupport.UNSUPPORTED,
                                 )
+                                Text(
+                                    "I verified this model supports function/tool calling",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = aiManualStreaming,
+                                    onCheckedChange = { checked ->
+                                        aiManualStreaming = checked
+                                    },
+                                    enabled = !aiBusy && !aiCapabilitySaving &&
+                                        selectedCapabilityBase?.supportsStreaming != AiCapabilitySupport.SUPPORTED &&
+                                        selectedCapabilityBase?.supportsStreaming != AiCapabilitySupport.UNSUPPORTED,
+                                )
+                                Text(
+                                    "I verified this model supports streaming responses",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            Text(
+                                "These confirmations are saved for this provider/model and are used when assessing explicit fallback destinations. They do not change the provider's actual API support.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            OutlinedButton(
+                                onClick = { persistModelCapabilityOverrides() },
+                                enabled = !aiBusy && !aiCapabilitySaving,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(if (aiCapabilitySaving) "Saving verification…" else "Save verified capabilities")
+                            }
+                        }
+                        if (aiModelCatalog.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Model capability matrix", style = MaterialTheme.typography.labelMedium)
+                                aiModelCatalog.take(12).forEach { capability ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(
+                                            capability.displayName + " · " + capability.modelId,
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                        Text(
+                                            capability.capabilitySummary(),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    Divider()
+                                }
+                                if (aiModelCatalog.size > 12) {
+                                    Text(
+                                        "Showing 12 of " + aiModelCatalog.size + " models. Use the model selector to choose others.",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                             }
                         }
                         Text(
-                            if (aiHasApiKey) "Connected" else "Not connected",
-                            color = if (aiHasApiKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            "Test connection sends a short streamed request to the selected model. The provider may charge a small amount for these test tokens.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelSmall,
                         )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Conversation", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                aiConversationThread?.title ?: "New conversation",
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        TextButton(
-                            onClick = { startNewAiConversation() },
-                            enabled = !aiBusy,
-                        ) { Text("New") }
-                        TextButton(
-                            onClick = {
-                                aiConversationSearch = ""
-                                aiShowHistoryDialog = true
-                            },
-                            enabled = !aiBusy,
-                        ) { Text("History") }
-                    }
-                    if (aiConversationMessages.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            aiConversationMessages.takeLast(5).forEach { message ->
-                                val roleLabel = when (message.role) {
-                                    AiConversationRole.USER -> "You"
-                                    AiConversationRole.ASSISTANT -> "AstraCode"
-                                    AiConversationRole.SYSTEM -> "System"
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Text(roleLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(
-                                        message.content.replace("\n", " ").take(220),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val telemetry = buildList {
-                                        message.estimatedInputTokens?.let { add("~" + it + " input tokens") }
-                                        message.durationMillis?.let { add((it / 1_000.0).let { seconds ->
-                                            String.format("%.1f s", seconds)
-                                        }) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    val selectedProvider = aiProvider
+                                    val selectedModel = aiModel.trim()
+                                    val selectedEndpoint = aiCustomBaseUrl
+                                    scope.launch {
+                                        workspaceAiAssistant.beginOperation()
+                                        aiTestingConnection = true
+                                        try {
+                                            val result = runCatchingCancellable {
+                                                withContext(Dispatchers.IO) {
+                                                    workspaceAiAssistant.testConnection(
+                                                        selectedProvider,
+                                                        selectedModel,
+                                                        selectedEndpoint,
+                                                    )
+                                                }
+                                            }
+                                            if (
+                                                aiProvider == selectedProvider &&
+                                                aiModel.trim() == selectedModel &&
+                                                aiCustomBaseUrl == selectedEndpoint
+                                            ) {
+                                                result.onSuccess { connection ->
+                                                    aiMessage = connection.message + " · " +
+                                                        connection.elapsedMillis + " ms"
+                                                }.onFailure { error ->
+                                                    aiMessage = error.message ?: "Connection test failed."
+                                                }
+                                            }
+                                        } finally {
+                                            aiTestingConnection = false
+                                        }
                                     }
-                                    if (telemetry.isNotEmpty()) {
-                                        Text(
-                                            telemetry.joinToString(" · "),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            style = MaterialTheme.typography.labelSmall,
+                                },
+                                enabled = !aiBusy && !aiTestingConnection && !aiLoadingModels && aiHasApiKey &&
+                                    aiModel.isNotBlank() &&
+                                    (!aiProvider.customEndpoint || aiCustomBaseUrl.isNotBlank()),
+                            ) { Text(if (aiTestingConnection) "Testing…" else "Test connection") }
+                            if (aiTestingConnection) {
+                                TextButton(
+                                    onClick = { workspaceAiAssistant.cancelActiveRequests() },
+                                    modifier = Modifier.testTag("ai-stop-connection-test"),
+                                ) { Text("Stop test") }
+                            }
+                            TextButton(
+                                onClick = {
+                                    val selectedProvider = aiProvider
+                                    val selectedEndpoint = aiCustomBaseUrl
+                                    scope.launch {
+                                        workspaceAiAssistant.beginOperation()
+                                        aiLoadingModels = true
+                                        val result = runCatchingCancellable {
+                                            withContext(Dispatchers.IO) {
+                                                workspaceAiAssistant.fetchModelCatalog(selectedProvider, selectedEndpoint)
+                                            }
+                                        }
+                                        if (aiProvider == selectedProvider) {
+                                            result.onSuccess { models ->
+                                                aiModelCatalog = models
+                                                aiModels = models.map { it.modelId }
+                                                aiModelMenuExpanded = models.isNotEmpty()
+                                                val known = models.firstOrNull { it.modelId == aiModel }
+                                                aiMessage = if (models.isEmpty()) {
+                                                    "No models were listed. You can still enter a model ID manually."
+                                                } else if (known != null) {
+                                                    "Loaded " + models.size + " model(s). " + known.capabilitySummary()
+                                                } else {
+                                                    "Loaded " + models.size + " model(s). Choose one below."
+                                                }
+                                            }.onFailure { error ->
+                                                aiMessage = error.message ?: "Could not load models."
+                                            }
+                                            aiLoadingModels = false
+                                        }
+                                    }
+                                },
+                                enabled = !aiBusy && !aiLoadingModels && !aiTestingConnection && aiHasApiKey &&
+                                    (!aiProvider.customEndpoint || aiCustomBaseUrl.isNotBlank()),
+                            ) { Text(if (aiLoadingModels) "Loading…" else "Load models") }
+                            if (aiLoadingModels) {
+                                TextButton(
+                                    onClick = { workspaceAiAssistant.cancelActiveRequests() },
+                                    modifier = Modifier.testTag("ai-stop-model-load"),
+                                ) { Text("Stop loading") }
+                            }
+                            Box {
+                                TextButton(
+                                    onClick = { aiModelMenuExpanded = true },
+                                    enabled = !aiBusy && aiModels.isNotEmpty(),
+                                ) { Text("Choose model ▾") }
+                                DropdownMenu(
+                                    expanded = aiModelMenuExpanded,
+                                    onDismissRequest = { aiModelMenuExpanded = false },
+                                ) {
+                                    aiModels.forEach { modelId ->
+                                        DropdownMenuItem(
+                                            text = { Text(modelId) },
+                                            onClick = {
+                                                aiModel = modelId
+                                                aiPreferences.edit()
+                                                    .putString("model_" + aiProvider.id, modelId).apply()
+                                                aiModelMenuExpanded = false
+                                            },
                                         )
                                     }
                                 }
                             }
                         }
-                    }
-                    Text(
-                        "Each provider has its own encrypted API key. Selected source files and enabled diagnostics/terminal context are sent to the selected API. Continuing a thread also sends its recent saved history. Conversation history is stored in this app's private on-device database and is not separately encrypted. OpenRouter may forward request content to a model host. API keys are encrypted at rest with Android Keystore but can be exposed on a compromised device while in use.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = aiFallbackEnabled,
-                            onCheckedChange = { enabled ->
-                                aiFallbackEnabled = enabled
-                                aiPreferences.edit().putBoolean("fallback_enabled", enabled).apply()
-                            },
+                        OutlinedTextField(
+                            value = aiApiKeyInput,
+                            onValueChange = { aiApiKeyInput = it },
+                            modifier = Modifier.fillMaxWidth().testTag("ai-api-key-input"),
+                            label = { Text(if (aiHasApiKey) "Replace API key (optional)" else aiProvider.keyLabel) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
                             enabled = !aiBusy,
                         )
-                        Text("Allow automatic fallback to providers I select below")
-                    }
-                    if (aiFallbackEnabled) {
-                        Text(
-                            "A fallback sends the same task and selected source context to another provider. It is disabled unless you select destinations here. To use an undocumented model as a fallback, select that provider first, verify its model capabilities, then return here.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        AiProvider.entries.filterNot { it == aiProvider }.forEach { fallbackProvider ->
-                            val fallbackHasKey = runCatching {
-                                workspaceAiAssistant.hasApiKey(fallbackProvider)
-                            }.getOrDefault(false)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = fallbackProvider.id in aiFallbackProviderIds,
-                                    onCheckedChange = { checked ->
-                                        val next = if (checked) {
-                                            aiFallbackProviderIds + fallbackProvider.id
-                                        } else {
-                                            aiFallbackProviderIds - fallbackProvider.id
-                                        }
-                                        aiFallbackProviderIds = next
-                                        aiPreferences.edit()
-                                            .putStringSet("fallback_providers", next.toSet())
-                                            .apply()
-                                    },
-                                    enabled = !aiBusy && fallbackHasKey,
-                                )
-                                Text(
-                                    fallbackProvider.displayName +
-                                        if (fallbackHasKey) "" else " · API key not saved",
-                                    color = if (fallbackHasKey) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = aiUseAgentWorkflow,
-                            onCheckedChange = { enabled ->
-                                aiUseAgentWorkflow = enabled
-                                aiPreferences.edit().putBoolean("agent_workflow_enabled", enabled).apply()
-                            },
-                            enabled = !aiBusy,
-                        )
-                        Text("Use agent workflow: split the task and run independent agents")
-                    }
-                    if (aiUseAgentWorkflow) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Agent profile", style = MaterialTheme.typography.labelMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(
-                                onClick = { aiAgentProviderMenuExpanded = true },
+                                onClick = {
+                                    runCatching { workspaceAiAssistant.saveApiKey(aiProvider, aiApiKeyInput) }
+                                        .onSuccess {
+                                            aiKeyRefresh++
+                                            aiApiKeyInput = ""
+                                            aiMessage = "Encrypted API key saved for " + aiProvider.displayName + "."
+                                        }
+                                        .onFailure { error ->
+                                            aiMessage = error.message ?: "The API key could not be saved."
+                                        }
+                                },
+                                enabled = !aiBusy && aiApiKeyInput.isNotBlank(),
+                            ) { Text("Save key") }
+                            TextButton(
+                                onClick = {
+                                    runCatching { workspaceAiAssistant.removeApiKey(aiProvider) }
+                                        .onSuccess {
+                                            aiKeyRefresh++
+                                            aiApiKeyInput = ""
+                                            aiModels = emptyList()
+                                            aiModelCatalog = emptyList()
+                                            aiProposal = null
+                                            aiMessage = "Saved " + aiProvider.displayName + " API key removed."
+                                        }
+                                        .onFailure { error ->
+                                            aiMessage = error.message ?: "The API key could not be removed."
+                                        }
+                                },
+                                enabled = !aiBusy && aiHasApiKey,
+                            ) { Text("Remove key") }
+                        }
+                    } else if (plannerPage == "Team") {
+                        Note("Assign models in Tools → Agents. Workers can read assigned files and propose changes.")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = aiUseAgentWorkflow,
+                                onCheckedChange = { enabled ->
+                                    aiUseAgentWorkflow = enabled
+                                    aiPreferences.edit().putBoolean("agent_workflow_enabled", enabled).apply()
+                                },
                                 enabled = !aiBusy,
-                            ) {
-                                val label = aiAgentProviderOverrideId
-                                    .takeIf { it.isNotBlank() }
-                                    ?.let { AiProvider.fromId(it).displayName }
-                                    ?: ("Use main provider · " + aiProvider.displayName)
-                                Text("Provider: " + label + " ▾")
-                            }
-                            DropdownMenu(
-                                expanded = aiAgentProviderMenuExpanded,
-                                onDismissRequest = { aiAgentProviderMenuExpanded = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Use main provider") },
-                                    onClick = {
-                                        aiAgentProviderOverrideId = ""
-                                        aiPreferences.edit().putString("agent_provider_override", "").apply()
-                                        aiAgentProviderMenuExpanded = false
-                                    },
-                                )
-                                AiProvider.entries.forEach { agentProvider ->
+                            )
+                            Text("Split work across agents")
+                        }
+                        if (aiUseAgentWorkflow) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Agent profile", style = MaterialTheme.typography.labelMedium)
+                                TextButton(
+                                    onClick = { aiAgentProviderMenuExpanded = true },
+                                    enabled = !aiBusy,
+                                ) {
+                                    val label = aiAgentProviderOverrideId
+                                        .takeIf { it.isNotBlank() }
+                                        ?.let { AiProvider.fromId(it).displayName }
+                                        ?: ("Use main provider · " + aiProvider.displayName)
+                                    Text("Provider: " + label + " ▾")
+                                }
+                                DropdownMenu(
+                                    expanded = aiAgentProviderMenuExpanded,
+                                    onDismissRequest = { aiAgentProviderMenuExpanded = false },
+                                ) {
                                     DropdownMenuItem(
-                                        text = { Text(agentProvider.displayName) },
+                                        text = { Text("Use main provider") },
                                         onClick = {
-                                            aiAgentProviderOverrideId = agentProvider.id
-                                            aiPreferences.edit()
-                                                .putString("agent_provider_override", agentProvider.id)
-                                                .apply()
+                                            aiAgentProviderOverrideId = ""
+                                            aiPreferences.edit().putString("agent_provider_override", "").apply()
                                             aiAgentProviderMenuExpanded = false
                                         },
                                     )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = aiAgentProfileName,
-                                onValueChange = {
-                                    aiAgentProfileName = it
-                                    aiPreferences.edit().putString("agent_profile_name", it).apply()
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("ai-agent-profile-name"),
-                                label = { Text("Agent profile name") },
-                                singleLine = true,
-                                enabled = !aiBusy,
-                            )
-                            OutlinedTextField(
-                                value = aiAgentProfileRole,
-                                onValueChange = {
-                                    aiAgentProfileRole = it
-                                    aiPreferences.edit().putString("agent_profile_role", it).apply()
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("ai-agent-profile-role"),
-                                label = { Text("Agent role and instructions") },
-                                minLines = 2,
-                                maxLines = 4,
-                                enabled = !aiBusy,
-                            )
-                            OutlinedTextField(
-                                value = aiAgentModelOverride,
-                                onValueChange = {
-                                    aiAgentModelOverride = it
-                                    aiPreferences.edit().putString("agent_model_override", it).apply()
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("ai-agent-model-override"),
-                                label = { Text("Agent model override (optional)") },
-                                placeholder = { Text("Leave blank to use the main model") },
-                                singleLine = true,
-                                enabled = !aiBusy,
-                            )
-                            Text("Allowed agent tools", style = MaterialTheme.typography.labelMedium)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = aiAgentAllowListFiles,
-                                    onCheckedChange = {
-                                        aiAgentAllowListFiles = it
-                                        aiPreferences.edit().putBoolean("agent_tool_list_files", it).apply()
-                                    },
-                                    enabled = !aiBusy,
-                                )
-                                Text("List selected files")
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = aiAgentAllowReadFile,
-                                    onCheckedChange = {
-                                        aiAgentAllowReadFile = it
-                                        aiPreferences.edit().putBoolean("agent_tool_read_file", it).apply()
-                                    },
-                                    enabled = !aiBusy,
-                                )
-                                Text("Read selected files")
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = aiAgentAllowSearch,
-                                    onCheckedChange = {
-                                        aiAgentAllowSearch = it
-                                        aiPreferences.edit().putBoolean("agent_tool_search", it).apply()
-                                    },
-                                    enabled = !aiBusy,
-                                )
-                                Text("Search selected files")
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = aiAgentMaxParallelText,
-                                    onValueChange = {
-                                        if (it.length <= 1 && it.all(Char::isDigit)) {
-                                            aiAgentMaxParallelText = it
-                                            aiPreferences.edit().putString("agent_max_parallel", it).apply()
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f).testTag("ai-agent-parallel-limit"),
-                                    label = { Text("Parallel (1–3)") },
-                                    singleLine = true,
-                                    enabled = !aiBusy,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                )
-                                OutlinedTextField(
-                                    value = aiAgentMaxTasksText,
-                                    onValueChange = {
-                                        if (it.length <= 1 && it.all(Char::isDigit)) {
-                                            aiAgentMaxTasksText = it
-                                            aiPreferences.edit().putString("agent_max_tasks", it).apply()
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f).testTag("ai-agent-task-limit"),
-                                    label = { Text("Tasks (1–4)") },
-                                    singleLine = true,
-                                    enabled = !aiBusy,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                )
-                                OutlinedTextField(
-                                    value = aiAgentMaxRoundsText,
-                                    onValueChange = {
-                                        if (it.length <= 1 && it.all(Char::isDigit)) {
-                                            aiAgentMaxRoundsText = it
-                                            aiPreferences.edit().putString("agent_max_tool_rounds", it).apply()
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f).testTag("ai-agent-tool-round-limit"),
-                                    label = { Text("Tool rounds (0–8)") },
-                                    singleLine = true,
-                                    enabled = !aiBusy,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                )
-                            }
-                            OutlinedTextField(
-                                value = aiAgentContextKiBText,
-                                onValueChange = {
-                                    if (it.length <= 4 && it.all(Char::isDigit)) {
-                                        aiAgentContextKiBText = it
-                                        aiPreferences.edit().putString("agent_context_kib", it).apply()
+                                    AiProvider.entries.forEach { agentProvider ->
+                                        DropdownMenuItem(
+                                            text = { Text(agentProvider.displayName) },
+                                            onClick = {
+                                                aiAgentProviderOverrideId = agentProvider.id
+                                                aiPreferences.edit()
+                                                    .putString("agent_provider_override", agentProvider.id)
+                                                    .apply()
+                                                aiAgentProviderMenuExpanded = false
+                                            },
+                                        )
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("ai-agent-context-limit"),
-                                label = { Text("Maximum agent context (KiB, 1–4096)") },
-                                singleLine = true,
-                                enabled = !aiBusy,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            )
-                            Text(
-                                "Agent profiles can use a different configured provider/model. Their tools are read-only and limited to these selected workspace files. Parallelism and context limits protect battery, memory, and API usage.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = aiIncludeBuildContext,
-                            onCheckedChange = { enabled ->
-                                aiIncludeBuildContext = enabled
-                                aiPreferences.edit().putBoolean("include_build_context", enabled).apply()
-                            },
-                            enabled = !aiBusy,
-                        )
-                        Text("Include recent build output and compiler diagnostics")
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = aiIncludeTerminalContext,
-                            onCheckedChange = { enabled ->
-                                aiIncludeTerminalContext = enabled
-                                aiPreferences.edit().putBoolean("include_terminal_context", enabled).apply()
-                            },
-                            enabled = !aiBusy,
-                        )
-                        Text("Include recent terminal output (off by default)")
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = aiReadOnlyToolsEnabled,
-                            onCheckedChange = { enabled ->
-                                aiReadOnlyToolsEnabled = enabled
-                                aiPreferences.edit().putBoolean("read_only_tools_enabled", enabled).apply()
-                            },
-                            enabled = !aiBusy,
-                        )
-                        Text("Allow read-only workspace tools (list, read, search selected files)")
-                    }
-                    Text(
-                        "AI tools cannot run terminal commands, access the network, or write/delete files. File changes stay in the review screen.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    if (aiProvider.customEndpoint) {
-                        OutlinedTextField(
-                            value = aiCustomBaseUrl,
-                            onValueChange = {
-                                aiCustomBaseUrl = it
-                                aiPreferences.edit().putString("base_url_" + aiProvider.id, it).apply()
-                                aiModels = emptyList()
-                                aiModelCatalog = emptyList()
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("ai-custom-endpoint-input"),
-                            label = { Text("OpenAI-compatible HTTPS API base URL") },
-                            placeholder = { Text("https://api.example.com/v1") },
-                            singleLine = true,
-                            enabled = !aiBusy,
-                        )
-                    }
-                    OutlinedTextField(
-                        value = aiModel,
-                        onValueChange = {
-                            aiModel = it
-                            aiPreferences.edit().putString("model_" + aiProvider.id, it).apply()
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("ai-model-input"),
-                        label = { Text("Model ID") },
-                        placeholder = { Text("Load models or enter a model ID") },
-                        singleLine = true,
-                        enabled = !aiBusy,
-                    )
-                    selectedCapability?.let { capability ->
-                        Text(
-                            "Selected model: " + capability.capabilitySummary() +
-                                " · source: " + capability.source.name.lowercase().replace("_", " "),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } ?: Text(
-                        "Model capability data is not available for this manually entered or unlisted model. Unknown does not mean unsupported.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (aiModel.isNotBlank()) {
-                        Text(
-                            "Manual verification (only confirm values you checked in the provider's model documentation)",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                        OutlinedTextField(
-                            value = aiManualContextTokens,
-                            onValueChange = { value ->
-                                if (value.length <= 10 && value.all { it.isDigit() }) {
-                                    aiManualContextTokens = value
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("ai-model-context-input"),
-                            label = { Text("Verified context window in tokens") },
-                            placeholder = { Text("Example: 200000") },
-                            singleLine = true,
-                            enabled = !aiBusy && !aiCapabilitySaving,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        )
+                                OutlinedTextField(
+                                    value = aiAgentProfileName,
+                                    onValueChange = {
+                                        aiAgentProfileName = it
+                                        aiPreferences.edit().putString("agent_profile_name", it).apply()
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("ai-agent-profile-name"),
+                                    label = { Text("Agent profile name") },
+                                    singleLine = true,
+                                    enabled = !aiBusy,
+                                )
+                                OutlinedTextField(
+                                    value = aiAgentProfileRole,
+                                    onValueChange = {
+                                        aiAgentProfileRole = it
+                                        aiPreferences.edit().putString("agent_profile_role", it).apply()
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("ai-agent-profile-role"),
+                                    label = { Text("Agent role and instructions") },
+                                    minLines = 2,
+                                    maxLines = 4,
+                                    enabled = !aiBusy,
+                                )
+                                OutlinedTextField(
+                                    value = aiAgentModelOverride,
+                                    onValueChange = {
+                                        aiAgentModelOverride = it
+                                        aiPreferences.edit().putString("agent_model_override", it).apply()
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("ai-agent-model-override"),
+                                    label = { Text("Agent model override (optional)") },
+                                    placeholder = { Text("Leave blank to use the main model") },
+                                    singleLine = true,
+                                    enabled = !aiBusy,
+                                )
+                                Text("Allowed agent tools", style = MaterialTheme.typography.labelMedium)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = aiAgentAllowListFiles,
+                                        onCheckedChange = {
+                                            aiAgentAllowListFiles = it
+                                            aiPreferences.edit().putBoolean("agent_tool_list_files", it).apply()
+                                        },
+                                        enabled = !aiBusy,
+                                    )
+                                    Text("List selected files")
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = aiAgentAllowReadFile,
+                                        onCheckedChange = {
+                                            aiAgentAllowReadFile = it
+                                            aiPreferences.edit().putBoolean("agent_tool_read_file", it).apply()
+                                        },
+                                        enabled = !aiBusy,
+                                    )
+                                    Text("Read selected files")
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = aiAgentAllowSearch,
+                                        onCheckedChange = {
+                                            aiAgentAllowSearch = it
+                                            aiPreferences.edit().putBoolean("agent_tool_search", it).apply()
+                                        },
+                                        enabled = !aiBusy,
+                                    )
+                                    Text("Search selected files")
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = aiAgentMaxParallelText,
+                                        onValueChange = {
+                                            if (it.length <= 1 && it.all(Char::isDigit)) {
+                                                aiAgentMaxParallelText = it
+                                                aiPreferences.edit().putString("agent_max_parallel", it).apply()
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("ai-agent-parallel-limit"),
+                                        label = { Text("Parallel (1–3)") },
+                                        singleLine = true,
+                                        enabled = !aiBusy,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    )
+                                    OutlinedTextField(
+                                        value = aiAgentMaxTasksText,
+                                        onValueChange = {
+                                            if (it.length <= 1 && it.all(Char::isDigit)) {
+                                                aiAgentMaxTasksText = it
+                                                aiPreferences.edit().putString("agent_max_tasks", it).apply()
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("ai-agent-task-limit"),
+                                        label = { Text("Tasks (1–4)") },
+                                        singleLine = true,
+                                        enabled = !aiBusy,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    )
+                                    OutlinedTextField(
+                                        value = aiAgentMaxRoundsText,
+                                        onValueChange = {
+                                            if (it.length <= 1 && it.all(Char::isDigit)) {
+                                                aiAgentMaxRoundsText = it
+                                                aiPreferences.edit().putString("agent_max_tool_rounds", it).apply()
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("ai-agent-tool-round-limit"),
+                                        label = { Text("Tool rounds (0–8)") },
+                                        singleLine = true,
+                                        enabled = !aiBusy,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = aiAgentContextKiBText,
+                                    onValueChange = {
+                                        if (it.length <= 4 && it.all(Char::isDigit)) {
+                                            aiAgentContextKiBText = it
+                                            aiPreferences.edit().putString("agent_context_kib", it).apply()
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("ai-agent-context-limit"),
+                                    label = { Text("Maximum agent context (KiB, 1–4096)") },
+                                    singleLine = true,
+                                    enabled = !aiBusy,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                )
+                                Text(
+                                    "Parallel tasks use additional battery and API quota.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    } else if (plannerPage == "Context") {
+                        Note("Selected context goes to the providers you choose. Conversations are stored on this device.")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
-                                checked = aiManualToolCalling,
-                                onCheckedChange = { checked ->
-                                    aiManualToolCalling = checked
+                                checked = aiIncludeBuildContext,
+                                onCheckedChange = { enabled ->
+                                    aiIncludeBuildContext = enabled
+                                    aiPreferences.edit().putBoolean("include_build_context", enabled).apply()
                                 },
-                                enabled = !aiBusy && !aiCapabilitySaving &&
-                                    selectedCapabilityBase?.supportsToolCalling != AiCapabilitySupport.SUPPORTED &&
-                                    selectedCapabilityBase?.supportsToolCalling != AiCapabilitySupport.UNSUPPORTED,
+                                enabled = !aiBusy,
                             )
-                            Text(
-                                "I verified this model supports function/tool calling",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            Text("Include recent build output and compiler diagnostics")
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
-                                checked = aiManualStreaming,
-                                onCheckedChange = { checked ->
-                                    aiManualStreaming = checked
+                                checked = aiIncludeTerminalContext,
+                                onCheckedChange = { enabled ->
+                                    aiIncludeTerminalContext = enabled
+                                    aiPreferences.edit().putBoolean("include_terminal_context", enabled).apply()
                                 },
-                                enabled = !aiBusy && !aiCapabilitySaving &&
-                                    selectedCapabilityBase?.supportsStreaming != AiCapabilitySupport.SUPPORTED &&
-                                    selectedCapabilityBase?.supportsStreaming != AiCapabilitySupport.UNSUPPORTED,
+                                enabled = !aiBusy,
                             )
-                            Text(
-                                "I verified this model supports streaming responses",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
+                            Text("Include recent terminal output (off by default)")
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = aiReadOnlyToolsEnabled,
+                                onCheckedChange = { enabled ->
+                                    aiReadOnlyToolsEnabled = enabled
+                                    aiPreferences.edit().putBoolean("read_only_tools_enabled", enabled).apply()
+                                },
+                                enabled = !aiBusy,
                             )
+                            Text("Allow read-only workspace tools (list, read, search selected files)")
                         }
                         Text(
-                            "These confirmations are saved for this provider/model and are used when assessing explicit fallback destinations. They do not change the provider's actual API support.",
+                            "Tools can only search and read selected files.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelSmall,
                         )
-                        OutlinedButton(
-                            onClick = { persistModelCapabilityOverrides() },
-                            enabled = !aiBusy && !aiCapabilitySaving,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(if (aiCapabilitySaving) "Saving verification…" else "Save verified capabilities")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = aiFallbackEnabled,
+                                onCheckedChange = { enabled ->
+                                    aiFallbackEnabled = enabled
+                                    aiPreferences.edit().putBoolean("fallback_enabled", enabled).apply()
+                                },
+                                enabled = !aiBusy,
+                            )
+                            Text("Allow automatic fallback to providers I select below")
                         }
-                    }
-                    if (aiModelCatalog.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Model capability matrix", style = MaterialTheme.typography.labelMedium)
-                            aiModelCatalog.take(12).forEach { capability ->
-                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Text(
-                                        capability.displayName + " · " + capability.modelId,
-                                        style = MaterialTheme.typography.labelSmall,
+                        if (aiFallbackEnabled) {
+                            Text(
+                                "The same source context will go to your selected fallback providers.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            AiProvider.entries.filterNot { it == aiProvider }.forEach { fallbackProvider ->
+                                val fallbackHasKey = runCatching {
+                                    workspaceAiAssistant.hasApiKey(fallbackProvider)
+                                }.getOrDefault(false)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = fallbackProvider.id in aiFallbackProviderIds,
+                                        onCheckedChange = { checked ->
+                                            val next = if (checked) {
+                                                aiFallbackProviderIds + fallbackProvider.id
+                                            } else {
+                                                aiFallbackProviderIds - fallbackProvider.id
+                                            }
+                                            aiFallbackProviderIds = next
+                                            aiPreferences.edit()
+                                                .putStringSet("fallback_providers", next.toSet())
+                                                .apply()
+                                        },
+                                        enabled = !aiBusy && fallbackHasKey,
                                     )
                                     Text(
-                                        capability.capabilitySummary(),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        fallbackProvider.displayName +
+                                            if (fallbackHasKey) "" else " · API key not saved",
+                                        color = if (fallbackHasKey) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Divider()
                             }
-                            if (aiModelCatalog.size > 12) {
+                        }
+                        if (aiConversationMessages.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                aiConversationMessages.takeLast(5).forEach { message ->
+                                    val roleLabel = when (message.role) {
+                                        AiConversationRole.USER -> "You"
+                                        AiConversationRole.ASSISTANT -> "AstraCode"
+                                        AiConversationRole.SYSTEM -> "System"
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(roleLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            message.content.replace("\n", " ").take(220),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val telemetry = buildList {
+                                            message.estimatedInputTokens?.let { add("~" + it + " input tokens") }
+                                            message.durationMillis?.let { add((it / 1_000.0).let { seconds ->
+                                                String.format("%.1f s", seconds)
+                                            }) }
+                                        }
+                                        if (telemetry.isNotEmpty()) {
+                                            Text(
+                                                telemetry.joinToString(" · "),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                style = MaterialTheme.typography.labelSmall,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        TextButton(onClick = { plannerPage = "Model" }, enabled = !aiBusy) {
+                            Text(aiProvider.displayName + " · " + aiModel.ifBlank { "Choose model" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedTextField(
+                            value = aiPrompt,
+                            onValueChange = {
+                                aiPrompt = it
+                                aiProposal = null
+                                aiDeleteAcknowledged = false
+                                aiExpandedPreviewPaths = emptySet()
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("ai-task-input"),
+                            label = { Text("What should the AI change?") },
+                            placeholder = { Text("Create a settings screen and connect it to…") },
+                            minLines = 3,
+                            maxLines = 6,
+                            enabled = !aiBusy,
+                        )
+
+                        Note("Shares up to 60 source files (600 KiB), including open drafts and recent messages. Review changes before applying.")
+                        val skills = shelf.skills
+                        if (skills.isNotEmpty()) Note("Skills · " + skills.joinToString { it.name })
+                        if (aiUseAgentWorkflow) {
+                            val workers = configuredWorkers(aiPreferences)
+                            Note("Team · " + workers.joinToString { it.provider.displayName + "/" + it.model }.ifEmpty { "Lead model" })
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Conversation", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
-                                    "Showing 12 of " + aiModelCatalog.size + " models. Use the model selector to choose others.",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    aiConversationThread?.title ?: "New conversation",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            TextButton(
+                                onClick = { startNewAiConversation() },
+                                enabled = !aiBusy,
+                            ) { Text("New") }
+                            TextButton(
+                                onClick = {
+                                    aiConversationSearch = ""
+                                    aiShowHistoryDialog = true
+                                },
+                                enabled = !aiBusy,
+                            ) { Text("History") }
                         }
                     }
-                    Text(
-                        "Test connection sends a short streamed request to the selected model. The provider may charge a small amount for these test tokens.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = {
-                                val selectedProvider = aiProvider
-                                val selectedModel = aiModel.trim()
-                                val selectedEndpoint = aiCustomBaseUrl
-                                scope.launch {
-                                    workspaceAiAssistant.beginOperation()
-                                    aiTestingConnection = true
-                                    try {
-                                        val result = runCatchingCancellable {
-                                            withContext(Dispatchers.IO) {
-                                                workspaceAiAssistant.testConnection(
-                                                    selectedProvider,
-                                                    selectedModel,
-                                                    selectedEndpoint,
-                                                )
-                                            }
-                                        }
-                                        if (
-                                            aiProvider == selectedProvider &&
-                                            aiModel.trim() == selectedModel &&
-                                            aiCustomBaseUrl == selectedEndpoint
-                                        ) {
-                                            result.onSuccess { connection ->
-                                                aiMessage = connection.message + " · " +
-                                                    connection.elapsedMillis + " ms"
-                                            }.onFailure { error ->
-                                                aiMessage = error.message ?: "Connection test failed."
-                                            }
-                                        }
-                                    } finally {
-                                        aiTestingConnection = false
-                                    }
-                                }
-                            },
-                            enabled = !aiBusy && !aiTestingConnection && !aiLoadingModels && aiHasApiKey &&
-                                aiModel.isNotBlank() &&
-                                (!aiProvider.customEndpoint || aiCustomBaseUrl.isNotBlank()),
-                        ) { Text(if (aiTestingConnection) "Testing…" else "Test connection") }
-                        if (aiTestingConnection) {
-                            TextButton(
-                                onClick = { workspaceAiAssistant.cancelActiveRequests() },
-                                modifier = Modifier.testTag("ai-stop-connection-test"),
-                            ) { Text("Stop test") }
-                        }
-                        TextButton(
-                            onClick = {
-                                val selectedProvider = aiProvider
-                                val selectedEndpoint = aiCustomBaseUrl
-                                scope.launch {
-                                    workspaceAiAssistant.beginOperation()
-                                    aiLoadingModels = true
-                                    val result = runCatchingCancellable {
-                                        withContext(Dispatchers.IO) {
-                                            workspaceAiAssistant.fetchModelCatalog(selectedProvider, selectedEndpoint)
-                                        }
-                                    }
-                                    if (aiProvider == selectedProvider) {
-                                        result.onSuccess { models ->
-                                            aiModelCatalog = models
-                                            aiModels = models.map { it.modelId }
-                                            aiModelMenuExpanded = models.isNotEmpty()
-                                            val known = models.firstOrNull { it.modelId == aiModel }
-                                            aiMessage = if (models.isEmpty()) {
-                                                "No models were listed. You can still enter a model ID manually."
-                                            } else if (known != null) {
-                                                "Loaded " + models.size + " model(s). " + known.capabilitySummary()
-                                            } else {
-                                                "Loaded " + models.size + " model(s). Choose one below."
-                                            }
-                                        }.onFailure { error ->
-                                            aiMessage = error.message ?: "Could not load models."
-                                        }
-                                        aiLoadingModels = false
-                                    }
-                                }
-                            },
-                            enabled = !aiBusy && !aiLoadingModels && !aiTestingConnection && aiHasApiKey &&
-                                (!aiProvider.customEndpoint || aiCustomBaseUrl.isNotBlank()),
-                        ) { Text(if (aiLoadingModels) "Loading…" else "Load models") }
-                        if (aiLoadingModels) {
-                            TextButton(
-                                onClick = { workspaceAiAssistant.cancelActiveRequests() },
-                                modifier = Modifier.testTag("ai-stop-model-load"),
-                            ) { Text("Stop loading") }
-                        }
-                        Box {
-                            TextButton(
-                                onClick = { aiModelMenuExpanded = true },
-                                enabled = !aiBusy && aiModels.isNotEmpty(),
-                            ) { Text("Choose model ▾") }
-                            DropdownMenu(
-                                expanded = aiModelMenuExpanded,
-                                onDismissRequest = { aiModelMenuExpanded = false },
-                            ) {
-                                aiModels.forEach { modelId ->
-                                    DropdownMenuItem(
-                                        text = { Text(modelId) },
-                                        onClick = {
-                                            aiModel = modelId
-                                            aiPreferences.edit()
-                                                .putString("model_" + aiProvider.id, modelId).apply()
-                                            aiModelMenuExpanded = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = aiApiKeyInput,
-                        onValueChange = { aiApiKeyInput = it },
-                        modifier = Modifier.fillMaxWidth().testTag("ai-api-key-input"),
-                        label = { Text(if (aiHasApiKey) "Replace API key (optional)" else aiProvider.keyLabel) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        enabled = !aiBusy,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = {
-                                runCatching { workspaceAiAssistant.saveApiKey(aiProvider, aiApiKeyInput) }
-                                    .onSuccess {
-                                        aiKeyRefresh++
-                                        aiApiKeyInput = ""
-                                        aiMessage = "Encrypted API key saved for " + aiProvider.displayName + "."
-                                    }
-                                    .onFailure { error ->
-                                        aiMessage = error.message ?: "The API key could not be saved."
-                                    }
-                            },
-                            enabled = !aiBusy && aiApiKeyInput.isNotBlank(),
-                        ) { Text("Save key") }
-                        TextButton(
-                            onClick = {
-                                runCatching { workspaceAiAssistant.removeApiKey(aiProvider) }
-                                    .onSuccess {
-                                        aiKeyRefresh++
-                                        aiApiKeyInput = ""
-                                        aiModels = emptyList()
-                                        aiModelCatalog = emptyList()
-                                        aiProposal = null
-                                        aiMessage = "Saved " + aiProvider.displayName + " API key removed."
-                                    }
-                                    .onFailure { error ->
-                                        aiMessage = error.message ?: "The API key could not be removed."
-                                    }
-                            },
-                            enabled = !aiBusy && aiHasApiKey,
-                        ) { Text("Remove key") }
-                    }
-                    OutlinedTextField(
-                        value = aiPrompt,
-                        onValueChange = {
-                            aiPrompt = it
-                            aiProposal = null
-                            aiDeleteAcknowledged = false
-                            aiExpandedPreviewPaths = emptySet()
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("ai-task-input"),
-                        label = { Text("What should the AI change?") },
-                        placeholder = { Text("Create a settings screen and connect it to…") },
-                        minLines = 3,
-                        maxLines = 6,
-                        enabled = !aiBusy,
-                    )
-                    Text(
-                        "The assistant reads at most 60 supported text files (up to 600 KiB total), skips common secret-file names and files containing common token/private-key patterns, and includes unsaved editor drafts. Current context: " +
-                            aiContextFileCount + " file(s).",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                     proposal?.let { plan ->
                         Divider()
                         Text("Proposed plan", style = MaterialTheme.typography.titleMedium)
@@ -7192,7 +7263,7 @@ private fun FileManagementScreen(
                     ) { Text("Apply " + proposal.changes.size + " change(s)") }
                 } else {
                     TextButton(
-                        onClick = { requestAiWorkspacePlan() },
+                        onClick = { plannerPage = "Task"; requestAiWorkspacePlan() },
                         enabled = !aiBusy && aiHasApiKey && aiModel.isNotBlank() && aiPrompt.isNotBlank() &&
                             (!aiProvider.customEndpoint || aiCustomBaseUrl.isNotBlank()),
                         modifier = Modifier.testTag("ai-generate-proposal"),
@@ -7398,27 +7469,13 @@ private fun AppTopBar(
         ) {
             Icon(Icons.Filled.Menu, contentDescription = "Open editor drawer")
         }
-        IconButton(
-            onClick = onOpenWorkspaceTree,
-            modifier = Modifier.testTag("open-workspace-tree-button"),
-        ) {
-            Icon(Icons.Filled.FolderOpen, contentDescription = "Open workspace explorer")
-        }
+
         if (openedFile != null) {
             IconButton(onClick = onBack, modifier = Modifier.testTag("editor-back")) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
             }
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Code, contentDescription = null, tint = MaterialTheme.colorScheme.background, modifier = Modifier.size(29.dp))
-            }
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(6.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 if (openedFile == null) "AstraCode" else fileName(openedFile),
@@ -7428,26 +7485,20 @@ private fun AppTopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                if (openedFile == null) "ANDROID DEVELOPMENT WORKSPACE"
-                else if (dirty) "UNSAVED CHANGES" else "FILE EDITOR",
+            if (openedFile != null) Text(
+                if (dirty) "Unsaved" else "FILE EDITOR",
                 color = if (dirty) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 10.sp,
                 letterSpacing = 1.1.sp,
                 fontWeight = FontWeight.SemiBold,
             )
         }
+        IconButton(onClick = onOpenWorkspaceTree, modifier = Modifier.testTag("open-workspace-tree-button")) {
+            Icon(Icons.Filled.FolderOpen, contentDescription = "Open workspace explorer")
+        }
         if (openedFile != null) {
-            Button(
-                onClick = onSave,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.background),
-                enabled = dirty && canSave,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.testTag("save-file-button"),
-            ) {
-                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Save")
+            IconButton(onClick = onSave, enabled = dirty && canSave, modifier = Modifier.testTag("save-file-button")) {
+                Icon(Icons.Filled.Save, "Save", tint = if (dirty && canSave) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -8099,6 +8150,7 @@ private fun StandaloneDocumentLoadingPanel(name: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditorPanel(
+    shelf: ExtensionShelf,
     path: String,
     text: String,
     readOnly: Boolean = false,
@@ -8236,7 +8288,10 @@ private fun EditorPanel(
                     val tabPath = tab.path
                     val tagSuffix = tabPath.replace("/", "__")
                     key(tabPath) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.background(
+                            if (path == tabPath) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            RoundedCornerShape(10.dp),
+                        ), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
                                 onClick = { onSelectTab(tabPath) },
                                 modifier = Modifier.testTag("editor-tab-$tagSuffix"),
@@ -8246,12 +8301,16 @@ private fun EditorPanel(
                             }
                             TextButton(
                                 onClick = { onCloseTab(tabPath) },
-                                modifier = Modifier.testTag("editor-tab-close-$tagSuffix"),
+                                modifier = Modifier.width(44.dp).testTag("editor-tab-close-$tagSuffix"),
                             ) { Text("×") }
                         }
                     }
                 }
             }
+        }
+        if (!readOnly && !showFindReplace) {
+            EditorKeys(path, editorFieldValue, shelf, ::commitEditorValue,
+                onFind = { showFindReplace = true }, onError = { editorToolMessage = it })
         }
         Spacer(Modifier.height(2.dp))
         if (showFindReplace) {

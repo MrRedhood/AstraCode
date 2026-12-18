@@ -1,43 +1,20 @@
 package com.astracode.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/**
- * Lightweight editor landing state. File operations remain available, but never replace the editor
- * as the first screen when no document has been opened yet.
- */
 @Composable
 fun EditorWelcomeScreen(
     modifier: Modifier = Modifier,
@@ -45,84 +22,61 @@ fun EditorWelcomeScreen(
     onOpenProjectFiles: () -> Unit,
     onOpenExternalFile: () -> Unit,
     onManageFiles: () -> Unit,
+    onNewFile: () -> Unit,
+    onBuild: () -> Unit,
+    onTerminal: () -> Unit,
+    recent: List<String>,
+    onResume: (String) -> Unit,
 ) {
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
-        Box(
-            modifier = Modifier.fillMaxSize().padding(20.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier.widthIn(max = 420.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Code,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(32.dp),
-                    )
-                }
-                Text(
-                    text = "Ready to code",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = "Open a source file to start editing. Your workspace and file operations stay available here.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                if (workspaceName.isNotBlank()) {
-                    Text(
-                        text = "WORKSPACE · $workspaceName",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                Button(
-                    onClick = onOpenProjectFiles,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("editor-welcome-browse-project"),
-                ) {
-                    Icon(Icons.Outlined.FolderOpen, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Browse project files")
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onOpenExternalFile,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("editor-welcome-open-file"),
-                    ) {
-                        Icon(Icons.Outlined.Description, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Open file")
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Ready to code", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Outlined.FolderOpen, null, tint = MaterialTheme.colorScheme.primary)
+                        Text(workspaceName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    OutlinedButton(
-                        onClick = onManageFiles,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("editor-welcome-manage-files"),
-                    ) {
-                        Icon(Icons.Outlined.Folder, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Manage files")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onNewFile, Modifier.weight(1f).testTag("home-new-file")) { Text("New file") }
+                        OutlinedButton(onOpenProjectFiles, Modifier.weight(1f).testTag("editor-welcome-browse-project")) { Text("Browse") }
                     }
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HomeTile("Open file", Icons.Outlined.Description, onOpenExternalFile,
+                    Modifier.weight(1f).testTag("editor-welcome-open-file"))
+                HomeTile("Projects", Icons.Outlined.Folder, onManageFiles, Modifier.weight(1f).testTag("editor-welcome-manage-files"))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HomeTile("Build", Icons.Outlined.PlayArrow, onBuild, Modifier.weight(1f).testTag("home-build"))
+                HomeTile("Terminal", Icons.Outlined.Terminal, onTerminal, Modifier.weight(1f))
+            }
+            if (recent.isNotEmpty()) {
+                Text("Continue editing", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
+                recent.take(5).forEach { path ->
+                    Surface({ onResume(path) }, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.medium) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Outlined.Code, null, tint = MaterialTheme.colorScheme.secondary)
+                            Text(path, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(55.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomeTile(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier) {
+    Surface(onClick, modifier, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.heightIn(min = 62.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Text(label, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

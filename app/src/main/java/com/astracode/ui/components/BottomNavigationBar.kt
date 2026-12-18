@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Search
@@ -39,14 +40,15 @@ sealed class Screen(val route: String, val title: String) {
 fun AstraCodeBottomNav(
     currentScreen: Screen,
     onTabSelected: (Screen) -> Unit,
+    onBuild: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val screens = listOf(Screen.Editor, Screen.Files, Screen.Search, Screen.Safety, Screen.Trash)
+    val screens = listOf(Screen.Editor, Screen.Files, Screen.Search)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp)
-            .clip(CircleShape)
+            .clip(MaterialTheme.shapes.large)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -57,11 +59,11 @@ fun AstraCodeBottomNav(
             val contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
             Surface(
                 onClick = { onTabSelected(screen) },
-                shape = CircleShape,
+                shape = MaterialTheme.shapes.medium,
                 color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(54.dp)
                     .testTag("bottom-nav-${screen.route}"),
             ) {
                 Column(
@@ -85,6 +87,13 @@ fun AstraCodeBottomNav(
                         maxLines = 1,
                     )
                 }
+            }
+        }
+        Surface(onClick = onBuild, shape = MaterialTheme.shapes.medium, color = Color.Transparent,
+            modifier = Modifier.weight(1f).height(54.dp).testTag("bottom-nav-build")) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(Icons.Outlined.PlayArrow, null, tint = MaterialTheme.colorScheme.primary)
+                Text("Build", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             }
         }
     }

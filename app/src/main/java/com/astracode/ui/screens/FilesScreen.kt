@@ -92,17 +92,9 @@ fun FilesScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "WORKSPACE / FILE SYSTEM",
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelSmall,
-                    letterSpacing = 1.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(5.dp))
-                Text(
                     if (currentDirectory.isBlank()) rootName else currentDirectory.substringAfterLast('/'),
                     color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -162,6 +154,7 @@ fun FilesScreen(
                 onClick = onOpenStandaloneFile,
                 modifier = Modifier.weight(1f).testTag("open-standalone-file-button"),
                 shape = RoundedCornerShape(12.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
             ) {
                 Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
@@ -171,16 +164,18 @@ fun FilesScreen(
                 onClick = onManageSavedDocuments,
                 modifier = Modifier.weight(1f).testTag("manage-saved-documents-button"),
                 shape = RoundedCornerShape(12.dp),
-            ) { Text("Saved files", maxLines = 1) }
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
+            ) { Text("Saved", maxLines = 1) }
             OutlinedButton(
                 onClick = onOpenSafetyTools,
                 modifier = Modifier.weight(1f).testTag("workspace-safety-tools"),
                 shape = RoundedCornerShape(12.dp),
-            ) { Text("Safety", maxLines = 1) }
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
+            ) { Text("Tools", maxLines = 1) }
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -246,7 +241,7 @@ fun FilesScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(38.dp))
                     Text("A clean workspace.", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("No files here yet. Create a source file to get started.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text("Add a file or open a project folder.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     Button(
                         onClick = onNewFile,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),

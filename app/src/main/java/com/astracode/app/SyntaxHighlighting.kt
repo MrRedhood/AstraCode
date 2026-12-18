@@ -19,18 +19,18 @@ internal data class SyntaxLanguageDefinition(
 internal data class SyntaxHighlightSpan(val start: Int, val end: Int, val style: SpanStyle)
 internal object SyntaxPalette {
     // Monochrome syntax levels keep code readable without introducing a second app palette.
-    val Keyword = Color(0xFFFFFFFF)
-    val Type = Color(0xFFE6E6E6)
-    val String = Color(0xFFCFCFCF)
-    val Comment = Color(0xFF858585)
-    val Number = Color(0xFFDADADA)
-    val Function = Color(0xFFF5F5F5)
-    val Annotation = Color(0xFFD0D0D0)
-    val Tag = Color(0xFFE0E0E0)
-    val Attribute = Color(0xFFBDBDBD)
-    val Property = Color(0xFFEAEAEA)
-    val Constant = Color(0xFFFFFFFF)
-    val Markup = Color(0xFFB8B8B8)
+    val Keyword = Color(0xFFCEA6FF)
+    val Type = Color(0xFF8CCAFB)
+    val String = Color(0xFFA3DA99)
+    val Comment = Color(0xFF92A3BA)
+    val Number = Color(0xFFFFC28A)
+    val Function = Color(0xFF73E2D3)
+    val Annotation = Color(0xFFFAD886)
+    val Tag = Color(0xFFFD97B1)
+    val Attribute = Color(0xFFB8BCFC)
+    val Property = Color(0xFF99C7FF)
+    val Constant = Color(0xFFFFA981)
+    val Markup = Color(0xFF9BE4F5)
 }
 private const val MAX_HIGHLIGHTED_CHARS = 512 * 1024
 
