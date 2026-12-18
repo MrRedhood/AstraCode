@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -335,13 +336,23 @@ private fun AtelierFileRow(
     onInspect: () -> Unit,
     onLongPress: (() -> Unit)?,
 ) {
+    // Keep the gesture attached while autosave refreshes the size and timestamp.
+    val click = rememberUpdatedState(onClick)
+    val longPress = rememberUpdatedState(onLongPress)
+    val gestures = remember(item.path) {
+        Modifier.combinedClickable(
+            onClick = { click.value() },
+            onLongClickLabel = "File actions",
+            onLongClick = { longPress.value?.invoke() },
+        )
+    }
     Surface(
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
             .then(
                 if (selectionMode) Modifier
-                else Modifier.combinedClickable(onClick = onClick, onLongClick = onLongPress),
+                else gestures,
             )
             .testTag("entry-${item.name}"),
     ) {

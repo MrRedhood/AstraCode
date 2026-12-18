@@ -70,8 +70,15 @@ class FileManagementSystem(
         val directory = resolve(relativePath)
         requireDirectory(directory, relativePath)
         return Files.newDirectoryStream(directory).use { children ->
-            children.map { child -> describeEntry(child) }
-                .sortedWith(compareBy<FileEntry> { it.type != FileEntryType.DIRECTORY }
+            children.mapNotNull { child ->
+                // An atomic save can move its temporary file between enumeration and stat.
+                // A disappearing child should not hide all the stable siblings.
+                try {
+                    describeEntry(child)
+                } catch (_: java.nio.file.NoSuchFileException) {
+                    null
+                }
+            }.sortedWith(compareBy<FileEntry> { it.type != FileEntryType.DIRECTORY }
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         }
     }

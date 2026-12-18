@@ -1,6 +1,7 @@
 package com.astracode.app
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 
 import androidx.compose.ui.test.assertCountEquals
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -1344,8 +1346,10 @@ class MainActivityUiTest {
             runCatching { composeRule.onNodeWithTag("entry-README.txt").assertIsDisplayed() }.isSuccess
         }
 
-        composeRule.onNodeWithTag("entry-README.txt").performTouchInput { longClick() }
-        composeRule.onNodeWithTag("workspace-context-rename").performClick()
+        // Request rename immediately while the draft is dirty. A simulated long press
+        // takes longer than the autosave delay. Exercise the physical gesture after the move.
+        composeRule.onNodeWithTag("entry-README.txt").performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.onNodeWithTag("workspace-context-rename").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("workspace-operation-input").performTextReplacement("README-renamed.txt")
         composeRule.onNodeWithTag("confirm-workspace-operation").performClick()
 
@@ -1358,6 +1362,13 @@ class MainActivityUiTest {
         Thread.sleep(700)
         assertEquals(draft, String(Files.readAllBytes(renamed), Charsets.UTF_8))
         assertEquals(false, Files.exists(original))
+        composeRule.onNodeWithTag("entry-README-renamed.txt").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("workspace-context-rename").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace-context-close").performClick()
+        composeRule.onNodeWithTag("entry-README-renamed.txt").performClick()
+        composeRule.waitUntil(5_000) {
+            runCatching { currentEditableEditorText() == draft }.getOrDefault(false)
+        }
     }
 
     @Test

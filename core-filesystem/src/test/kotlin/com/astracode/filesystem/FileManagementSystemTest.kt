@@ -18,6 +18,33 @@ class FileManagementSystemTest {
     lateinit var temporaryDirectory: Path
 
     @Test
+    fun `listing stays available during atomic saves`() {
+        FileManagementSystem(temporaryDirectory.resolve("live")).use { files ->
+            files.writeText("README.txt", "original")
+            files.writeText("stable.txt", "unchanged")
+            val start = java.util.concurrent.CountDownLatch(1)
+            val writer = java.util.concurrent.FutureTask<Unit> {
+                start.await()
+                repeat(80) { files.writeText("README.txt", "edit " + it) }
+            }
+            val thread = Thread(writer)
+            thread.start()
+            start.countDown()
+            try {
+                repeat(160) {
+                    val visible = files.listDirectory().map { it.name }
+                    assertTrue("stable.txt" in visible)
+                    assertTrue("README.txt" in visible)
+                }
+            } finally {
+                writer.get(15, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            assertEquals("edit 79", files.readText("README.txt").text)
+            assertEquals(2, files.listDirectory().size)
+        }
+    }
+
+    @Test
     fun `writes reads lists moves and deletes workspace files`() {
         FileManagementSystem(temporaryDirectory.resolve("workspace")).use { fileSystem ->
             val events = mutableListOf<FileChangeEvent>()

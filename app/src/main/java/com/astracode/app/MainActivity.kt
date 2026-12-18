@@ -4303,11 +4303,15 @@ private fun FileManagementScreen(
                             }
                         },
                         onOpenEntry = ::openWorkspaceEntry,
+                        // Use the row already on screen. Walking the full path on the UI thread
+                        // could silently drop a press during autosave or block on a document provider.
                         onInspectEntry = { path ->
-                            inspectorEntry = runCatching { findWorkspaceEntry(storage, path) }.getOrNull()
+                            inspectorEntry = entries.firstOrNull { it.path == path }
+                            if (inspectorEntry == null) notify("This item is no longer available.")
                         },
                         onLongPressEntry = { path ->
-                            contextMenuEntry = runCatching { findWorkspaceEntry(storage, path) }.getOrNull()
+                            contextMenuEntry = entries.firstOrNull { it.path == path }
+                            if (contextMenuEntry == null) notify("This item is no longer available.")
                         },
                         onGoUp = {
                             requestNavigation {
