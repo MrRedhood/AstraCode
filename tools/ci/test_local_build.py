@@ -1,0 +1,66 @@
+import io
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import unittest
+import zipfile
+
+WORKER = Path(__file__).resolve().parents[2] / "app/src/main/assets/local_build.py"
+
+
+class PhoneBuildTest(unittest.TestCase):
+    def run_worker(self, files, profile="debug"):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as project:
+            for name, body in files.items():
+                project.writestr(name, body)
+        source = archive.getvalue()
+        frames = []
+        with socket.socket() as listener:
+            listener.settimeout(5)
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            args = [sys.executable, "-I", "-c", WORKER.read_text(), str(listener.getsockname()[1]), profile]
+            with subprocess.Popen(args, stdin=subprocess.PIPE, env=dict(os.environ)) as process:
+                process.stdin.write(b"one-use-test-ticket\n")
+                process.stdin.close()
+                sock, _ = listener.accept()
+                with sock, sock.makefile("rb") as response:
+                    sock.settimeout(8)
+                    self.assertEqual(response.read(19), b"one-use-test-ticket")
+                    sock.sendall(struct.pack(">Q", len(source)) + source)
+                    while True:
+                        kind, length = struct.unpack(">cI", response.read(5))
+                        frames.append((kind, response.read(length)))
+                        if kind in (b"D", b"E"):
+                            break
+                self.assertEqual(process.wait(timeout=5), int(kind == b"E"))
+        return frames
+
+    def test_debug_copy_log_and_binary_return(self):
+        frames = self.run_worker({"gradlew": """
+set -e
+echo running "$@"
+mkdir -p app/build/outputs/apk/debug
+cp fixture.zip app/build/outputs/apk/debug/app-debug.apk
+""", "fixture.zip": b"test-binary\x00"})
+        self.assertIn(b"assembleDebug", frames[0][1])
+        self.assertEqual(frames[-2:], [(b"A", b"test-binary\x00"), (b"D", b"")])
+
+    def test_failure_or_missing_output_never_completes(self):
+        for wrapper in ("exit 9", "exit 0"):
+            frames = self.run_worker({"gradlew": wrapper})
+            self.assertEqual(frames[-1][0], b"E")
+            self.assertNotIn(b"A", dict(frames))
+
+    def test_archive_escape_is_rejected_before_command(self):
+        frames = self.run_worker({"../gradlew": "echo wrong"})
+        self.assertEqual(frames, [(b"E", b"Invalid project path")])
+
+    def test_gradle_test_needs_no_artifact(self):
+        frames = self.run_worker({"gradlew": "echo testing"}, profile="test")
+        self.assertEqual(frames[-1], (b"D", b""))
+        self.assertNotIn(b"A", dict(frames))

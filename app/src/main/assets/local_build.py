@@ -1,0 +1,142 @@
+"""AstraCode's phone-side build worker. Receives a private copy, never edits the original."""
+import os
+import select
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path, PurePosixPath
+
+LIMIT = 256 * 1024 * 1024
+
+
+def frame(sock, kind, data=b""):
+    sock.sendall(kind + struct.pack(">I", len(data)) + data)
+
+
+def unpack(reader, workspace):
+    length = struct.unpack(">Q", reader.read(8))[0]
+    if not 0 < length <= LIMIT + 8 * 1024 * 1024:
+        raise ValueError("Invalid project size")
+    with tempfile.TemporaryFile() as tmp:
+        while length:
+            block = reader.read(min(length, 65536))
+            if not block:
+                raise ValueError("Transfer interrupted")
+            tmp.write(block)
+            length -= len(block)
+        with zipfile.ZipFile(tmp) as archive:
+            if len(archive.filelist) > 20000 or sum(e.file_size for e in archive.filelist) > LIMIT:
+                raise ValueError("Project exceeds transfer limits")
+            for entry in archive.filelist:
+                path = PurePosixPath(entry.filename)
+                if path.is_absolute() or ".." in path.parts or "\\" in entry.filename or entry.is_dir():
+                    raise ValueError("Invalid project path")
+                target = workspace / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(entry) as src, target.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+
+
+def command(profile, workspace, env):
+    sdk = env.get("ANDROID_HOME") or env.get("ANDROID_SDK_ROOT")
+    if not sdk and env.get("PREFIX"):
+        candidate = Path(env["PREFIX"]) / "opt/android-sdk"
+        if candidate.is_dir():
+            sdk = str(candidate)
+    if sdk:
+        env["ANDROID_HOME"] = sdk
+    aapt = shutil.which("aapt2")
+    if profile == "flutter":
+        if aapt:
+            props = workspace / "android/gradle.properties"
+            props.parent.mkdir(exist_ok=True)
+            with props.open("a") as output:
+                output.write("\nandroid.aapt2FromMavenOverride=" + aapt + "\n")
+        return ["flutter", "build", "apk", "--debug"]
+    if profile == "node":
+        return ["npm", "ci", "--no-audit", "--no-fund"]
+    if profile == "native":
+        return ["cmake", "-S", ".", "-B", "build"]
+    task = {"debug": "assembleDebug", "test": "test", "bundle": "bundleDebug",
+            "dependencies": "dependencies"}[profile]
+    cmd = ["sh", "./gradlew"] if (workspace / "gradlew").is_file() else ["gradle"]
+    if aapt:
+        cmd.append("-Pandroid.aapt2FromMavenOverride=" + aapt)
+    return cmd + ["--no-daemon", "--max-workers=2", "--console=plain", task]
+
+
+def execute(sock, args, workspace, env):
+    process = subprocess.Popen(args, cwd=workspace, env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 1800
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([sock, process.stdout], [], [], 1)
+            if sock in ready:
+                raise InterruptedError("Build cancelled")
+            if process.stdout in ready:
+                data = os.read(process.stdout.fileno(), 8192)
+                if not data:
+                    return process.wait(timeout=max(1, deadline - time.monotonic()))
+                frame(sock, b"L", data)
+        raise TimeoutError("Build timed out")
+    finally:
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+        process.stdout.close()
+
+
+def build(sock, profile):
+    with tempfile.TemporaryDirectory(prefix="astra-") as tmp:
+        workspace = Path(tmp)
+        with sock.makefile("rb") as reader:
+            unpack(reader, workspace)
+        env = dict(os.environ)
+        commands = [command(profile, workspace, env)]
+        if profile == "native":
+            commands.append(["cmake", "--build", "build", "--parallel", "2"])
+        if profile == "node":
+            commands.append(["npm", "run", "build"])
+        for args in commands:
+            code = execute(sock, args, workspace, env)
+            if code:
+                raise RuntimeError(f"Build exited with code {code}")
+        if profile in ("debug", "bundle", "flutter"):
+            extension = "aab" if profile == "bundle" else "apk"
+            candidates = sorted(p for p in workspace.rglob("*." + extension)
+                                if "outputs" in p.parts and "debug" in str(p).lower()
+                                and p.resolve().is_relative_to(workspace.resolve()) and p.is_file())
+            if not candidates:
+                raise ValueError("Build produced no debug " + extension.upper())
+            artifact = next((p for p in candidates if p.name == "app-debug." + extension), candidates[0])
+            with artifact.open("rb") as src:
+                length = os.fstat(src.fileno()).st_size
+                if not 0 < length <= LIMIT:
+                    raise ValueError("Artifact exceeds 256 MiB")
+                frame(sock, b"L", f"\nExporting {artifact.relative_to(workspace)}\n".encode())
+                sock.sendall(b"A" + struct.pack(">I", length))
+                with sock.makefile("wb") as dest:
+                    shutil.copyfileobj(src, dest)
+        frame(sock, b"D")
+
+
+if __name__ == "__main__":
+    port, profile = sys.argv[1:]
+    ticket = sys.stdin.readline().strip()
+    with socket.create_connection(("127.0.0.1", int(port)), timeout=30) as connection:
+        connection.sendall(ticket.encode("ascii"))
+        try:
+            build(connection, profile)
+        except Exception as error:
+            frame(connection, b"E", str(error).encode()[:4096])
+            sys.exit(1)

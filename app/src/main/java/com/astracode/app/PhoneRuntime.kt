@@ -1,0 +1,169 @@
+package com.astracode.app
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import com.astracode.connectors.AiSecretRedactor
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+private const val TERMUX = "com.termux"
+private const val HOME = "/data/data/com.termux/files/home"
+private const val BIN = "/data/data/com.termux/files/usr/bin/"
+internal const val RUN_PERMISSION = "com.termux.permission.RUN_COMMAND"
+private val callbacks = ConcurrentHashMap<String, CompletableDeferred<Bundle>>()
+
+/** Only explicit, one-shot PendingIntents from our own requests reach this private receiver. */
+class RuntimeResultReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.data?.lastPathSegment ?: return
+        val callback = callbacks.remove(id) ?: return
+        intent.getBundleExtra("result")?.let { callback.complete(it) }
+            ?: callback.completeExceptionally(IllegalStateException("Termux returned no result"))
+    }
+}
+
+internal enum class LocalAgent(val title: String, val command: String, val login: String) {
+    ANTIGRAVITY("Antigravity", "agy", "agy login --no-browser"),
+    CLAUDE("Claude Code", "claude", "claude auth login"),
+    CODEX("Codex", "codex", "codex login --device-auth"),
+    OPENCODE("OpenCode", "opencode", "opencode auth login"),
+}
+
+internal enum class AccountAction { SIGN_IN, SWITCH, SIGN_OUT, STATUS, MODELS }
+
+internal data class PackageGroup(val label: String, val packages: String, val check: String)
+
+internal object PhoneRuntime {
+    val packages = listOf(
+        PackageGroup("Build bridge", "python", "python --version"),
+        PackageGroup("JDK 17", "openjdk-17", "javac -version"),
+        PackageGroup("JDK 21", "openjdk-21", "javac -version"),
+        PackageGroup("Gradle", "gradle", "gradle --version"),
+        PackageGroup("Kotlin", "kotlin", "kotlinc -version"),
+        PackageGroup("C / C++", "clang cmake ninja make", "clang++ --version"),
+        PackageGroup("Android tools", "aapt2 apksigner", "aapt2 version"),
+        PackageGroup("Android SDK", "android-sdk", "test -d \"\$PREFIX/opt/android-sdk/platforms\""),
+        PackageGroup("Flutter", "flutter", "flutter --version"),
+        PackageGroup("Node.js", "nodejs-lts", "npm --version"),
+        PackageGroup("Git & SSH", "git openssh", "git --version"),
+        PackageGroup("Linux", "proot-distro", "proot-distro --version"),
+        PackageGroup("Go", "golang", "go version"),
+        PackageGroup("Rust", "rust", "rustc --version"),
+    )
+
+    fun installed(context: Context) = context.packageManager.getLaunchIntentForPackage(TERMUX) != null
+    fun granted(context: Context) = context.checkSelfPermission(RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+    private fun intent(program: String, arguments: Array<String>, background: Boolean) =
+        Intent("com.termux.RUN_COMMAND").apply {
+            setClassName(TERMUX, "com.termux.app.RunCommandService")
+            putExtra("com.termux.RUN_COMMAND_PATH", BIN + program)
+            putExtra("com.termux.RUN_COMMAND_WORKDIR", HOME)
+            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arguments)
+            putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
+            if (!background) putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
+        }
+
+    private fun launch(context: Context, request: Intent) {
+        check(installed(context)) { "Install and open Termux first" }
+        check(granted(context)) { "Allow Termux commands in Tools first" }
+        checkNotNull(context.startForegroundService(request)) { "Termux did not start" }
+    }
+
+    private const val PATH = "export PATH=\"\$HOME/.local/bin:\$HOME/.antigravity/bin:\$HOME/.opencode/bin:\$PATH\"\n"
+
+    fun openTerminal(context: Context) {
+        val activity = context.packageManager.getLaunchIntentForPackage(TERMUX) ?: error("Install Termux first")
+        context.startActivity(activity)
+    }
+
+    /** Credentials and interactive login stay in the vendor CLI. No transcript callback. */
+    fun account(context: Context, agent: LocalAgent, action: AccountAction, linux: Boolean) {
+        val cmd = when (action) {
+            AccountAction.SIGN_IN -> agent.login
+            AccountAction.SWITCH -> "agy logout && agy login --no-browser"
+            AccountAction.SIGN_OUT -> "agy logout"
+            AccountAction.STATUS -> "agy login --status && echo 'Signed in' || echo 'Check your sign-in'"
+            AccountAction.MODELS -> "agy models"
+        }
+        require(agent == LocalAgent.ANTIGRAVITY || action == AccountAction.SIGN_IN)
+        val script = PATH + cmd + "\necho 'Press Enter to close'; read -r"
+        val args = if (linux) arrayOf("login", "debian", "--", "bash", "-lc", script) else arrayOf("-lc", script)
+        launch(context, intent(if (linux) "proot-distro" else "bash", args, false))
+        openTerminal(context)
+    }
+
+    fun startBuild(context: Context, port: Int, profile: String, ticket: String) {
+        val code = context.assets.open("local_build.py").bufferedReader().use { it.readText() }
+        launch(context, intent("python", arrayOf("-I", "-c", code, port.toString(), profile), true)
+            .putExtra("com.termux.RUN_COMMAND_STDIN", ticket + "\n"))
+    }
+
+    suspend fun install(context: Context, group: PackageGroup): String {
+        require(group in packages)
+        val script = "set -eo pipefail\n" +
+            "pkg install -y " + group.packages + " 2>&1 | tail -c 4096\n" +
+            group.check + " 2>&1 | tail -c 1024"
+        return background(context, arrayOf("-lc", script), "", 20 * 60_000L)
+    }
+
+    suspend fun ask(context: Context, agent: LocalAgent, linux: Boolean, model: String, request: String): String {
+        require(model.isEmpty() || model.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_./:+ -]{0,127}"))) { "Invalid CLI model ID" }
+        require(request.toByteArray().size <= 96 * 1024) { "Shorten this request or start a new chat" }
+        // User input goes through stdin and quoted positional arguments, never through shell source.
+        val agentCommand = when (agent) {
+            LocalAgent.ANTIGRAVITY -> "agy --mode plan --disable-slash-commands \"\$@\" -p \"\$prompt\""
+            LocalAgent.CLAUDE -> "claude --tools '' \"\$@\" -p \"\$prompt\""
+            LocalAgent.CODEX -> "codex exec --skip-git-repo-check --sandbox read-only \"\$@\" - < <(printf '%s' \"\$prompt\")"
+            LocalAgent.OPENCODE -> "opencode run --agent plan \"\$@\" -- \"\$prompt\""
+        }
+        val script = PATH + "set -e\nwork=\$(mktemp -d)\ntrap 'rm -rf -- \"\$work\"' EXIT\n" +
+            "cd \"\$work\"\nprompt=\$(cat)\ntimeout 240 " + agentCommand
+        val args = arrayOf("-lc", script, "astracode") +
+            (if (model.isEmpty()) emptyArray<String>() else arrayOf("--model", model))
+        val output = background(context, args, request, 260_000L, linux)
+        return output.trim().ifBlank { error("No reply from \${agent.title}") }
+    }
+
+    private suspend fun background(
+        context: Context, args: Array<String>, stdin: String, timeout: Long, linux: Boolean = false,
+    ): String {
+        val id = UUID.randomUUID().toString()
+        val callback = Intent(context, RuntimeResultReceiver::class.java)
+            .setData(Uri.parse("astracode://runtime/$id"))
+        val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val pending = PendingIntent.getBroadcast(context, 0, callback, mutable or PendingIntent.FLAG_ONE_SHOT)
+        val result = CompletableDeferred<Bundle>()
+        callbacks[id] = result
+        try {
+            val arguments = if (linux) arrayOf("login", "debian", "--", "bash") + args else args
+            launch(context, intent(if (linux) "proot-distro" else "bash", arguments, true)
+                .putExtra("com.termux.RUN_COMMAND_STDIN", stdin)
+                .putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pending))
+            val data = withTimeoutOrNull(timeout) { result.await() }
+                ?: error("Termux timed out. Check allow-external-apps and the running session.")
+            val output = data.getString("stdout").orEmpty()
+            if (data.getInt("exitCode", -1) != 0 || data.getInt("err", 0) != 0) {
+                val detail = listOf("errmsg", "stderr", "stdout").firstNotNullOfOrNull {
+                    data.getString(it)?.trim()?.takeIf(String::isNotBlank)
+                }
+                error(AiSecretRedactor.redact(detail?.takeLast(700) ?: "Termux command failed").content)
+            }
+            require(data.getInt("stdout_original_length", output.length) <= output.length) {
+                "Termux truncated the reply. Request a shorter answer."
+            }
+            return AiSecretRedactor.redact(output.take(60_000)).content
+        } finally {
+            callbacks.remove(id)
+            pending.cancel()
+        }
+    }
+}
