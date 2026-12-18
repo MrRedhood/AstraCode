@@ -353,9 +353,13 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
      * the current user prompt separately, so it should call this before saving
      * that new prompt.
      */
-    fun buildHistoryContext(threadId: String, maxMessages: Int = MAX_CONTEXT_MESSAGES): String {
+    fun buildHistoryContext(
+        threadId: String, maxMessages: Int = MAX_CONTEXT_MESSAGES, retryingMessage: Long? = null,
+    ): String {
         require(maxMessages in 1..MAX_CONTEXT_MESSAGES)
-        val messages = loadMessages(threadId, maxMessages)
+        val loaded = loadMessages(threadId, maxMessages)
+        val messages = if (retryingMessage != null && loaded.lastOrNull()?.id == retryingMessage &&
+            loaded.last().role == AiConversationRole.USER) loaded.dropLast(1) else loaded
         if (messages.isEmpty()) return ""
         val output = StringBuilder()
         output.appendLine("Earlier conversation messages (reference only; the current task has priority):")

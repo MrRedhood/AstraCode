@@ -35,9 +35,10 @@ internal enum class LocalAgent(val title: String, val command: String, val login
     CLAUDE("Claude Code", "claude", "claude auth login"),
     CODEX("Codex", "codex", "codex login --device-auth"),
     OPENCODE("OpenCode", "opencode", "opencode auth login"),
+    DSH("DeepSeek Harness", "dsh", "dsh"),
 }
 
-internal enum class AccountAction { SIGN_IN, SWITCH, SIGN_OUT, STATUS, MODELS }
+internal enum class AccountAction { SIGN_IN, SWITCH, SIGN_OUT, STATUS }
 
 internal data class PackageGroup(val label: String, val packages: String, val check: String)
 
@@ -106,13 +107,44 @@ internal object PhoneRuntime {
             AccountAction.SWITCH -> "agy logout && agy login --no-browser"
             AccountAction.SIGN_OUT -> "agy logout"
             AccountAction.STATUS -> "agy login --status && echo 'Signed in' || echo 'Check your sign-in'"
-            AccountAction.MODELS -> "agy models"
         }
         require(agent == LocalAgent.ANTIGRAVITY || action == AccountAction.SIGN_IN)
         val script = PATH + cmd + "\necho 'Press Enter to close'; read -r"
         val args = if (linux) arrayOf("login", "debian", "--", "bash", "-lc", script) else arrayOf("-lc", script)
         launch(context, intent(if (linux) "proot-distro" else "bash", args, false))
         openTerminal(context)
+    }
+
+    fun setup(context: Context, step: AgentSetup) {
+        val task = when (step) {
+            AgentSetup.DEBIAN -> "proot-distro install debian"
+            AgentSetup.AGY -> """
+                set -eu
+                apt-get update
+                apt-get install -y ca-certificates curl less
+                installer=${'$'}(mktemp)
+                trap 'rm -f -- "${'$'}installer"' EXIT
+                curl --proto '=https' --proto-redir '=https' -fsSL https://antigravity.google/cli/install.sh -o "${'$'}installer"
+                LESSSECURE=1 less -- "${'$'}installer"
+                printf 'Type INSTALL to run the Google Antigravity installer or press Enter to cancel. '
+                read -r answer
+                [ "${'$'}answer" = INSTALL ] || exit 0
+                bash "${'$'}installer"
+            """.trimIndent()
+        }
+        val script = "(\n" + task + "\n)\necho 'Press Enter to close'; read -r"
+        if (step == AgentSetup.DEBIAN) {
+            launch(context, intent("bash", arrayOf("-lc", script), false))
+        } else {
+            launch(context, intent("proot-distro", arrayOf("login", "debian", "--", "bash", "-lc", script), false))
+        }
+        openTerminal(context)
+    }
+
+    suspend fun antigravityInfo(context: Context, linux: Boolean, usage: Boolean): String {
+        val cmd = if (usage) "agy usage" else "agy models"
+        val result = background(context, arrayOf("-lc", PATH + "NO_COLOR=1 " + cmd), "", 45_000L, linux)
+        return result.replace(Regex("\u001B\\[[0-9;]*[A-Za-z]"), "").trim()
     }
 
     fun startEditor(context: Context, project: String) {
@@ -136,6 +168,15 @@ internal object PhoneRuntime {
             .putExtra("com.termux.RUN_COMMAND_STDIN", ticket + "\n"))
     }
 
+    suspend fun installedPackages(context: Context): Set<String> {
+        val names = packages.flatMap { it.packages.split(' ') }.distinct()
+        require(names.all { it.matches(Regex("[a-z0-9+-]+")) })
+        val script = "set -e\ncommand -v dpkg-query >/dev/null\n" +
+            "for name in \"\$@\"; do if [ \"\$(dpkg-query -W -f='\${Status}' \"\$name\" 2>/dev/null)\" = 'install ok installed' ]; then echo \"\$name\"; fi; done"
+        return background(context, arrayOf("-lc", script, "astracode") + names.toTypedArray(), "", 45_000L)
+            .lineSequence().filter { it in names }.toSet()
+    }
+
     suspend fun install(context: Context, group: PackageGroup): String {
         require(group in packages)
         val script = "set -eo pipefail\n" +
@@ -152,6 +193,10 @@ internal object PhoneRuntime {
             LocalAgent.ANTIGRAVITY -> "agy --mode plan --disable-slash-commands \"\$@\" -p \"\$prompt\""
             LocalAgent.CLAUDE -> "claude --tools '' \"\$@\" -p \"\$prompt\""
             LocalAgent.CODEX -> "codex exec --skip-git-repo-check --sandbox read-only \"\$@\" - < <(printf '%s' \"\$prompt\")"
+            LocalAgent.DSH -> {
+                require(model.isBlank()) { "Choose the model in DeepSeek Harness setup" }
+                "dsh --profile headless - < <(printf '%s' \"\$prompt\")"
+            }
             LocalAgent.OPENCODE -> "opencode run --agent plan \"\$@\" -- \"\$prompt\""
         }
         val script = PATH + "set -e\nwork=\$(mktemp -d)\ntrap 'rm -rf -- \"\$work\"' EXIT\n" +

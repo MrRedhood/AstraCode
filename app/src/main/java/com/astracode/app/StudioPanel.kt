@@ -79,11 +79,13 @@ internal fun StudioPanel(
     var job by remember { mutableStateOf<Job?>(null) }
     var pending by remember { mutableStateOf<PhoneBuild?>(null) }
     var installing by remember { mutableStateOf<PackageGroup?>(null) }
+    var packages by remember { mutableStateOf<Set<String>?>(null) }
     var status by remember { mutableStateOf("") }
     var logs by remember { mutableStateOf("") }
     val exportKey = "last_editor_copy_$workspaceId"
     var exported by remember(workspaceId) { mutableStateOf(preferences.getString(exportKey, null)) }
-    var artifact by remember { mutableStateOf<File?>(null) }
+    val history = remember(workspaceId) { BuildHistory(context, workspaceId) }
+    val artifact = remember(history.records) { history.recentArtifact() }
     var granted by remember { mutableStateOf(PhoneRuntime.granted(context)) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = it
@@ -102,10 +104,6 @@ internal fun StudioPanel(
             } catch (e: Exception) { status = e.message ?: "Export failed" }
             finally { job = null }
         }
-    }
-    DisposableEffect(artifact) {
-        val file = artifact
-        onDispose { file?.delete() }
     }
 
     Dialog(onDismissRequest = { if (job == null) onDismiss() },
@@ -154,8 +152,10 @@ internal fun StudioPanel(
                         if (job == null) when (page) {
                             StudioPage.BUILD -> {
                                 val binary = artifact
-                                if (binary != null) Button({ save.launch("app-debug." + binary.extension) }, Modifier.fillMaxWidth()) {
-                                    Text("Export " + binary.extension.uppercase())
+                                if (binary != null) {
+                                    Button({ save.launch("app-debug." + binary.extension) }, Modifier.fillMaxWidth()) {
+                                        Text("Export last successful " + binary.extension.uppercase())
+                                    }
                                 }
                                 Note("Uses a temporary copy in Termux. Install the Python bridge and required tools first.")
                                 if (dirty) Note("Save open edits first. Builds use files on disk.")
@@ -165,22 +165,36 @@ internal fun StudioPanel(
                                     ActionRow(profile.label, when (profile) {
                                         PhoneBuild.DEBUG -> "assembleDebug"
                                         PhoneBuild.BUNDLE -> "bundleDebug"
+                                        PhoneBuild.REACT -> "npm ci · android/gradlew assembleDebug"
                                         else -> ""
                                     }, {
                                         if (granted) pending = profile else page = StudioPage.TOOLS
                                     }) { Icon(Icons.Filled.PlayArrow, "Run " + profile.label) }
                                 }
+                                BuildHistorySection(history)
                                 TextButton(onAdvanced) { Text("App runtime & custom Gradle tasks") }
                             }
                             StudioPage.TOOLS -> {
                                 Note("In Termux set allow-external-apps=true in ~/.termux/termux.properties, then run termux-reload-settings. Only grant access to apps you trust.")
                                 OutlinedButton({ runCatching { PhoneRuntime.openTerminal(context) }.onFailure { status = it.message.orEmpty() } },
                                     Modifier.fillMaxWidth()) { Text("Open Termux") }
+                                if (granted) TextButton({
+                                    status = "Checking installed packages…"
+                                    job = scope.launch {
+                                        try {
+                                            packages = PhoneRuntime.installedPackages(context)
+                                            status = ""
+                                        } catch (e: Exception) { status = e.message ?: "Package check failed" }
+                                        finally { job = null }
+                                    }
+                                }) { Text("Check installed packages") }
                                 SectionHeading("Packages")
                                 Note("Uses your configured package repositories. Android SDK and Flutter need compatible ARM64 packages. For code-server, install the Termux User Repository first.")
                                 PhoneRuntime.packages.forEach { group ->
+                                    val present = packages?.containsAll(group.packages.split(' ')) == true
                                     ActionRow(group.label, group.packages, { installing = group }) {
-                                        Icon(Icons.Filled.Download, "Install " + group.label)
+                                        if (present) Icon(Icons.Filled.Check, "Installed " + group.label, tint = MaterialTheme.colorScheme.primary)
+                                        else Icon(Icons.Filled.Download, "Install " + group.label)
                                     }
                                 }
                                 ActionRow("Android & Flutter setup", "TermuxVoid package guide", {
@@ -216,6 +230,7 @@ internal fun StudioPanel(
                 (if (group.packages == "tur-repo") "This adds the community Termux User Repository as a package source." else "Uses your existing repositories.") + "\n\npkg install " + group.packages) },
             confirmButton = { TextButton({
                 installing = null
+                packages = null
                 job = scope.launch {
                     status = "Installing " + group.label
                     logs = ""
@@ -237,12 +252,14 @@ internal fun StudioPanel(
                 job = scope.launch {
                     status = "Running " + profile.label
                     logs = ""
-                    artifact = null
+                    val record = if (profile == PhoneBuild.EDITOR) null else history.start(profile)
+                    var outputFile: File? = null
+                    var outcome = "Failed"
                     val recent = StringBuilder()
                     var published = 0L
                     try {
                         var destination: String? = null
-                        artifact = assembleOnPhone(context, storage, profile, { destination = it }) { chunk ->
+                        outputFile = assembleOnPhone(context, storage, profile, { destination = it }) { chunk ->
                             recent.append(chunk)
                             if (recent.length > 32_768) recent.delete(0, recent.length - 24_576)
                             val now = android.os.SystemClock.elapsedRealtime()
@@ -256,12 +273,20 @@ internal fun StudioPanel(
                             exported = it
                             preferences.edit().putString(exportKey, it).apply()
                         }
+                        outcome = "Completed"
                         status = profile.label + " completed"
-                    } catch (cancelled: CancellationException) { status = "Build stopped" }
+                    } catch (cancelled: CancellationException) {
+                        outcome = "Stopped"
+                        status = profile.label + " stopped"
+                    }
                     catch (e: Exception) { status = AiSecretRedactor.redact(e.message ?: "Build failed").content }
                     finally {
                         logs = AiSecretRedactor.redact(recent.toString()).content
-                        if (profile != PhoneBuild.EDITOR) onBuildLog(logs)
+                        if (record != null) {
+                            history.finish(record, outcome, outputFile)
+                            onBuildLog(logs)
+                            notifyBuildFinished(context, profile, outcome)
+                        }
                         pending = null
                         job = null
                     }
@@ -277,7 +302,7 @@ internal fun configuredWorkers(prefs: SharedPreferences): List<AiWorker> =
             ?: return@mapNotNull null
         val role = prefs.getString("worker_role_$index", null).orEmpty()
         val model = prefs.getString("worker_model_$index", null).orEmpty()
-        val base = prefs.getString("worker_url_$index", null).orEmpty()
+        val base = prefs.getString("base_url_" + provider.id, null).orEmpty()
         runCatching { AiWorker(role, provider, model, base) }.getOrNull()
     }
 
@@ -299,7 +324,7 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
             edit.putString("worker_provider_$index", next.getOrNull(index)?.provider?.id)
             edit.putString("worker_role_$index", next.getOrNull(index)?.role)
             edit.putString("worker_model_$index", next.getOrNull(index)?.model)
-            edit.putString("worker_url_$index", next.getOrNull(index)?.baseUrl)
+            edit.remove("worker_url_$index")
         }
         edit.apply()
         team = next
@@ -338,7 +363,7 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
 }
 
 @Composable
-internal fun CliAccounts(prefs: SharedPreferences, selected: LocalAgent? = null) {
+internal fun CliAccounts(prefs: SharedPreferences, selected: LocalAgent? = null, onModel: ((String) -> Unit)? = null) {
     val context = LocalContext.current
     var linux by remember { mutableStateOf(prefs.getBoolean("cli_debian", false)) }
     var message by remember { mutableStateOf("") }
@@ -352,17 +377,18 @@ internal fun CliAccounts(prefs: SharedPreferences, selected: LocalAgent? = null)
         Text("Use proot-distro Debian", Modifier.weight(1f))
         Switch(linux, { linux = it; prefs.edit().putBoolean("cli_debian", it).apply() })
     }
+    if (linux && (selected == null || selected == LocalAgent.ANTIGRAVITY)) AgentInstaller()
     LocalAgent.entries.filter { selected == null || selected == it }.forEach { agent ->
         ActionRow(agent.title, agent.command, { launch(agent, AccountAction.SIGN_IN) }) {
-            Text("Sign in", color = MaterialTheme.colorScheme.primary)
+            Text(if (agent == LocalAgent.DSH) "Set up" else "Sign in", color = MaterialTheme.colorScheme.primary)
         }
         if (agent == LocalAgent.ANTIGRAVITY) {
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 TextButton({ confirm = AccountAction.SWITCH }) { Text("Switch account") }
                 TextButton({ launch(agent, AccountAction.STATUS) }) { Text("Status") }
-                TextButton({ launch(agent, AccountAction.MODELS) }) { Text("Models") }
                 TextButton({ confirm = AccountAction.SIGN_OUT }) { Text("Sign out") }
             }
+            AntigravityInfo(linux, onModel)
             TextButton({
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://antigravity.google/docs/install/?tab=cli"))) }
                     .onFailure { message = it.message.orEmpty() }

@@ -121,19 +121,25 @@ def build(sock, profile):
             frame(sock, b"D")
             return
         env = dict(os.environ)
-        commands = [command(profile, workspace, env)]
+        if profile == "react":
+            if not (workspace / "android").is_dir() or not (workspace / "package-lock.json").is_file():
+                raise ValueError("React Native requires an android folder and package-lock.json")
+            android = workspace / "android"
+            commands = [(workspace, command("node", workspace, env)), (android, command("debug", android, env))]
+        else:
+            commands = [(workspace, command(profile, workspace, env))]
         if profile == "native":
-            commands.append(["cmake", "--build", "build", "--parallel", "2"])
+            commands.append((workspace, ["cmake", "--build", "build", "--parallel", "2"]))
         if profile == "node":
-            commands.append(["npm", "run", "build"])
-        for args in commands:
-            code = execute(sock, args, workspace, env)
+            commands.append((workspace, ["npm", "run", "build"]))
+        for directory, args in commands:
+            code = execute(sock, args, directory, env)
             if code:
                 raise RuntimeError(f"Build exited with code {code}")
-        if profile in ("debug", "bundle", "flutter"):
+        if profile in ("debug", "bundle", "flutter", "react"):
             extension = "aab" if profile == "bundle" else "apk"
             candidates = sorted(p for p in workspace.rglob("*." + extension)
-                                if "outputs" in p.parts and "debug" in str(p).lower()
+                                if "outputs" in p.parts and "node_modules" not in p.parts and "debug" in str(p.relative_to(workspace)).lower()
                                 and p.resolve().is_relative_to(workspace.resolve()) and p.is_file())
             if not candidates:
                 raise ValueError("Build produced no debug " + extension.upper())

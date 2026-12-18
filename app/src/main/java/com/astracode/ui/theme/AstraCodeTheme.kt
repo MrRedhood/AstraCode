@@ -6,6 +6,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -66,12 +67,42 @@ private val AtelierShapes = Shapes(
     extraLarge = RoundedCornerShape(26.dp),
 )
 
+private val plum = AtelierColorScheme.copy(
+    primary = Color(0xFFD7AEFF), surfaceTint = Color(0xFFD7AEFF),
+    primaryContainer = Color(0xFF472F65), secondary = Color(0xFFF3B8CB),
+    secondaryContainer = Color(0xFF58324C), background = Color(0xFF17131E),
+    surface = Color(0xFF17131E), surfaceDim = Color(0xFF17131E),
+    surfaceVariant = Color(0xFF2A2235), surfaceContainerLowest = Color(0xFF100D16),
+    surfaceContainerLow = Color(0xFF201929), surfaceContainer = Color(0xFF2A2235),
+    surfaceContainerHigh = Color(0xFF352945), surfaceContainerHighest = Color(0xFF433451),
+    outline = Color(0xFF695678), outlineVariant = Color(0xFF483855),
+)
+
+private val ink = AtelierColorScheme.copy(
+    primary = Color(0xFFFFCE84), surfaceTint = Color(0xFFFFCE84),
+    primaryContainer = Color(0xFF493218), secondary = Color(0xFFA9CEFF),
+    secondaryContainer = Color(0xFF223850), background = Color.Black,
+    surface = Color.Black, surfaceDim = Color.Black, surfaceVariant = Color(0xFF1A1A1B),
+    surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF101011),
+    surfaceContainer = Color(0xFF1A1A1B), surfaceContainerHigh = Color(0xFF252526),
+    surfaceContainerHighest = Color(0xFF333334), outline = Color(0xFF626261),
+    outlineVariant = Color(0xFF424242),
+)
+
 @Composable
 fun AstraCodeTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = AtelierColorScheme,
-        typography = Typography(),
-        shapes = AtelierShapes,
-        content = content,
-    )
+    val appearance = observeAppearance()
+    val colors = when (appearance.palette) {
+        Palette.HARBOR -> AtelierColorScheme
+        Palette.PLUM -> plum
+        Palette.INK -> ink
+    }
+    CompositionLocalProvider(LocalAppearance provides appearance) {
+        MaterialTheme(
+            colorScheme = colors,
+            typography = Typography(),
+            shapes = AtelierShapes,
+            content = content,
+        )
+    }
 }

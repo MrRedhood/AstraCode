@@ -7,6 +7,8 @@ import com.astracode.filesystem.FileManagementSystem
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
+import com.astracode.ui.theme.Palette
+import com.astracode.ui.theme.WorkspaceAppearance
 import java.io.File
 import java.nio.file.Files
 import java.util.zip.ZipFile
@@ -45,6 +47,79 @@ class StudioDeviceTest {
             assertEquals(hash, git.summary().head)
             assertEquals(emptyList<String>(), git.summary().changed)
         } finally { root.deleteRecursively() }
+    }
+
+    @Test fun displayBackupOnlyIncludesValidatedDisplayFields() {
+        val prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("display_test", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("unrelated", "private-value").commit()
+        val next = WorkspaceAppearance(Palette.PLUM, 18, wrap = false, keys = false)
+        val json = next.encode()
+        next.write(prefs, backup = true)
+        assertEquals(next, WorkspaceAppearance.read(prefs))
+        val old = prefs.getString("previous_appearance", null)!!
+        assertFalse(old.contains("private-value"))
+        assertEquals(WorkspaceAppearance(), WorkspaceAppearance.decode(old.byteInputStream()))
+        assertEquals(next, WorkspaceAppearance.decode(json.byteInputStream()))
+        for (bad in listOf(json.replace("18", "80"), json.replace("PLUM", "other"), " ".repeat(9000))) {
+            assertTrue(runCatching { WorkspaceAppearance.decode(bad.byteInputStream()) }.isFailure)
+        }
+        assertEquals("private-value", prefs.getString("unrelated", null))
+    }
+
+    @Test fun draftsAreIsolatedAndForgottenWhenDeleted() {
+        val drafts = ChatDrafts("first", "a")
+        drafts.select("second")
+        assertEquals("", drafts.text.value)
+        drafts.text.value = "b"
+        drafts.select("first")
+        assertEquals("a", drafts.text.value)
+        drafts.remove("second")
+        drafts.select("second")
+        assertEquals("", drafts.text.value)
+    }
+
+    @Test fun cliModelsKeepActualIdsAndIgnoreLabelsAndDuplicates() {
+        val sample = "Available models\n* model-3-flash (default)\nother-2.0\n  model-3-flash\nvendor-4-pro"
+        assertEquals(listOf("model-3-flash", "vendor-4-pro"), agyModelIds(sample))
+    }
+
+    @Test fun mixedTeamLimitsParallelismAndPreservesOtherAnswersWhenOneFails() {
+        val route = ChatRoute(com.astracode.connectors.AiProvider.GROQ, "a")
+        val team = listOf(ChatAgent("lead", route), ChatAgent("review", route.copy(cli = LocalAgent.ANTIGRAVITY)),
+            ChatAgent("test", route.copy(cli = LocalAgent.CODEX)), ChatAgent("debug", route.copy(cli = LocalAgent.DSH)))
+        var peak = 0
+        var state = emptyList<String>()
+        val result = runBlocking {
+            compareAgents(team, { updates ->
+                peak = maxOf(peak, updates.count { it.endsWith("running") })
+                state = updates
+            }) {
+                kotlinx.coroutines.delay(if (it.role == "lead") 50L else 5L)
+                if (it.role == "test") error("Agent unavailable")
+                "Reply from " + it.role
+            }
+        }
+        assertEquals(3, peak)
+        assertTrue(result.contains("Agent unavailable"))
+        assertTrue(result.indexOf("Reply from lead") < result.indexOf("Reply from debug"))
+        assertEquals(3, state.count { it.endsWith("done") })
+    }
+
+    @Test fun buildHistoryKeepsLastGoodBinaryAndMarksInterruptedWork() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val workspace = "build-test-" + java.util.UUID.randomUUID()
+        val history = BuildHistory(context, workspace)
+        val file = File.createTempFile("debug-", ".apk", context.cacheDir)
+        try {
+            history.finish(history.start(PhoneBuild.DEBUG), "Completed", file)
+            history.finish(history.start(PhoneBuild.TEST), "Failed", null)
+            history.start(PhoneBuild.BUNDLE)
+            val restored = BuildHistory(context, workspace)
+            assertEquals(listOf("Interrupted", "Failed", "Completed"), restored.records.map { it.outcome })
+            assertEquals(file, restored.recentArtifact())
+            restored.clear()
+            assertFalse(file.exists())
+        } finally { file.delete() }
     }
 
     @Test fun modelChoicesRemainIndependentAcrossThreads() {

@@ -27,7 +27,7 @@ import kotlin.coroutines.coroutineContext
 internal enum class PhoneBuild(val label: String, val output: String? = null) {
     DEBUG("Debug APK", "apk"), BUNDLE("Debug bundle", "aab"), TEST("Tests"),
     DEPENDENCIES("Gradle dependencies"), FLUTTER("Flutter APK", "apk"),
-    NATIVE("CMake"), NODE("npm ci & build"), EDITOR("VS Code workspace copy")
+    REACT("React Native APK", "apk"), NATIVE("CMake"), NODE("npm ci & build"), EDITOR("VS Code workspace copy")
 }
 
 private const val MAX_BYTES = 256 * 1024 * 1024

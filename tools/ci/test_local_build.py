@@ -56,6 +56,20 @@ class PhoneBuildTest(unittest.TestCase):
                 copies.append(Path(home, "AstraCode", folder, "src/main.kt"))
             self.assertEqual([p.read_text() for p in copies], ["original", "replacement"])
 
+    def test_react_native_runs_locked_install_before_android_build(self):
+        self.assertIn(b"package-lock.json", self.run_worker({"package.json": "{}"}, "react")[-1][1])
+        with tempfile.TemporaryDirectory() as prefix:
+            npm = Path(prefix, "npm")
+            npm.write_text('#!/bin/sh\n[ "$1" = ci ] || exit 8\ntouch android/dependencies-ready\n')
+            npm.chmod(0o700)
+            frames = self.run_worker({"package-lock.json": "{}", "android/gradlew": """
+set -e
+test -e dependencies-ready
+mkdir -p app/build/outputs/apk/debug
+printf built > app/build/outputs/apk/debug/app-debug.apk
+"""}, "react", dict(os.environ, PATH=prefix+os.pathsep+os.environ["PATH"]))
+        self.assertIn((b"A", b"built"), frames)
+
     def test_debug_copy_log_and_binary_return(self):
         frames = self.run_worker({"gradlew": """
 set -e

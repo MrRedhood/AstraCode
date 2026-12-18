@@ -59,6 +59,19 @@ class AiConversationStoreTest {
     }
 
     @Test
+    fun retryExcludesOnlyThePendingPromptFromHistory() {
+        val id = store.createThread("retry").id
+        store.appendMessage(id, AiConversationRole.USER, "First turn")
+        val first = store.appendMessage(id, AiConversationRole.ASSISTANT, "Answer")
+        val last = store.appendMessage(id, AiConversationRole.USER, "Try again")
+        val context = store.buildHistoryContext(id, retryingMessage = last.id)
+        assertFalse(context.contains("Try again"))
+        assertTrue(context.contains("Answer"))
+        assertTrue(store.buildHistoryContext(id, retryingMessage = first.id).contains("Try again"))
+        assertEquals(3, store.loadMessages(id).size)
+    }
+
+    @Test
     fun savesMessagesAndBuildsBoundedHistoryContext() {
         val thread = store.createThread("workspace-one")
         store.appendMessage(thread.id, AiConversationRole.USER, "Create a login screen")

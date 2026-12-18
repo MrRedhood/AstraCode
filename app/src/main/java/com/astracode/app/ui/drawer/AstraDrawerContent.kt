@@ -145,6 +145,7 @@ fun AstraDrawerContent(
                             Text("Word wrap", Modifier.weight(1f))
                             Switch(state.wordWrap, { onEvent(DrawerEvent.WordWrapToggled) })
                         }
+                        AppearanceSettings()
                         SectionHeading("Setup")
                         Link(Icons.Filled.Groups, "AI & accounts") { run(DrawerAction.Agents) }
                         Link(Icons.Filled.Download, "Toolchains") { run(DrawerAction.Toolchains) }

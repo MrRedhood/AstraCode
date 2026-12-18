@@ -10,6 +10,7 @@ data class AtelierFileItem(
     val childCount: Int? = null,
     val createdLabel: String? = null,
     val formatLabel: String? = null,
+    val modifiedAtMillis: Long = 0,
 )
 
 data class AtelierSearchResult(

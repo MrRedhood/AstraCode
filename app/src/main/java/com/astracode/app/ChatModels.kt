@@ -140,13 +140,14 @@ internal fun ChatModels(
                 }
                 if (local != null) {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(custom, { custom = it.take(128) }, Modifier.fillMaxWidth(),
+                        if (local == LocalAgent.DSH) Note("Uses the model configured in DeepSeek Harness.")
+                        else OutlinedTextField(custom, { custom = it.take(128) }, Modifier.fillMaxWidth(),
                             label = { Text("Model ID") }, placeholder = { Text("CLI default") }, singleLine = true)
                         Button({ onSelect(ChatRoute(provider, custom.trim(), local)) }, Modifier.fillMaxWidth()) {
                             Text("Use " + local.title)
                         }
                         Note("Sends this chat’s recent messages to the local CLI. Its provider and tools use your CLI settings.")
-                        CliAccounts(prefs, local)
+                        CliAccounts(prefs, local) { onSelect(ChatRoute(provider, it, local)) }
                     }
                 } else if (connecting) {
                     key(provider) {

@@ -21,6 +21,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sort
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Description
@@ -57,6 +64,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astracode.ui.models.AtelierFileItem
 
+internal enum class FileOrder(val label: String) {
+    DEFAULT("Folder order"), NAME("Name"), UPDATED("Recently changed"), SIZE("Largest files"), TYPE("Type")
+}
+
+internal fun folderView(items: List<AtelierFileItem>, search: String, order: FileOrder): List<AtelierFileItem> {
+    val term = search.trim()
+    val hits = if (term.isEmpty()) items else items.filter { it.name.contains(term, ignoreCase = true) }
+    val name = compareBy<AtelierFileItem> { it.name.lowercase() }.thenBy { it.path }
+    return when (order) {
+        FileOrder.DEFAULT -> hits
+        FileOrder.NAME -> hits.sortedWith(compareByDescending<AtelierFileItem> { it.isDirectory }.then(name))
+        FileOrder.UPDATED -> hits.sortedWith(compareByDescending<AtelierFileItem> { it.modifiedAtMillis }.then(name))
+        FileOrder.SIZE -> hits.sortedWith(compareBy<AtelierFileItem> { it.isDirectory }.thenByDescending { it.sizeBytes }.then(name))
+        FileOrder.TYPE -> hits.sortedWith(compareBy<AtelierFileItem> { !it.isDirectory }.thenBy { it.kind }.then(name))
+    }
+}
+
 @Composable
 fun FilesScreen(
     modifier: Modifier = Modifier,
@@ -82,6 +106,11 @@ fun FilesScreen(
     onLongPressEntry: (String) -> Unit,
     onGoUp: () -> Unit,
 ) {
+    var order by remember { mutableStateOf(FileOrder.DEFAULT) }
+    var orderMenu by remember { mutableStateOf(false) }
+    var searching by remember(currentDirectory, rootName) { mutableStateOf(false) }
+    var filter by remember(currentDirectory, rootName) { mutableStateOf("") }
+    val visible = remember(items, filter, order) { folderView(items, filter, order) }
     var createMenuExpanded by remember { mutableStateOf(false) }
     Column(
         modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -100,19 +129,12 @@ fun FilesScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    storageLabel,
+                    if (savedWorkspaceCount > 0) "$storageLabel · $savedWorkspaceCount saved" else storageLabel,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (savedWorkspaceCount > 0) {
-                    Text(
-                        savedWorkspaceCount.toString() + if (savedWorkspaceCount == 1) " saved folder" else " saved folders",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
             }
             IconButton(onClick = onAddWorkspace, modifier = Modifier.testTag("add-workspace-button")) {
                 Icon(Icons.Outlined.FolderOpen, contentDescription = "Add workspace folder", tint = MaterialTheme.colorScheme.primary)
@@ -123,7 +145,8 @@ fun FilesScreen(
             Box {
                 IconButton(
                     onClick = { createMenuExpanded = true },
-                    modifier = Modifier.testTag("workspace-create-menu-button"),
+                    modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer)
+                        .testTag("workspace-create-menu-button"),
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = "Create file or folder", tint = MaterialTheme.colorScheme.primary)
                 }
@@ -179,19 +202,35 @@ fun FilesScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    if (currentDirectory.isBlank()) rootName else "$rootName / $currentDirectory",
+                if (currentDirectory.isNotBlank()) Text(
+                    "$rootName / $currentDirectory",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    items.size.toString() + if (items.size == 1) " ITEM" else " ITEMS",
+                    visible.size.toString() + if (visible.size == 1) " ITEM" else " ITEMS",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall,
                     letterSpacing = 1.2.sp,
                 )
+            }
+            if (!selectionMode && items.isNotEmpty()) {
+                IconButton({
+                    searching = !searching
+                    if (!searching) filter = ""
+                }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search,
+                    if (searching) "Close filter" else "Filter this folder") }
+                Box {
+                    IconButton({ orderMenu = true }) { Icon(Icons.Outlined.Sort, "Sort files") }
+                    DropdownMenu(orderMenu, { orderMenu = false }) {
+                        FileOrder.entries.forEach { option ->
+                            DropdownMenuItem(text = { Text(option.label) }, onClick = { order = option; orderMenu = false },
+                                trailingIcon = { if (order == option) Icon(Icons.Outlined.Check, "Selected") })
+                        }
+                    }
+                }
             }
             if (currentDirectory.isNotBlank()) {
                 TextButton(onClick = onGoUp, enabled = !selectionMode, modifier = Modifier.testTag("workspace-go-up")) {
@@ -206,6 +245,11 @@ fun FilesScreen(
             ) { Text(if (selectionMode) "Cancel" else "Select") }
         }
 
+        if (searching && !selectionMode) {
+            OutlinedTextField(filter, { filter = it.take(250) }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("folder-filter"),
+                placeholder = { Text("Filter names in this folder") })
+        }
         if (selectionMode) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -253,13 +297,15 @@ fun FilesScreen(
                     }
                 }
             }
+        } else if (visible.isEmpty()) {
+            TextButton(onClick = { filter = "" }, modifier = Modifier.fillMaxWidth()) { Text("No matches · Clear filter") }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("workspace-file-list"),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                items(items, key = { it.path }) { item ->
+                items(visible, key = { it.path }) { item ->
                     AtelierFileRow(
                         item = item,
                         selected = item.path in selectedPaths,
@@ -290,7 +336,7 @@ private fun AtelierFileRow(
     onLongPress: (() -> Unit)?,
 ) {
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
             .then(
@@ -300,7 +346,7 @@ private fun AtelierFileRow(
             .testTag("entry-${item.name}"),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(11.dp),
         ) {
@@ -327,12 +373,19 @@ private fun AtelierFileRow(
                     val icon = when {
                         item.isDirectory -> Icons.Outlined.Folder
                         item.kind.equals("archive", ignoreCase = true) || item.name.endsWith(".zip", true) -> Icons.Outlined.Archive
+                        item.kind in setOf("KT", "KTS", "JAVA", "PY", "SH", "C", "CPP", "H", "RS", "DART", "TS", "TSX", "JS", "JSX", "HTML", "CSS", "XML", "JSON") -> Icons.Outlined.Code
+                        item.kind in setOf("JPG", "JPEG", "PNG", "WEBP", "SVG", "GIF") -> Icons.Outlined.Image
                         else -> Icons.Outlined.Description
                     }
                     Icon(
                         imageVector = icon,
                         contentDescription = item.kind,
-                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = when {
+                            selected || item.isDirectory -> MaterialTheme.colorScheme.primary
+                            icon == Icons.Outlined.Code -> MaterialTheme.colorScheme.secondary
+                            icon == Icons.Outlined.Archive -> MaterialTheme.colorScheme.tertiary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.size(20.dp).testTag("entry-icon-${item.name}"),
                     )
                 }
@@ -355,7 +408,7 @@ private fun AtelierFileRow(
                 if (selectionMode && selected) {
                     Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 } else {
-                    IconButton(onClick = onInspect, modifier = Modifier.size(36.dp).testTag("workspace-inspect-${item.path}")) {
+                    IconButton(onClick = onInspect, modifier = Modifier.size(48.dp).testTag("workspace-inspect-${item.path}")) {
                         Icon(Icons.Outlined.Info, contentDescription = "Inspect ${item.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                 }

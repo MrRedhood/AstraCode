@@ -1,0 +1,89 @@
+package com.astracode.app.ui.drawer
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.astracode.app.Note
+import com.astracode.app.SectionHeading
+import com.astracode.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun AppearanceSettings() {
+    val current = LocalAppearance.current
+    val prefs = appearanceStore()
+    val scope = rememberCoroutineScope()
+    val resolver = LocalContext.current.contentResolver
+    var pending by remember { mutableStateOf<WorkspaceAppearance?>(null) }
+    var note by remember { mutableStateOf("") }
+    var backup by remember { mutableStateOf(prefs.getString("previous_appearance", null)) }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            note = try {
+                withContext(Dispatchers.IO) {
+                    requireNotNull(resolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(current.encode()) }
+                }
+                "Saved appearance and editor preferences"
+            } catch (_: Exception) { "Couldn’t write the settings file" }
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                pending = withContext(Dispatchers.IO) {
+                    requireNotNull(resolver.openInputStream(uri)).use { WorkspaceAppearance.decode(it) }
+                }
+                note = ""
+            } catch (_: Exception) { note = "Choose a valid AstraCode settings file" }
+        }
+    }
+    SettingToggle("Shortcut row", current.keys) { current.copy(keys = it).write(prefs) }
+    SettingToggle("Floating editor tools", current.tools) { current.copy(tools = it).write(prefs) }
+    SettingToggle("Floating chat button", current.assistant) { current.copy(assistant = it).write(prefs) }
+    SectionHeading("Theme")
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Palette.entries.forEach { choice ->
+            FilterChip(current.palette == choice, { current.copy(palette = choice).write(prefs) }, { Text(choice.label) })
+        }
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        TextButton({ export.launch("astracode-settings.json") }) { Text("Export") }
+        TextButton({ picker.launch(arrayOf("application/json", "text/plain")) }) { Text("Import") }
+        backup?.let { json ->
+            TextButton({
+                pending = runCatching { WorkspaceAppearance.decode(json.byteInputStream()) }.getOrNull()
+                if (pending == null) note = "Previous settings unavailable"
+            }) { Text("Restore") }
+        }
+    }
+    if (note.isNotEmpty()) Note(note)
+    pending?.let { next ->
+        AlertDialog(onDismissRequest = { pending = null }, title = { Text("Apply display settings?") },
+            text = { Text("${next.palette.label} · ${next.fontSize} sp · Wrap ${if (next.wrap) "on" else "off"}\nThis updates editor shortcuts and floating buttons. You can restore the current settings.") },
+            confirmButton = { TextButton({
+                next.write(prefs, backup = true)
+                backup = prefs.getString("previous_appearance", null)
+                pending = null
+                note = "Display settings updated"
+            }) { Text("Apply") } },
+            dismissButton = { TextButton({ pending = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun SettingToggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(value, onChange)
+    }
+}

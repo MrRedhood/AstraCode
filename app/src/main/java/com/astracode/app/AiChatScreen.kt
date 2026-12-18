@@ -223,6 +223,26 @@ private fun appendChatMarkdown(
     }
 }
 
+/** In-memory only. Switching models, opening settings or changing conversations keeps unsent text. */
+internal class ChatDrafts(thread: String? = null, initial: String = "") {
+    private var current = thread
+    private val parked = linkedMapOf<String?, String>()
+    val text = mutableStateOf(initial)
+
+    fun select(thread: String?) {
+        if (thread == current) return
+        if (text.value.isNotEmpty()) parked[current] = text.value else parked.remove(current)
+        current = thread
+        text.value = parked.remove(thread).orEmpty()
+        while (parked.size > 12) parked.remove(parked.keys.first())
+    }
+
+    fun remove(thread: String) {
+        parked.remove(thread)
+        if (thread == current) text.value = ""
+    }
+}
+
 @Composable
 internal fun AiChatScreen(
     activeWorkspaceId: String,
@@ -233,6 +253,7 @@ internal fun AiChatScreen(
     onOpenWorkspacePlanner: () -> Unit,
     shelf: ExtensionShelf? = null,
     onManageAgents: (() -> Unit)? = null,
+    draftStore: ChatDrafts? = null,
     onClose: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -249,9 +270,9 @@ internal fun AiChatScreen(
     var showKeyDialog by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    var compare by remember { mutableStateOf(false) }
+    var workers by remember(activeWorkspaceId) { mutableStateOf(emptyList<ChatAgent>()) }
+    val compare = workers.isNotEmpty()
     var showTeam by remember { mutableStateOf(false) }
-    val workers = remember(showTeam) { configuredWorkers(preferences) }
     var deleting by remember { mutableStateOf<AiConversationMessage?>(null) }
     var showAttachmentTray by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -264,7 +285,14 @@ internal fun AiChatScreen(
     var history by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationThread>()) }
     var historySearch by remember(activeWorkspaceId) { mutableStateOf("") }
     var historyLoading by remember { mutableStateOf(false) }
-    var draft by remember(activeWorkspaceId) { mutableStateOf(initialPrompt) }
+    val drafts = draftStore ?: remember(activeWorkspaceId) {
+        ChatDrafts(preferences.getString("active_ai_thread_" + activeWorkspaceId, null), initialPrompt)
+    }
+    var draft by drafts.text
+    var threadGeneration by remember(activeWorkspaceId) { mutableStateOf(0) }
+    var opening by remember(activeWorkspaceId) {
+        mutableStateOf(!preferences.getString("active_ai_thread_" + activeWorkspaceId, null).isNullOrBlank())
+    }
     var chatError by remember { mutableStateOf<String?>(null) }
     var isSending by remember { mutableStateOf(false) }
     var streamedText by remember { mutableStateOf("") }
@@ -287,10 +315,23 @@ internal fun AiChatScreen(
 
     suspend fun openThread(thread: AiConversationThread) {
         if (isSending) return
-        val loaded = withContext(Dispatchers.IO) { conversationStore.loadMessages(thread.id) }
-        if (isSending) return
+        threadGeneration++
+        val generation = threadGeneration
+        opening = true
+        val loaded = try {
+            withContext(Dispatchers.IO) { conversationStore.loadMessages(thread.id) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (generation == threadGeneration) chatError = "Couldn’t open the conversation."
+            return
+        } finally {
+            if (generation == threadGeneration) opening = false
+        }
+        if (isSending || generation != threadGeneration) return
+        drafts.select(thread.id)
         route = ChatRoute.read(preferences, thread.id)
-        compare = false
+        workers = emptyList()
         usage = null
         activityEvents = emptyList()
         activityStatus = ""
@@ -317,14 +358,18 @@ internal fun AiChatScreen(
     }
 
     fun createNewConversation() {
+        if (isSending) return
+        threadGeneration++
+        opening = false
+        if (currentThread == null) draft = ""
+        drafts.select(null)
         currentThread = null
         messages = emptyList()
-        draft = ""
         streamedText = ""
         usage = null
         chatError = null
         activityStatus = ""
-        compare = false
+        workers = emptyList()
         activityEvents = emptyList()
         preferences.edit().remove("active_ai_thread_" + activeWorkspaceId).apply()
         scope.launch { drawerState.close() }
@@ -348,10 +393,23 @@ internal fun AiChatScreen(
     LaunchedEffect(activeWorkspaceId) {
         val rememberedId = preferences.getString("active_ai_thread_" + activeWorkspaceId, null)
         if (!rememberedId.isNullOrBlank()) {
-            val existing = withContext(Dispatchers.IO) {
-                conversationStore.getThread(rememberedId)?.takeIf { it.workspaceId == activeWorkspaceId }
+            val generation = threadGeneration
+            try {
+                val existing = withContext(Dispatchers.IO) {
+                    conversationStore.getThread(rememberedId)?.takeIf { it.workspaceId == activeWorkspaceId }
+                }
+                if (generation != threadGeneration) return@LaunchedEffect
+                if (existing != null) openThread(existing) else {
+                    preferences.edit().remove("active_ai_thread_" + activeWorkspaceId).apply()
+                    drafts.select(null)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                chatError = "Couldn’t restore the conversation."
+            } finally {
+                if (generation == threadGeneration) opening = false
             }
-            if (existing != null) openThread(existing)
         }
     }
 
@@ -370,7 +428,7 @@ internal fun AiChatScreen(
 
     suspend fun sendCurrentMessage() {
         val raw = draft.trim()
-        if (raw.isBlank() || isSending) return
+        if (raw.isBlank() || isSending || opening) return
         val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
         if (raw.startsWith("/")) {
             when (commandName) {
@@ -380,6 +438,7 @@ internal fun AiChatScreen(
                     return
                 }
                 "/new" -> {
+                    draft = ""
                     createNewConversation()
                     chatError = "Started a new conversation."
                     return
@@ -440,7 +499,12 @@ internal fun AiChatScreen(
                 return
             }
         }
-        if (local != null && team.isEmpty() && !PhoneRuntime.granted(context)) {
+        if (team.any { agent -> agent.route.cli == null &&
+                !runCatching { assistant.hasApiKey(agent.route.provider) }.getOrDefault(false) }) {
+            chatError = "Connect every selected provider or update your team."
+            return
+        }
+        if (((local != null && team.isEmpty()) || team.any { it.route.cli != null }) && !PhoneRuntime.granted(context)) {
             chatError = "Connect Termux under Tools → Toolchains first."
             return
         }
@@ -462,11 +526,17 @@ internal fun AiChatScreen(
             val thread = currentThread ?: withContext(Dispatchers.IO) {
                 conversationStore.createThread(workspaceId, safePrompt.take(80))
             }
+            drafts.select(thread.id)
             currentThread = thread
             selected.persist(preferences, thread.id)
             preferences.edit().putString("active_ai_thread_" + workspaceId, thread.id).apply()
-            val historyContext = withContext(Dispatchers.IO) { conversationStore.buildHistoryContext(thread.id) }
-            val userMessage = withContext(Dispatchers.IO) {
+            val retry = messages.lastOrNull()?.takeIf {
+                it.threadId == thread.id && it.role == AiConversationRole.USER && it.content == safePrompt
+            }
+            val historyContext = withContext(Dispatchers.IO) {
+                conversationStore.buildHistoryContext(thread.id, retryingMessage = retry?.id)
+            }
+            val userMessage = retry ?: withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
                     threadId = thread.id,
                     role = AiConversationRole.USER,
@@ -476,22 +546,29 @@ internal fun AiChatScreen(
                     estimatedInputTokens = safePrompt.toByteArray(Charsets.UTF_8).size.toLong() / 4L,
                 )
             }
-            messages = messages + userMessage
+            if (retry == null) messages = messages + userMessage
 
             assistant.beginOperation()
             val response = when {
                 team.isNotEmpty() -> {
                     activityStatus = "Comparing " + team.size + " agents"
-                    compareAgents(assistant, team, historyContext, question) { state ->
-                        activityEvents = state
+                    val linux = preferences.getBoolean("cli_debian", false)
+                    compareAgents(team, { activityEvents = it }) { worker ->
+                        val destination = worker.route
+                        val prompt = "Respond as ${worker.role}.\n$question"
+                        val cli = destination.cli
+                        if (cli != null) {
+                            PhoneRuntime.ask(context, cli, linux, destination.model, cliPrompt(historyContext, prompt))
+                        } else withContext(Dispatchers.IO) {
+                            assistant.sendChatMessage(destination.provider, destination.model, worker.baseUrl,
+                                historyContext, prompt)
+                        }
                     }
                 }
                 local != null -> {
                     activityStatus = "Waiting for " + local.title
-                    val text = "Previous messages (reference only)\n" +
-                        AiSecretRedactor.redact(historyContext).content.takeLast(12_000) +
-                        "\n\nRespond in text. Do not execute commands or modify files.\n" + question
-                    PhoneRuntime.ask(context, local, preferences.getBoolean("cli_debian", false), model, text)
+                    PhoneRuntime.ask(context, local, preferences.getBoolean("cli_debian", false), model,
+                        cliPrompt(historyContext, question))
                 }
                 else -> kotlinx.coroutines.coroutineScope {
                     val channel = Channel<AiStreamEvent>(64)
@@ -593,7 +670,7 @@ internal fun AiChatScreen(
             ChatTopBar(
                 providerName = if (compare) "Team" else route.label,
                 modelName = if (compare) "${workers.size} agents" else route.modelLabel,
-                enabled = !isSending,
+                enabled = !isSending && !opening,
                 title = currentThread?.title ?: "Chat Stream",
                 onSelectModel = { showModelSheet = true },
                 onSettings = onOpenWorkspacePlanner,
@@ -653,9 +730,17 @@ internal fun AiChatScreen(
                 if (activityEvents.isNotEmpty() || activityStatus.isNotBlank() || usage != null) {
                     item(key = "activity-metrics") { ActivityTray(activityStatus, activityEvents, usage) }
                 }
-                if (chatError != null) {
-                    item(key = "chat-status") {
-                        Text(chatError.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+            }
+
+            chatError?.let { message ->
+                Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(message, color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f).heightIn(max = 96.dp)
+                                .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(10.dp))
+                        IconButton({ chatError = null }) { Icon(Icons.Filled.Close, "Dismiss chat notice") }
                     }
                 }
             }
@@ -697,7 +782,7 @@ internal fun AiChatScreen(
             }
             ChatComposer(
                 value = draft,
-                enabled = !isSending,
+                enabled = !isSending && !opening,
                 onValueChange = { draft = it },
                 onAttach = { showAttachmentTray = !showAttachmentTray },
                 onSend = { showAttachmentTray = false; sendJob = scope.launch { sendCurrentMessage() } },
@@ -706,10 +791,10 @@ internal fun AiChatScreen(
             )
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton({ showModelSheet = true }, enabled = !isSending) { Text("Models") }
-                TextButton({ showTeam = true }, enabled = !isSending) { Text(if (compare) "Team on" else "Team") }
+                TextButton({ showModelSheet = true }, enabled = !isSending && !opening) { Text("Models") }
+                TextButton({ showTeam = true }, enabled = !isSending && !opening) { Text(if (compare) "Team on" else "Team") }
                 TextButton({ scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
-                    enabled = !isSending) { Text("History") }
+                    enabled = !isSending && !opening) { Text("History") }
             }
         }
     }
@@ -721,25 +806,16 @@ internal fun AiChatScreen(
                 route.persist(preferences, currentThread?.id)
                 showKeyDialog = false
                 showModelSheet = false
-                compare = false
+                workers = emptyList()
                 chatError = null
             },
             onDismiss = { showKeyDialog = false; showModelSheet = false })
     }
     if (showTeam) {
-        AlertDialog(onDismissRequest = { showTeam = false }, title = { Text("Compare answers") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Note("The same prompt, skills and recent history go to each model. Each reply may incur charges.")
-                    workers.forEach { Text(it.role + " · " + it.provider.displayName + " / " + it.model) }
-                    if (workers.size < 2) Note("Add at least two workers in Agents.")
-                    if (onManageAgents != null) TextButton({ showTeam = false; onManageAgents() }) { Text("Manage team") }
-                }
-            },
-            confirmButton = { TextButton({ compare = !compare; showTeam = false }, enabled = compare || workers.size >= 2) {
-                Text(if (compare) "Use one model" else "Use team")
-            } },
-            dismissButton = { TextButton({ showTeam = false }) { Text("Cancel") } })
+        ChatTeamPicker(preferences, route, workers,
+            manage = onManageAgents?.let { open -> { showTeam = false; open() } },
+            onSelect = { workers = it; showTeam = false; chatError = null },
+            onDismiss = { showTeam = false })
     }
     deleting?.let { target ->
         AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Delete from here?") },
@@ -800,6 +876,7 @@ internal fun AiChatScreen(
                     scope.launch {
                         runCatching { withContext(Dispatchers.IO) { conversationStore.deleteThread(target.id) } }
                             .onSuccess {
+                                drafts.remove(target.id)
                                 if (currentThread?.id == target.id) createNewConversation()
                                 refreshHistory("")
                                 preferences.edit().remove("chat_route_" + target.id).remove("chat_model_" + target.id).apply()
@@ -1162,7 +1239,7 @@ private fun ChatComposer(
                     Icon(Icons.Filled.Stop, contentDescription = "Stop response", tint = MaterialTheme.colorScheme.onSurface)
                 }
             } else {
-                Surface(onClick = onSend, enabled = value.isNotBlank(), shape = CircleShape, color = if (value.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.size(42.dp)) {
+                Surface(onClick = onSend, enabled = enabled && value.isNotBlank(), shape = CircleShape, color = if (value.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.size(42.dp)) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.ArrowUpward, contentDescription = "Send message", tint = if (value.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline)
                     }

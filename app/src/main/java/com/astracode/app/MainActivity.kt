@@ -205,6 +205,7 @@ import com.astracode.ui.screens.SafetyScreen
 import com.astracode.ui.screens.SearchScreen
 import com.astracode.ui.screens.TrashScreen
 import com.astracode.ui.theme.AstraCodeTheme
+import com.astracode.ui.theme.LocalAppearance
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1026,6 +1027,7 @@ private fun FileEntry.toAtelierFileItem(childCount: Int?): AtelierFileItem {
         isDirectory = isDirectory,
         sizeBytes = sizeBytes,
         modifiedLabel = formatAtelierTimestamp(modifiedAt.toEpochMilli()),
+        modifiedAtMillis = modifiedAt.toEpochMilli(),
         childCount = childCount,
         createdLabel = createdAt?.let { formatAtelierTimestamp(it.toEpochMilli()) } ?: "Not recorded by provider",
         formatLabel = when (type) {
@@ -1147,6 +1149,8 @@ private fun FileManagementScreen(
         onDispose { lspManager?.close() }
     }
     var showAiWorkspacePlanner by remember(storage) { mutableStateOf(false) }
+    val chatDrafts = remember(storage) { ChatDrafts(aiPreferences.getString("active_ai_thread_" + activeWorkspaceId, null)) }
+    var returnToChat by remember(storage) { mutableStateOf(false) }
     var showAiChat by remember(storage) { mutableStateOf(false) }
     var aiChatTransformOrigin by remember { mutableStateOf(TransformOrigin(0.92f, 0.88f)) }
     var aiProvider by remember(aiPreferences) {
@@ -1340,12 +1344,8 @@ private fun FileManagementScreen(
     var goToLineInput by remember(storage) { mutableStateOf("") }
     var goToLineError by remember(storage) { mutableStateOf<String?>(null) }
     var goToLineRequest by remember(storage) { mutableStateOf<Int?>(null) }
-    var editorFontSize by remember(editorPreferences) {
-        mutableStateOf(editorPreferences.getInt("font_size_sp", 14).coerceIn(8, 32))
-    }
-    var editorWordWrap by remember(editorPreferences) {
-        mutableStateOf(editorPreferences.getBoolean("word_wrap", true))
-    }
+    val editorFontSize = LocalAppearance.current.fontSize
+    val editorWordWrap = LocalAppearance.current.wrap
     var treeWorkspaceContextEntry by remember(storage) { mutableStateOf<WorkspaceTreeWorkspace?>(null) }
     var showCreateWorkspaceDialog by remember(storage) { mutableStateOf(false) }
     var newWorkspaceName by remember(storage) { mutableStateOf("") }
@@ -4207,7 +4207,6 @@ private fun FileManagementScreen(
                             fontSizeSp = editorFontSize,
                             wordWrapEnabled = editorWordWrap,
                             onWordWrapChanged = { enabled ->
-                                editorWordWrap = enabled
                                 editorPreferences.edit().putBoolean("word_wrap", enabled).apply()
                             },
                             goToLineRequest = goToLineRequest,
@@ -4503,18 +4502,21 @@ private fun FileManagementScreen(
                     if (buildOutput == output) buildDiagnostics = parsed
                 }
             },
-            onOpenPlanner = ::openPlanner,
-            onAdvanced = { studioPage = null; showBuildPanel = true },
-            onDismiss = { studioPage = null },
+            onOpenPlanner = { returnToChat = false; openPlanner() },
+            onAdvanced = { returnToChat = false; studioPage = null; showBuildPanel = true },
+            onDismiss = {
+                studioPage = null
+                if (returnToChat) showAiChat = true
+                returnToChat = false
+            },
         )
     }
-    if (!hasModalUi) {
+    if (!hasModalUi && LocalAppearance.current.assistant) {
         FloatingAiAssistantButton(
             preferences = aiPreferences,
             modifier = Modifier.fillMaxSize(),
             onOpenChat = { origin ->
                 aiChatTransformOrigin = origin
-                aiPrompt = ""
                 aiMessage = null
                 showAiChat = true
             },
@@ -4546,10 +4548,10 @@ private fun FileManagementScreen(
                 assistant = workspaceAiAssistant,
                 conversationStore = aiConversationStore,
                 preferences = aiPreferences,
-                initialPrompt = aiPrompt,
+                draftStore = chatDrafts,
                 onClose = { showAiChat = false },
                 shelf = shelf,
-                onManageAgents = { showAiChat = false; studioPage = StudioPage.AGENTS },
+                onManageAgents = { showAiChat = false; returnToChat = true; studioPage = StudioPage.AGENTS },
                 onOpenWorkspacePlanner = ::openPlanner,
             )
         }
@@ -4772,12 +4774,11 @@ private fun FileManagementScreen(
                     DrawerEvent.ToggleLsp -> drawerLspExpanded = !drawerLspExpanded
                     DrawerEvent.TogglePrefs -> drawerPrefsExpanded = !drawerPrefsExpanded
                     is DrawerEvent.FontSizeStep -> {
-                        editorFontSize = (editorFontSize + event.delta).coerceIn(8, 32)
-                        editorPreferences.edit().putInt("font_size_sp", editorFontSize).apply()
+                        val size = (editorFontSize + event.delta).coerceIn(8, 32)
+                        editorPreferences.edit().putInt("font_size_sp", size).apply()
                     }
                     DrawerEvent.WordWrapToggled -> {
-                        editorWordWrap = !editorWordWrap
-                        editorPreferences.edit().putBoolean("word_wrap", editorWordWrap).apply()
+                        editorPreferences.edit().putBoolean("word_wrap", !editorWordWrap).apply()
                     }
                 }
             },
@@ -8333,7 +8334,7 @@ private fun EditorPanel(
                 }
             }
         }
-        if (!readOnly && !showFindReplace) {
+        if (!readOnly && !showFindReplace && LocalAppearance.current.keys) {
             EditorKeys(path, editorFieldValue, shelf, ::commitEditorValue,
                 onFind = { showFindReplace = true }, onError = { editorToolMessage = it })
         }
@@ -8632,7 +8633,7 @@ private fun EditorPanel(
     
         }
 
-            FloatingEditorTools(
+            if (LocalAppearance.current.tools) FloatingEditorTools(
                 editorKey = path,
                 modifier = Modifier.fillMaxSize(),
                 wordWrapEnabled = wordWrapEnabled,
