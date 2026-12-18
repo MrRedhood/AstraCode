@@ -27,7 +27,16 @@ class StudioDeviceTest {
             root.resolve(".astracode-trash").mkdirs()
             root.resolve(".astracode-trash/Old.kt").writeText("deleted")
             FileManagementSystem(root.toPath()).use { storage ->
-                runBlocking { snapshotForBuild(storage, archive) }
+                val index = EditorCopyIndex()
+                runBlocking { snapshotForBuild(storage, archive, index) }
+                val project = "project-android_26"
+                index.save(root, project)
+                val target = CopyTarget("src/Main.kt", "fun main() = Unit")
+                EditorCopyIndex.verify(root, project, target, storage)
+                val excluded = CopyTarget(".env", "excluded")
+                assertTrue(runCatching { EditorCopyIndex.verify(root, project, excluded, storage) }.isFailure)
+                root.resolve("src/Main.kt").writeText("val revised = 123")
+                assertTrue(runCatching { EditorCopyIndex.verify(root, project, target, storage) }.isFailure)
             }
             ZipFile(archive).use {
                 assertEquals(setOf("src/Main.kt", "gradlew"), it.entries().asSequence().map { e -> e.name }.toSet())
@@ -81,6 +90,8 @@ class StudioDeviceTest {
     @Test fun cliModelsKeepActualIdsAndIgnoreLabelsAndDuplicates() {
         val sample = "Available models\n* model-3-flash (default)\nother-2.0\n  model-3-flash\nvendor-4-pro"
         assertEquals(listOf("model-3-flash", "vendor-4-pro"), agyModelIds(sample))
+        val versioned = "model-3.1-flash  vendor-pro-4.5  model-3.1-flash"
+        assertEquals(listOf("model-3.1-flash", "vendor-pro-4.5"), agyModelIds(versioned))
     }
 
     @Test fun mixedTeamLimitsParallelismAndPreservesOtherAnswersWhenOneFails() {

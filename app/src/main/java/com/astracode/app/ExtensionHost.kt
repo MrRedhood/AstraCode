@@ -11,7 +11,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun ExtensionHost(project: String?, onCopy: () -> Unit) {
+internal fun ExtensionHost(
+    project: String?, storage: com.astracode.filesystem.WorkspaceStorage, target: CopyTarget?,
+    onApplyCopy: (CopyChange) -> Boolean, onCopy: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var extensionId by remember { mutableStateOf("") }
@@ -28,6 +31,7 @@ internal fun ExtensionHost(project: String?, onCopy: () -> Unit) {
             runCatching { PhoneRuntime.startEditor(context, project) }
                 .onFailure { message = it.message.orEmpty() }
         })
+        ReviewEditorCopy(project, storage, target, onApplyCopy)
         Note("Use the code-server password from Termux. Press Ctrl+C in that session to stop the server.")
         TextButton({
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:8080"))) }

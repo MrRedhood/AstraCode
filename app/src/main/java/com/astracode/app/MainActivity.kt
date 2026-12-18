@@ -231,6 +231,7 @@ private data class EditorTab(
     val text: String = "",
     val savedText: String = "",
     val isLoading: Boolean = true,
+    val imported: CopyChange? = null,
 )
 
 private data class AiWorkspaceRequestResult(
@@ -2127,6 +2128,7 @@ private fun FileManagementScreen(
                                 text = change.content,
                                 savedText = change.content,
                                 isLoading = false,
+                                imported = null,
                             )
                             AiChangeOperation.CREATE -> tab
                         }
@@ -2918,8 +2920,13 @@ private fun FileManagementScreen(
                     )
                 }
 
+                val imported = tabBeforeSave.imported
                 val result = withTimeoutOrNull(EDITOR_SAVE_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) {
+                        if (imported != null) {
+                            check(imported.original.path == path) { "The file moved. Reopen it before importing edits." }
+                            imported.original.checkDisk(requestedStorage)
+                        }
                         requestedStorage.writeText(path, contentToSave)
                     }
                 } ?: return Result.failure(
@@ -2933,6 +2940,12 @@ private fun FileManagementScreen(
                     )
                 }
 
+                if (imported != null && result.persistedText == imported.edited) {
+                    withContext(Dispatchers.IO) {
+                        // A lost cache can require a new export but must never turn a successful save into a failure.
+                        runCatching { EditorCopyIndex.advance(context.cacheDir, imported) }
+                    }
+                }
                 editorTabs = editorTabs.map { tab ->
                     if (tab.path != path) {
                         tab
@@ -2941,6 +2954,7 @@ private fun FileManagementScreen(
                             path = result.path,
                             text = if (tab.text == contentToSave) result.persistedText else tab.text,
                             savedText = result.persistedText,
+                            imported = null,
                         )
                     }
                 }
@@ -3002,6 +3016,7 @@ private fun FileManagementScreen(
         }
         editorTabs = editorTabs.filterNot { it.path == oldestPath } +
             EditorTab(path = newPath, isLoading = true)
+        editorBuffers.remove(oldestPath)
         clearEditorAutosaveSchedule(oldestPath)
         currentDirectory = parentPath(newPath)
         openedFile = newPath
@@ -3031,7 +3046,8 @@ private fun FileManagementScreen(
 
     fun updateWorkspacePathReferences(sourcePath: String, destinationPath: String) {
         editorTabs = editorTabs.map { tab ->
-            tab.copy(path = rewriteWorkspacePath(tab.path, sourcePath, destinationPath))
+            val next = rewriteWorkspacePath(tab.path, sourcePath, destinationPath)
+            tab.copy(path = next, imported = tab.imported?.let { it.copy(original = it.original.copy(path = next)) })
         }
         openedFile = openedFile?.let { rewriteWorkspacePath(it, sourcePath, destinationPath) }
         currentDirectory = rewriteWorkspacePath(currentDirectory, sourcePath, destinationPath)
@@ -3050,13 +3066,19 @@ private fun FileManagementScreen(
         pendingEditorTabClosePath = pendingEditorTabClosePath?.let {
             rewriteWorkspacePath(it, sourcePath, destinationPath)
         }
+        val movedBuffers = editorBuffers.mapKeys { rewriteWorkspacePath(it.key, sourcePath, destinationPath) }
+        editorBuffers.clear()
+        editorBuffers.putAll(movedBuffers)
     }
 
     fun removeWorkspacePathReferences(removedPath: String, wasDirectory: Boolean) {
         fun isRemovedPath(path: String): Boolean =
             path == removedPath || (wasDirectory && path.startsWith(removedPath + "/"))
         val removedTabs = editorTabs.filter { isRemovedPath(it.path) }
-        removedTabs.forEach { clearEditorAutosaveSchedule(it.path) }
+        removedTabs.forEach {
+            editorBuffers.remove(it.path)
+            clearEditorAutosaveSchedule(it.path)
+        }
         editorTabs = editorTabs.filterNot { tab -> isRemovedPath(tab.path) }
         if (openedFile?.let(::isRemovedPath) == true) openedFile = null
         if (pendingEditorTabClosePath?.let(::isRemovedPath) == true) {
@@ -4417,6 +4439,21 @@ private fun FileManagementScreen(
         StudioPanel(
             initial = page, workspaceId = activeWorkspaceId, storage = storage, shelf = shelf,
             preferences = aiPreferences, assistant = workspaceAiAssistant, dirty = dirtyWorkspaceBufferCount > 0,
+            target = activeEditorTab?.takeIf { selectedDocument == null && !it.isLoading && it.text == it.savedText }
+                ?.let { CopyTarget(it.path, it.text) },
+            onApplyCopy = { change ->
+                val file = change.original
+                val current = editorTabs.firstOrNull { it.path == file.path }
+                if (selectedDocument == null && openedFile == file.path && current != null &&
+                    !current.isLoading && current.text == file.text && current.savedText == file.text &&
+                    savingEditorPath != file.path && updateCurrentEditorText(file.path, change.edited)
+                ) {
+                    editorTabs = editorTabs.map { if (it.path == file.path) it.copy(imported = change) else it }
+                    studioPage = null
+                    returnToChat = false
+                    true
+                } else false
+            },
             onBuildLog = { output ->
                 buildOutput = output
                 buildDiagnostics = emptyList()

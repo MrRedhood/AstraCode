@@ -41,8 +41,9 @@ internal fun AgentInstaller() {
 }
 
 internal fun agyModelIds(output: String): List<String> =
-    Regex("""(?<![A-Za-z0-9_.-])[a-z][a-z0-9]*(?:-[a-z0-9]+){1,16}(?![A-Za-z0-9_.-])""")
-        .findAll(output).map { it.value }.filter { it.length in 4..128 && it.any(Char::isDigit) }
+    Regex("""(?<![A-Za-z0-9_.-])[a-z][a-z0-9]*(?:-[a-z0-9]+(?:\.[0-9]+)?){1,16}(?![A-Za-z0-9_.-])""")
+        .findAll(output).map { it.value }.filter { it.length in 4..128 && it.any(Char::isDigit) &&
+            ('.' !in it || it.count { char -> char == '-' } >= 2) }
         .distinct().take(100).toList()
 
 @Composable

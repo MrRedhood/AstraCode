@@ -33,7 +33,7 @@ internal enum class PhoneBuild(val label: String, val output: String? = null) {
 private const val MAX_BYTES = 256 * 1024 * 1024
 private val ignored = setOf(".git", ".idea", ".gradle", ".dart_tool", ".cxx", "build", "node_modules", "local.properties", "key.properties", ".ssh")
 
-internal suspend fun snapshotForBuild(storage: WorkspaceStorage, destination: File) {
+internal suspend fun snapshotForBuild(storage: WorkspaceStorage, destination: File, index: EditorCopyIndex? = null) {
     var remaining = MAX_BYTES.toLong()
     var visited = 0
     ZipOutputStream(destination.outputStream().buffered()).use { zip ->
@@ -56,6 +56,7 @@ internal suspend fun snapshotForBuild(storage: WorkspaceStorage, destination: Fi
                         val data = storage.readBytes(path)
                         remaining -= data.size
                         require(remaining >= 0) { "Build copy exceeds 256 MiB" }
+                        index?.add(path, data)
                         zip.putNextEntry(ZipEntry(path))
                         zip.write(data)
                         zip.closeEntry()
@@ -80,7 +81,9 @@ internal suspend fun assembleOnPhone(
         var success = false
         try {
             log("Copying saved project files…\n")
-            snapshotForBuild(storage, copy)
+            val index = if (profile == PhoneBuild.EDITOR) EditorCopyIndex() else null
+            var project: String? = null
+            snapshotForBuild(storage, copy, index)
             val ticket = UUID.randomUUID().toString()
             PhoneRuntime.startBuild(context, listener.localPort, profile.name.lowercase(), ticket)
             listener.soTimeout = 25_000
@@ -119,7 +122,8 @@ internal suspend fun assembleOnPhone(
                             require(profile == PhoneBuild.EDITOR && length in 1..80)
                             val name = ByteArray(length).also { input.readFully(it) }.decodeToString()
                             require(name.matches(Regex("project-[a-z0-9_]{6,64}")))
-                            onExport(name)
+                            check(project == null)
+                            project = name
                         }
                         'A' -> {
                             val extension = requireNotNull(profile.output)
@@ -144,6 +148,11 @@ internal suspend fun assembleOnPhone(
                         }
                         'D' -> {
                             check(length == 0 && (profile.output == null || artifact != null)) { "Missing build output" }
+                            if (index != null) {
+                                val exported = requireNotNull(project) { "Missing code-server workspace" }
+                                index.save(context.cacheDir, exported)
+                                onExport(exported)
+                            }
                             success = true
                         }
                         else -> error("Invalid build response")

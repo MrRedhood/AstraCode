@@ -24,7 +24,7 @@ private val topics = listOf(
     Topic("Coordinate agents", DrawerAction.Agents, "Agents & accounts",
         "Team in chat compares independent replies. To edit files, add API workers and choose Plan a workspace change. The planner schedules tasks by dependency. Pause stops new tasks from starting. Inspect the combined changes before applying them."),
     Topic("Add extensions", DrawerAction.Extensions, "Extensions & skills",
-        "Import a snippets file or a snippet VSIX for the editor. Inspect a SKILL.md before enabling it for AI requests. For executable extensions, install code-server and copy the project to Termux. Changes in that copy stay separate."),
+        "Import a snippets file or a snippet VSIX for the editor. Inspect a SKILL.md before enabling it for AI requests. For executable extensions, install code-server and copy the project to Termux. To bring an edit back, open the saved original in AstraCode, choose Review edits and inspect the change. Only existing UTF-8 text files up to 32 KiB with unchanged originals are eligible. Normal autosave applies."),
     Topic("Preview a site", DrawerAction.Preview, "Preview",
         "Open an HTML file relative to your project. Save edits to refresh the preview. Scripts are optional. The preview loads local assets and blocks network requests."),
     Topic("Recover a file", DrawerAction.Recovery, "File recovery",

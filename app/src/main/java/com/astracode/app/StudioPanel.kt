@@ -71,6 +71,7 @@ internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: 
 internal fun StudioPanel(
     initial: StudioPage, workspaceId: String, storage: WorkspaceStorage, shelf: ExtensionShelf,
     assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
+    target: CopyTarget?, onApplyCopy: (CopyChange) -> Boolean,
     onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -213,7 +214,7 @@ internal fun StudioPanel(
                             StudioPage.EXTENSIONS -> {
                                 ExtensionsPanel(shelf)
                                 if (dirty) Note("Save edits before copying the project.")
-                                ExtensionHost(exported, onCopy = {
+                                ExtensionHost(exported, storage, target, onApplyCopy, onCopy = {
                                     if (granted) pending = PhoneBuild.EDITOR else page = StudioPage.TOOLS
                                 })
                             }
@@ -247,7 +248,7 @@ internal fun StudioPanel(
     pending?.takeIf { job == null }?.let { profile ->
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("Run " + profile.label + "?") },
             text = { Text(if (profile == PhoneBuild.EDITOR) {
-                "This saves a separate copy of the project in Termux. Extensions can access files and the network. Edits stay in the copy."
+                "This saves a separate copy of the project in Termux. Extensions can access files and the network. You can review individual text edits before bringing them back."
             } else "This copies saved project files into Termux. Build scripts can access its files, credentials and network. Only run trusted projects. The temporary copy is removed after the build.") },
             confirmButton = { TextButton({
                 job = scope.launch {
@@ -271,7 +272,11 @@ internal fun StudioPanel(
                             }
                         }
                         destination?.let {
+                            val old = exported
                             exported = it
+                            if (old != null && old != it) {
+                                runCatching { EditorCopyIndex.indexFile(context.cacheDir, old).delete() }
+                            }
                             preferences.edit().putString(exportKey, it).apply()
                         }
                         outcome = "Completed"

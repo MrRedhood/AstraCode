@@ -147,6 +147,13 @@ internal object PhoneRuntime {
         return result.replace(Regex("\u001B\\[[0-9;]*[A-Za-z]"), "").trim()
     }
 
+    suspend fun readEditorCopy(context: Context, project: String, path: String): String {
+        val code = context.assets.open("editor_read.py").bufferedReader().use { it.readText() }
+        val input = org.json.JSONArray().put(project).put(path).toString()
+        val raw = background(context, arrayOf("-lc", "exec python -I -c \"\$1\"", "astracode", code), input, 30_000L)
+        return EditorCopyIndex.decode(raw)
+    }
+
     fun startEditor(context: Context, project: String) {
         require(project.matches(Regex("project-[a-z0-9_]{6,64}")))
         val arguments = arrayOf("--bind-addr", "127.0.0.1:8080", "--auth", "password",

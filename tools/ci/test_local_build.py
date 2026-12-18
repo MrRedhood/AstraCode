@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import io
 import json
 import shutil
@@ -132,3 +134,24 @@ cp fixture.zip app/build/outputs/apk/debug/app-debug.apk
         frames = self.run_worker({"gradlew": "echo testing"}, profile="test")
         self.assertEqual(frames[-1], (b"D", b""))
         self.assertNotIn(b"A", dict(frames))
+
+    def test_editor_copy_round_trip_preserves_file_content(self):
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, "code-server").touch(mode=0o700)
+            env = dict(os.environ, HOME=home, PATH=home + os.pathsep + os.environ["PATH"])
+            name = "src/🪐 résumé '1'.kt"
+            frames = self.run_worker({name: "before"}, "editor", env)
+            self.assertEqual([kind for kind, _ in frames], [b"W", b"D"])
+            directory = frames[0][1].decode()
+            file = Path(home, "AstraCode", directory, name)
+            self.assertEqual("before", file.read_text())
+            changed = "line one\ntext in अगला\r\n".encode()
+            file.write_bytes(changed)
+            source = WORKER.with_name("editor_read.py").read_text()
+            response = subprocess.run(
+                [sys.executable, "-I", "-c", source], env=env,
+                input=json.dumps([directory, name]), capture_output=True, text=True, timeout=8, check=True,
+            )
+            digest, body = response.stdout.strip().split(":")
+            self.assertEqual(hashlib.sha256(changed).hexdigest(), digest)
+            self.assertEqual(changed, base64.b64decode(body, validate=True))
