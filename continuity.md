@@ -29,7 +29,7 @@ Requirements: [Project.md](Project.md)
 - Run `python3 -m unittest discover -s tools -t . -p 'test_*.py'` from the repository root. The offline Node.js starter passed through `local_build.py`. The C++ and Android starter checks need CMake with a C++ compiler and SDK 36 with a JDK respectively. A skipped check provides no device evidence.
 - A host build cannot exercise Termux command authorization, hardware limits or vendor login. Test these on ARM64 Android with a disposable starter workspace before relying on a phone build for release.
 
-## Chat and release 0.2.0
+## Chat and release 0.2.1
 
 Chat accepts general questions and retains thread history. The provider and model buttons open separate selections. Search jumps to a message, the bell shows recorded activity, and the overflow menu opens connections, planning and new chats. Public summaries, action results and changed files expand separately. The code viewer uses the editor highlighter.
 
@@ -37,7 +37,7 @@ Tools enables individual text requests for web search, public HTTPS text, projec
 
 ## Android chat and terminal details
 
-- Home, team requests and plan drafts use the same conversation screen. Workspace plans have separate review and model settings. The transcript renders Markdown as it arrives and types one character per display frame. Saved turns report input and output token counts, with a tilde on text estimates when exact usage is unavailable.
+- Home, team requests and plan drafts use the same conversation screen. Workspace plans have separate review and model settings. The transcript renders Markdown as it arrives and targets 600 to 1,440 characters per second as queued text grows, capped at 32 per frame. Saved turns report input and output token counts, with a tilde on text estimates when exact usage is unavailable.
 - Chat and Models both open Command permissions. Remembered grants are scoped to the exact shell text, project, working directory, route, endpoint and model. The user can forget all grants. Files and commands remain accessible to code running with the app UID.
 - Attachments use Android document references. Check the quota prompt before sending. Text and code use a 128 KiB excerpt budget across attachments, reduced to 26,000 bytes for CLI and team prompts. Gemini Files can receive full media streams and PDFs. Other supported vision routes use up to 3 MiB of images inline. Provider limits, format support and quota apply. Media is excluded from local chat history.
 - Terminal → Termux → Start shell initializes the interactive PTY and private home inside the app. The terminal libraries come from termux/termux-app v0.118.3, revision 5b657c6adf4304e5198951ce815fe0205dcac29c. The Gradle module adapts descriptor ownership to Android ParcelFileDescriptor. A first build needs Git, the NDK and network access. The APK includes the native terminal and uses the system shell. The optional external Termux bridge still handles its separate pkg tools, vendor CLIs and SDK builds.

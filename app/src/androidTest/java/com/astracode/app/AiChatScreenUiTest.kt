@@ -428,6 +428,30 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun fastTypingCatchesUpSmoothlyAndKeepsGraphemesWhole() {
+        val chars = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
+        chars.setText("a😀e\u0301b")
+        assertEquals(3, advanceReply(chars, 0, 2))
+        assertEquals(5, advanceReply(chars, 3, 1))
+        assertEquals(6, advanceReply(chars, 5, 10))
+        assertEquals(32, replyFrameBudget(10000, 2_000_000_000L))
+        for (hz in listOf(30, 60, 120)) {
+            chars.setText("a".repeat(1200))
+            var shown = 0
+            var frames = 0
+            while (shown < 1200 && frames < hz * 2) {
+                val budget = replyFrameBudget(1200 - shown, 1_000_000_000L / hz)
+                val end = advanceReply(chars, shown, budget)
+                assertTrue(end - shown in 1..32)
+                shown = end
+                frames++
+            }
+            assertEquals(1200, shown)
+            assertTrue(frames <= hz * 3 / 2)
+        }
+    }
+
+    @Test
     fun partialMarkdownHidesControlCharactersAndKeepsCode() {
         assertEquals("",previewMarkdown("##"))
         assertEquals("",previewMarkdown("ASTRA_TOOL {"))
