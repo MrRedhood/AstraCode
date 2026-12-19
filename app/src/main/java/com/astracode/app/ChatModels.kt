@@ -66,6 +66,7 @@ internal fun ChatModels(
     onDismiss: () -> Unit,
     startProviders: Boolean = false,
 ) {
+    var permissions by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var provider by remember { mutableStateOf(current.provider) }
     var cli by remember { mutableStateOf(current.cli) }
@@ -122,6 +123,7 @@ internal fun ChatModels(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (connecting) "Provider connection" else "AI model", Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    IconButton({ permissions = true }) { Icon(Icons.Filled.Terminal, "Command permissions") }
                     IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close model selector") }
                 }
                 Surface({ keyboard?.hide(); providers = true }, Modifier.fillMaxWidth().glass().testTag("ai-provider-$id"),
@@ -263,4 +265,5 @@ internal fun ChatModels(
             }
         }
     }
+    if (permissions) CommandSettings(prefs) { permissions = false }
 }

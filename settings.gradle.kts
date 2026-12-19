@@ -20,6 +20,7 @@ include(
     ":core-filesystem",
     ":feature-editor",
     ":feature-terminal",
+    ":termux-core",
     ":core-connectors",
     ":core-buildengine",
 )

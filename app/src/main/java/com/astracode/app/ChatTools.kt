@@ -71,14 +71,14 @@ internal data class ChatAccess(
 )
 
 internal data class ToolReview(val title: String, val body: String, val action: String,
-    val decision: CompletableDeferred<Boolean> = CompletableDeferred())
+    val always: (() -> Unit)? = null, val decision: CompletableDeferred<Boolean> = CompletableDeferred())
 
 internal class ToolGate {
     private val lock = Mutex()
     var pending by mutableStateOf<ToolReview?>(null)
         private set
-    suspend fun review(title: String, body: String, action: String): Boolean = lock.withLock {
-        val item = ToolReview(title, body, action)
+    suspend fun review(title: String, body: String, action: String, always: (() -> Unit)? = null): Boolean = lock.withLock {
+        val item = ToolReview(title, body, action, always)
         pending = item
         try { item.decision.await() } finally { pending = null }
     }
@@ -90,7 +90,17 @@ internal fun ReviewTool(item: ToolReview) {
         title = { Text(item.title) },
         text = { Text(item.body, Modifier.verticalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.bodySmall) },
-        confirmButton = { TextButton({ item.decision.complete(true) }) { Text(item.action) } },
+        confirmButton = {
+            Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
+                if (item.always != null) TextButton({
+                    if (!item.decision.isCompleted) {
+                        item.always.invoke()
+                        item.decision.complete(true)
+                    }
+                }) { Text("Always allow this command") }
+                TextButton({ item.decision.complete(true) }) { Text(item.action) }
+            }
+        },
         dismissButton = { TextButton({ item.decision.complete(false) }) { Text("Decline") } })
 }
 
@@ -107,6 +117,7 @@ internal fun toolGuide(enabled: Set<ChatTool>) = buildString {
 internal suspend fun toolTurn(
     question: String, enabled: Set<ChatTool>, destination: String, access: ChatAccess?,
     approve: suspend (String, String, String) -> Boolean, record: (MessageActivity) -> Unit,
+    command: (suspend (String, String) -> Boolean)? = null,
     ask: suspend (String) -> String,
 ): String {
     val results = ArrayDeque<String>()
@@ -128,11 +139,13 @@ internal suspend fun toolTurn(
                 else -> appendLine(call.input.ifEmpty { tool.label })
             }
         }
-        if (!approve(tool.label, review, when(tool) {
+        val accepted = if (tool == ChatTool.TERMINAL && command != null) command(call.input, review)
+            else approve(tool.label, review, when(tool) {
                 ChatTool.REPLACE -> "Apply edit"
                 ChatTool.TERMINAL -> "Run command"
                 else -> "Allow once"
-            })) return "Request declined. I stopped before using ${tool.label}."
+            })
+        if (!accepted) return "Request declined. I stopped before using ${tool.label}."
         currentCoroutineContext().ensureActive()
         val start = android.os.SystemClock.elapsedRealtime()
         val result = try {

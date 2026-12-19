@@ -76,7 +76,7 @@ internal fun StudioPanel(
     assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
     target: CopyTarget?, onApplyCopy: (CopyChange) -> Boolean,
     diagnostics: List<BuildDiagnostic>, onProblem: (BuildDiagnostic) -> Unit,
-    onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onDismiss: () -> Unit,
+    onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onDismiss: () -> Unit, openShell: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -135,12 +135,8 @@ internal fun StudioPanel(
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (page !in setOf(StudioPage.EXTENSIONS, StudioPage.GIT) && job == null) {
-                            if (!PhoneRuntime.installed(context)) {
-                                ActionRow("Get Termux", "For phone builds and CLI agents", {
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/termux/termux-app/releases"))) }
-                                        .onFailure { status = "Open github.com/termux/termux-app/releases" }
-                                })
-                            } else if (!granted) {
+                            ActionRow("Built-in Termux terminal", "Interactive shell inside AstraCode", openShell)
+                            if (PhoneRuntime.installed(context) && !granted) {
                                 ActionRow("Connect Termux", "Allow local command execution", { permission.launch(RUN_PERMISSION) })
                             }
                         }
@@ -183,9 +179,8 @@ internal fun StudioPanel(
                                 TextButton(onAdvanced) { Text("App runtime & custom Gradle tasks") }
                             }
                             StudioPage.TOOLS -> {
-                                Note("In Termux set allow-external-apps=true in ~/.termux/termux.properties, then run termux-reload-settings. Only grant access to apps you trust.")
-                                OutlinedButton({ runCatching { PhoneRuntime.openTerminal(context) }.onFailure { status = it.message.orEmpty() } },
-                                    Modifier.fillMaxWidth()) { Text("Open Termux") }
+                                SectionHeading("Optional external toolchains")
+                                Note("The interactive terminal above works offline. Third-party runtimes and vendor CLIs below require the separate Termux package service.")
                                 if (granted) TextButton({
                                     status = "Checking installed packages…"
                                     job = scope.launch {

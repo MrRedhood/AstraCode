@@ -1331,6 +1331,9 @@ private fun FileManagementScreen(
     var buildCancellation by remember(storage) { mutableStateOf<BuildCancellationToken?>(null) }
     var buildDiagnostics by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildDiagnostic>()) }
     var buildArtifacts by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildArtifact>()) }
+    val embeddedTerminal = remember(terminalWorkspaceRoot) { EmbeddedTerminal(context, terminalWorkspaceRoot) }
+    androidx.compose.runtime.DisposableEffect(embeddedTerminal) { onDispose { embeddedTerminal.close() } }
+    var interactiveTerminal by remember(storage) { mutableStateOf(false) }
     var terminalCommand by remember(storage) { mutableStateOf("pwd") }
     var terminalWorkingDirectory by remember(terminalWorkspaceRoot) {
         mutableStateOf(terminalWorkspaceRoot.absolutePath)
@@ -4776,6 +4779,7 @@ private fun FileManagementScreen(
             },
             onOpenPlanner = { returnToChat = false; openPlanner() },
             onAdvanced = { returnToChat = false; studioPage = null; showBuildPanel = true },
+            openShell = { studioPage = null; interactiveTerminal = true; showTerminalPanel = true },
             onDismiss = {
                 studioPage = null
                 if (returnToChat) showAiChat = true
@@ -6583,6 +6587,7 @@ private fun FileManagementScreen(
             if (terminalBusy) return
             terminalSource = null
             showTerminalPanel = false
+            interactiveTerminal = false
             if (returnToChat) {
                 showAiChat = true
                 terminalCommand = ""
@@ -6593,7 +6598,7 @@ private fun FileManagementScreen(
             terminalRunner.getOrNull()?.shellDescription ?: "unavailable", storage is FileManagementSystem,
             terminalCommand, { terminalSource = null; terminalCommand = it },
             terminalOutput, { terminalOutput = "" }, terminalBusy, terminalSource != null,
-            ::executeTerminalCommand, buildOutput, ::closeTerminal)
+            ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal)
     }
 
     if (showAiWorkspacePlanner) {

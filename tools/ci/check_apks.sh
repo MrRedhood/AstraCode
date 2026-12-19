@@ -2,11 +2,15 @@
 set -euo pipefail
 sdk="$ANDROID_HOME/build-tools/36.0.0"
 mkdir -p dist
+test_key="$RUNNER_TEMP/emulator-only.p12"
+trap 'rm -f "$test_key"' EXIT
+keytool -genkeypair -storetype PKCS12 -keystore "$test_key" -storepass android -keypass android \
+  -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Emulator Test Only' 
 for variant in debug preview release standalone; do
   apk="dist/AstraCode-$variant.apk"
   if [[ "$variant" == release || "$variant" == standalone ]]; then
     # Only used on the disposable emulator. Never distribute this copy.
-    "$sdk/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey \
+    "$sdk/apksigner" sign --ks "$test_key" --ks-key-alias androiddebugkey \
       --ks-pass pass:android --key-pass pass:android --out "$apk" \
       "app/build/outputs/apk/$variant/app-$variant-unsigned.apk"
   else

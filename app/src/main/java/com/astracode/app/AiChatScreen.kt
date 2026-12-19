@@ -245,6 +245,9 @@ internal fun AiChatScreen(
     var route by remember(activeWorkspaceId) { mutableStateOf(ChatRoute.read(preferences)) }
     val latestAccess by rememberUpdatedState(access)
     val gate = remember(activeWorkspaceId) { ToolGate() }
+    var showPermissions by remember { mutableStateOf(false) }
+    val policy = remember(preferences) { CommandAccess(preferences) }
+    var commandReport by remember { mutableStateOf<String?>(null) }
     var showTools by remember { mutableStateOf(false) }
     var lookup by remember { mutableStateOf<Boolean?>(null) }
     var seen by remember { mutableStateOf<Long?>(null) }
@@ -562,13 +565,21 @@ internal fun AiChatScreen(
             val linux = preferences.getBoolean("cli_debian", false)
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean): String {
                 val label = destination.label + " · " + destination.modelLabel
-                return toolTurn(task, enabledTools, label, latestAccess, { title, body, action ->
+                val tools = if (policy.blocked) enabledTools - ChatTool.TERMINAL else enabledTools
+                val host = latestAccess
+                return toolTurn(task, tools, label, host, { title, body, action ->
                     streamedText = ""
                     activityStatus = title
                     gate.review(title, body, action)
                 }, { item ->
                     completed += item
                     activityEvents = (activityEvents + item.kind.label).takeLast(8)
+                }, command = { code, body ->
+                    streamedText = ""
+                    activityStatus = "Command request"
+                    val signature = policy.signature(workspaceId, destination.id, destination.model,
+                        endpoint, host?.directory.orEmpty(), code)
+                    gate.command(policy, signature, body)
                 }) { prompt ->
                     val history = AiSecretRedactor.redact(historyContext).content.takeLast((47900 - prompt.length).coerceAtLeast(0))
                     val cli = destination.cli
@@ -734,7 +745,35 @@ internal fun AiChatScreen(
                         },
                         onShare = { shareText(context, message.content) },
                         review = onReviewCommand?.takeIf { !isSending && !opening }?.let { open ->
-                            { code -> open(message, code) }
+                            { code ->
+                                val host = latestAccess
+                                when {
+                                    host == null -> open(message, code)
+                                    policy.blocked || ChatTool.TERMINAL !in enabledTools -> chatError = "Enable terminal requests in Tools first."
+                                    else -> sendJob = scope.launch {
+                                        isSending = true
+                                        activityStatus = "Review command"
+                                        try {
+                                            // Explicit review of a code block is always a one-time action.
+                                            if (gate.review("Run in terminal",
+                                                "Folder: " + host.directory + "\nCommands may change files or use the network.\n\n" + code,
+                                                "Allow once") && !policy.blocked) {
+                                                val output = host.execute(ToolCall(ChatTool.TERMINAL, code))
+                                                commandReport = output.take(12000)
+                                                val event = MessageActivity(ActivityKind.COMMAND,
+                                                    code.substringBefore(' ').substringBefore('\n').take(32),
+                                                    succeeded = output.startsWith("Exit 0\n")).safe()
+                                                withContext(Dispatchers.IO) {
+                                                    conversationStore.addActivity(message.threadId, message.id, listOf(event))
+                                                }
+                                                messages = messages.map { if (it.id == message.id) it.copy(activity = it.activity + event) else it }
+                                            }
+                                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                        catch (e: Exception) { chatError = e.message ?: "Command failed" }
+                                        finally { isSending = false; activityStatus = "" }
+                                    }
+                                }
+                            }
                         },
                         onEdit = {
                             if (!isSending) {
@@ -831,7 +870,13 @@ internal fun AiChatScreen(
         }
     }
 
-    gate.pending?.let { ReviewTool(it) }
+    gate.pending?.let { androidx.compose.runtime.key(it) { ReviewTool(it) } }
+    if (showPermissions) CommandSettings(preferences) { showPermissions = false }
+    commandReport?.let { result ->
+        AlertDialog(onDismissRequest = { commandReport = null }, title = { Text("Command result") },
+            text = { SelectionContainer { Text(result,Modifier.verticalScroll(rememberScrollState()),fontFamily = FontFamily.Monospace) } },
+            confirmButton = { TextButton({ commandReport = null }) { Text("Close") } })
+    }
     lookup?.let { activity ->
         ChatLookup(messages, activity, chatError ?: activityStatus, { lookup = null }) { index ->
             lookup = null
@@ -842,7 +887,7 @@ internal fun AiChatScreen(
         enabledTools = selected
         preferences.edit().putStringSet(toolKey, selected.map { it.name }.toSet()).apply()
         showTools = false
-    }, { showTools = false })
+    }, { showTools = false }, { showPermissions = true })
     if (showModelSheet || showKeyDialog || showProviders) {
         ChatModels(route, preferences, assistant, showKeyDialog,
             onSelect = { chosen ->

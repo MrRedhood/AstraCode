@@ -114,6 +114,7 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.26.0")
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.26.0")
     implementation(project(":feature-terminal"))
+    implementation(project(":termux-core"))
     implementation(project(":core-connectors"))
     implementation(project(":core-buildengine"))
     implementation("androidx.documentfile:documentfile:1.1.0")

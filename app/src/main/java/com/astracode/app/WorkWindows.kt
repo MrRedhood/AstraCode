@@ -196,14 +196,14 @@ internal fun ConsoleText(output: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun TerminalWindow(workspace: String, directory: String, shell: String, privateWorkspace: Boolean,
     command: String, edit: (String) -> Unit, output: String, clear: () -> Unit,
-    busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit) {
-    var page by remember { mutableIntStateOf(0) }
+    busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit, terminal: EmbeddedTerminal, interactive: Boolean) {
+    var page by remember { mutableIntStateOf(if (interactive) 3 else 0) }
     var history by remember { mutableStateOf(emptyList<String>()) }
     var index by remember { mutableIntStateOf(0) }
     var help by remember { mutableStateOf(false) }
     StudioWindow("Terminal","Run commands, build, and manage your project",Icons.Outlined.Terminal,close) {
         val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-        if (!typing) SegmentBar(listOf("Terminal","Tasks","Logs"),page) { page = it }
+        if (!typing) SegmentBar(listOf("Terminal","Tasks","Logs","Termux"),page) { page = it }
         Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = 10.dp).glass()) {
             Row(Modifier.fillMaxWidth().background(Iris.copy(.08f)).padding(start = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -215,7 +215,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
             }
             Text(directory,Modifier.padding(horizontal = 10.dp,vertical = 4.dp),color = Lilac,
                 maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.labelSmall)
-            if (help) Text("Android shell · $shell\nEach command runs with app permissions in a new shell. Only cd persists. Installed Termux packages run separately in Build & Run.",
+            if (help) Text("Android shell · $shell\nEach command runs with app permissions in a new shell. Only cd persists in Quick Run. The Termux tab keeps an interactive session open.",
                 Modifier.padding(10.dp),style = MaterialTheme.typography.bodySmall)
             if (!privateWorkspace) Text("Linked folders use a separate private shell directory.",Modifier.padding(8.dp),
                 color = Lilac,style = MaterialTheme.typography.bodySmall)
@@ -228,6 +228,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                             fontFamily = FontFamily.Monospace)
                     }
                 }
+                3 -> TerminalPane(terminal, directory, Modifier.fillMaxWidth().weight(1f))
                 2 -> ConsoleText(buildLog.ifBlank { "No build output yet" },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                 else -> {
                     ConsoleText(output.ifEmpty { "$ " },Modifier.fillMaxWidth().weight(1f).padding(10.dp))

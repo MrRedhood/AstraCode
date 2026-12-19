@@ -389,6 +389,41 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun interactiveShellRunsInProcessWithoutTermuxApp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val folder = java.io.File(context.cacheDir, "pty-test").apply { mkdirs() }
+        val terminal = EmbeddedTerminal(context, folder)
+        composeRule.setContent {
+            AstraCodeTheme { TerminalPane(terminal, folder.path) }
+        }
+        try {
+            composeRule.onNodeWithTag("start-pty").performClick()
+            composeRule.waitUntil(10000) { (terminal.session?.pid ?: 0) > 0 }
+            composeRule.runOnIdle { terminal.session!!.write("test -t 0 && echo ok > pty-result\r") }
+            composeRule.waitUntil(8000) { java.io.File(folder,"pty-result").length() > 0 }
+            assertEquals("ok",java.io.File(folder,"pty-result").readText().trim())
+        } finally {
+            composeRule.runOnIdle { terminal.close() }
+            java.io.File(folder,"pty-result").delete()
+        }
+    }
+
+    @Test
+    fun rememberedCommandsAreScopedAndRevocable() {
+        val prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("command-test",0)
+        prefs.edit().clear().commit()
+        val policy = CommandAccess(prefs)
+        val key = policy.signature("w","p","m","url","cwd","pwd")
+        policy.remember(key)
+        assertTrue(CommandAccess(prefs).allowed(key))
+        assertTrue(!policy.allowed(policy.signature("w","p","m","url","cwd","pwd && ls")))
+        assertTrue(!policy.allowed(policy.signature("w","p","other","url","cwd","pwd")))
+        policy.disable(true)
+        policy.disable(false)
+        assertTrue(!policy.allowed(key))
+    }
+
+    @Test
     fun generatedMarkdownEmphasisIsConvertedToStyledText() {
         val parsed = parseChatMarkdown("**bold** *italic* _also italic_ plain_name")
 

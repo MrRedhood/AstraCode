@@ -79,8 +79,13 @@ jobs:
           mkdir offline
           cp app/build/outputs/apk/release/app-release-unsigned.apk offline/
           # Apache-licensed Android signing library already resolved by AGP.
-          signer=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools.build/apksig" -name 'apksig-*.jar' | sort -V | tail -1)
-          cp "$signer" offline/apksig.jar
+          signer=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools.build" -name 'apksig-*.jar' | sort -V | tail -1)
+          if [[ -n "$signer" ]]; then
+            cp "$signer" offline/apksig.jar
+          else
+            curl --fail --retry 3 -o offline/apksig.jar https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.8.2/apksig-8.8.2.jar
+          fi
+          unzip -tq offline/apksig.jar
           sha256sum offline/*
 
       - name: Upload offline signing inputs

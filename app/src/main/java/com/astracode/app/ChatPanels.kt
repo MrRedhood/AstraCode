@@ -192,11 +192,12 @@ internal fun ChatLookup(messages: List<AiConversationMessage>, activity: Boolean
 }
 
 @Composable
-internal fun ToolSettings(options: List<ChatTool>, selected: Set<ChatTool>, save: (Set<ChatTool>) -> Unit, close: () -> Unit) {
+internal fun ToolSettings(options: List<ChatTool>, selected: Set<ChatTool>, save: (Set<ChatTool>) -> Unit, close: () -> Unit, permissions: () -> Unit) {
     var pending by remember { mutableStateOf(selected) }
     AlertDialog(onDismissRequest = close, title = { Text("Chat tools") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Note("Text models can request up to three steps per reply. Review each action and its result before sharing. Turn everything off for plain chat.")
+            TextButton(permissions) { Text("Command permissions") }
             options.forEach { tool ->
                 Row(Modifier.fillMaxWidth().clickable { pending = if (tool in pending) pending - tool else pending + tool }
                     .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
