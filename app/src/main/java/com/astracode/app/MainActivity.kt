@@ -4674,6 +4674,15 @@ private fun FileManagementScreen(
             },
             onOpenPlanner = { returnToChat = false; continueInChat("Build") },
             onAdvanced = { returnToChat = false; studioPage = null; showBuildPanel = true },
+            onLocalBuild = { task ->
+                if (!buildBusy) {
+                    buildTaskInput = task
+                    buildMessage = null
+                }
+                returnToChat = false
+                studioPage = null
+                showBuildPanel = true
+            },
             openShell = { studioPage = null; interactiveTerminal = true; showTerminalPanel = true },
             onDismiss = {
                 studioPage = null

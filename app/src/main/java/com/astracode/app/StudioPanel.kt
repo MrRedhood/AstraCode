@@ -76,7 +76,7 @@ internal fun StudioPanel(
     assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
     target: CopyTarget?, onApplyCopy: (CopyChange) -> Boolean,
     diagnostics: List<BuildDiagnostic>, onProblem: (BuildDiagnostic) -> Unit,
-    onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onDismiss: () -> Unit, openShell: () -> Unit,
+    onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onLocalBuild: (String) -> Unit, onDismiss: () -> Unit, openShell: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -183,7 +183,12 @@ internal fun StudioPanel(
                                             if (granted) pending = profile else page = StudioPage.TOOLS
                                         }) { Icon(Icons.Filled.PlayArrow, "Run " + profile.label) }
                                     }
-                                } else Note("The built-in runtime handles local tasks. Full SDK builds need a compatible toolchain.")
+                                } else {
+                                    SectionHeading("In-app Gradle")
+                                    ActionRow("Debug APK", ":app:assembleDebug", { onLocalBuild(":app:assembleDebug") })
+                                    ActionRow("Release APK", ":app:assembleRelease", { onLocalBuild(":app:assembleRelease") })
+                                    Note("Requires a Gradle wrapper and compatible JDK and Android SDK in AstraCode. Release signing uses your project configuration.")
+                                }
                                 BuildHistorySection(history)
                                 TextButton(onAdvanced) { Text("App runtime & custom Gradle tasks") }
                             }

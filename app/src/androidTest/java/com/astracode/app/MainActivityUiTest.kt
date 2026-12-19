@@ -682,12 +682,13 @@ class MainActivityUiTest {
 
     @Test
     fun projectAndConversationShareComposerAndDraft() {
+        composeRule.onNodeWithTag("bottom-nav-editor").performClick()
         composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
         composeRule.onNodeWithTag("workspace-create-name").performTextInput("ChatSite")
         composeRule.onNodeWithTag("create-with-chat").performClick()
         composeRule.onNodeWithTag("workspace-create-confirm").performClick()
         composeRule.waitUntil(15000) {
-            composeRule.onAllNodesWithTag("ai-chat-composer").fetchSemanticsNodes().size == 1
+            runCatching { composeRule.onNodeWithText("Switch to chat").assertIsDisplayed() }.isSuccess
         }
         composeRule.onNodeWithText("Switch to chat").assertIsDisplayed()
         composeRule.onNodeWithTag("ai-chat-composer").performTextInput("Shared draft")
