@@ -60,7 +60,7 @@ jobs:
         with:
           name: unit-test-reports
           path: |
-            **/build/test-results/test/**/*.xml
-            **/build/reports/tests/test/**
+            **/build/test-results/test*/**/*.xml
+            **/build/reports/tests/test*/**
           if-no-files-found: ignore
           retention-days: 14

@@ -18,6 +18,12 @@ Requirements: [Project.md](Project.md)
 - Run `python3 -m unittest discover -s tools -t . -p 'test_*.py'` from the repository root. The offline Node.js starter passed through `local_build.py`. The C++ and Android starter checks need CMake with a C++ compiler and SDK 36 with a JDK respectively. A skipped check provides no device evidence.
 - A host build cannot exercise Termux command authorization, hardware limits or vendor login. Test these on ARM64 Android with a disposable starter workspace before relying on a phone build for release.
 
+## Trying a build without replacing an installation
+
+The Debug APK workflow produces two debug-signed apps. AstraCode uses the usual application ID. AstraCode Preview uses `com.astracode.preview` and can coexist with the regular app. To build locally, run `./gradlew :app:assemblePreview`. The preview has its own private files, settings and credentials. Choosing an existing shared folder or the same Termux environment can still affect the original files and CLI accounts. Use a disposable copy to try changes.
+
+Hosted runners generate temporary debug certificates. A later build with a different certificate cannot update an existing copy of the same package. Back up important projects outside app storage before removing any installation. Publishing stable updates still requires a managed signing identity.
+
 ## Recovery on main
 
 - In the workspace planner, turn on Split work across agents and Save progress under Team. The last saved run per workspace can reopen under Task. The app asks before continuing pending tasks. Completed proposals can be reopened locally. Applying or discarding a proposal clears the matching copy. Forget leaves the conversation intact. Deleting the source message removes its saved run.
