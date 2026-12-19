@@ -290,6 +290,7 @@ internal fun AiChatScreen(
     var showTeam by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<AiConversationMessage?>(null) }
     var showAttachmentTray by remember { mutableStateOf(false) }
+    var showSkills by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameValue by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<AiConversationThread?>(null) }
@@ -782,6 +783,10 @@ internal fun AiChatScreen(
                         showAttachmentTray = false
                         documentPicker.launch(arrayOf("text/*", "application/json", "application/xml", "application/yaml"))
                     }
+                    if (shelf != null) QuickChip("Skills", Icons.Filled.AutoAwesome) {
+                        showAttachmentTray = false
+                        showSkills = true
+                    }
                     QuickChip("Dictate", Icons.Filled.Mic) {
                         showAttachmentTray = false
                         runCatching {
@@ -841,6 +846,7 @@ internal fun AiChatScreen(
             },
             onDismiss = { showKeyDialog = false; showModelSheet = false })
     }
+    if (showSkills && shelf != null) ProjectSkillPicker(shelf) { showSkills = false }
     if (showTeam) {
         ChatTeamPicker(preferences, route, workers,
             manage = onManageAgents?.let { open -> { showTeam = false; open() } },

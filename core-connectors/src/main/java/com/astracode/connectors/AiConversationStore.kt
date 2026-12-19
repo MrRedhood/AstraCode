@@ -51,7 +51,10 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
     DATABASE_NAME,
     null,
     DATABASE_VERSION,
-) {
+), java.io.Closeable {
+    // The API 26 platform helper has close() but does not implement AutoCloseable.
+    override fun close() = super<SQLiteOpenHelper>.close()
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)

@@ -30,6 +30,20 @@ class DeveloperExtensionsTest {
         assertEquals("fun name() {\ntest}" to (4..7), snippet.expand("test"))
     }
 
+    @Test fun starterSnippetsRespectLanguageAndLinkedFields() {
+        val entries = DeveloperExtensions.bundled
+        assertEquals(entries.size, entries.map { it.id }.distinct().size)
+        val all = entries.flatMap { it.snippets }
+        val flutter = all.single { it.prefix == "stless" }
+        assertTrue(flutter.matches("lib/main.dart"))
+        val text = flutter.expand("").first
+        assertTrue("class View" in text && "const View({super.key})" in text)
+        assertFalse("\$" in text)
+        assertEquals(1, all.count { it.prefix == "main" && it.matches("hello.cpp") })
+        assertEquals(1, all.count { it.prefix == "main" && it.matches("hello.py") })
+        assertFalse(all.single { it.prefix == "forr" }.matches("hello.c"))
+    }
+
     @Test fun noArchiveEscapeOrExecutableOnlyPackage() {
         assertFails { DeveloperExtensions.parse("bad.zip", archive("../SKILL.md" to "example")) }
         assertFails { DeveloperExtensions.parse("bad.vsix", archive("extension/package.json" to """{"main":"run.js"}""")) }

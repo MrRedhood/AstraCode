@@ -118,6 +118,7 @@ class AiStreamAccumulator(private val provider: AiProvider) {
             AiProvider.GOOGLE_GEMINI -> acceptGemini(json, onEvent)
             AiProvider.ANTHROPIC -> acceptAnthropic(json, onEvent)
             AiProvider.DEEPSEEK, AiProvider.GROQ, AiProvider.MISTRAL, AiProvider.XAI,
+            AiProvider.CEREBRAS, AiProvider.NVIDIA,
             AiProvider.OPENROUTER, AiProvider.OPENAI_COMPATIBLE -> acceptChatCompletion(json, onEvent)
         }
     }

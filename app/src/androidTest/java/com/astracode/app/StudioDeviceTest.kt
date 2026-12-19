@@ -106,6 +106,30 @@ class StudioDeviceTest {
         assertEquals("", drafts.text.value)
     }
 
+    @Test fun projectSkillsFollowTheWorkspaceAcrossRestarts() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val first = "skill-" + java.util.UUID.randomUUID()
+        val second = "skill-" + java.util.UUID.randomUUID()
+        val shelf = ExtensionShelf(context, first)
+        val other = ExtensionShelf(context, second)
+        try {
+            shelf.setProjectSkills(setOf("build-diagnosis", "performance"))
+            other.setProjectSkills(emptySet())
+            val reopened = ExtensionShelf(context, first)
+            assertTrue(reopened.customized)
+            assertTrue(reopened.withSkills("check").contains("compiler or toolchain"))
+            assertTrue(reopened.withSkills("check").contains("Performance review"))
+            assertEquals("check", ExtensionShelf(context, second).withSkills("check"))
+            assertTrue(runCatching { reopened.setProjectSkills(setOf("tests", "performance", "review", "accessible-ui")) }.isFailure)
+            assertTrue(runCatching { reopened.setProjectSkills(setOf("dart")) }.isFailure)
+            reopened.setProjectSkills(null)
+            assertFalse(ExtensionShelf(context, first).customized)
+        } finally {
+            shelf.setProjectSkills(null)
+            other.setProjectSkills(null)
+        }
+    }
+
     @Test fun cliModelsKeepActualIdsAndIgnoreLabelsAndDuplicates() {
         val sample = "Available models\n* model-3-flash (default)\nother-2.0\n  model-3-flash\nvendor-4-pro"
         assertEquals(listOf("model-3-flash", "vendor-4-pro"), agyModelIds(sample))

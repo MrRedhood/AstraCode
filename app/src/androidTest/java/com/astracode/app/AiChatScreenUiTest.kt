@@ -13,6 +13,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performScrollTo
+import com.astracode.buildengine.BuildDiagnostic
+import com.astracode.buildengine.BuildDiagnosticSeverity
 import com.astracode.connectors.AiRecovery
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.connectors.AiConversationStore
@@ -176,12 +179,12 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("ai-chat-composer").performTextInput("unsent")
             composeRule.onNodeWithTag("chat-active-model").performClick()
             composeRule.onNodeWithTag("ai-provider-openai").performClick()
-            composeRule.onNodeWithTag("provider-option-groq").performClick()
+            composeRule.onNodeWithTag("provider-option-groq").performScrollTo().performClick()
             composeRule.onNodeWithContentDescription("Close model selector").performClick()
             assertEquals(null, prefs.getString("provider", null))
             composeRule.onNodeWithText("Models").performClick()
             composeRule.onNodeWithTag("ai-provider-openai").performClick()
-            composeRule.onNodeWithTag("provider-option-groq").performClick()
+            composeRule.onNodeWithTag("provider-option-groq").performScrollTo().performClick()
             composeRule.onNodeWithTag("ai-manual-model-toggle").performClick()
             composeRule.onNodeWithTag("ai-manual-model-input").performTextInput("custom-test")
             composeRule.onNodeWithText("Use").performClick()
@@ -190,6 +193,53 @@ class AiChatScreenUiTest {
             assertEquals("groq", prefs.getString("provider", null))
             assertEquals("custom-test", prefs.getString("model_groq", null))
         } finally { store.close() }
+    }
+
+    @Test
+    fun searchFindsApiModelsAndCliCommandsWithoutChangingChat() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("provider_picker_test", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("model_nvidia", "example/last-used-model").commit()
+        val assistant = WorkspaceAiAssistant(context)
+        var selection: ChatRoute? = null
+        composeRule.setContent {
+            AstraCodeTheme {
+                ChatModels(ChatRoute(com.astracode.connectors.AiProvider.OPENAI, "original"), prefs,
+                    assistant, false, { selection = it }, {})
+            }
+        }
+        composeRule.onNodeWithTag("ai-provider-openai").performClick()
+        val field = composeRule.onNodeWithTag("provider-search")
+        field.performTextReplacement("agy")
+        composeRule.onNodeWithTag("provider-option-ANTIGRAVITY").assertIsDisplayed()
+        field.performTextReplacement("CEREBRAS")
+        composeRule.onNodeWithTag("provider-option-cerebras").assertIsDisplayed()
+        field.performTextReplacement("last-used-model")
+        composeRule.onNodeWithTag("provider-option-nvidia").performClick()
+        composeRule.runOnIdle { assertEquals(null, selection) }
+        composeRule.onNodeWithText("example/last-used-model").performClick()
+        composeRule.runOnIdle {
+            assertEquals("nvidia", selection?.id)
+            assertEquals("example/last-used-model", selection?.model)
+        }
+    }
+
+    @Test
+    fun buildProblemsPrioritizeErrorsAndOpenTheSelectedSource() {
+        val issues = (1..4).map {
+            BuildDiagnostic("src/Main.kt", it, 2,
+                if (it == 4) BuildDiagnosticSeverity.ERROR else BuildDiagnosticSeverity.WARNING,
+                "Problem " + it, "log")
+        }
+        var selected: BuildDiagnostic? = null
+        composeRule.setContent { AstraCodeTheme {
+            androidx.compose.foundation.layout.Column { BuildProblems(issues) { selected = it } }
+        } }
+        composeRule.onNodeWithText("Problem 4").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Problem 3").assertCountEquals(0)
+        composeRule.onNodeWithText("View all").performClick()
+        composeRule.onNodeWithTag("build-problem-src/Main.kt:3:2").performClick()
+        composeRule.runOnIdle { assertEquals(issues[2], selected) }
     }
 
     @Test

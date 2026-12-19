@@ -9,6 +9,8 @@ class ChatEndpointsTest {
             AiProvider.GROQ to "https://api.groq.com/openai/v1",
             AiProvider.MISTRAL to "https://api.mistral.ai/v1",
             AiProvider.XAI to "https://api.x.ai/v1",
+            AiProvider.CEREBRAS to "https://api.cerebras.ai/v1",
+            AiProvider.NVIDIA to "https://integrate.api.nvidia.com/v1",
         ).forEach { (provider, base) ->
             val api = AiProviderAdapters.forProvider(provider)
             assertEquals("$base/models", api.modelCatalogUrl())
@@ -17,6 +19,17 @@ class ChatEndpointsTest {
             val stream = AiStreamAccumulator(provider)
             stream.accept("""{"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}""") {}
             assertEquals("OK", stream.result().text)
+        }
+    }
+
+    @Test fun chatLimitsAndDraftFilteringMatchTheProvider() {
+        assertEquals("max_completion_tokens", AiProvider.CEREBRAS.chatTokenLimitField)
+        assertEquals("max_tokens", AiProvider.NVIDIA.chatTokenLimitField)
+        for (prefix in listOf("nvapi-", "csk-")) {
+            val sample = prefix + "x".repeat(32)
+            val filtered = AiSecretRedactor.redactWorkspaceSnapshot("please omit " + sample)
+            assertTrue(filtered.writeProtected)
+            assertFalse(filtered.content.contains(sample))
         }
     }
 

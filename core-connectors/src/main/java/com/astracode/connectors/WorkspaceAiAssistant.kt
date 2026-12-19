@@ -40,6 +40,8 @@ enum class AiProvider(
     GROQ("groq", "Groq", "Groq API key"),
     MISTRAL("mistral", "Mistral", "Mistral API key"),
     XAI("xai", "xAI", "xAI API key"),
+    CEREBRAS("cerebras", "Cerebras", "Cerebras API key"),
+    NVIDIA("nvidia", "NVIDIA", "NVIDIA API key"),
     OPENAI_COMPATIBLE("custom", "Custom API", "Provider API key", customEndpoint = true);
 
     companion object {
@@ -771,6 +773,7 @@ class WorkspaceAiAssistant(context: Context) {
                 key, model, system, userContext, registry, enableTools, maxToolRounds, provider, onEvent,
             )
             AiProvider.DEEPSEEK, AiProvider.GROQ, AiProvider.MISTRAL, AiProvider.XAI,
+            AiProvider.CEREBRAS, AiProvider.NVIDIA,
             AiProvider.OPENAI_COMPATIBLE -> chatToolLoop(
                 AiProviderAdapters.forProvider(provider).streamingUrl(customBaseUrl),
                 key, model, system, userContext, registry, enableTools, maxToolRounds, provider, onEvent,
@@ -966,7 +969,7 @@ class WorkspaceAiAssistant(context: Context) {
             .put(JSONObject().put("role", "user").put("content", user))
         var round = 0
         while (true) {
-            val body = JSONObject().put("model", model).put("max_tokens", MAX_OUTPUT_TOKENS)
+            val body = JSONObject().put("model", model).put(provider.chatTokenLimitField, MAX_OUTPUT_TOKENS)
                 .put("messages", messages)
             if (provider == AiProvider.OPENROUTER) {
                 // AstraCode owns cross-provider fallback. Do not silently delegate
@@ -1082,8 +1085,9 @@ class WorkspaceAiAssistant(context: Context) {
                 )
             }
             AiProvider.DEEPSEEK, AiProvider.GROQ, AiProvider.MISTRAL, AiProvider.XAI,
+            AiProvider.CEREBRAS, AiProvider.NVIDIA,
             AiProvider.OPENAI_COMPATIBLE -> {
-                val body = JSONObject().put("model", model).put("max_tokens", maxOutputTokens)
+                val body = JSONObject().put("model", model).put(provider.chatTokenLimitField, maxOutputTokens)
                     .put("messages", JSONArray()
                         .put(JSONObject().put("role", "system").put("content", system))
                         .put(JSONObject().put("role", "user").put("content", user)))

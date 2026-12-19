@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,7 +74,7 @@ internal fun ChatModels(
     var catalog by remember(provider, cli, refresh) { mutableStateOf(emptyList<AiModelCapabilities>()) }
     var loading by remember(provider, cli, refresh) { mutableStateOf(false) }
     var failure by remember(provider, cli, connecting, refresh) { mutableStateOf("") }
-    var connected by remember(refresh) { mutableStateOf<Set<AiProvider>?>(null) }
+    val connected by rememberConnections(assistant, refresh)
     val local = cli
     val id = local?.let { "cli-" + it.name } ?: provider.id
     var custom by remember(id) { mutableStateOf(if (current.id == id) current.model else prefs.getString("model_$id", "").orEmpty()) }
@@ -84,11 +85,6 @@ internal fun ChatModels(
         catalog.asSequence().filter { it.displayName.contains(query, true) || it.modelId.contains(query, true) }
             .sortedBy { if (current.id == id && current.model == it.modelId) 0 else if (it.modelId in starred) 1 else 2 }
             .toList()
-    }
-    LaunchedEffect(refresh) {
-        connected = withContext(Dispatchers.IO) {
-            AiProvider.entries.filter { runCatching { assistant.hasApiKey(it) }.getOrDefault(false) }.toSet()
-        }
     }
     LaunchedEffect(id, approved, connecting, refresh) {
         if (!approved || local != null || connecting) return@LaunchedEffect
@@ -104,38 +100,31 @@ internal fun ChatModels(
             failure = e.message ?: "Cannot load models"
         } finally { loading = false }
     }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    Dialog(onDismissRequest = { if (providers) providers = false else onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (providers) {
+                    ProviderPicker(prefs, provider, local, connected.orEmpty(), onBack = { providers = false }) { chosen, tool ->
+                        keyboard?.hide()
+                        provider = chosen
+                        cli = tool
+                        providers = false
+                        connecting = false
+                    }
+                    return@Column
+                }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (connecting) "Provider connection" else "AI model", Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close model selector") }
                 }
-                Box {
-                    Surface({ providers = true }, Modifier.fillMaxWidth().testTag("ai-provider-$id"),
-                        shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
-                        Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(local?.title ?: provider.displayName, Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                            Icon(Icons.Filled.ExpandMore, "Choose provider")
-                        }
-                    }
-                    DropdownMenu(providers, { providers = false }, Modifier.heightIn(max = 430.dp)) {
-                        AiProvider.entries.sortedByDescending { connected?.contains(it) == true }.forEach { choice ->
-                            DropdownMenuItem(
-                                text = { Text(choice.displayName) },
-                                onClick = { providers = false; provider = choice; cli = null; connecting = false },
-                                trailingIcon = { if (connected?.contains(choice) == true) Icon(Icons.Filled.Check, "Connected") },
-                                modifier = Modifier.testTag("provider-option-" + choice.id),
-                            )
-                        }
-                        HorizontalDivider()
-                        LocalAgent.entries.forEach { choice ->
-                            DropdownMenuItem(text = { Text(choice.title + " · CLI") },
-                                onClick = { providers = false; cli = choice; connecting = false },
-                                modifier = Modifier.testTag("provider-option-" + choice.name))
-                        }
+                Surface({ keyboard?.hide(); providers = true }, Modifier.fillMaxWidth().testTag("ai-provider-$id"),
+                    shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
+                    Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(local?.title ?: provider.displayName, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                        Icon(Icons.Filled.ExpandMore, "Choose provider")
                     }
                 }
                 if (local != null) {
@@ -210,12 +199,17 @@ internal fun ChatModels(
                             Button({ onSelect(ChatRoute(provider, custom.trim())) }, enabled = custom.isNotBlank()) { Text("Use") }
                         }
                     }
+                    val previous = prefs.getString("model_" + id, "").orEmpty()
+                    if (previous.isNotBlank() && !manual && query.isBlank() && current.id != id &&
+                        !loading && catalog.none { it.modelId == previous }) {
+                        ActionRow(previous, "Last used", { onSelect(ChatRoute(provider, previous)) })
+                    }
                     if (approved) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().testTag("ai-model-search"),
                         singleLine = true, placeholder = { Text("Search models") }, leadingIcon = { Icon(Icons.Filled.Search, null) })
                     if (loading || connected == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (failure.isNotBlank()) Text(failure, color = MaterialTheme.colorScheme.error)
                     if (approved && !loading && query.isNotBlank() && filtered.isEmpty()) Note("No matching models")
-                    if (current.id != id) Note("Switching shares recent history with the selected provider on your next send.")
+                    if (current.id != id) Note("Your next message shares recent chat history with " + provider.displayName + ".")
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(filtered, key = { it.modelId }) { item ->
                             val active = item.provider == current.provider && item.modelId == current.model && current.cli == null

@@ -78,6 +78,9 @@ internal data class AiProviderAdapter(
     }
 }
 
+internal val AiProvider.chatTokenLimitField: String
+    get() = if (this == AiProvider.CEREBRAS) "max_completion_tokens" else "max_tokens"
+
 internal object AiProviderAdapters {
     private const val ANTHROPIC_API_VERSION = "2026-10-21"
 
@@ -90,6 +93,8 @@ internal object AiProviderAdapters {
         chatApi(AiProvider.GROQ, "https://api.groq.com/openai/v1"),
         chatApi(AiProvider.MISTRAL, "https://api.mistral.ai/v1"),
         chatApi(AiProvider.XAI, "https://api.x.ai/v1"),
+        chatApi(AiProvider.CEREBRAS, "https://api.cerebras.ai/v1"),
+        chatApi(AiProvider.NVIDIA, "https://integrate.api.nvidia.com/v1"),
         AiProvider.OPENAI to AiProviderAdapter(
             provider = AiProvider.OPENAI,
             modelCatalogEndpoint = "https://api.openai.com/v1/models",

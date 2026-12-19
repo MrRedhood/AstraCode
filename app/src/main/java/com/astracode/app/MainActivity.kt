@@ -1109,7 +1109,7 @@ private fun FileManagementScreen(
             agentGate.setPaused(false)
         }
     }
-    val shelf = remember(context) { ExtensionShelf(context) }
+    val shelf = remember(context, activeWorkspaceId) { ExtensionShelf(context, activeWorkspaceId) }
     LaunchedEffect(shelf) { shelf.reload() }
     var studioPage by remember(storage) { mutableStateOf<StudioPage?>(null) }
     val aiConversationStore = remember(context) { AiConversationStore(context) }
@@ -7091,10 +7091,14 @@ private fun FileManagementScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            AiProvider.entries.filterNot { it == aiProvider }.forEach { fallbackProvider ->
-                                val fallbackHasKey = runCatching {
-                                    workspaceAiAssistant.hasApiKey(fallbackProvider)
-                                }.getOrDefault(false)
+                            val available by rememberConnections(workspaceAiAssistant, aiKeyRefresh)
+                            val choices = AiProvider.entries.filter {
+                                it != aiProvider && (it in available.orEmpty() || it.id in aiFallbackProviderIds)
+                            }
+                            if (available == null) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                            else if (choices.isEmpty()) Note("Connect another API provider first.")
+                            choices.forEach { fallbackProvider ->
+                                val fallbackHasKey = fallbackProvider in available.orEmpty()
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(
                                         checked = fallbackProvider.id in aiFallbackProviderIds,
@@ -7109,7 +7113,7 @@ private fun FileManagementScreen(
                                                 .putStringSet("fallback_providers", next.toSet())
                                                 .apply()
                                         },
-                                        enabled = !aiBusy && fallbackHasKey,
+                                        enabled = !aiBusy && (fallbackHasKey || fallbackProvider.id in aiFallbackProviderIds),
                                     )
                                     Text(
                                         fallbackProvider.displayName +

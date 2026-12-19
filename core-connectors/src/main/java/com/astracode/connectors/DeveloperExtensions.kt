@@ -91,6 +91,24 @@ object DeveloperExtensions {
             "Cover happy paths, boundary cases, failures and recovery. Use deterministic tests. Separate executed checks from suggestions."),
         DeveloperExtension("Patch review", "1", "review", skill =
             "Look for unintended changes, lost data and regressions. Reference affected code and propose the smallest compatible change."),
+        DeveloperExtension("Build diagnosis", "1", "build-diagnosis", skill =
+            "Identify the first actionable compiler or toolchain failure. Reference the file and line, separate downstream errors, and suggest one small fix and a command to verify it. Distinguish device requirements from project changes."),
+        DeveloperExtension("Accessible UI", "1", "accessible-ui", skill =
+            "Check focus order, screen reader labels, large text, touch targets, keyboard access and contrast. Preserve existing navigation. Include an interaction test for the most important change."),
+        DeveloperExtension("Performance review", "1", "performance", skill =
+            "Trace frequent or expensive work, UI thread I/O, memory retention and cancellation. Explain what to measure before optimizing. Never invent timing results."),
+        DeveloperExtension("Dart and Flutter", "1", "dart", listOf(
+            Snippet("Stateless widget", "stless", "class \${1:View} extends StatelessWidget {\n  const \$1({super.key});\n\n  @override\n  Widget build(BuildContext context) => \${2:const SizedBox.shrink()};\n}", "dart"),
+            Snippet("Async function", "async", "Future<void> \${1:load}() async {\n  \$0\n}", "dart"),
+        )),
+        DeveloperExtension("C and C++", "1", "native", listOf(
+            Snippet("Main function", "main", "int main(void) {\n    \$0\n    return 0;\n}", "c,cpp"),
+            Snippet("Range loop", "forr", "for (const auto& \${1:item} : \${2:items}) {\n    \$0\n}", "cpp"),
+        )),
+        DeveloperExtension("Python", "1", "python", listOf(
+            Snippet("Function", "def", "def \${1:name}(\${2:arg}):\n    \${3:pass}", "python"),
+            Snippet("Main guard", "main", "if __name__ == \"__main__\":\n    \${1:main()}", "python"),
+        )),
         DeveloperExtension("Kotlin essentials", "1", "kotlin", listOf(
             Snippet("Function", "fun", "fun \${1:name}() {\n    \$0\n}", "kotlin"),
             Snippet("Compose screen", "compose", "@Composable\nfun \${1:Screen}(modifier: Modifier = Modifier) {\n    \$0\n}", "kotlin"),

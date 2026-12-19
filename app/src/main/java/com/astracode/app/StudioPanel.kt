@@ -320,10 +320,9 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
     var team by remember { mutableStateOf(configuredWorkers(prefs)) }
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Int?>(null) }
-    val choices = remember(adding) { AiProvider.entries.filter {
-        runCatching { assistant.hasApiKey(it) }.getOrDefault(false)
-    } }
-    var provider by remember { mutableStateOf(choices.firstOrNull() ?: AiProvider.OPENAI) }
+    val available by rememberConnections(assistant, adding)
+    val choices = available.orEmpty()
+    var provider by remember(choices) { mutableStateOf(choices.firstOrNull() ?: AiProvider.OPENAI) }
     var model by remember(provider) { mutableStateOf(prefs.getString("model_" + provider.id, "").orEmpty()) }
     var role by remember(team) { mutableStateOf(listOf("Developer", "Test engineer", "Reviewer", "Maintainer", "").get(team.size)) }
     var message by remember { mutableStateOf("") }
@@ -352,7 +351,8 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
     }
     if (!adding && team.size < 4) OutlinedButton({ adding = true }) { Text("Add worker") }
     if (adding) {
-        if (choices.isEmpty()) Note("Connect a provider in Chat first.")
+        if (available == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (choices.isEmpty()) Note("Connect a provider in Chat first.")
         else {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 choices.forEach { option -> FilterChip(provider == option, { provider = option }, { Text(option.displayName) }) }
