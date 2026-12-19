@@ -106,6 +106,28 @@ class StudioDeviceTest {
         assertEquals("", drafts.text.value)
     }
 
+    @Test fun installedSnippetIsUsableAfterReloadAndRemovedOnUninstall() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val shelf = ExtensionShelf(context, "snippet-install-test")
+        val file = File.createTempFile("test-", ".tmp-demo.code-snippets", context.cacheDir)
+        file.writeText("""{"Greeting":{"prefix":"hi","body":"Hello AstraCode","scope":"kotlin"}}""")
+        val ext = file.inputStream().use { DeveloperExtensions.parse("demo.code-snippets", it) }
+        runBlocking {
+            shelf.reload()
+            shelf.install(ext,file)
+            try {
+                assertFalse(shelf.selected(ext))
+                shelf.toggle(ext,true)
+                val next = ExtensionShelf(context,"snippet-install-test")
+                next.reload()
+                val snippet = next.active.single { it.id == ext.id }.snippets.single()
+                assertTrue(snippet.matches("screen.kt"))
+                assertEquals("Hello AstraCode",snippet.expand("").first)
+            } finally { shelf.remove(ext) }
+            assertFalse(shelf.installed.any { it.id == ext.id })
+        }
+    }
+
     @Test fun projectSkillsFollowTheWorkspaceAcrossRestarts() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val first = "skill-" + java.util.UUID.randomUUID()

@@ -68,7 +68,8 @@ private fun SegmentBar(labels: List<String>, active: Int, select: (Int) -> Unit)
 @Composable
 internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: ProjectStarter,
     choose: (ProjectStarter) -> Unit, existing: List<String>, openFolder: () -> Unit, close: () -> Unit,
-    create: (Boolean,Boolean,String?) -> Unit) {
+    create: (Boolean,Boolean,String?,Boolean) -> Unit) {
+    var useChat by remember { mutableStateOf(false) }
     var repository by remember { mutableStateOf("") }
     val remote = com.astracode.connectors.ProjectClone.githubUrl(repository)
     var tab by remember { mutableIntStateOf(0) }
@@ -156,9 +157,13 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
             }
         }
         if (tab == 0 || tab == 3) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(useChat, { useChat = it }, Modifier.testTag("create-with-chat"))
+                Text("Continue in AstraCode chat")
+            }
             val enabled = name.isNotBlank() && !duplicate && (tab != 3 || remote != null)
             Row(Modifier.fillMaxWidth().padding(vertical = 9.dp).glass(true)
-                .clickable(enabled = enabled) { create(readme, ignore, if (tab == 3) remote else null) }.testTag("workspace-create-confirm")
+                .clickable(enabled = enabled) { create(readme, ignore, if (tab == 3) remote else null, useChat) }.testTag("workspace-create-confirm")
                 .heightIn(min = 46.dp),verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center) {
                 PanelLabel(Icons.Outlined.AutoAwesome,if (tab == 3) "Clone Project" else "Create Project")

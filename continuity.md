@@ -10,7 +10,7 @@ Requirements: [Project.md](Project.md)
 
 - The Home mark opens Chat and can be dragged. Set a display name under More → Settings → General. The six tabs open Home, Chat, Agents, Projects, Build and More. All project names, active models and file actions come from app state.
 - New Project offers five local starters, an Android folder picker and a public GitHub clone into a fresh private project. Cloning downloads history. The checkout accepts up to 12,000 ordinary files, 100 MiB total and 20 MiB per file. Links and submodules are unsupported. Inspect any downloaded scripts before running them.
-- Large Android windows can dock the explorer, open files, use the code map and review terminal output or build problems. The smaller layout keeps the same project tree available from the folder button. Terminal runs the Android system shell. Termux packages use the separate build and CLI bridge.
+- Large Android windows can dock the explorer, open files, use the code map and review terminal output or build problems. The smaller layout keeps the same project tree available from the folder button. Terminal, Quick Run and chat use bundled Termux Bash.
 - Chat renders completed Markdown through CommonMark with table and strikethrough extensions. The conversation database records proposal events separately from completed actions. Tool records show available file names, search matches and timings. Tap Review command on a shell block and inspect the script before Run. Only linked, unchanged commands record a result on the source message. Arguments and output are excluded from activity.
 - Under Chat → Provider connection, compatible OpenAI and Gemini accounts can opt into public reasoning summaries. Other models may provide no summary. Private reasoning, thought signatures and raw tool output stay out of the timeline. Provider support, CLI sign-in and complete phone builds still need live validation.
 - The Android screenshot job captures fresh emulator screens with a disposable project. Compare on physical devices at different font scales before treating the supplied mockups as matched. Project.md remains a roadmap. In particular cloud collaboration, complete remote management and broad extension compatibility are still open.
@@ -29,18 +29,23 @@ Requirements: [Project.md](Project.md)
 - Run `python3 -m unittest discover -s tools -t . -p 'test_*.py'` from the repository root. The offline Node.js starter passed through `local_build.py`. The C++ and Android starter checks need CMake with a C++ compiler and SDK 36 with a JDK respectively. A skipped check provides no device evidence.
 - A host build cannot exercise Termux command authorization, hardware limits or vendor login. Test these on ARM64 Android with a disposable starter workspace before relying on a phone build for release.
 
-## Chat and release 0.2.1
+## Chat and release 0.3.0
+
+New Project → Continue in AstraCode chat, Build, Debug and ordinary messages use AiChatScreen. Plan requests and progress stay in chat. The separate review and settings screen has no conversation picker or second composer.
+
+The offline catalog manages links to verified executables shipped with the app. Use Toolchains or `pkg list-all`, `pkg install NAME` and `pkg uninstall NAME`. A system fallback may still exist. This is a local catalog, not the upstream apt repository. External toolchains are disabled by default. Compatible snippet and skill packs use the in-app extension shelf.
+
 
 Chat accepts general questions and retains thread history. The provider and model buttons open separate selections. Search jumps to a message, the bell shows recorded activity, and the overflow menu opens connections, planning and new chats. Public summaries, action results and changed files expand separately. The code viewer uses the editor highlighter.
 
-Tools enables individual text requests for web search, public HTTPS text, project lists and reads, editor inspection and unique replacements, the Android shell and build output. Review each operation before execution and check the excerpt before sending it to a provider. The limit is three calls per model per turn. A model must follow the text format. Search depends on DuckDuckGo availability. Agents in Termux also have their own permission settings. Turn off all tools for plain conversation.
+Tools enables individual text requests for web search, public HTTPS text, project lists and reads, editor inspection and unique replacements, Termux Bash and build output. Review each operation before execution and check the excerpt before sending it to a provider. The limit is three calls per model per turn. A model must follow the text format. Search depends on DuckDuckGo availability. Agents in Termux also have their own permission settings. Turn off all tools for plain conversation.
 
 ## Android chat and terminal details
 
 - Home, team requests and plan drafts use the same conversation screen. Workspace plans have separate review and model settings. The transcript renders Markdown as it arrives and targets 600 to 1,440 characters per second as queued text grows, capped at 32 per frame. Saved turns report input and output token counts, with a tilde on text estimates when exact usage is unavailable.
 - Chat and Models both open Command permissions. Remembered grants are scoped to the exact shell text, project, working directory, route, endpoint and model. The user can forget all grants. Files and commands remain accessible to code running with the app UID.
 - Attachments use Android document references. Check the quota prompt before sending. Text and code use a 128 KiB excerpt budget across attachments, reduced to 26,000 bytes for CLI and team prompts. Gemini Files can receive full media streams and PDFs. Other supported vision routes use up to 3 MiB of images inline. Provider limits, format support and quota apply. Media is excluded from local chat history.
-- Terminal → Termux → Start shell initializes the interactive PTY and private home inside the app. The terminal libraries come from termux/termux-app v0.118.3, revision 5b657c6adf4304e5198951ce815fe0205dcac29c. The Gradle module adapts descriptor ownership to Android ParcelFileDescriptor. A first build needs Git, the NDK and network access. The APK includes the native terminal and uses the system shell. The optional external Termux bridge still handles its separate pkg tools, vendor CLIs and SDK builds.
+- Opening Terminal initializes the interactive PTY and private home inside the app. The terminal libraries come from termux/termux-app v0.118.3, revision 5b657c6adf4304e5198951ce815fe0205dcac29c. The Gradle module adapts descriptor ownership to Android ParcelFileDescriptor. A first build needs Git, curl, readelf, Python 3, the NDK and network access. termux-core/bootstrap.py verifies Termux bootstrap 2026.02.12-r1+apt.android-7 checksums and bundles Bash and supporting binaries for all four ABIs. Sources and package recipes are at https://github.com/termux/termux-packages. APK assets include upstream package notices. The optional external Termux bridge still handles its separate pkg tools, vendor CLIs and SDK builds.
 
 ## Release signing
 

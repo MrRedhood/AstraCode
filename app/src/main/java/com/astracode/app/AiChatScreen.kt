@@ -228,6 +228,13 @@ internal fun AiChatScreen(
     conversationStore: AiConversationStore,
     preferences: android.content.SharedPreferences,
     onOpenWorkspacePlanner: () -> Unit,
+    onSubmitPlan: () -> Unit = onOpenWorkspacePlanner,
+    onExport: ((AiConversationThread) -> Unit)? = null,
+    planBusy: Boolean = false,
+    planStatus: String? = null,
+    planEvents: List<MessageActivity> = emptyList(),
+    reviewThread: String? = null,
+    onCancelPlan: () -> Unit = {},
     shelf: ExtensionShelf? = null,
     onManageAgents: (() -> Unit)? = null,
     draftStore: ChatDrafts? = null,
@@ -304,7 +311,8 @@ internal fun AiChatScreen(
         mutableStateOf(!preferences.getString("active_ai_thread_" + activeWorkspaceId, null).isNullOrBlank())
     }
     var chatError by remember { mutableStateOf<String?>(null) }
-    var isSending by remember { mutableStateOf(false) }
+    var sendingMessage by remember { mutableStateOf(false) }
+    val isSending by remember(planBusy) { androidx.compose.runtime.derivedStateOf { sendingMessage || planBusy } }
     val typing = remember(activeWorkspaceId) { ReplyTyping() }
     AnimateReply(typing)
     var streamedText by remember { mutableStateOf("") }
@@ -449,7 +457,7 @@ internal fun AiChatScreen(
 
 
     LaunchedEffect(messages.size, streamedText.length / 128, isSending) {
-        val count = messages.size + if (streamedText.isNotBlank() || isSending) 1 else 0
+        val count = messages.size + if (planBusy) 2 else if (streamedText.isNotBlank() || isSending) 1 else 0
         if (count > 0) listState.animateScrollToItem(count - 1)
     }
 
@@ -543,7 +551,7 @@ internal fun AiChatScreen(
         val actualId = if (team.isEmpty()) selected.id else "team"
         val actualModel = if (team.isEmpty()) selected.modelLabel else team.joinToString { it.role }.take(200)
         val workspaceId = activeWorkspaceId
-        isSending = true
+        sendingMessage = true
         chatError = null
         typing.reset(); streamedText = ""
         activityStatus = "Preparing request…"
@@ -706,7 +714,7 @@ internal fun AiChatScreen(
             chatError = error.message ?: "The AI request did not complete."
             if (streamedText.isBlank()) activityStatus = "Request failed"
         } finally {
-            isSending = false
+            sendingMessage = false
             if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                 assistant.releaseMedia(prepared)
             }
@@ -738,7 +746,8 @@ internal fun AiChatScreen(
                         showRenameDialog = true
                     },
                     onDelete = { deleteTarget = it },
-                    onWorkspacePlan = onOpenWorkspacePlanner,
+                    onWorkspacePlan = { drafts.planning = true; scope.launch { drawerState.close() } },
+                    onExport = onExport,
                     draftRecovery = disk.enabled,
                     recoveryError = disk.failed,
                     onDraftRecovery = { disk.enable(it, drafts.current, draft) },
@@ -801,7 +810,7 @@ internal fun AiChatScreen(
                                     host == null -> open(message, code)
                                     policy.blocked || ChatTool.TERMINAL !in enabledTools -> chatError = "Enable terminal requests in Tools first."
                                     else -> sendJob = scope.launch {
-                                        isSending = true
+                                        sendingMessage = true
                                         activityStatus = "Review command"
                                         try {
                                             // Explicit review of a code block is always a one-time action.
@@ -820,7 +829,7 @@ internal fun AiChatScreen(
                                             }
                                         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                         catch (e: Exception) { chatError = e.message ?: "Command failed" }
-                                        finally { isSending = false; activityStatus = "" }
+                                        finally { sendingMessage = false; activityStatus = "" }
                                     }
                                 }
                             }
@@ -836,9 +845,20 @@ internal fun AiChatScreen(
                         },
                     )
                 }
+                if (planBusy && draft.isNotBlank()) {
+                    item(key = "plan-request") {
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End) {
+                            Text(draft, Modifier.padding(start = 42.dp).chatPane(11, true).padding(12.dp),
+                                color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+                        }
+                    }
+                }
                 if (isSending && streamedText.isBlank()) {
                     item(key = "thinking-indicator") {
-                        ThinkingRow(status = activityStatus.ifBlank { "Thinking…" })
+                        if (planBusy) {
+                            ThinkingRow(status = planStatus ?: "Planning…")
+                            if (planEvents.isNotEmpty()) ChatTrace(planEvents)
+                        } else ThinkingRow(status = activityStatus.ifBlank { "Thinking…" })
                     }
                 }
                 if (streamedText.isNotBlank()) {
@@ -896,7 +916,13 @@ internal fun AiChatScreen(
                     }
                 }
             }
-            if (drafts.planning) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp),verticalAlignment = Alignment.CenterVertically) {
+            if (!isSending && planStatus != null && drafts.planning) Text(planStatus,Modifier.padding(horizontal = 12.dp),maxLines = 3)
+            if (!isSending && reviewThread != null && currentThread?.id == reviewThread) {
+                androidx.compose.material3.OutlinedButton(onOpenWorkspacePlanner, Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    Text("Review proposed changes")
+                }
+            }
+            if (drafts.planning && !planBusy) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp),verticalAlignment = Alignment.CenterVertically) {
                 Text("Workspace plan",Modifier.weight(1f),color = Lilac)
                 TextButton({ drafts.planning = false }) { Text("Switch to chat") }
             }
@@ -908,7 +934,7 @@ internal fun AiChatScreen(
                 sendJob = scope.launch { sendCurrentMessage() }
             }
             ChatComposer(
-                value = draft,
+                value = if (planBusy) "" else draft,
                 enabled = !isSending && !opening,
                 onValueChange = ::updateDraft,
                 onAttach = { showAttachmentTray = !showAttachmentTray },
@@ -922,11 +948,12 @@ internal fun AiChatScreen(
                 onSend = {
                     showAttachmentTray = false
                     if (drafts.planning && files.isNotEmpty()) chatError = "Switch to chat to send attachments. Plans use selected workspace files."
-                    else if (drafts.planning) onOpenWorkspacePlanner()
+                    else if (drafts.planning && draft.isBlank()) chatError = "Describe your project first."
+                    else if (drafts.planning) { chatError = null; onSubmitPlan() }
                     else if (files.isNotEmpty()) confirmingFiles = true
                     else sendJob = scope.launch { sendCurrentMessage() }
                 },
-                onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },
+                onStop = { if (planBusy) onCancelPlan() else { assistant.cancelActiveRequests(); sendJob?.cancel() } },
                 sending = isSending,
             )
         }
@@ -1056,6 +1083,7 @@ private fun HistoryDrawer(
     onRename: (AiConversationThread) -> Unit,
     onDelete: (AiConversationThread) -> Unit,
     onWorkspacePlan: () -> Unit,
+    onExport: ((AiConversationThread) -> Unit)?,
     draftRecovery: Boolean,
     recoveryError: Boolean,
     onDraftRecovery: (Boolean) -> Unit,
@@ -1139,6 +1167,8 @@ private fun HistoryDrawer(
                                     Icon(Icons.Filled.MoreVert, contentDescription = "Conversation options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                 }
                                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                    if (onExport != null) DropdownMenuItem(text = { Text("Export") },
+                                        onClick = { menuExpanded = false; onExport(thread) })
                                     DropdownMenuItem(text = { Text("Rename") }, onClick = { menuExpanded = false; onRename(thread) })
                                     DropdownMenuItem(text = { Text("Delete") }, onClick = { menuExpanded = false; onDelete(thread) })
                                 }

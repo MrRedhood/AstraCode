@@ -63,7 +63,13 @@ internal object PhoneRuntime {
     )
 
     fun installed(context: Context) = context.packageManager.getLaunchIntentForPackage(TERMUX) != null
-    fun granted(context: Context) = context.checkSelfPermission(RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED
+    // The legacy companion is never selected by an OS permission inherited from an older release.
+    fun enableCompanion(context: Context, value: Boolean) {
+        context.getSharedPreferences("runtime", Context.MODE_PRIVATE).edit().putBoolean("external", value).apply()
+    }
+    fun granted(context: Context) =
+        context.getSharedPreferences("runtime", Context.MODE_PRIVATE).getBoolean("external", false) &&
+            context.checkSelfPermission(RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED
 
     private fun intent(program: String, arguments: Array<String>, background: Boolean) =
         Intent("com.termux.RUN_COMMAND").apply {
@@ -76,7 +82,7 @@ internal object PhoneRuntime {
         }
 
     private fun launch(context: Context, request: Intent) {
-        check(installed(context)) { "Install and open Termux first" }
+        check(installed(context)) { "This toolchain is unavailable in the bundled runtime" }
         check(granted(context)) { "Allow Termux commands in Tools first" }
         checkNotNull(context.startForegroundService(request)) { "Termux did not start" }
     }
@@ -96,6 +102,7 @@ internal object PhoneRuntime {
     }
 
     fun openTerminal(context: Context) {
+        check(granted(context)) { "External runtime disabled" }
         val activity = context.packageManager.getLaunchIntentForPackage(TERMUX) ?: error("Install Termux first")
         context.startActivity(activity)
     }

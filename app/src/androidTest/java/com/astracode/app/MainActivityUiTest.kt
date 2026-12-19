@@ -681,6 +681,22 @@ class MainActivityUiTest {
     }
 
     @Test
+    fun projectAndConversationShareComposerAndDraft() {
+        composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
+        composeRule.onNodeWithTag("workspace-create-name").performTextInput("ChatSite")
+        composeRule.onNodeWithTag("create-with-chat").performClick()
+        composeRule.onNodeWithTag("workspace-create-confirm").performClick()
+        composeRule.waitUntil(15000) {
+            composeRule.onAllNodesWithTag("ai-chat-composer").fetchSemanticsNodes().size == 1
+        }
+        composeRule.onNodeWithText("Switch to chat").assertIsDisplayed()
+        composeRule.onNodeWithTag("ai-chat-composer").performTextInput("Shared draft")
+        composeRule.onNodeWithText("Switch to chat").performClick()
+        composeRule.onNodeWithText("Shared draft").assertIsDisplayed()
+        composeRule.onNodeWithTag("ai-chat-composer").assertIsDisplayed()
+    }
+
+    @Test
     fun webStarterCanBeFilteredAndRecoveryOpensWhileEditing() {
         composeRule.onNodeWithTag("bottom-nav-editor").performClick()
         composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()

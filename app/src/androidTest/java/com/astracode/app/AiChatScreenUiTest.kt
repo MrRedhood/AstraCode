@@ -395,12 +395,18 @@ class AiChatScreenUiTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val folder = java.io.File(context.cacheDir,"tool-test").apply { mkdirs() }
         val runtime = TermuxShell.get(context)
+        val probe = ProcessBuilder(runtime.bash,"--version").directory(folder).redirectErrorStream(true)
+            .apply { environment().putAll(runtime.environment(folder)) }.start()
+        val banner = probe.inputStream.bufferedReader().use { it.readText() }
+        assertTrue("Bash probe failed: " + banner, probe.waitFor() == 0 && banner.contains("GNU bash"))
         val runner = runtime.runner(folder)
         val result = runner.execute("set -e; bash --version; pkg list-all; pkg install grep; grep --version; printf abc | grep abc")
         assertTrue("Bash: " + result.standardError + result.standardOutput, result.succeeded)
         assertTrue(result.standardOutput.contains("GNU bash"))
         assertTrue(result.standardOutput.contains("GNU grep"))
         assertTrue(result.standardOutput.trim().endsWith("abc"))
+        val tools = runner.execute("set -e; pkg uninstall grep; test ! -e \"\$PREFIX/bin/grep\"; pkg install grep; grep --version; curl --version; nano --version; awk --version; sed --version; tar --version; xz --version; coreutils --version")
+        assertTrue(tools.standardError + tools.standardOutput, tools.succeeded)
         assertTrue(!runner.execute("pkg install no-such-tool").succeeded)
     }
 

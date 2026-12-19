@@ -135,6 +135,11 @@ internal fun ChatModels(
                 }
                 if (local != null) {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (!PhoneRuntime.granted(androidx.compose.ui.platform.LocalContext.current)) {
+                            Note("This CLI requires an external runtime. Choose an API provider for in-app chat.")
+                            TextButton({ providers = true }) { Text("Choose provider") }
+                            return@Column
+                        }
                         if (local == LocalAgent.DSH) Note("Uses the model configured in DeepSeek Harness.")
                         else OutlinedTextField(custom, { custom = it.take(128) }, Modifier.fillMaxWidth(),
                             label = { Text("Model ID") }, placeholder = { Text("CLI default") }, singleLine = true)

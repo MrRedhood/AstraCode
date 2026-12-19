@@ -43,7 +43,8 @@ internal fun ChatTeamPicker(
     prefs: SharedPreferences, route: ChatRoute, selected: List<ChatAgent>, manage: (() -> Unit)?,
     onSelect: (List<ChatAgent>) -> Unit, onDismiss: () -> Unit,
 ) {
-    val choices = remember(route) { teamChoices(prefs, route) }
+    val external = PhoneRuntime.granted(androidx.compose.ui.platform.LocalContext.current)
+    val choices = remember(route, external) { teamChoices(prefs, route).filter { external || it.route.cli == null } }
     var pending by remember {
         mutableStateOf(if (selected.isEmpty()) choices.take(configuredWorkers(prefs).size) else selected)
     }
@@ -64,7 +65,7 @@ internal fun ChatTeamPicker(
                         }
                     }
                 }
-                Note("CLI agents use the tools and sign-in of their Termux environment.")
+                if (external) Note("CLI agents use the tools and sign-in of their Termux environment.")
                 if (manage != null) TextButton(manage) { Text("Manage team") }
             }
         },

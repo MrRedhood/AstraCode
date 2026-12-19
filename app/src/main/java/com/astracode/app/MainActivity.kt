@@ -1292,15 +1292,17 @@ private fun FileManagementScreen(
     var aiConversationMessages by remember(activeWorkspaceId) {
         mutableStateOf(emptyList<AiConversationMessage>())
     }
-    var aiConversationHistory by remember(activeWorkspaceId) {
-        mutableStateOf(emptyList<AiConversationThread>())
+    var confirmPlan by remember(storage) { mutableStateOf(false) }
+    var planRevision by remember(storage) { mutableStateOf(0) }
+    var planFeedback by remember(storage) { mutableStateOf<String?>(null) }
+    var chatAfterCreate by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(activeWorkspaceId, chatAfterCreate) {
+        if (chatAfterCreate == workspaceDisplayName) {
+            chatAfterCreate = null
+            chatDrafts.planning = true
+            showAiChat = true
+        }
     }
-    var aiConversationSearch by remember(activeWorkspaceId) { mutableStateOf("") }
-    var aiShowHistoryDialog by remember(activeWorkspaceId) { mutableStateOf(false) }
-    var aiHistoryLoading by remember { mutableStateOf(false) }
-    var aiRenameTarget by remember { mutableStateOf<AiConversationThread?>(null) }
-    var aiRenameValue by remember { mutableStateOf("") }
-    var aiDeleteTarget by remember { mutableStateOf<AiConversationThread?>(null) }
 
     var runningActivity by remember(storage) { mutableStateOf(emptyList<MessageActivity>()) }
     var aiTokenUsage by remember { mutableStateOf<AiTokenUsage?>(null) }
@@ -1437,119 +1439,6 @@ private fun FileManagementScreen(
         mutableStateOf(selectedDocument != null)
     }
 
-    fun refreshAiConversationHistory() {
-        val workspaceId = activeWorkspaceId
-        val search = aiConversationSearch
-        aiHistoryLoading = true
-        scope.launch {
-            val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) {
-                    aiConversationStore.listThreads(workspaceId, search)
-                }
-            }
-            if (activeWorkspaceId == workspaceId && aiConversationSearch == search) {
-                result.onSuccess { aiConversationHistory = it }
-                    .onFailure { error ->
-                        aiMessage = error.message ?: "Conversation history could not be loaded."
-                    }
-                aiHistoryLoading = false
-            }
-        }
-    }
-
-    fun loadAiConversation(threadId: String) {
-        val workspaceId = activeWorkspaceId
-        scope.launch {
-            val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) {
-                    val thread = aiConversationStore.getThread(threadId)
-                        ?: throw IllegalArgumentException("Conversation was not found.")
-                    require(thread.workspaceId == workspaceId) {
-                        "That conversation belongs to another workspace."
-                    }
-                    thread to aiConversationStore.loadMessages(threadId)
-                }
-            }
-            if (activeWorkspaceId == workspaceId) {
-                result.onSuccess { (thread, messages) ->
-                    aiConversationThread = thread
-                    aiConversationMessages = messages
-                    aiPreferences.edit()
-                        .putString("active_ai_thread_" + workspaceId, thread.id)
-                        .apply()
-                    aiPrompt = ""
-                    aiProposal = null
-                    aiBaselineFiles = emptyMap()
-                    aiDeleteAcknowledged = false
-                    aiExpandedPreviewPaths = emptySet()
-                    aiAgentSummary = null
-                    aiAgentAuditTrail = emptyList()
-                    aiShowHistoryDialog = false
-                }.onFailure { error ->
-                    aiMessage = error.message ?: "Conversation could not be opened."
-                }
-            }
-        }
-    }
-
-    fun startNewAiConversation() {
-        aiPreferences.edit().remove("active_ai_thread_" + activeWorkspaceId).apply()
-        aiConversationThread = null
-        aiConversationMessages = emptyList()
-        aiPrompt = ""
-        aiProposal = null
-        aiBaselineFiles = emptyMap()
-        aiDeleteAcknowledged = false
-        aiExpandedPreviewPaths = emptySet()
-        aiAgentSummary = null
-        aiAgentAuditTrail = emptyList()
-        aiMessage = "New conversation. Its first message will become the title."
-        aiShowHistoryDialog = false
-    }
-
-    fun renameAiConversation(thread: AiConversationThread, title: String) {
-        val workspaceId = activeWorkspaceId
-        scope.launch {
-            val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) {
-                    aiConversationStore.renameThread(thread.id, title)
-                    aiConversationStore.getThread(thread.id)
-                        ?: throw IllegalArgumentException("Conversation was not found.")
-                }
-            }
-            if (activeWorkspaceId == workspaceId) {
-                result.onSuccess { updated ->
-                    if (aiConversationThread?.id == updated.id) aiConversationThread = updated
-                    aiRenameTarget = null
-                    aiRenameValue = ""
-                    refreshAiConversationHistory()
-                }.onFailure { error ->
-                    aiMessage = error.message ?: "Conversation could not be renamed."
-                }
-            }
-        }
-    }
-
-    fun deleteAiConversation(thread: AiConversationThread) {
-        val workspaceId = activeWorkspaceId
-        scope.launch {
-            val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) { aiConversationStore.deleteThread(thread.id) }
-            }
-            if (activeWorkspaceId == workspaceId) {
-                result.onSuccess {
-                    chatDrafts.remove(thread.id)
-                    if (savedRun?.threadId == thread.id) savedRun = null
-                    if (aiConversationThread?.id == thread.id) startNewAiConversation()
-                    aiDeleteTarget = null
-                    refreshAiConversationHistory()
-                }.onFailure { error ->
-                    aiMessage = error.message ?: "Conversation could not be deleted."
-                }
-            }
-        }
-    }
-
     fun exportAiConversation(thread: AiConversationThread) {
         val workspaceId = activeWorkspaceId
         scope.launch {
@@ -1575,20 +1464,6 @@ private fun FileManagementScreen(
                 }
             }
         }
-    }
-
-    LaunchedEffect(activeWorkspaceId) {
-        val workspaceId = activeWorkspaceId
-        val threadId = aiPreferences.getString("active_ai_thread_" + workspaceId, null)
-        if (!threadId.isNullOrBlank()) loadAiConversation(threadId)
-        else {
-            aiConversationThread = null
-            aiConversationMessages = emptyList()
-        }
-    }
-
-    LaunchedEffect(aiShowHistoryDialog, activeWorkspaceId) {
-        if (aiShowHistoryDialog) refreshAiConversationHistory()
     }
 
     val activeEditorTab = editorTabs.firstOrNull { it.path == openedFile }
@@ -2104,6 +1979,12 @@ private fun FileManagementScreen(
                 pausedAgents = false
                 agentGate.setPaused(false)
                 aiBusy = false
+                if (showAiChat) {
+                    planFeedback = if (aiProposal == null) aiMessage else null
+                    if (aiProposal != null) chatDrafts.planning = false
+                    if (aiProposal?.changes?.isEmpty() == true) aiProposal = null
+                    planRevision++
+                }
             }
         }
     }
@@ -4267,7 +4148,7 @@ private fun FileManagementScreen(
         }
     }
 
-    fun openPlanner() {
+    fun openPlanner(submit: Boolean = false) {
         if (aiBusy) return
         val active = aiPreferences.getString("active_ai_thread_" + activeWorkspaceId,null)
         val route = ChatRoute.read(aiPreferences,active)
@@ -4288,9 +4169,17 @@ private fun FileManagementScreen(
         aiKeyRefresh++
         aiModelCatalog = emptyList()
         aiModels = emptyList()
-        showAiChat = false
         studioPage = null
-        showAiWorkspacePlanner = true
+        if (submit && aiProposal == null) {
+            if (route.cli != null) {
+                planFeedback = "Select an API model to generate a file plan."
+                return
+            }
+            confirmPlan = true
+        } else {
+            showAiChat = false
+            showAiWorkspacePlanner = true
+        }
     }
     fun navigate(target: Destination) {
         homeOverlay = null
@@ -4418,7 +4307,7 @@ private fun FileManagementScreen(
     }
 
     BackHandler(enabled = showAiChat) {
-        showAiChat = false
+        if (!aiBusy) showAiChat = false
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -4829,7 +4718,7 @@ private fun FileManagementScreen(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
         ) {
-            AiChatScreen(
+            key(planRevision) { AiChatScreen(
                 activeWorkspaceId = activeWorkspaceId,
                 assistant = workspaceAiAssistant,
                 conversationStore = aiConversationStore,
@@ -4907,11 +4796,21 @@ private fun FileManagementScreen(
                     returnToChat = true
                     showTerminalPanel = true
                 },
-                onClose = { showAiChat = false },
+                onClose = { if (!aiBusy) showAiChat = false },
                 shelf = shelf,
                 onManageAgents = { showAiChat = false; returnToChat = true; studioPage = StudioPage.AGENTS },
-                onOpenWorkspacePlanner = ::openPlanner,
-            )
+                onOpenWorkspacePlanner = { openPlanner() },
+                onSubmitPlan = { openPlanner(true) },
+                onExport = ::exportAiConversation,
+                planBusy = aiBusy,
+                planStatus = if (aiBusy) aiProgressEvents.lastOrNull() ?: aiMessage else planFeedback,
+                planEvents = if (aiBusy) runningActivity else emptyList(),
+                reviewThread = if (aiProposal != null) aiConversationThread?.id else null,
+                onCancelPlan = {
+                    agentGate.setPaused(false)
+                    workspaceAiAssistant.cancelActiveRequests()
+                },
+            ) }
         }
     }
     }
@@ -5422,7 +5321,7 @@ private fun FileManagementScreen(
             openFolder = {
                 showCreateWorkspaceDialog = false
                 requestWorkspaceSwitch(onAddWorkspace)
-            }, close = { showCreateWorkspaceDialog = false }) { readme, ignore, remote ->
+            }, close = { showCreateWorkspaceDialog = false }) { readme, ignore, remote, useChat ->
             val name = newWorkspaceName.trim()
             val selectedStarter = projectStarter
             showCreateWorkspaceDialog = false
@@ -5430,7 +5329,10 @@ private fun FileManagementScreen(
                 scope.launch {
                     creatingProject = true
                     try {
-                        if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore, remote)) newWorkspaceName = ""
+                        if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore, remote)) {
+                            if (useChat) chatAfterCreate = name
+                            newWorkspaceName = ""
+                        }
                         else showCreateWorkspaceDialog = true
                     } finally { creatingProject = false }
                 }
@@ -6608,6 +6510,39 @@ private fun FileManagementScreen(
             ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal)
     }
 
+    if (confirmPlan) {
+        var checked by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            try {
+                savedRun = withContext(Dispatchers.IO) { recovery.load(activeWorkspaceId) }
+                checked = true
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                planFeedback = "Could not check saved plan progress."
+                confirmPlan = false
+            }
+        }
+        AlertDialog(onDismissRequest = { confirmPlan = false },
+            title = { Text("Plan changes in " + workspaceDisplayName + "?") },
+            text = {
+                Column {
+                    Text(aiProvider.displayName + " · " + aiModel)
+                    Text("Share up to 60 source files (600 KiB), open drafts and recent messages. Review changes before applying.")
+                    if (aiUseAgentWorkflow) Text("Uses the configured agent team.")
+                    if (aiIncludeTerminalContext) Text("Includes terminal context.")
+                    if (aiIncludeBuildContext) Text("Includes build context.")
+                    if (savedRun != null && saveProgress && aiUseAgentWorkflow) Text("This replaces saved agent progress.")
+                }
+            },
+            confirmButton = { TextButton({
+                confirmPlan = false
+                planFeedback = null
+                requestAiWorkspacePlan()
+                if (!aiBusy) planFeedback = aiMessage
+            }, enabled = checked && !aiBusy) { Text("Send") } },
+            dismissButton = { TextButton({ confirmPlan = false }) { Text("Cancel") } })
+    }
+
     if (showAiWorkspacePlanner) {
         fun returnToConversation() {
             if (aiBusy) return
@@ -7320,32 +7255,6 @@ private fun FileManagementScreen(
                             val workers = configuredWorkers(aiPreferences)
                             Note("Team · " + workers.joinToString { it.provider.displayName + "/" + it.model }.ifEmpty { "Lead model" })
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Conversation", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    aiConversationThread?.title ?: "New conversation",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            TextButton(
-                                onClick = { startNewAiConversation() },
-                                enabled = !aiBusy,
-                            ) { Text("New") }
-                            TextButton(
-                                onClick = {
-                                    aiConversationSearch = ""
-                                    aiShowHistoryDialog = true
-                                },
-                                enabled = !aiBusy,
-                            ) { Text("History") }
-                        }
                     }
                     if (aiBusy && runningActivity.isNotEmpty()) WorkTimeline(runningActivity)
                     proposal?.let { plan ->
@@ -7502,26 +7411,10 @@ private fun FileManagementScreen(
                         modifier = Modifier.testTag("ai-apply-proposal"),
                     ) { Text("Apply " + proposal.changes.size + " change(s)") }
                 } else {
-                    var replacing by remember(savedRun?.messageId) { mutableStateOf(false) }
-                    if (replacing) AlertDialog(
-                        onDismissRequest = { replacing = false },
-                        title = { Text("Replace saved progress?") },
-                        text = { Text("Saving this plan will replace the last run for this project. Your conversation and files stay unchanged.") },
-                        confirmButton = {
-                            TextButton({ replacing = false; requestAiWorkspacePlan() }) { Text("Start new plan") }
-                        },
-                        dismissButton = { TextButton({ replacing = false }) { Text("Cancel") } },
-                    )
-                    TextButton(
-                        onClick = {
-                            plannerPage = "Task"
-                            if (savedRun != null && saveProgress && aiUseAgentWorkflow) replacing = true
-                            else requestAiWorkspacePlan()
-                        },
-                        enabled = !aiBusy && aiHasApiKey && aiModel.isNotBlank() && aiPrompt.isNotBlank() &&
-                            (!aiProvider.customEndpoint || aiCustomBaseUrl.isNotBlank()),
-                        modifier = Modifier.testTag("ai-generate-proposal"),
-                    ) { Text(if (aiBusy) "Working…" else "Generate plan") }
+                    TextButton({
+                        returnToConversation()
+                        chatDrafts.planning = true
+                    }, enabled = !aiBusy) { Text("Continue in chat") }
                 }
             },
             dismissButton = {
@@ -7561,145 +7454,6 @@ private fun FileManagementScreen(
             },
         )
     }
-    if (aiShowHistoryDialog) {
-        AlertDialog(
-            onDismissRequest = { aiShowHistoryDialog = false },
-            title = { Text("Conversation history") },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = aiConversationSearch,
-                        onValueChange = {
-                            aiConversationSearch = it
-                            refreshAiConversationHistory()
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("ai-conversation-search"),
-                        label = { Text("Search conversations") },
-                        singleLine = true,
-                    )
-                    if (aiHistoryLoading) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Text("Loading history…", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    if (!aiHistoryLoading && aiConversationHistory.isEmpty()) {
-                        Text(
-                            "No conversations found in this workspace.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    aiConversationHistory.forEach { thread ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                thread.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                thread.messageCount.toString() + " message(s) · " +
-                                    java.text.DateFormat.getDateTimeInstance(
-                                        java.text.DateFormat.SHORT,
-                                        java.text.DateFormat.SHORT,
-                                    ).format(java.util.Date(thread.updatedAtEpochMillis)),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TextButton(
-                                    onClick = { loadAiConversation(thread.id) },
-                                    enabled = !aiBusy,
-                                ) { Text("Open") }
-                                TextButton(
-                                    onClick = {
-                                        aiRenameTarget = thread
-                                        aiRenameValue = thread.title
-                                    },
-                                    enabled = !aiBusy,
-                                ) { Text("Rename") }
-                                TextButton(
-                                    onClick = { exportAiConversation(thread) },
-                                    enabled = !aiBusy,
-                                ) { Text("Export") }
-                                TextButton(
-                                    onClick = { aiDeleteTarget = thread },
-                                    enabled = !aiBusy,
-                                ) { Text("Delete") }
-                            }
-                        }
-                        Divider()
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { aiShowHistoryDialog = false }) { Text("Close") }
-            },
-        )
-    }
-
-    aiRenameTarget?.let { thread ->
-        AlertDialog(
-            onDismissRequest = {
-                aiRenameTarget = null
-                aiRenameValue = ""
-            },
-            title = { Text("Rename conversation") },
-            text = {
-                OutlinedTextField(
-                    value = aiRenameValue,
-                    onValueChange = { aiRenameValue = it.take(80) },
-                    modifier = Modifier.fillMaxWidth().testTag("ai-conversation-rename-input"),
-                    label = { Text("Conversation title") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { renameAiConversation(thread, aiRenameValue) },
-                    enabled = aiRenameValue.isNotBlank(),
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        aiRenameTarget = null
-                        aiRenameValue = ""
-                    },
-                ) { Text("Cancel") }
-            },
-        )
-    }
-
-    aiDeleteTarget?.let { thread ->
-        AlertDialog(
-            onDismissRequest = { aiDeleteTarget = null },
-            title = { Text("Delete conversation?") },
-            text = {
-                Text("Delete \"" + thread.title + "\" and all of its stored messages? This cannot be undone.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { deleteAiConversation(thread) },
-                ) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { aiDeleteTarget = null }) { Text("Cancel") }
-            },
-        )
-    }
-
 
 }
 

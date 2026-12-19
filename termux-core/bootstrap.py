@@ -1,7 +1,7 @@
 """Package signed-APK executables from Termux's pinned Android 7+ bootstrap.
 Only APK-owned native files are executable. No downloaded code runs at startup.
 """
-import hashlib, os, pathlib, shutil, subprocess, sys, tempfile, zipfile
+import hashlib, os, re, shutil, subprocess, sys, tempfile, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -56,16 +56,31 @@ def bundle(args):
             so = names.setdefault(key, "libastra_" + arch + "_" + str(len(names)) + ".so")
             (native / so).write_bytes(data)
             links[name] = so
-        aliases = [s.split("←") for s in z.read("SYMLINKS.txt").decode().splitlines()]
-        for _ in range(4):
-            for pair in aliases:
-                if len(pair)!=2:
+        # Android's loader looks up the DT_NEEDED name, which may be a shorter
+        # version of the real file. Build links from ELF metadata on every ABI.
+        for name, so in list(links.items()):
+            while name.startswith("lib/") and name.split(".")[-1].isdigit():
+                name = name.rsplit(".", 1)[0]
+                links.setdefault(name,so)
+        required = {p: v for p,v in links.items() if p.startswith("bin/")}
+        queue = list(required.values())
+        system = {"libdl.so","liblog.so","libc.so","libandroid.so","libm.so","libz.so"}
+        while queue:
+            so = queue.pop()
+            info = subprocess.check_output(["readelf","-d",str(native / so)], text=True, env=dict(os.environ, LC_ALL="C"))
+            for dep in re.findall(r"\(NEEDED\).*?\[(.*?)\]",info):
+                key = "lib/" + dep
+                if dep in system or key in required:
                     continue
-                target, alias = pair
-                if alias.startswith("lib/") and alias.count("/") == 1 or alias.startswith("bin/") and alias[4:] in TOOLS:
-                    source = os.path.normpath(os.path.join(os.path.dirname(alias),target))
-                    if source in links:
-                        links[alias] = links[source]
+                if key not in links:
+                    raise RuntimeError(f"Missing {abi} dependency {dep} for {so}")
+                required[key] = links[key]
+                queue.append(links[key])
+        links = required
+        for binary in native.iterdir():
+            if binary.name not in links.values():
+                binary.unlink()
+        links["bin/awk"] = links["bin/gawk"]
         if "bin/bash" not in links:
             raise RuntimeError("Missing Termux bash: " + arch)
         links["bin/sh"] = links["bin/bash"]

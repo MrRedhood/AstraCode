@@ -122,6 +122,7 @@ internal class ExtensionShelf(context: Context, workspace: String) {
             check(staged.renameTo(dest)) { "Cannot save the extension" }
         }
         reload()
+        check(installed.any { it.digest == ext.digest }) { "Extension failed verification after install" }
     }
 
     suspend fun remove(item: DeveloperExtension) {
@@ -191,6 +192,7 @@ internal fun ExtensionsPanel(shelf: ExtensionShelf) {
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Note("Version ${item.version}")
+                    if (pending != null) Note("After installation, enable this extension with its switch.")
                     if (item.digest.length == 64) Note("SHA-256 · ${item.digest}")
                     item.skill?.let { Text(it) }
                     item.snippets.take(20).forEach { snippet ->
@@ -205,7 +207,7 @@ internal fun ExtensionsPanel(shelf: ExtensionShelf) {
                         runCatching { shelf.install(item, pending.second) }.onFailure { shelf.error = it.message }
                         close()
                     }
-                }) { Text("Install disabled") }
+                }) { Text("Install") }
                 else if (item !in DeveloperExtensions.bundled) TextButton({
                     scope.launch { runCatching { shelf.remove(item) }.onFailure { shelf.error = it.message }; close() }
                 }) { Text("Uninstall") }

@@ -91,8 +91,9 @@ internal fun StudioPanel(
     var exported by remember(workspaceId) { mutableStateOf(preferences.getString(exportKey, null)) }
     val history = remember(workspaceId) { BuildHistory(context, workspaceId) }
     val artifact = remember(history.records) { history.recentArtifact() }
-    var granted by remember { mutableStateOf(PhoneRuntime.granted(context)) }
+    var granted by remember { mutableStateOf(PhoneRuntime.installed(context) && PhoneRuntime.granted(context)) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        PhoneRuntime.enableCompanion(context, it)
         granted = it
         if (!it) status = "Enable Termux command permission in Android settings."
     }
@@ -136,8 +137,14 @@ internal fun StudioPanel(
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (page !in setOf(StudioPage.EXTENSIONS, StudioPage.GIT) && job == null) {
                             ActionRow("Built-in Termux terminal", "Interactive shell inside AstraCode", openShell)
-                            if (PhoneRuntime.installed(context) && !granted) {
-                                ActionRow("Connect Termux", "Allow local command execution", { permission.launch(RUN_PERMISSION) })
+                            if (page == StudioPage.TOOLS && PhoneRuntime.installed(context)) {
+                                Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Allow separate Termux app for external toolchains", Modifier.weight(1f))
+                                    Switch(granted, { enable ->
+                                        if (enable) permission.launch(RUN_PERMISSION)
+                                        else { PhoneRuntime.enableCompanion(context, false); granted = false }
+                                    })
+                                }
                             }
                         }
                         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium)
@@ -161,64 +168,73 @@ internal fun StudioPanel(
                                         Text("Export last successful " + binary.extension.uppercase())
                                     }
                                 }
-                                Note("Uses a temporary copy in Termux. Install the Python bridge and required tools first.")
-                                if (dirty) Note("Save open edits first. Builds use files on disk.")
-                                SectionHeading("Android")
-                                PhoneBuild.entries.filterNot { it == PhoneBuild.EDITOR }.forEach { profile ->
-                                    if (profile == PhoneBuild.FLUTTER) SectionHeading("Other projects")
-                                    ActionRow(profile.label, when (profile) {
-                                        PhoneBuild.DEBUG -> "assembleDebug"
-                                        PhoneBuild.BUNDLE -> "bundleDebug"
-                                        PhoneBuild.REACT -> "npm ci · android/gradlew assembleDebug"
-                                        else -> ""
-                                    }, {
-                                        if (granted) pending = profile else page = StudioPage.TOOLS
-                                    }) { Icon(Icons.Filled.PlayArrow, "Run " + profile.label) }
-                                }
+                                if (granted) {
+                                    Note("Uses a temporary copy in Termux. Install the Python bridge and required tools first.")
+                                    if (dirty) Note("Save open edits first. Builds use files on disk.")
+                                    SectionHeading("Android")
+                                    PhoneBuild.entries.filterNot { it == PhoneBuild.EDITOR }.forEach { profile ->
+                                        if (profile == PhoneBuild.FLUTTER) SectionHeading("Other projects")
+                                        ActionRow(profile.label, when (profile) {
+                                            PhoneBuild.DEBUG -> "assembleDebug"
+                                            PhoneBuild.BUNDLE -> "bundleDebug"
+                                            PhoneBuild.REACT -> "npm ci · android/gradlew assembleDebug"
+                                            else -> ""
+                                        }, {
+                                            if (granted) pending = profile else page = StudioPage.TOOLS
+                                        }) { Icon(Icons.Filled.PlayArrow, "Run " + profile.label) }
+                                    }
+                                } else Note("The built-in runtime handles local tasks. Full SDK builds need a compatible toolchain.")
                                 BuildHistorySection(history)
                                 TextButton(onAdvanced) { Text("App runtime & custom Gradle tasks") }
                             }
                             StudioPage.TOOLS -> {
-                                SectionHeading("Optional external toolchains")
-                                Note("The interactive terminal above works offline. Third-party runtimes and vendor CLIs below require the separate Termux package service.")
-                                if (granted) TextButton({
-                                    status = "Checking installed packages…"
-                                    job = scope.launch {
-                                        try {
-                                            packages = PhoneRuntime.installedPackages(context)
-                                            status = ""
-                                        } catch (e: Exception) { status = e.message ?: "Package check failed" }
-                                        finally { job = null }
+                                BundledTools()
+                                if (granted) {
+                                    SectionHeading("Optional external toolchains")
+                                    Note("The interactive terminal above works offline. Third-party runtimes and vendor CLIs below require the separate Termux package service.")
+                                    if (granted) TextButton({
+                                        status = "Checking installed packages…"
+                                        job = scope.launch {
+                                            try {
+                                                packages = PhoneRuntime.installedPackages(context)
+                                                status = ""
+                                            } catch (e: Exception) { status = e.message ?: "Package check failed" }
+                                            finally { job = null }
+                                        }
+                                    }) { Text("Check installed packages") }
+                                    SectionHeading("Packages")
+                                    Note("Uses your configured package repositories. Android SDK and Flutter need compatible ARM64 packages. For code-server, install the Termux User Repository first.")
+                                    PhoneRuntime.packages.forEach { group ->
+                                        val present = packages?.containsAll(group.packages.split(' ')) == true
+                                        ActionRow(group.label, group.packages, { installing = group }) {
+                                            if (present) Icon(Icons.Filled.Check, "Installed " + group.label, tint = MaterialTheme.colorScheme.primary)
+                                            else Icon(Icons.Filled.Download, "Install " + group.label)
+                                        }
                                     }
-                                }) { Text("Check installed packages") }
-                                SectionHeading("Packages")
-                                Note("Uses your configured package repositories. Android SDK and Flutter need compatible ARM64 packages. For code-server, install the Termux User Repository first.")
-                                PhoneRuntime.packages.forEach { group ->
-                                    val present = packages?.containsAll(group.packages.split(' ')) == true
-                                    ActionRow(group.label, group.packages, { installing = group }) {
-                                        if (present) Icon(Icons.Filled.Check, "Installed " + group.label, tint = MaterialTheme.colorScheme.primary)
-                                        else Icon(Icons.Filled.Download, "Install " + group.label)
-                                    }
+                                    ActionRow("Android & Flutter setup", "TermuxVoid package guide", {
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
+                                            Uri.parse("https://github.com/termuxvoid/flutter-termux/blob/main/BUILDING_APPS.md"))) }
+                                            .onFailure { status = it.message.orEmpty() }
+                                    })
                                 }
-                                ActionRow("Android & Flutter setup", "TermuxVoid package guide", {
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
-                                        Uri.parse("https://github.com/termuxvoid/flutter-termux/blob/main/BUILDING_APPS.md"))) }
-                                        .onFailure { status = it.message.orEmpty() }
-                                })
                             }
                             StudioPage.AGENTS -> {
                                 Button(onOpenPlanner, Modifier.fillMaxWidth()) { Text("Plan a workspace change") }
                                 WorkerSettings(preferences, assistant)
                                 AgentHistory(workspaceId)
-                                SectionHeading("CLI accounts")
-                                CliAccounts(preferences)
+                                if (granted) {
+                                    SectionHeading("External CLI accounts")
+                                    CliAccounts(preferences)
+                                }
                             }
                             StudioPage.EXTENSIONS -> {
                                 ExtensionsPanel(shelf)
-                                if (dirty) Note("Save edits before copying the project.")
-                                ExtensionHost(exported, storage, target, onApplyCopy, onCopy = {
-                                    if (granted) pending = PhoneBuild.EDITOR else page = StudioPage.TOOLS
-                                })
+                                if (granted) {
+                                    if (dirty) Note("Save edits before copying the project.")
+                                    ExtensionHost(exported, storage, target, onApplyCopy, onCopy = {
+                                        if (granted) pending = PhoneBuild.EDITOR else page = StudioPage.TOOLS
+                                    })
+                                }
                             }
                             StudioPage.GIT -> SourceControl(storage, dirty)
                             else -> Unit
@@ -380,6 +396,10 @@ internal fun CliAccounts(prefs: SharedPreferences, selected: LocalAgent? = null,
         runCatching { PhoneRuntime.account(context, agent, action, linux) }
             .onFailure { message = it.message ?: "Could not start CLI" }
     }
+    if (!PhoneRuntime.installed(context) || !PhoneRuntime.granted(context)) {
+        Note("This vendor CLI needs an external runtime. Choose an API model to stay inside AstraCode.")
+        return
+    }
     Note("Install the vendor CLI in Termux or Debian first. Account credentials stay with the CLI.")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Use proot-distro Debian", Modifier.weight(1f))
@@ -410,5 +430,52 @@ internal fun CliAccounts(prefs: SharedPreferences, selected: LocalAgent? = null,
                 if (action == AccountAction.SWITCH) " You can then sign in with another Google account." else "") },
             confirmButton = { TextButton({ confirm = null; launch(LocalAgent.ANTIGRAVITY, action) }) { Text("Continue") } },
             dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun BundledTools() {
+    val context = LocalContext.current
+    val runtime = remember { runCatching { TermuxShell.get(context) } }
+    val shell = runtime.getOrNull()
+    if (shell == null) {
+        Note(runtime.exceptionOrNull()?.message ?: "Bundled tools unavailable")
+        return
+    }
+    val catalog = remember(shell) { shell.catalog().filter { it.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9._+-]*")) } }
+    var selected by remember { mutableStateOf(catalog.filter(shell::installed).toSet()) }
+    var search by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var pending by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    SectionHeading("AstraCode tools · " + selected.size + " installed")
+    Note("Offline Termux tools from this APK. Changes affect Bash, Quick Run and AI commands. Android utilities may still be available after removal.")
+    OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text("Find a command") })
+    if (message.isNotEmpty()) Note(message)
+    for (name in catalog.filter { it.contains(search, ignoreCase = true) }) {
+        val installed = name in selected
+        Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+            Text(name,Modifier.weight(1f),fontFamily = FontFamily.Monospace)
+            if (name == "bash" || name == "sh") Text("Required")
+            else TextButton({
+                pending = name
+                scope.launch {
+                    try {
+                        val op = if (installed) "uninstall" else "install"
+                        val result = withContext(Dispatchers.IO) {
+                            shell.runner(shell.tmp).execute("pkg $op $name")
+                        }
+                        selected = catalog.filter(shell::installed).toSet()
+                        message = if (result.succeeded && (name in selected) != installed)
+                            (if (installed) "Removed " else "Installed ") + name
+                        else result.standardError.ifBlank { "Could not change $name" }
+                    } catch (e: Exception) { message = e.message ?: "Package operation failed" }
+                    finally { pending = null }
+                }
+            }, enabled = pending == null) {
+                Text(if (pending == name) "Working…" else if (installed) "Remove" else "Install")
+            }
+        }
     }
 }

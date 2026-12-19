@@ -172,7 +172,8 @@ class TerminalCommandRunner(
             process.outputStream.close()
 
             sessionId = awaitSessionId(sessionIdFile, process)
-                ?: throw IOException("Could not establish an isolated terminal process session")
+                ?: throw IOException("Could not establish an isolated terminal process session. " +
+                    runCatching { stderrFuture.get(250, TimeUnit.MILLISECONDS).text.take(1024) }.getOrDefault(""))
 
             val finished = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
             if (!finished) {
