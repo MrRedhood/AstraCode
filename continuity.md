@@ -35,6 +35,13 @@ Chat accepts general questions and retains thread history. The provider and mode
 
 Tools enables individual text requests for web search, public HTTPS text, project lists and reads, editor inspection and unique replacements, the Android shell and build output. Review each operation before execution and check the excerpt before sending it to a provider. The limit is three calls per model per turn. A model must follow the text format. Search depends on DuckDuckGo availability. Agents in Termux also have their own permission settings. Turn off all tools for plain conversation.
 
+## Android chat and terminal details
+
+- Home, team requests and plan drafts use the same conversation screen. Workspace plans have separate review and model settings. The transcript renders Markdown as it arrives and types one character per display frame. Saved turns report input and output token counts, with a tilde on text estimates when exact usage is unavailable.
+- Chat and Models both open Command permissions. Remembered grants are scoped to the exact shell text, project, working directory, route, endpoint and model. The user can forget all grants. Files and commands remain accessible to code running with the app UID.
+- Attachments use Android document references. Check the quota prompt before sending. Text and code use a 128 KiB excerpt budget across attachments, reduced to 26,000 bytes for CLI and team prompts. Gemini Files can receive full media streams and PDFs. Other supported vision routes use up to 3 MiB of images inline. Provider limits, format support and quota apply. Media is excluded from local chat history.
+- Terminal → Termux → Start shell initializes the interactive PTY and private home inside the app. The terminal libraries come from termux/termux-app v0.118.3, revision 5b657c6adf4304e5198951ce815fe0205dcac29c. The Gradle module adapts descriptor ownership to Android ParcelFileDescriptor. A first build needs Git, the NDK and network access. The APK includes the native terminal and uses the system shell. The optional external Termux bridge still handles its separate pkg tools, vendor CLIs and SDK builds.
+
 ## Release signing
 
 CI uploads debug and preview. It checks release and standalone using local test copies that stay on the runner. The offline signing artifact contains the unsigned regular APK and Android signing library. Never install the unsigned input. Use the same private AstraCode release key for every update to com.astracode and increase versionCode. The certificate SHA-256 fingerprint is `603A3F9AF8BD2AC924180E26709953E4438ECF781D289866D78264B230B6F3FA`. Earlier CI installations signed by a different key require a backup and clean install.

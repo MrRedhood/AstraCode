@@ -186,6 +186,8 @@ internal fun expandChatSlashCommand(raw: String): String? {
 internal class ChatDrafts(thread: String? = null, initial: String = "") {
     var current by mutableStateOf(thread)
         private set
+    var planning by mutableStateOf(false)
+    val attachments = androidx.compose.runtime.mutableStateMapOf<String?, List<ChatFile>>()
     private val touched = mutableSetOf<String?>()
     fun edited() { touched.add(current) }
 
@@ -213,6 +215,7 @@ internal class ChatDrafts(thread: String? = null, initial: String = "") {
     fun remove(thread: String) {
         touched.remove(thread)
         parked.remove(thread)
+        attachments.remove(thread)
         if (thread == current) text.value = ""
     }
 }
@@ -282,6 +285,9 @@ internal fun AiChatScreen(
     }
     val disk = remember(activeWorkspaceId, preferences) { DraftRecovery(context, preferences, activeWorkspaceId) }
     val draft by drafts.text
+    val files = drafts.attachments[drafts.current].orEmpty()
+    var confirmingFiles by remember(drafts.current) { mutableStateOf(false) }
+    var pickingFor by remember { mutableStateOf<String?>(null) }
     fun updateDraft(value: String) {
         drafts.edited()
         drafts.text.value = value
@@ -299,6 +305,8 @@ internal fun AiChatScreen(
     }
     var chatError by remember { mutableStateOf<String?>(null) }
     var isSending by remember { mutableStateOf(false) }
+    val typing = remember(activeWorkspaceId) { ReplyTyping() }
+    AnimateReply(typing)
     var streamedText by remember { mutableStateOf("") }
     var activityStatus by remember { mutableStateOf("") }
     var activityEvents by remember { mutableStateOf(emptyList<String>()) }
@@ -348,7 +356,7 @@ internal fun AiChatScreen(
         activityStatus = ""
         currentThread = thread
         messages = loaded
-        streamedText = ""
+        typing.reset(); streamedText = ""
         chatError = null
         preferences.edit().putString("active_ai_thread_" + activeWorkspaceId, thread.id).apply()
         drawerState.close()
@@ -372,11 +380,15 @@ internal fun AiChatScreen(
         if (isSending) return
         threadGeneration++
         opening = false
-        if (currentThread == null) updateDraft("")
+        if (currentThread == null) {
+            updateDraft("")
+            drafts.attachments.remove(null)
+        }
+        drafts.planning = false
         drafts.select(null)
         currentThread = null
         messages = emptyList()
-        streamedText = ""
+        typing.reset(); streamedText = ""
         usage = null
         chatError = null
         activityStatus = ""
@@ -387,18 +399,22 @@ internal fun AiChatScreen(
     }
 
 
-    val documentPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val result = runCatching { withContext(Dispatchers.IO) { readTextDocument(context, uri) } }
-                result.onSuccess { attachment ->
-                    updateDraft((draft.trimEnd() + "\n\n[Attached text: " + attachment.first + "]\n" + attachment.second).trimStart())
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val target = pickingFor
+        if (uris.isNotEmpty()) scope.launch {
+            try {
+                val selected = withContext(Dispatchers.IO) { uris.map { ChatFile.inspect(context,it) } }
+                if (drafts.current == target) {
+                    drafts.attachments[target] = (drafts.attachments[target].orEmpty() + selected).distinctBy { it.uri }
                     chatError = null
-                }.onFailure { chatError = it.message ?: "The selected document could not be read." }
-            }
+                }
+            } catch (_: Exception) { chatError = "Couldn’t open the selected documents." }
         }
+    }
+    fun pickFiles() {
+        pickingFor = drafts.current
+        showAttachmentTray = false
+        documentPicker.launch(arrayOf("*/*"))
     }
 
     LaunchedEffect(activeWorkspaceId) {
@@ -438,7 +454,8 @@ internal fun AiChatScreen(
     }
 
     suspend fun sendCurrentMessage() {
-        val raw = draft.trim()
+        val attached = drafts.attachments[drafts.current].orEmpty()
+        val raw = draft.trim().ifBlank { if (attached.isEmpty()) "" else "Describe the attached files." }
         if (raw.isBlank() || isSending || opening) return
         val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
         if (raw.startsWith("/")) {
@@ -491,7 +508,7 @@ internal fun AiChatScreen(
             expanded
         } else raw
         if (requestPrompt.length > 30_000) {
-            chatError = "Keep a message and its attachments under 30,000 characters."
+            chatError = "Keep the typed message under 30,000 characters. Attach large files with Files."
             return
         }
         val selected = route
@@ -519,14 +536,16 @@ internal fun AiChatScreen(
             chatError = "Connect Termux under Tools → Toolchains first."
             return
         }
-        val safePrompt = AiSecretRedactor.redact(requestPrompt).content
-        val question = shelf?.withSkills(safePrompt) ?: safePrompt
+        fileProblem(attached,selected,team.isNotEmpty())?.let { chatError = it; return }
+        val names = attached.joinToString("") { "\n📎 " + it.name }
+        val safePrompt = AiSecretRedactor.redact(requestPrompt + names).content
+        val prepared = mutableListOf<com.astracode.connectors.ChatMedia>()
         val actualId = if (team.isEmpty()) selected.id else "team"
         val actualModel = if (team.isEmpty()) selected.modelLabel else team.joinToString { it.role }.take(200)
         val workspaceId = activeWorkspaceId
         isSending = true
         chatError = null
-        streamedText = ""
+        typing.reset(); streamedText = ""
         activityStatus = "Preparing request…"
         activityEvents = emptyList()
         usage = null
@@ -534,8 +553,27 @@ internal fun AiChatScreen(
         val startedAt = System.currentTimeMillis()
 
         try {
+            assistant.beginOperation()
+            val cap = excerptLimit(attached,local != null || team.isNotEmpty())
+            val excerpts = StringBuilder()
+            for (file in attached) {
+                activityStatus = "Preparing " + file.name
+                withContext(Dispatchers.IO) {
+                    fun stream() = requireNotNull(context.contentResolver.openInputStream(file.uri)) { "Reattach this file." }
+                    if (file.kind == "text") {
+                        excerpts.append("\nReference file ").append(file.name).append("\n")
+                            .append(stream().use { readExcerpt(it,cap) })
+                    } else prepared += assistant.prepareMedia(provider,file.kind,file.mime,file.size,::stream)
+                }
+            }
+            val taskText = safePrompt + excerpts
+            val question = shelf?.withSkills(taskText) ?: taskText
             val thread = currentThread ?: withContext(Dispatchers.IO) {
                 conversationStore.createThread(workspaceId, safePrompt.take(80))
+            }
+            if (drafts.current != thread.id && attached.isNotEmpty()) {
+                drafts.attachments.remove(drafts.current)
+                drafts.attachments[thread.id] = attached
             }
             drafts.select(thread.id)
             currentThread = thread
@@ -560,7 +598,7 @@ internal fun AiChatScreen(
             if (retry == null) messages = messages + userMessage
 
             val trace = ActivityRecorder()
-            assistant.beginOperation()
+            var estimatedIn = 0L
             val completed = mutableListOf<MessageActivity>()
             val linux = preferences.getBoolean("cli_debian", false)
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean): String {
@@ -568,20 +606,21 @@ internal fun AiChatScreen(
                 val tools = if (policy.blocked) enabledTools - ChatTool.TERMINAL else enabledTools
                 val host = latestAccess
                 return toolTurn(task, tools, label, host, { title, body, action ->
-                    streamedText = ""
+                    typing.reset(); streamedText = ""
                     activityStatus = title
                     gate.review(title, body, action)
                 }, { item ->
                     completed += item
                     activityEvents = (activityEvents + item.kind.label).takeLast(8)
                 }, command = { code, body ->
-                    streamedText = ""
+                    typing.reset(); streamedText = ""
                     activityStatus = "Command request"
                     val signature = policy.signature(workspaceId, destination.id, destination.model,
                         endpoint, host?.directory.orEmpty(), code)
                     gate.command(policy, signature, body)
                 }) { prompt ->
-                    val history = AiSecretRedactor.redact(historyContext).content.takeLast((47900 - prompt.length).coerceAtLeast(0))
+                    val history = AiSecretRedactor.redact(historyContext).content.takeLast((219800 - prompt.length).coerceAtLeast(0))
+                    estimatedIn += (history.toByteArray().size + prompt.toByteArray().size + 3L) / 4L
                     val cli = destination.cli
                     if (cli != null) {
                         activityStatus = "Waiting for " + cli.title
@@ -589,17 +628,20 @@ internal fun AiChatScreen(
                     } else if (!stream) withContext(Dispatchers.IO) {
                         assistant.sendChatMessage(destination.provider, destination.model, endpoint, history, prompt)
                     } else kotlinx.coroutines.coroutineScope {
-                        streamedText = ""
+                        typing.reset(); streamedText = ""
                         val channel = Channel<AiStreamEvent>(64)
                         val collector = launch {
                             for (event in channel) {
                                 trace.accept(event)
                                 when (event) {
-                                    is AiStreamEvent.TextDelta -> streamedText = (streamedText + event.text).takeLast(64_000)
+                                    is AiStreamEvent.TextDelta -> {
+                                    streamedText += event.text
+                                    typing.raw = streamedText
+                                }
                                     is AiStreamEvent.Status -> activityStatus = event.message
                                     is AiStreamEvent.ToolStarted -> activityEvents = (activityEvents + event.name).takeLast(8)
                                     is AiStreamEvent.ToolFinished -> Unit
-                                    is AiStreamEvent.Usage -> usage = event.usage
+                                    is AiStreamEvent.Usage -> usage = usage?.plus(event.usage) ?: event.usage
                                 }
                             }
                         }
@@ -607,7 +649,7 @@ internal fun AiChatScreen(
                         try {
                             withContext(Dispatchers.IO) {
                                 assistant.sendChatMessage(provider, model, baseUrl,
-                                    history, prompt) { event ->
+                                    history, prompt, media = prepared) { event ->
                                     ensureActive()
                                     channel.trySendBlocking(event)
                                 }
@@ -630,37 +672,44 @@ internal fun AiChatScreen(
                     threadId = thread.id,
                     role = AiConversationRole.ASSISTANT,
                     content = response,
+                    usage = usage,
                     activity = trace.snapshot() + completed + if (team.isEmpty()) emptyList() else activityEvents.map {
                         MessageActivity(ActivityKind.TASK, it, succeeded = it.endsWith(" · done"))
                     },
                     providerId = actualId,
                     modelId = actualModel,
                     durationMillis = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
-                    estimatedInputTokens = safePrompt.toByteArray(Charsets.UTF_8).size.toLong() / 4L,
+                    estimatedInputTokens = estimatedIn,
                 )
             }
+            drafts.attachments.remove(thread.id)
             messages = messages + assistantMessage
-            currentThread = withContext(Dispatchers.IO) { conversationStore.getThread(thread.id) } ?: thread
+            typing.raw = assistantMessage.content
+            typing.finalId = assistantMessage.id
             streamedText = ""
             activityStatus = "Response complete"
+            currentThread = withContext(Dispatchers.IO) { conversationStore.getThread(thread.id) } ?: thread
             refreshHistory()
         } catch (cancelled: AiRequestCancelledException) {
             updateDraft(raw)
-            streamedText = ""
+            typing.reset(); streamedText = ""
             chatError = cancelled.message ?: "The AI request was cancelled."
             activityStatus = "Request cancelled"
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             updateDraft(raw)
-            streamedText = ""
+            typing.reset(); streamedText = ""
             activityStatus = if (local != null) "Reply detached. The CLI may still finish in Termux." else "Stopped"
             throw cancelled
         } catch (error: Exception) {
             updateDraft(raw)
-            streamedText = ""
+            typing.reset(); streamedText = ""
             chatError = error.message ?: "The AI request did not complete."
             if (streamedText.isBlank()) activityStatus = "Request failed"
         } finally {
             isSending = false
+            if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                assistant.releaseMedia(prepared)
+            }
         }
     }
 
@@ -729,13 +778,14 @@ internal fun AiChatScreen(
                             Icon(Icons.Filled.AutoAwesome, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                             Text("Ask about anything", color = Lilac, style = MaterialTheme.typography.bodyMedium)
-                            TextButton(onClick = onOpenWorkspacePlanner) { Text("Plan a workspace change") }
+                            if (!drafts.planning) TextButton(onClick = { drafts.planning = true }) { Text("Plan a workspace change") }
                         }
                     }
                 }
                 items(messages, key = { it.id }) { message ->
                     ChatMessageItem(
                         message = message,
+                        typing = typing.takeIf { it.finalId == message.id },
                         providerName = message.providerId?.let {
                             if (it == "team") "Team" else ChatRoute.cli(it)?.title ?: AiProvider.fromId(it).displayName
                         } ?: "AstraCode",
@@ -793,7 +843,7 @@ internal fun AiChatScreen(
                 }
                 if (streamedText.isNotBlank()) {
                     item(key = "streaming-response") {
-                        StreamingMessage(providerName = route.label, modelName = route.modelLabel, text = streamedText)
+                        StreamingMessage(providerName = route.label, modelName = route.modelLabel, typing = typing)
                     }
                 }
                 if (isSending && (activityEvents.isNotEmpty() || activityStatus.isNotBlank() || usage != null)) {
@@ -817,10 +867,7 @@ internal fun AiChatScreen(
             if (showAttachmentTray) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuickChip("Attach text", Icons.Filled.Description) {
-                        showAttachmentTray = false
-                        documentPicker.launch(arrayOf("text/*", "application/json", "application/xml", "application/yaml"))
-                    }
+                    QuickChip("Attach files", Icons.Filled.Description, onClick = ::pickFiles)
                     if (shelf != null) QuickChip("Skills", Icons.Filled.AutoAwesome) {
                         showAttachmentTray = false
                         showSkills = true
@@ -849,21 +896,36 @@ internal fun AiChatScreen(
                     }
                 }
             }
+            if (drafts.planning) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp),verticalAlignment = Alignment.CenterVertically) {
+                Text("Workspace plan",Modifier.weight(1f),color = Lilac)
+                TextButton({ drafts.planning = false }) { Text("Switch to chat") }
+            }
+            if (files.isNotEmpty()) AttachmentStrip(files,!isSending && !opening) {
+                drafts.attachments[drafts.current] = files - it
+            }
+            if (confirmingFiles) AttachmentConsent(files,route,workers,{ confirmingFiles = false }) {
+                confirmingFiles = false
+                sendJob = scope.launch { sendCurrentMessage() }
+            }
             ChatComposer(
                 value = draft,
                 enabled = !isSending && !opening,
                 onValueChange = ::updateDraft,
                 onAttach = { showAttachmentTray = !showAttachmentTray },
-                onDocument = {
-                    showAttachmentTray = false
-                    documentPicker.launch(arrayOf("text/*","application/json","application/xml","application/yaml"))
-                },
+                onDocument = ::pickFiles,
+                hasFiles = files.isNotEmpty(),
                 onVoice = ::dictate,
                 onTerminal = access?.openTerminal,
                 onActions = { showTools = true },
                 onSkills = shelf?.let { { showSkills = true } },
                 onAgents = { showTeam = true },
-                onSend = { showAttachmentTray = false; sendJob = scope.launch { sendCurrentMessage() } },
+                onSend = {
+                    showAttachmentTray = false
+                    if (drafts.planning && files.isNotEmpty()) chatError = "Switch to chat to send attachments. Plans use selected workspace files."
+                    else if (drafts.planning) onOpenWorkspacePlanner()
+                    else if (files.isNotEmpty()) confirmingFiles = true
+                    else sendJob = scope.launch { sendCurrentMessage() }
+                },
                 onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },
                 sending = isSending,
             )
@@ -1111,6 +1173,7 @@ private fun HistoryDrawer(
 @Composable
 private fun ChatMessageItem(
     message: AiConversationMessage,
+    typing: ReplyTyping?,
     providerName: String,
     onCopy: () -> Unit,
     onShare: () -> Unit,
@@ -1166,8 +1229,11 @@ private fun ChatMessageItem(
                 }
             }
             ChatTrace(message.activity)
-            MessageBody(message.content,review)
+            if (typing != null) TypedBody(typing,review) else MessageBody(message.content,review)
             ChatTrace(message.activity, files = true)
+            val input = message.inputTokens?.toString() ?: message.estimatedInputTokens?.let { "~$it" } ?: "—"
+            val output = message.outputTokens?.toString() ?: ("~" + (message.content.toByteArray().size + 3) / 4)
+            Text("Input $input  ·  Output $output tokens", color = Lilac, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -1222,7 +1288,7 @@ internal fun CodeMessageCard(language: String, code: String, review: ((String) -
 }
 
 @Composable
-private fun StreamingMessage(providerName: String, modelName: String, text: String) {
+private fun StreamingMessage(providerName: String, modelName: String, typing: ReplyTyping) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -1232,7 +1298,7 @@ private fun StreamingMessage(providerName: String, modelName: String, text: Stri
             }
             Text(providerName + " · " + modelName, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }
-        Text(text,style = MaterialTheme.typography.bodyMedium)
+        TypedBody(typing)
     }
 }
 
@@ -1249,7 +1315,7 @@ private fun ActivityTray(status: String, events: List<String>, usage: AiTokenUsa
     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (status.isNotBlank()) ActivityPill(status, Icons.Filled.Psychology)
         events.takeLast(5).forEach { ActivityPill(it, Icons.Filled.CheckCircle) }
-        usage?.totalTokens?.let { ActivityPill(it.toString() + " total tokens", Icons.Filled.Check) }
+        usage?.let { ActivityPill("Input " + (it.inputTokens ?: "—") + " · Output " + (it.outputTokens ?: "—") + " tokens", Icons.Filled.Check) }
         usage?.estimatedCostUsd?.let { ActivityPill(String.format(Locale.US, "$%.5f", it), Icons.Filled.Tune) }
     }
 }
@@ -1287,6 +1353,7 @@ private fun ChatComposer(
     onValueChange: (String) -> Unit,
     onAttach: () -> Unit,
     onDocument: () -> Unit,
+    hasFiles: Boolean,
     onActions: () -> Unit,
     onVoice: () -> Unit,
     onTerminal: (() -> Unit)?,
@@ -1312,7 +1379,7 @@ private fun ChatComposer(
                 IconButton(onVoice,Modifier.size(35.dp),enabled = enabled) { Icon(Icons.Filled.Mic,"Dictate message",Modifier.size(19.dp)) }
             }
             IconButton(if (sending) onStop else onSend,Modifier.size(36.dp).background(Nova,CircleShape),
-                enabled = sending || enabled && value.isNotBlank()) {
+                enabled = sending || enabled && (value.isNotBlank() || hasFiles)) {
                 Icon(if (sending) Icons.Filled.Stop else Icons.Outlined.Send, if (sending) "Stop response" else "Send message",
                     Modifier.size(19.dp),tint = Color.White)
             }
@@ -1351,31 +1418,6 @@ private fun formatCount(value: Long): String =
     if (value >= 1_000_000) String.format(Locale.US, "%.1fM", value / 1_000_000.0)
     else if (value >= 1_000) String.format(Locale.US, "%.0fk", value / 1_000.0)
     else value.toString()
-
-internal fun readTextDocument(context: Context, uri: Uri): Pair<String, String> {
-    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        ?: "attached-document.txt"
-    val stream = context.contentResolver.openInputStream(uri) ?: throw IllegalArgumentException("Android could not open the selected document")
-    val bytes = stream.use { input ->
-        val output = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(8_192)
-        var total = 0
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            total += count
-            require(total <= 24 * 1024) { "Text attachments are limited to 24 KiB." }
-            output.write(buffer, 0, count)
-        }
-        output.toByteArray()
-    }
-    val content = bytes.toString(Charsets.UTF_8)
-    require('\u0000' !in content) { "The selected file does not appear to be a text document." }
-    val safeContent = AiSecretRedactor.redact(content).content
-    require(safeContent.isNotBlank()) { "The selected document is empty." }
-    return name to safeContent
-}
 
 private fun shareText(context: Context, text: String) {
     val intent = Intent(Intent.ACTION_SEND).apply {

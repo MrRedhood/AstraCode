@@ -325,7 +325,8 @@ class AiChatScreenUiTest {
             store.appendMessage(thread.id,AiConversationRole.USER,"Add a dark theme to the project.")
             store.appendMessage(thread.id,AiConversationRole.ASSISTANT,
                 "## Theme updated\n\nThe **dark theme** now follows the *system setting*.\n\n- Updated \u0060style.css\u0060\n- Kept the existing layout\n\n```css\nbody { color: #ffffff; }\n```",
-                providerId = "openai",modelId = "GPT-4o",durationMillis = 42000L,activity = listOf(
+                providerId = "openai",modelId = "GPT-4o",durationMillis = 42000L,
+                usage = com.astracode.connectors.AiTokenUsage(inputTokens = 218,outputTokens = 94),activity = listOf(
                     MessageActivity(ActivityKind.SUMMARY,"Check the page and update the theme while preserving the layout."),
                     MessageActivity(ActivityKind.READ,"index.html",5L),
                     MessageActivity(ActivityKind.EDITED,"style.css"),
@@ -343,6 +344,7 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("work-timeline").assertExists()
             composeRule.onNodeWithText("Updated").assertExists()
             composeRule.onNodeWithText("AI Thoughts").assertExists()
+            composeRule.onNodeWithText("Input 218  ·  Output 94 tokens").assertExists()
             composeRule.onNodeWithTag("chat-changes").performClick()
             composeRule.onNodeWithTag("chat-changes").performClick()
             composeRule.onNodeWithContentDescription("Expand code").performClick()
@@ -398,7 +400,9 @@ class AiChatScreenUiTest {
         }
         try {
             composeRule.onNodeWithTag("start-pty").performClick()
-            composeRule.waitUntil(10000) { (terminal.session?.pid ?: 0) > 0 }
+            composeRule.runOnIdle {
+                assertTrue(terminal.failure ?: "No shell process, pid " + terminal.session?.pid, (terminal.session?.pid ?: 0) > 0)
+            }
             composeRule.runOnIdle { terminal.session!!.write("test -t 0 && echo ok > pty-result\r") }
             composeRule.waitUntil(8000) { java.io.File(folder,"pty-result").length() > 0 }
             assertEquals("ok",java.io.File(folder,"pty-result").readText().trim())
@@ -421,6 +425,30 @@ class AiChatScreenUiTest {
         policy.disable(true)
         policy.disable(false)
         assertTrue(!policy.allowed(key))
+    }
+
+    @Test
+    fun partialMarkdownHidesControlCharactersAndKeepsCode() {
+        assertEquals("",previewMarkdown("##"))
+        assertEquals("",previewMarkdown("ASTRA_TOOL {"))
+        assertEquals("Title",parseChatMarkdown(previewMarkdown("## Title")).text)
+        assertEquals("Answer",parseChatMarkdown(previewMarkdown("**Answer*")).text)
+        assertEquals("Answer",parseChatMarkdown(previewMarkdown("**Answer")).text)
+        assertEquals("x * y",responseBlocks(previewMarkdown("```kt\nx * y")).single().text.text)
+    }
+
+    @Test
+    fun attachmentUsesBoundedReadsForLargeFiles() {
+        var bytes = 0L
+        val input = object : java.io.InputStream() {
+            override fun read(): Int = if (bytes++ < 1073741824L) 'a'.code else -1
+        }
+        assertTrue(readExcerpt(input,8192).endsWith("[Excerpt ends here]"))
+        assertEquals(8193L,bytes)
+        val clip = ChatFile(android.net.Uri.parse("content://test/clip"),"clip.mp4","video/mp4",1073741824L)
+        assertEquals("video",clip.kind)
+        assertEquals(null,fileProblem(listOf(clip),ChatRoute(com.astracode.connectors.AiProvider.GOOGLE_GEMINI,"video"),false))
+        assertTrue(fileProblem(listOf(clip),ChatRoute(com.astracode.connectors.AiProvider.OPENAI,"text"),false) != null)
     }
 
     @Test

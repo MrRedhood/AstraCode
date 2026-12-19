@@ -1302,7 +1302,7 @@ private fun FileManagementScreen(
     var aiRenameTarget by remember { mutableStateOf<AiConversationThread?>(null) }
     var aiRenameValue by remember { mutableStateOf("") }
     var aiDeleteTarget by remember { mutableStateOf<AiConversationThread?>(null) }
-    var aiStreamingPreview by remember { mutableStateOf("") }
+
     var runningActivity by remember(storage) { mutableStateOf(emptyList<MessageActivity>()) }
     var aiTokenUsage by remember { mutableStateOf<AiTokenUsage?>(null) }
     var aiProgressEvents by remember { mutableStateOf(emptyList<String>()) }
@@ -1656,9 +1656,7 @@ private fun FileManagementScreen(
 
         val requestedStorage = storage
         val requestedWorkspaceId = activeWorkspaceId
-        val requestedThreadId = resume?.threadId ?: aiConversationThread
-            ?.takeIf { it.workspaceId == requestedWorkspaceId }
-            ?.id
+        val requestedThreadId = resume?.threadId ?: aiPreferences.getString("active_ai_thread_" + requestedWorkspaceId,null)
         var ensuredConversationThreadId: String? = requestedThreadId
         val requestedFallbackPolicy = AiFallbackPolicy(
             enabled = aiFallbackEnabled,
@@ -1757,7 +1755,7 @@ private fun FileManagementScreen(
         aiBaselineFiles = emptyMap()
         aiDeleteAcknowledged = false
         aiExpandedPreviewPaths = emptySet()
-        aiStreamingPreview = ""
+
         aiTokenUsage = null
         aiProgressEvents = emptyList()
         aiAgentSummary = null
@@ -1772,13 +1770,8 @@ private fun FileManagementScreen(
                     runningActivity = recording.snapshot()
                 }
                 when (event) {
-                    is AiStreamEvent.TextDelta -> {
-                        aiStreamingPreview = (aiStreamingPreview + event.text).takeLast(8_000)
-                    }
+                    is AiStreamEvent.TextDelta -> Unit // structured proposals render after validation
                     is AiStreamEvent.Status -> {
-                        if (event.message.contains("explicitly allowed fallback", ignoreCase = true)) {
-                            aiStreamingPreview = ""
-                        }
                         val source = event.agentId?.let { "Agent " + it + ": " }.orEmpty()
                         aiProgressEvents = (aiProgressEvents + (source + event.message)).takeLast(8)
                     }
@@ -2039,6 +2032,7 @@ private fun FileManagementScreen(
                         threadId = currentThread.id,
                         role = AiConversationRole.ASSISTANT,
                         content = assistantRecord,
+                        usage = aiTokenUsage,
                         providerId = requestedProvider.id,
                         modelId = requestedModel,
                         durationMillis = (SystemClock.elapsedRealtime() - aiStartedAt).coerceAtLeast(0L),
@@ -2065,6 +2059,10 @@ private fun FileManagementScreen(
                     result.onSuccess { request ->
                     aiConversationThread = request.conversationThread
                     aiConversationMessages = request.conversationMessages
+                    if (chatDrafts.text.value.trim() == task) {
+                        chatDrafts.text.value = ""
+                        DraftRecovery(context,aiPreferences,activeWorkspaceId).save(chatDrafts.current,"")
+                    }
                     aiConversationThread?.let { thread ->
                         aiPreferences.edit()
                             .putString("active_ai_thread_" + requestedWorkspaceId, thread.id)
@@ -4272,9 +4270,20 @@ private fun FileManagementScreen(
 
     fun openPlanner() {
         if (aiBusy) return
-        val provider = AiProvider.fromId(aiPreferences.getString("provider", "openai"))
+        val active = aiPreferences.getString("active_ai_thread_" + activeWorkspaceId,null)
+        val route = ChatRoute.read(aiPreferences,active)
+        val provider = route.provider
+        if (aiConversationThread?.id != active) {
+            aiConversationThread = null
+            aiConversationMessages = emptyList()
+            aiProposal = null
+            aiBaselineFiles = emptyMap()
+            aiExpandedPreviewPaths = emptySet()
+            proposalTurn = null
+        }
+        if (aiProposal == null) aiPrompt = chatDrafts.text.value
         aiProvider = provider
-        aiModel = aiPreferences.getString("model_" + provider.id, "").orEmpty()
+        aiModel = if (route.cli == null) route.model else aiPreferences.getString("model_" + provider.id, "").orEmpty()
         aiCustomBaseUrl = aiPreferences.getString("base_url_" + provider.id, "").orEmpty()
         aiApiKeyInput = ""
         aiKeyRefresh++
@@ -4313,12 +4322,26 @@ private fun FileManagementScreen(
     }
     val homeThread = aiPreferences.getString("active_ai_thread_" + activeWorkspaceId, null)
     val homeRoute = ChatRoute.read(aiPreferences, homeThread)
-    val homeAttachment = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+    fun continueInChat(mode: String) {
+        chatDrafts.select(homeThread)
+        if (homeText.isNotBlank()) {
+            val extra = (if (mode == "Debug") "Help me debug this.\n" else "") + homeText
+            chatDrafts.text.value = listOf(chatDrafts.text.value,extra).filter { it.isNotBlank() }.joinToString("\n")
+            chatDrafts.edited()
+            DraftRecovery(context, aiPreferences, activeWorkspaceId).save(homeThread, chatDrafts.text.value)
+            homeText = ""
+        }
+        chatDrafts.planning = mode == "Build"
+        studioPage = null
+        navigate(Destination.CHAT)
+    }
+    val homeAttachment = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
             try {
-                val attachment = withContext(Dispatchers.IO) { readTextDocument(context, uri) }
-                homeText += "\n[Attached text: " + attachment.first + "]\n" + attachment.second
-            } catch (e: Exception) { notify(e.message ?: "Could not read attachment") }
+                val selected = withContext(Dispatchers.IO) { uris.map { ChatFile.inspect(context,it) } }
+                chatDrafts.attachments[homeThread] = (chatDrafts.attachments[homeThread].orEmpty() + selected).distinctBy { it.uri }
+                continueInChat("Chat")
+            } catch (e: Exception) { notify("Could not open attachment") }
         }
     }
     var markBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
@@ -4542,24 +4565,8 @@ private fun FileManagementScreen(
                         modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
                         displayName = displayName, model = if (homeRoute.model.isBlank()) homeRoute.label else homeRoute.model,
                         prompt = homeText, onPrompt = { homeText = it.take(96_000) },
-                        onAttach = { homeAttachment.launch(arrayOf("text/*","application/json","application/xml")) },
-                        onContinue = { mode ->
-                            if (mode == "Build" && homeText.isNotBlank() && !aiBusy && aiProposal == null) {
-                                aiPrompt = listOf(aiPrompt, homeText).filter { it.isNotBlank() }.joinToString("\n")
-                                homeText = ""
-                                openPlanner()
-                            } else {
-                                if (homeText.isNotBlank()) {
-                                    val extra = (if (mode == "Debug") "Help me debug this.\n" else "") + homeText
-                                    chatDrafts.select(homeThread)
-                                    chatDrafts.text.value = listOf(chatDrafts.text.value, extra).filter { it.isNotBlank() }.joinToString("\n")
-                                    chatDrafts.edited()
-                                    DraftRecovery(context, aiPreferences, activeWorkspaceId).save(homeThread, chatDrafts.text.value)
-                                    homeText = ""
-                                }
-                                navigate(Destination.CHAT)
-                            }
-                        },
+                        onAttach = { homeAttachment.launch(arrayOf("*/*")) },
+                        onContinue = ::continueInChat,
                         navigate = ::navigate, projects = drawerWorkspaces,
                         onSelectProject = { item ->
                             if (item.isActive) navigate(Destination.PROJECTS)
@@ -4777,7 +4784,7 @@ private fun FileManagementScreen(
                     if (buildOutput == output) buildDiagnostics = parsed
                 }
             },
-            onOpenPlanner = { returnToChat = false; openPlanner() },
+            onOpenPlanner = { returnToChat = false; continueInChat("Build") },
             onAdvanced = { returnToChat = false; studioPage = null; showBuildPanel = true },
             openShell = { studioPage = null; interactiveTerminal = true; showTerminalPanel = true },
             onDismiss = {
@@ -6602,6 +6609,12 @@ private fun FileManagementScreen(
     }
 
     if (showAiWorkspacePlanner) {
+        fun returnToConversation() {
+            if (aiBusy) return
+            chatDrafts.planning = false
+            showAiWorkspacePlanner = false
+            showAiChat = true
+        }
         val proposal = aiProposal
         val selectedCapabilityBase = aiModel.takeIf { it.isNotBlank() }?.let { modelId ->
             aiModelCatalog.firstOrNull { it.modelId == modelId } ?: AiModelCapabilities(
@@ -6658,7 +6671,7 @@ private fun FileManagementScreen(
         } == true
         var plannerPage by remember { mutableStateOf("Task") }
         AgentWindow(
-            onDismissRequest = { if (!aiBusy) showAiWorkspacePlanner = false },
+            onDismissRequest = { returnToConversation() },
             title = {
                 Column {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -6699,7 +6712,7 @@ private fun FileManagementScreen(
                                             aiModelCatalog = emptyList()
                                             aiModelMenuExpanded = false
                                             aiLoadingModels = false
-                                            aiStreamingPreview = ""
+                                    
                                             aiProgressEvents = emptyList()
                                             aiProposal = null
                                             aiMessage = null
@@ -7283,39 +7296,6 @@ private fun FileManagementScreen(
                                 }
                             }
                         }
-                        if (aiConversationMessages.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                aiConversationMessages.takeLast(5).forEach { message ->
-                                    val roleLabel = when (message.role) {
-                                        AiConversationRole.USER -> "You"
-                                        AiConversationRole.ASSISTANT -> "AstraCode"
-                                        AiConversationRole.SYSTEM -> "System"
-                                    }
-                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                        Text(roleLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(
-                                            message.content.replace("\n", " ").take(220),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        val telemetry = buildList {
-                                            message.estimatedInputTokens?.let { add("~" + it + " input tokens") }
-                                            message.durationMillis?.let { add((it / 1_000.0).let { seconds ->
-                                                String.format("%.1f s", seconds)
-                                            }) }
-                                        }
-                                        if (telemetry.isNotEmpty()) {
-                                            Text(
-                                                telemetry.joinToString(" · "),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                style = MaterialTheme.typography.labelSmall,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     } else {
                         TextButton(onClick = { plannerPage = "Model" }, enabled = !aiBusy) {
                             Text(aiProvider.displayName + " · " + aiModel.ifBlank { "Choose model" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -7328,22 +7308,11 @@ private fun FileManagementScreen(
                                 onForget = { forgetRun(recoverable.messageId) })
                         }
                         recoveryWarning?.let { Note(it) }
-                        OutlinedTextField(
-                            value = aiPrompt,
-                            onValueChange = {
-                                aiPrompt = it
-                                aiProposal = null
-                                aiDeleteAcknowledged = false
-                                aiExpandedPreviewPaths = emptySet()
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("ai-task-input"),
-                            label = { Text("What should the AI change?") },
-                            placeholder = { Text("Create a settings screen and connect it to…") },
-                            minLines = 3,
-                            maxLines = 6,
-                            enabled = !aiBusy,
-                        )
-
+                        Text(aiPrompt.ifBlank { "Write a request in chat and select Plan." },
+                            Modifier.fillMaxWidth().testTag("ai-task-input"), maxLines = 6, overflow = TextOverflow.Ellipsis)
+                        if (!aiBusy && aiProposal == null) TextButton({ returnToConversation(); chatDrafts.planning = true }) {
+                            Text("Edit in chat")
+                        }
                         Note("Shares up to 60 source files (600 KiB), including open drafts and recent messages. Review changes before applying.")
                         val skills = shelf.skills
                         if (skills.isNotEmpty()) Note("Skills · " + skills.joinToString { it.name })
@@ -7498,14 +7467,6 @@ private fun FileManagementScreen(
                             }
                         }
                     }
-                    if (aiStreamingPreview.isNotBlank() && (aiBusy || proposal == null)) {
-                        Text(
-                            "Streaming output: " + aiStreamingPreview.takeLast(4_000),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
                     aiMessage?.let { message ->
                         Text(
                             message,
@@ -7593,7 +7554,7 @@ private fun FileManagementScreen(
                         ) { Text("Discard plan") }
                     }
                     TextButton(
-                        onClick = { if (!aiBusy) showAiWorkspacePlanner = false },
+                        onClick = { returnToConversation() },
                         enabled = !aiBusy,
                     ) { Text("Close") }
                 }

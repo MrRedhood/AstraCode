@@ -23,8 +23,9 @@ import com.termux.view.TerminalViewClient
 import java.io.File
 
 /** TerminalView and the PTY are Termux components, independent of the external service. */
-internal class EmbeddedTerminal(context: Context, private val workspace: File) :
+internal class EmbeddedTerminal(context: Context, root: File) :
     TerminalSessionClient, TerminalViewClient {
+    private val workspace = root.canonicalFile
     private val home = File(context.filesDir, "terminal/home")
     private val temp = File(context.cacheDir, "terminal")
     private val rc = File(home, ".astracoderc")
@@ -56,7 +57,9 @@ internal class EmbeddedTerminal(context: Context, private val workspace: File) :
                 "PATH=/system/bin:/system/xbin","SHELL=/system/bin/sh","LANG=en_US.UTF-8",
                 "ANDROID_ROOT=/system","ANDROID_DATA=/data")
             ended = false
-            session = TerminalSession("/system/bin/sh",cwd.path,arrayOf("sh","-i"),env.toTypedArray(),3000,this)
+            val next = TerminalSession("/system/bin/sh",cwd.path,arrayOf("sh","-i"),env.toTypedArray(),3000,this)
+            next.updateSize(80,24,9,18)
+            session = next
         } catch (e: Exception) { failure = e.message ?: "Could not prepare terminal" }
     }
 

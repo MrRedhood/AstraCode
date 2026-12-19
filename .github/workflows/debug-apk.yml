@@ -66,7 +66,7 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew :app:assembleDebug :app:assemblePreview :app:assembleRelease \
-            :app:assembleStandalone :app:assembleDebugAndroidTest --no-daemon --stacktrace
+            :app:assembleStandalone :app:assembleDebugAndroidTest --no-daemon --stacktrace --max-workers=2 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process
 
       - name: Check APK integrity, alignment, signatures and build types
         run: bash tools/ci/check_apks.sh

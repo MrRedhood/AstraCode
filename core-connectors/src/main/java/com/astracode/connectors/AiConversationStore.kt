@@ -39,6 +39,8 @@ data class AiConversationMessage(
     val durationMillis: Long?,
     val estimatedInputTokens: Long?,
     val activity: List<MessageActivity> = emptyList(),
+    val inputTokens: Long? = null,
+    val outputTokens: Long? = null,
 )
 
 /**
@@ -91,6 +93,8 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 created_at INTEGER NOT NULL,
                 duration_ms INTEGER,
                 estimated_input_tokens INTEGER,
+                input_tokens INTEGER,
+                output_tokens INTEGER,
                 activity TEXT,
                 FOREIGN KEY(thread_id) REFERENCES conversations(id) ON DELETE CASCADE
             )
@@ -101,9 +105,14 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..2 && newVersion == 3)
+        require(oldVersion in 1..3 && newVersion == 4)
         if (oldVersion == 1) AiRecovery.create(db)
         val missing = db.rawQuery("SELECT * FROM messages LIMIT 0", null).use { it.getColumnIndex("activity") == -1 }
+        for (column in listOf("input_tokens","output_tokens")) {
+            if (db.rawQuery("SELECT * FROM messages LIMIT 0",null).use { it.getColumnIndex(column) < 0 }) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN $column INTEGER")
+            }
+        }
         if (missing) db.execSQL("ALTER TABLE messages ADD COLUMN activity TEXT")
     }
 
@@ -269,6 +278,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         estimatedInputTokens: Long? = null,
         nowEpochMillis: Long = System.currentTimeMillis(),
         activity: List<MessageActivity> = emptyList(),
+        usage: AiTokenUsage? = null,
     ): AiConversationMessage {
         require(content.isNotBlank()) { "Conversation messages cannot be empty" }
         require(content.length <= MAX_MESSAGE_CHARS) { "Conversation message is too large" }
@@ -291,6 +301,8 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 put("created_at", nowEpochMillis)
                 putNullable("duration_ms", durationMillis)
                 putNullable("estimated_input_tokens", estimatedInputTokens)
+                putNullable("input_tokens", usage?.inputTokens)
+                putNullable("output_tokens", usage?.outputTokens)
                 if (activity.isNotEmpty()) put("activity", MessageActivity.encode(activity))
             }
             id = db.insertOrThrow("messages", null, values)
@@ -336,6 +348,8 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             createdAtEpochMillis = nowEpochMillis,
             durationMillis = durationMillis,
             estimatedInputTokens = estimatedInputTokens,
+            inputTokens = usage?.inputTokens,
+            outputTokens = usage?.outputTokens,
             activity = activity.takeLast(80).map { it.safe() },
         )
     }
@@ -422,6 +436,8 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                     .put("model", message.modelId ?: JSONObject.NULL)
                     .put("created_at", message.createdAtEpochMillis)
                     .put("duration_ms", message.durationMillis ?: JSONObject.NULL)
+                    .put("input_tokens",message.inputTokens ?: JSONObject.NULL)
+                    .put("output_tokens",message.outputTokens ?: JSONObject.NULL)
                     .put("estimated_input_tokens", message.estimatedInputTokens ?: JSONObject.NULL),
             )
         }
@@ -489,6 +505,8 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             modelId = nullableString("model_id"),
             createdAtEpochMillis = getLong(getColumnIndexOrThrow("created_at")),
             durationMillis = nullableLong("duration_ms"),
+            inputTokens = nullableLong("input_tokens"),
+            outputTokens = nullableLong("output_tokens"),
             estimatedInputTokens = nullableLong("estimated_input_tokens"),
             activity = MessageActivity.decode(nullableString("activity")),
         )
@@ -496,7 +514,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "astracode_ai_conversations.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
         const val DEFAULT_TITLE = "New conversation"
         const val MAX_WORKSPACE_ID_CHARS = 256
         const val MAX_TITLE_CHARS = 80
@@ -512,7 +530,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         )
         val MESSAGE_COLUMNS = arrayOf(
             "id", "thread_id", "role", "content", "provider_id", "model_id",
-            "created_at", "duration_ms", "estimated_input_tokens", "activity",
+            "created_at", "duration_ms", "estimated_input_tokens", "activity", "input_tokens", "output_tokens",
         )
     }
 }
