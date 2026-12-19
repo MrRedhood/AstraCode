@@ -31,7 +31,9 @@ internal fun WorkTimeline(entries: List<MessageActivity>) {
     val tasks = entries.filter { it.kind == TASK }
     val summaries = entries.count { it.kind == SUMMARY }
     val actions = entries.size - summaries - tasks.size
-    val files = entries.filter { it.kind in fileActions }.distinctBy { it.detail }
+    val files = entries.filter { it.kind in fileActions }.distinctBy {
+        if (it.kind == PROPOSED) it.detail.substringAfter(" · ") else it.detail
+    }
     val counts = listOf(actions to "action", tasks.size to "task", summaries to "summary")
         .filter { it.first > 0 }.joinToString(" · ") { (n,label) ->
             "$n " + if (n == 1) label else if (label == "summary") "summaries" else label + "s"
@@ -52,7 +54,7 @@ internal fun WorkTimeline(entries: List<MessageActivity>) {
         if (expanded) {
             if (tasks.isNotEmpty()) {
                 val completed = tasks.count { it.succeeded }
-                Text("Implementation plan  $completed/${tasks.size}", style = MaterialTheme.typography.labelMedium)
+                Text("Agent tasks  $completed/${tasks.size}", style = MaterialTheme.typography.labelMedium)
                 LinearProgressIndicator(progress = { completed.toFloat() / tasks.size }, modifier = Modifier.fillMaxWidth(),
                     color = Iris, trackColor = MaterialTheme.colorScheme.surfaceContainerHigh)
             }

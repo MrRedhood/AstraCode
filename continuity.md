@@ -2,9 +2,18 @@
 
 Updated 2026-12-19
 
-The verified baseline is [db0e220](https://github.com/MrRedhood/AstraCode/commit/db0e2200ccfdf8cb64a2621ad2b8df585bdb6759). It passed [50 Android 16 tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854638), [20 Android 8 tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854743), [module checks](https://github.com/MrRedhood/AstraCode/actions/runs/50291855010), [Python and JVM tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854696) and [debug assembly](https://github.com/MrRedhood/AstraCode/actions/runs/50291854655).
+An earlier verified baseline is [db0e220](https://github.com/MrRedhood/AstraCode/commit/db0e2200ccfdf8cb64a2621ad2b8df585bdb6759). It passed [50 Android 16 tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854638), [20 Android 8 tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854743), [module checks](https://github.com/MrRedhood/AstraCode/actions/runs/50291855010), [Python and JVM tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854696) and [debug assembly](https://github.com/MrRedhood/AstraCode/actions/runs/50291854655).
 
 Requirements: [Project.md](Project.md)
+
+## Android interface and activity on main
+
+- The Home mark opens Chat and can be dragged. Set a display name under More → Settings → General. The six tabs open Home, Chat, Agents, Projects, Build and More. All project names, active models and file actions come from app state.
+- New Project offers five local starters, an Android folder picker and a public GitHub clone into a fresh private project. Cloning downloads history. The checkout accepts up to 12,000 ordinary files, 100 MiB total and 20 MiB per file. Links and submodules are unsupported. Inspect any downloaded scripts before running them.
+- Large Android windows can dock the explorer, open files, use the code map and review terminal output or build problems. The smaller layout keeps the same project tree available from the folder button. Terminal runs the Android system shell. Termux packages use the separate build and CLI bridge.
+- Chat renders completed Markdown through CommonMark with table and strikethrough extensions. The conversation database records proposal events separately from completed actions. Tool records show available file names, search matches and timings. Tap Review command on a shell block and inspect the script before Run. Only linked, unchanged commands record a result on the source message. Arguments and output are excluded from activity.
+- Under Chat → Provider connection, compatible OpenAI and Gemini accounts can opt into public reasoning summaries. Other models may provide no summary. Private reasoning, thought signatures and raw tool output stay out of the timeline. Provider support, CLI sign-in and complete phone builds still need live validation.
+- The Android screenshot job captures fresh emulator screens with a disposable project. Compare on physical devices at different font scales before treating the supplied mockups as matched. Project.md remains a roadmap. In particular cloud collaboration, complete remote management and broad extension compatibility are still open.
 
 ## Status and evidence
 

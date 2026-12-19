@@ -1,5 +1,9 @@
 package com.astracode.app
 
+import com.astracode.ui.theme.*
+import com.astracode.ui.screens.entryColor
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -75,6 +79,7 @@ private data class WorkspaceTreeVisibleEntry(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun WorkspaceTreeDrawer(
+    embedded: Boolean,
     storage: WorkspaceStorage,
     currentDirectory: String,
     openedFile: String?,
@@ -133,8 +138,16 @@ internal fun WorkspaceTreeDrawer(
         }
     }
 
-    LaunchedEffect(storage) {
+    LaunchedEffect(storage,openedFile) {
         requestChildren("")
+        if (embedded && openedFile != null) {
+            var directory = ""
+            for (segment in openedFile.split('/').dropLast(1).take(24)) {
+                directory = if (directory.isEmpty()) segment else "$directory/$segment"
+                expandedDirectories = expandedDirectories + directory
+                requestChildren(directory)
+            }
+        }
     }
 
     val visibleEntries = remember(childrenByDirectory, expandedDirectories) {
@@ -168,174 +181,166 @@ internal fun WorkspaceTreeDrawer(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.48f)),
-        ) {
-            Row(Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = 360.dp)
-                        .fillMaxWidth(0.88f)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+    val tree: @Composable () -> Unit = {
+        Column(Modifier.fillMaxSize().glass().padding(horizontal = 5.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onCreateWorkspace,
+                    modifier = Modifier.testTag("workspace-tree-create-workspace"),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onCreateWorkspace,
-                            modifier = Modifier.testTag("workspace-tree-create-workspace"),
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Create workspace")
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Workspace",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.testTag("workspace-tree-title"),
+                    Icon(Icons.Filled.Add, contentDescription = "Create workspace")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (embedded) "Explorer" else "Project Tree",
+                        style = if (embedded) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("workspace-tree-title"),
+                    )
+                    Text(
+                        workspaceDisplayName.ifBlank { storage.displayName.ifBlank { "Workspace root" } },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("workspace-tree-active-name"),
+                    )
+                }
+                if (!embedded) IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("workspace-tree-close"),
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close workspace tree")
+                }
+            }
+            Divider()
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("workspace-tree-list"),
+            ) {
+                if (!embedded) item(key = "workspace-tree-workspaces-title") {
+                    Text(
+                        "WORKSPACES",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 10.dp, bottom = 4.dp),
+                    )
+                }
+                if (!embedded) items(workspaces, key = { "workspace-tree-workspace-" + it.id }) { workspace ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = { onSelectWorkspace(workspace) },
+                                onLongClick = { onLongPressWorkspace(workspace) },
                             )
-                            Text(
-                                workspaceDisplayName.ifBlank { storage.displayName.ifBlank { "Workspace root" } },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("workspace-tree-active-name"),
-                            )
-                        }
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.testTag("workspace-tree-close"),
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close workspace tree")
-                        }
-                    }
-                    Divider()
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth().testTag("workspace-tree-list"),
+                            .padding(horizontal = 8.dp, vertical = 9.dp)
+                            .testTag("workspace-tree-workspace-" + workspace.id),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        item(key = "workspace-tree-workspaces-title") {
+                        Icon(
+                            Icons.Filled.FolderOpen,
+                            contentDescription = null,
+                            tint = if (workspace.id == activeWorkspaceId) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            workspace.name,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = if (workspace.id == activeWorkspaceId) {
+                                MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                        )
+                        if (workspace.id == activeWorkspaceId) {
                             Text(
-                                "WORKSPACES",
+                                "Current",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 10.dp, bottom = 4.dp),
                             )
                         }
-                        items(workspaces, key = { "workspace-tree-workspace-" + it.id }) { workspace ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .combinedClickable(
-                                        onClick = { onSelectWorkspace(workspace) },
-                                        onLongClick = { onLongPressWorkspace(workspace) },
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 9.dp)
-                                    .testTag("workspace-tree-workspace-" + workspace.id),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Filled.FolderOpen,
-                                    contentDescription = null,
-                                    tint = if (workspace.id == activeWorkspaceId) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    workspace.name,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = if (workspace.id == activeWorkspaceId) {
-                                        MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                                    } else {
-                                        MaterialTheme.typography.bodyMedium
-                                    },
-                                )
-                                if (workspace.id == activeWorkspaceId) {
-                                    Text(
-                                        "Current",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                        }
-                        item(key = "workspace-tree-files-title") {
-                            Divider()
-                            Text(
-                                "FILES",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 10.dp, bottom = 4.dp),
-                            )
-                        }
-                        item(key = "workspace-tree-root") {
-                            WorkspaceTreeRow(
-                                path = "",
-                                name = "Workspace",
-                                isDirectory = true,
-                                depth = 0,
-                                ancestorHasNext = emptyList(),
-                                expanded = "" in expandedDirectories,
-                                selected = currentDirectory.isBlank() && openedFile == null,
-                                isRoot = true,
-                                onToggleExpansion = { toggleDirectory("") },
-                                onSelect = { onNavigateToDirectory("") },
-                                onLongPress = { onLongPressEntry(null) },
-                            )
-                        }
-                        items(visibleEntries, key = { it.entry.path }) { visible ->
-                            val entry = visible.entry
-                            val isDirectory = entry.type == FileEntryType.DIRECTORY
-                            WorkspaceTreeRow(
-                                path = entry.path,
-                                name = entry.name,
-                                isDirectory = isDirectory,
-                                depth = visible.depth,
-                                ancestorHasNext = visible.ancestorHasNext,
-                                expanded = entry.path in expandedDirectories,
-                                selected = if (openedFile != null) entry.path == openedFile else entry.path == currentDirectory,
-                                onToggleExpansion = { toggleDirectory(entry.path) },
-                                onSelect = {
-                                    if (isDirectory) onNavigateToDirectory(entry.path)
-                                    else onSelectEntry(entry.path)
-                                },
-                                onLongPress = { onLongPressEntry(entry) },
-                            )
-                        }
-                    }
-                    loadErrors.values.firstOrNull()?.let { errorMessage ->
-                        Text(
-                            errorMessage,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("workspace-tree-error"),
-                        )
-                    }
-                    if (loadingDirectories.isNotEmpty()) {
-                        Text(
-                            "Loading folders…",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("workspace-tree-loading"),
-                        )
                     }
                 }
-                Spacer(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable(onClick = onDismiss),
+                if (!embedded) item(key = "workspace-tree-files-title") {
+                    Divider()
+                    Text(
+                        "FILES",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 10.dp, bottom = 4.dp),
+                    )
+                }
+                item(key = "workspace-tree-root") {
+                    WorkspaceTreeRow(
+                        path = "",
+                        name = "Workspace",
+                        isDirectory = true,
+                        depth = 0,
+                        ancestorHasNext = emptyList(),
+                        expanded = "" in expandedDirectories,
+                        selected = currentDirectory.isBlank() && openedFile == null,
+                        isRoot = true,
+                        onToggleExpansion = { toggleDirectory("") },
+                        onSelect = { onNavigateToDirectory("") },
+                        onLongPress = { onLongPressEntry(null) },
+                    )
+                }
+                items(visibleEntries, key = { it.entry.path }) { visible ->
+                    val entry = visible.entry
+                    val isDirectory = entry.type == FileEntryType.DIRECTORY
+                    WorkspaceTreeRow(
+                        path = entry.path,
+                        name = entry.name,
+                        isDirectory = isDirectory,
+                        depth = visible.depth,
+                        ancestorHasNext = visible.ancestorHasNext,
+                        expanded = entry.path in expandedDirectories,
+                        selected = if (openedFile != null) entry.path == openedFile else entry.path == currentDirectory,
+                        onToggleExpansion = { toggleDirectory(entry.path) },
+                        onSelect = {
+                            if (isDirectory && embedded) toggleDirectory(entry.path)
+                            else if (isDirectory) onNavigateToDirectory(entry.path)
+                            else onSelectEntry(entry.path)
+                        },
+                        onLongPress = { onLongPressEntry(entry) },
+                    )
+                }
+            }
+            loadErrors.values.firstOrNull()?.let { errorMessage ->
+                Text(
+                    errorMessage,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("workspace-tree-error"),
                 )
+            }
+            if (loadingDirectories.isNotEmpty()) {
+                Text(
+                    "Loading folders…",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("workspace-tree-loading"),
+                )
+            }
+        }
+    }
+    if (embedded) tree() else Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Sky(Modifier.fillMaxWidth().height(120.dp))
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onDismiss) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back to workspace") }
+                    Brand()
+                }
+                tree()
             }
         }
     }
@@ -361,10 +366,7 @@ private fun WorkspaceTreeRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(42.dp)
-            .background(
-                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                else Color.Transparent,
-            )
+            .then(if (selected) Modifier.glass(true,radius = 9) else Modifier)
             .combinedClickable(onClick = onSelect, onLongClick = onLongPress)
             .testTag(
                 if (isRoot) "workspace-tree-root"
@@ -425,7 +427,7 @@ private fun WorkspaceTreeRow(
                 else -> Icons.Filled.Folder
             },
             contentDescription = null,
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = entryColor(name,isDirectory),
             modifier = Modifier.size(18.dp),
         )
         Text(

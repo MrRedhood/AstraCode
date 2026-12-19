@@ -82,6 +82,24 @@ class WorkspaceAiAssistant(context: Context) {
     private val vaults = AiProvider.entries.associateWith { ApiKeyVault(appContext, it.id) }
     private val transport = AiProviderTransport()
 
+    private val summaryPreferences = appContext.getSharedPreferences("astracode_ai_preferences", Context.MODE_PRIVATE)
+
+    fun summariesEnabled(provider: AiProvider) =
+        summaryPreferences.getBoolean("reasoning_summary_" + provider.id, false)
+
+    fun enableSummaries(provider: AiProvider, enabled: Boolean) {
+        summaryPreferences.edit().putBoolean("reasoning_summary_" + provider.id,enabled).apply()
+    }
+
+    private fun includeSummary(body: JSONObject, provider: AiProvider) {
+        if (!summariesEnabled(provider)) return
+        when (provider) {
+            AiProvider.OPENAI -> body.put("reasoning",JSONObject().put("summary","auto"))
+            AiProvider.GOOGLE_GEMINI -> body.put("generation_config",JSONObject().put("thinking_summaries","auto"))
+            else -> Unit
+        }
+    }
+
     /** Starts or resets cancellation for one top-level UI operation. */
     fun beginOperation() = transport.beginOperation()
 
@@ -810,6 +828,7 @@ class WorkspaceAiAssistant(context: Context) {
                     .put("name", "astracode_workspace_plan")
                     .put("strict", true)
                     .put("schema", proposalSchema())))
+            includeSummary(body, AiProvider.OPENAI)
             if (enableTools) body.put("tools", openAiTools(registry))
             val response = transport.stream(
                 AiProviderAdapters.forProvider(AiProvider.OPENAI).streamingUrl(), key, AiProvider.OPENAI, body, onEvent,
@@ -857,6 +876,7 @@ class WorkspaceAiAssistant(context: Context) {
             val body = JSONObject().put("model", model)
                 .put("system_instruction", system)
                 .put("input", nextInput)
+            includeSummary(body, AiProvider.GOOGLE_GEMINI)
             // Gemini Interactions currently does not accept JSON response MIME mode
             // alongside function tools. Tool-enabled turns rely on the explicit
             // JSON contract in the system instruction and the common validator.
@@ -1044,6 +1064,7 @@ class WorkspaceAiAssistant(context: Context) {
                         ),
                     ))
                     .put("max_output_tokens", maxOutputTokens)
+                includeSummary(body, AiProvider.OPENAI)
                 if (schema != null) body.put("text", JSONObject().put("format", JSONObject()
                     .put("type", "json_schema").put("name", "astracode_agent_plan")
                     .put("strict", true).put("schema", schema)))
@@ -1055,6 +1076,7 @@ class WorkspaceAiAssistant(context: Context) {
             AiProvider.GOOGLE_GEMINI -> {
                 val body = JSONObject().put("model", model).put("system_instruction", system)
                     .put("input", user)
+                includeSummary(body, provider)
                 if (schema != null) body.put("response_format", JSONObject()
                     .put("type", "text").put("mime_type", "application/json").put("schema", schema))
                 transport.stream(
@@ -1118,7 +1140,20 @@ class WorkspaceAiAssistant(context: Context) {
             val elapsed = (System.nanoTime() - started) / 1_000_000
             val target = when (call.name) {
                 "read_workspace_file", "outline_workspace_file" -> call.arguments.optString("path")
-                "search_workspace_files" -> "Workspace context"
+                "search_workspace_files", "list_workspace_dependencies" -> {
+                    // Show where matches were found without persisting queries or source text.
+                    val resultJson = if (result.succeeded) JSONObject(result.content) else null
+                    val matches = resultJson?.optJSONArray("matches")
+                    if (matches == null) "Workspace context" else {
+                        val paths = (0 until matches.length()).map { matches.getJSONObject(it).getString("path") }.distinct()
+                        val count = matches.length().toString() + if (resultJson.optBoolean("truncated")) "+" else ""
+                        if (paths.isEmpty()) "No matches" else count + " · " + paths.joinToString(", ")
+                    }
+                }
+                "list_workspace_files" -> if (result.succeeded) {
+                    val listed = JSONObject(result.content)
+                    listed.getJSONArray("files").length().toString() + if (listed.optBoolean("truncated")) "+ files" else " files"
+                } else "Workspace context"
                 else -> ""
             }
             onEvent(AiStreamEvent.ToolFinished(call.name, result.succeeded, target = target, elapsedMs = elapsed))

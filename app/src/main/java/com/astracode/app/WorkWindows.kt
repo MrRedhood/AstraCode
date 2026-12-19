@@ -22,6 +22,20 @@ import androidx.compose.ui.unit.sp
 import com.astracode.ui.theme.*
 import org.json.JSONObject
 
+@Composable
+internal fun AgentWindow(onDismissRequest: () -> Unit, title: @Composable () -> Unit,
+    text: @Composable () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: @Composable () -> Unit) {
+    StudioWindow("Workspace agent","Review changes before applying them", Icons.Outlined.AutoAwesome,onDismissRequest) {
+        title()
+        Box(Modifier.fillMaxWidth().weight(1f).glass().padding(11.dp)) { text() }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(Modifier.glass()) { confirmButton() }
+            dismissButton()
+        }
+    }
+}
+
 private data class Stack(val icon: ImageVector, val type: String, val framework: String, val language: String, val color: Color)
 private val stacks = mapOf(
     ProjectStarter.WEB to Stack(Icons.Outlined.Language, "Web", "HTML5", "HTML / CSS", Aurora),
@@ -54,7 +68,9 @@ private fun SegmentBar(labels: List<String>, active: Int, select: (Int) -> Unit)
 @Composable
 internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: ProjectStarter,
     choose: (ProjectStarter) -> Unit, existing: List<String>, openFolder: () -> Unit, close: () -> Unit,
-    create: (Boolean,Boolean) -> Unit) {
+    create: (Boolean,Boolean,String?) -> Unit) {
+    var repository by remember { mutableStateOf("") }
+    val remote = com.astracode.connectors.ProjectClone.githubUrl(repository)
     var tab by remember { mutableIntStateOf(0) }
     var options by remember { mutableStateOf(false) }
     var readme by remember { mutableStateOf(false) }
@@ -69,11 +85,20 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
         }.getOrDefault(emptyList())
     }
     StudioWindow("Create Project","Scaffold a new project with your preferred stack",Icons.Outlined.Layers,close) {
-        SegmentBar(listOf("Scaffold","Templates","Import"),tab) { tab = it }
+        SegmentBar(listOf("Scaffold","Templates","Import","Clone"),tab) { tab = it }
         Spacer(Modifier.height(10.dp))
         Column(Modifier.weight(1f).fillMaxWidth().glass().verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (tab == 2) {
+            if (tab == 3) {
+                PanelLabel(Icons.Outlined.AccountTree,"Public GitHub repository")
+                OutlinedTextField(repository,{ repository = it },Modifier.fillMaxWidth().testTag("clone-source"),
+                    singleLine = true,placeholder = { Text("owner/repository") },isError = repository.isNotBlank() && remote == null)
+                PanelLabel(Icons.Outlined.Folder,"Project Name")
+                OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("clone-project-name"),
+                    singleLine = true,isError = duplicate,placeholder = { Text("my-app") })
+                if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
+                Note("Clones Git history into a new private project. Choose a small repository without symlinks or submodules. Review its scripts before building.")
+            } else if (tab == 2) {
                 PanelLabel(Icons.Outlined.FolderOpen,"Open an existing project")
                 Note("Choose a project folder with Android’s file picker. Edits stay in that folder.")
                 OutlinedButton(openFolder) { Text("Choose folder") }
@@ -130,13 +155,13 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
                 }
             }
         }
-        if (tab == 0) {
-            val enabled = name.isNotBlank() && !duplicate
+        if (tab == 0 || tab == 3) {
+            val enabled = name.isNotBlank() && !duplicate && (tab != 3 || remote != null)
             Row(Modifier.fillMaxWidth().padding(vertical = 9.dp).glass(true)
-                .clickable(enabled = enabled) { create(readme,ignore) }.testTag("workspace-create-confirm")
+                .clickable(enabled = enabled) { create(readme, ignore, if (tab == 3) remote else null) }.testTag("workspace-create-confirm")
                 .heightIn(min = 46.dp),verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center) {
-                PanelLabel(Icons.Outlined.AutoAwesome,"Create Project")
+                PanelLabel(Icons.Outlined.AutoAwesome,if (tab == 3) "Clone Project" else "Create Project")
             }
         }
     }
@@ -177,7 +202,8 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
     var index by remember { mutableIntStateOf(0) }
     var help by remember { mutableStateOf(false) }
     StudioWindow("Terminal","Run commands, build, and manage your project",Icons.Outlined.Terminal,close) {
-        SegmentBar(listOf("Terminal","Tasks","Logs"),page) { page = it }
+        val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        if (!typing) SegmentBar(listOf("Terminal","Tasks","Logs"),page) { page = it }
         Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = 10.dp).glass()) {
             Row(Modifier.fillMaxWidth().background(Iris.copy(.08f)).padding(start = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -206,7 +232,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                 else -> {
                     ConsoleText(output.ifEmpty { "$ " },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                    if (!typing || !reviewing) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (label in listOf("ls -la","pwd","git status","npm run dev","npm run build","npm test","./gradlew tasks")) {
                             OutlinedButton({ edit(label) }, enabled = !busy) { Text(label,fontSize = 12.sp) }

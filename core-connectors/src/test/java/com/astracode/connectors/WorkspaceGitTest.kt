@@ -4,6 +4,27 @@ import java.nio.file.Files
 import kotlin.test.*
 
 class WorkspaceGitTest {
+    @Test fun publicCloneChecksOutOnlyIntoANewDirectory() {
+        assertNull(ProjectClone.githubUrl("https://example.org/other/repo"))
+        assertNull(ProjectClone.githubUrl("owner/.."))
+        assertEquals("https://github.com/example/app.git",ProjectClone.githubUrl("example/app"))
+        val parent = Files.createTempDirectory("astra-clone").toFile()
+        try {
+            val source = parent.resolve("source").apply { mkdir() }
+            val target = parent.resolve("new").apply { mkdir() }
+            val git = WorkspaceGit(source)
+            git.initialize()
+            source.resolve("screen.kt").writeText("class Screen")
+            git.stage("screen.kt")
+            git.commit(git.summary(),"Astra","test@example.com","Screen")
+            ProjectClone.cloneNew(source.toURI().toString(),target)
+            assertEquals("class Screen",target.resolve("screen.kt").readText())
+            assertEquals(git.summary().head,WorkspaceGit(target).summary().head)
+            assertTrue(WorkspaceGit(target).summary().changed.isEmpty())
+            assertFails { ProjectClone.cloneNew(source.toURI().toString(),target) }
+        } finally { parent.deleteRecursively() }
+    }
+
     @Test fun stagingCommittingDiffingAndUnstagingPreserveWorkingCopy() {
         val root = Files.createTempDirectory("workspace-git").toFile()
         try {

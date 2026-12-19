@@ -36,7 +36,7 @@ def main():
     DEST.mkdir(exist_ok=True)
     adb("install", "-r", "app/build/outputs/apk/debug/app-debug.apk")
     adb("shell", "wm", "size", "864x1536")
-    adb("shell", "wm", "density", "360")
+    adb("shell", "wm", "density", "320")
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/com.astracode.app.MainActivity")
     time.sleep(4)
     home = screen("home")
@@ -46,15 +46,53 @@ def main():
         current = screen(name)
         if name == "menu":
             tap(current, "Terminal")
+            terminal = screen("terminal")
+            tap(terminal, "Run")
             screen("terminal")
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            time.sleep(1)
+            tap(home, "Open editor drawer")
+            profile = screen("menu")
+            tap(profile, "Local profile")
+            screen("settings")
         elif name == "chat":
             tap(current, "Models")
             screen("models")
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
             time.sleep(1)
+        elif name == "files":
+            tap(current, "Open workspace explorer")
+            screen("tree")
         if name != "files":
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
             time.sleep(1)
+
+
+    # Exercise the current UI through a real starter on the disposable emulator.
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+    tap(current, "Home")
+    time.sleep(1)
+    tap(home, "New Project")
+    form = screen("create")
+    tap(form, "Web")
+    field = next(node for node in form.iter() if node.get("class") == "android.widget.EditText")
+    x, y, right, bottom = map(int, re.findall(r"\d+", field.get("bounds")))
+    adb("shell", "input", "tap", (x + right) // 2, (y + bottom) // 2)
+    time.sleep(1)
+    adb("shell", "input", "text", "Aurora")
+    time.sleep(1)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    ready = screen("starter")
+    tap(ready, "Create Project")
+    opened = screen("home-project")
+    tap(opened, "Projects")
+    project = screen("project")
+    tap(project, "index.html")
+    screen("editor")
+    adb("shell", "wm", "size", "1514x1536")
+    time.sleep(3)
+    screen("wide")
 
 
 if __name__ == "__main__":

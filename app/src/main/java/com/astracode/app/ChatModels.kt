@@ -105,7 +105,7 @@ internal fun ChatModels(
     val keyboard = LocalSoftwareKeyboardController.current
     Dialog(onDismissRequest = { if (providers) providers = false else onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Sky(Modifier.fillMaxWidth().height(128.dp))
+            Box(Modifier.fillMaxSize()) { Sky(Modifier.fillMaxWidth().height(128.dp)) }
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (providers) {
@@ -176,6 +176,19 @@ internal fun ChatModels(
                             }
                         }
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (provider in setOf(AiProvider.OPENAI,AiProvider.GOOGLE_GEMINI)) {
+                                var summaries by remember(provider) { mutableStateOf(assistant.summariesEnabled(provider)) }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Reasoning summaries",style = MaterialTheme.typography.titleSmall)
+                                        Note("Requires a compatible model and account.")
+                                    }
+                                    Switch(summaries,{
+                                        assistant.enableSummaries(provider,it)
+                                        summaries = it
+                                    },Modifier.testTag("chat-summaries"))
+                                }
+                            }
                             if (provider.customEndpoint) OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(),
                                 label = { Text("HTTPS base URL") }, singleLine = true)
                             OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth().testTag("connect-key"), singleLine = true,
@@ -213,7 +226,19 @@ internal fun ChatModels(
                     if (failure.isNotBlank()) Text(failure, color = MaterialTheme.colorScheme.error)
                     if (approved && !loading && query.isNotBlank() && filtered.isEmpty()) Note("No matching models")
                     if (current.id != id) Note("Your next message shares recent chat history with " + provider.displayName + ".")
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!approved && !manual && connected != null) {
+                        val alternatives = AiProvider.entries.filter { it != provider }
+                            .sortedByDescending { it in connected.orEmpty() }
+                        SectionHeading("Switch provider")
+                        LazyColumn(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(alternatives,key = { it.id }) { destination ->
+                                val last = prefs.getString("model_" + destination.id,"").orEmpty()
+                                ActionRow(destination.displayName, last.ifBlank {
+                                    if (destination in connected.orEmpty()) "Key saved" else "API"
+                                }, { provider = destination })
+                            }
+                        }
+                    } else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(filtered, key = { it.modelId }) { item ->
                             val active = item.provider == current.provider && item.modelId == current.model && current.cli == null
                             val details = listOfNotNull(

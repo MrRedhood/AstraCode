@@ -467,7 +467,7 @@ class MainActivity : ComponentActivity() {
                     }
             }
 
-            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectStarter, readme: Boolean, ignore: Boolean): Boolean {
+            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectStarter, readme: Boolean, ignore: Boolean, remote: String?): Boolean {
                 val name = rawName.trim()
                 if (name.isBlank()) {
                     workspaceNotice = "Enter a workspace name."
@@ -494,6 +494,10 @@ class MainActivity : ComponentActivity() {
                         java.nio.file.Files.createDirectory(target)
                         createManagedWorkspace(bookmark).also { next ->
                             allocated = next
+                            if (remote != null) {
+                                com.astracode.connectors.ProjectClone.github(remote, target.toFile())
+                                return@also
+                            }
                             starter.populate(next, assets)
                             if (readme && !next.exists("README.md")) {
                                 next.writeText("README.md", "# $name\n\n" + starter.hint + "\n")
@@ -1111,7 +1115,7 @@ private fun FileManagementScreen(
     privateWorkspaceName: String,
     workspaceDisplayName: String,
     onSelectManagedWorkspace: (ManagedWorkspaceBookmark) -> Unit,
-    onCreateManagedWorkspace: suspend (String, ProjectStarter, Boolean, Boolean) -> Boolean,
+    onCreateManagedWorkspace: suspend (String, ProjectStarter, Boolean, Boolean, String?) -> Boolean,
     onRenameWorkspaceEntry: (WorkspaceTreeWorkspace, String) -> Boolean,
     onDeleteWorkspaceEntry: (WorkspaceTreeWorkspace) -> Unit,
 ) {
@@ -1296,6 +1300,7 @@ private fun FileManagementScreen(
     var aiRenameValue by remember { mutableStateOf("") }
     var aiDeleteTarget by remember { mutableStateOf<AiConversationThread?>(null) }
     var aiStreamingPreview by remember { mutableStateOf("") }
+    var runningActivity by remember(storage) { mutableStateOf(emptyList<MessageActivity>()) }
     var aiTokenUsage by remember { mutableStateOf<AiTokenUsage?>(null) }
     var aiProgressEvents by remember { mutableStateOf(emptyList<String>()) }
     var aiAgentSummary by remember(storage) { mutableStateOf<String?>(null) }
@@ -1752,10 +1757,14 @@ private fun FileManagementScreen(
         aiAgentSummary = null
         aiAgentAuditTrail = emptyList()
 
+        runningActivity = emptyList()
         val recording = ActivityRecorder()
         fun onAiStreamEvent(event: AiStreamEvent) {
             recording.accept(event)
             scope.launch(Dispatchers.Main.immediate) {
+                if (event is AiStreamEvent.ToolFinished || (event is AiStreamEvent.Status && event.publicSummary)) {
+                    runningActivity = recording.snapshot()
+                }
                 when (event) {
                     is AiStreamEvent.TextDelta -> {
                         aiStreamingPreview = (aiStreamingPreview + event.text).takeLast(8_000)
@@ -4307,6 +4316,73 @@ private fun FileManagementScreen(
         }
     }
     var markBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    val renderTree: @Composable (Boolean) -> Unit = { embedded ->
+        WorkspaceTreeDrawer(
+            embedded = embedded,
+            storage = storage,
+            currentDirectory = currentDirectory,
+            openedFile = openedFile,
+            workspaces = buildList {
+                add(
+                    WorkspaceTreeWorkspace(
+                        id = PRIVATE_WORKSPACE_ID,
+                        name = privateWorkspaceName,
+                        kind = WorkspaceTreeWorkspaceKind.PRIVATE,
+                    ),
+                )
+                managedWorkspaceFolders.forEach { bookmark ->
+                    add(WorkspaceTreeWorkspace(bookmark.id, bookmark.name, WorkspaceTreeWorkspaceKind.MANAGED))
+                }
+                savedWorkspaceFolders.forEach { bookmark ->
+                    add(WorkspaceTreeWorkspace(bookmark.id, bookmark.name, WorkspaceTreeWorkspaceKind.EXTERNAL))
+                }
+            },
+            activeWorkspaceId = activeWorkspaceId,
+            workspaceDisplayName = workspaceDisplayName,
+            onCreateWorkspace = {
+                showWorkspaceTree = false
+                treeWorkspaceContextEntry = null
+                projectStarter = ProjectStarter.EMPTY
+                newWorkspaceName = ""
+                showCreateWorkspaceDialog = true
+            },
+            onSelectWorkspace = { entry ->
+                requestWorkspaceTreeNavigation {
+                    when (entry.kind) {
+                        WorkspaceTreeWorkspaceKind.PRIVATE -> onSelectPrivateWorkspace()
+                        WorkspaceTreeWorkspaceKind.MANAGED ->
+                            managedWorkspaceFolders.firstOrNull { it.id == entry.id }?.let(onSelectManagedWorkspace)
+                        WorkspaceTreeWorkspaceKind.EXTERNAL ->
+                            savedWorkspaceFolders.firstOrNull { it.id == entry.id }?.let(onSelectSavedWorkspace)
+                    }
+                }
+            },
+            onLongPressWorkspace = { entry -> treeWorkspaceContextEntry = entry },
+            onNavigateToDirectory = { path ->
+                requestWorkspaceTreeNavigation {
+                    navigateWorkspaceTreeToDirectory(path)
+                }
+            },
+            onSelectEntry = { path ->
+                requestWorkspaceTreeNavigation {
+                    navigateWorkspaceTreeToEntry(path)
+                }
+            },
+            onLongPressEntry = { entry ->
+                treeContextEntry = entry ?: FileEntry(
+                    path = "",
+                    name = "Workspace",
+                    type = FileEntryType.DIRECTORY,
+                    sizeBytes = 0L,
+                    modifiedAt = java.time.Instant.EPOCH,
+                    readable = true,
+                    writable = true,
+                )
+            },
+            onDismiss = { showWorkspaceTree = false },
+        )
+    }
+
     val home = activeMainScreen == Screen.Editor && selectedDocument == null && openedFile == null
     fun homeMenu() {
         if (openedFile == null && selectedDocument == null) navigate(Destination.MORE)
@@ -4374,7 +4450,11 @@ private fun FileManagementScreen(
                     val panelDocumentId = selectedDocument?.id
                     val panelPath = selectedDocument?.name ?: openedFile.orEmpty()
                     val panelKey = panelDocumentId?.let { "document:$it" } ?: "workspace:$panelPath"
-                    key(panelKey) {
+                    EditorFrame(panelPath, editorText, editorCaretTextIndex, selectedDocument != null,
+                        terminalOutput, buildOutput, buildDiagnostics, ::openBuildProblem, ::navigate,
+                        jump = { goToLineRequest = SourceJump(panelPath, it, documentId = panelDocumentId) },
+                        explorer = { key(refreshKey) { renderTree(true) } }) {
+                        key(panelKey) {
                         EditorPanel(
                             shelf = shelf,
                             path = panelPath,
@@ -4433,6 +4513,7 @@ private fun FileManagementScreen(
                             },
                             onGoToLineConsumed = { goToLineRequest = null },
                         )
+                        }
                     }
                 }
             } else {
@@ -4488,6 +4569,7 @@ private fun FileManagementScreen(
                         onWorkspaces = { showWorkspaceManager = true },
                     )
                     Screen.Files -> FilesScreen(
+                        navigate = ::navigate,
                         modifier = Modifier.weight(1f),
                         rootName = workspaceDisplayName,
                         currentDirectory = currentDirectory,
@@ -4697,7 +4779,7 @@ private fun FileManagementScreen(
             },
         )
     }
-    if (!hasModalUi && LocalAppearance.current.assistant && (activeMainScreen != Screen.Files || openedFile != null)) {
+    if (!hasModalUi && LocalAppearance.current.assistant) {
         FloatingAiAssistantButton(
             homeMark = if (home) markBounds else null,
             preferences = aiPreferences,
@@ -5213,71 +5295,7 @@ private fun FileManagementScreen(
         )
     }
 
-    if (showWorkspaceTree) {
-        WorkspaceTreeDrawer(
-            storage = storage,
-            currentDirectory = currentDirectory,
-            openedFile = openedFile,
-            workspaces = buildList {
-                add(
-                    WorkspaceTreeWorkspace(
-                        id = PRIVATE_WORKSPACE_ID,
-                        name = privateWorkspaceName,
-                        kind = WorkspaceTreeWorkspaceKind.PRIVATE,
-                    ),
-                )
-                managedWorkspaceFolders.forEach { bookmark ->
-                    add(WorkspaceTreeWorkspace(bookmark.id, bookmark.name, WorkspaceTreeWorkspaceKind.MANAGED))
-                }
-                savedWorkspaceFolders.forEach { bookmark ->
-                    add(WorkspaceTreeWorkspace(bookmark.id, bookmark.name, WorkspaceTreeWorkspaceKind.EXTERNAL))
-                }
-            },
-            activeWorkspaceId = activeWorkspaceId,
-            workspaceDisplayName = workspaceDisplayName,
-            onCreateWorkspace = {
-                showWorkspaceTree = false
-                treeWorkspaceContextEntry = null
-                projectStarter = ProjectStarter.EMPTY
-                newWorkspaceName = ""
-                showCreateWorkspaceDialog = true
-            },
-            onSelectWorkspace = { entry ->
-                requestWorkspaceTreeNavigation {
-                    when (entry.kind) {
-                        WorkspaceTreeWorkspaceKind.PRIVATE -> onSelectPrivateWorkspace()
-                        WorkspaceTreeWorkspaceKind.MANAGED ->
-                            managedWorkspaceFolders.firstOrNull { it.id == entry.id }?.let(onSelectManagedWorkspace)
-                        WorkspaceTreeWorkspaceKind.EXTERNAL ->
-                            savedWorkspaceFolders.firstOrNull { it.id == entry.id }?.let(onSelectSavedWorkspace)
-                    }
-                }
-            },
-            onLongPressWorkspace = { entry -> treeWorkspaceContextEntry = entry },
-            onNavigateToDirectory = { path ->
-                requestWorkspaceTreeNavigation {
-                    navigateWorkspaceTreeToDirectory(path)
-                }
-            },
-            onSelectEntry = { path ->
-                requestWorkspaceTreeNavigation {
-                    navigateWorkspaceTreeToEntry(path)
-                }
-            },
-            onLongPressEntry = { entry ->
-                treeContextEntry = entry ?: FileEntry(
-                    path = "",
-                    name = "Workspace",
-                    type = FileEntryType.DIRECTORY,
-                    sizeBytes = 0L,
-                    modifiedAt = java.time.Instant.EPOCH,
-                    readable = true,
-                    writable = true,
-                )
-            },
-            onDismiss = { showWorkspaceTree = false },
-        )
-    }
+    if (showWorkspaceTree) renderTree(false)
 
     treeWorkspaceContextEntry?.let { entry ->
         AlertDialog(
@@ -5322,7 +5340,7 @@ private fun FileManagementScreen(
             openFolder = {
                 showCreateWorkspaceDialog = false
                 requestWorkspaceSwitch(onAddWorkspace)
-            }, close = { showCreateWorkspaceDialog = false }) { readme, ignore ->
+            }, close = { showCreateWorkspaceDialog = false }) { readme, ignore, remote ->
             val name = newWorkspaceName.trim()
             val selectedStarter = projectStarter
             showCreateWorkspaceDialog = false
@@ -5330,7 +5348,7 @@ private fun FileManagementScreen(
                 scope.launch {
                     creatingProject = true
                     try {
-                        if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore)) newWorkspaceName = ""
+                        if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore, remote)) newWorkspaceName = ""
                         else showCreateWorkspaceDialog = true
                     } finally { creatingProject = false }
                 }
@@ -6563,11 +6581,10 @@ private fun FileManagementScreen(
             it.operation == AiChangeOperation.DELETE
         } == true
         var plannerPage by remember { mutableStateOf("Task") }
-        AlertDialog(
+        AgentWindow(
             onDismissRequest = { if (!aiBusy) showAiWorkspacePlanner = false },
             title = {
                 Column {
-                    Text("Workspace agent")
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         listOf("Task", "Model", "Team", "Context").forEach { page ->
                             androidx.compose.material3.FilterChip(plannerPage == page, { plannerPage = page },
@@ -6578,8 +6595,7 @@ private fun FileManagementScreen(
             },
             text = {
                 Column(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 580.dp)
-                        .verticalScroll(key(plannerPage) { rememberScrollState() }),
+                    modifier = Modifier.fillMaxSize().verticalScroll(key(plannerPage) { rememberScrollState() }),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (plannerPage == "Model") {
@@ -7286,10 +7302,12 @@ private fun FileManagementScreen(
                             ) { Text("History") }
                         }
                     }
+                    if (aiBusy && runningActivity.isNotEmpty()) WorkTimeline(runningActivity)
                     proposal?.let { plan ->
                         Divider()
+                        proposalTurn?.let { WorkTimeline(it.activity) }
                         Text("Proposed plan", style = MaterialTheme.typography.titleMedium)
-                        Text(plan.summary)
+                        MessageBody(plan.summary)
                         if (plan.changes.isEmpty()) {
                             Text("No file changes were proposed.")
                         } else {
@@ -8436,15 +8454,16 @@ private fun EditorPanel(
             if (nextWindow != syntaxHighlightLines) syntaxHighlightLines = nextWindow
         }
     }
+    val expandedEditor = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 680
     val editorVisualTransformation = remember(
-        foldableRegions, collapsedFoldStarts, path, syntaxHighlightLines,
+        foldableRegions, collapsedFoldStarts, path, syntaxHighlightLines, expandedEditor,
     ) {
         codeFoldingVisualTransformation(
             foldableRegions,
             collapsedFoldStarts,
             path,
             syntaxHighlightLines,
-            showLineNumbers = false,
+            showLineNumbers = expandedEditor,
         )
     }
 
@@ -8476,7 +8495,7 @@ private fun EditorPanel(
     Column(
         modifier = Modifier.fillMaxSize(),
     ) {
-        if (tabs.size > 1) {
+        if (tabs.size > 1 || (expandedEditor && tabs.isNotEmpty())) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -8489,10 +8508,7 @@ private fun EditorPanel(
                     val tabPath = tab.path
                     val tagSuffix = tabPath.replace("/", "__")
                     key(tabPath) {
-                        Row(Modifier.background(
-                            if (path == tabPath) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                            RoundedCornerShape(10.dp),
-                        ), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.glass(path == tabPath,radius = 10), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
                                 onClick = { onSelectTab(tabPath) },
                                 modifier = Modifier.testTag("editor-tab-$tagSuffix"),

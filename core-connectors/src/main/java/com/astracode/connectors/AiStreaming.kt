@@ -88,6 +88,7 @@ class AiStreamAccumulator(private val provider: AiProvider) {
     private var finalPayload: JSONObject? = null
     private var currentAnthropicIndex = "0"
     private var geminiInteractionId = ""
+    private val publicSummary = StringBuilder()
     private var inputTokens: Long? = null
     private var outputTokens: Long? = null
     private var totalTokens: Long? = null
@@ -235,6 +236,12 @@ class AiStreamAccumulator(private val provider: AiProvider) {
                 val delta = json.optJSONObject("delta") ?: return
                 when (delta.optString("type")) {
                     "text" -> appendText(delta.optString("text"), onEvent)
+                    "thought_summary" -> {
+                        val part = delta.optJSONObject("content") ?: return
+                        if (part.optString("type") == "text" && publicSummary.length < 1800) {
+                            publicSummary.append(part.optString("text").take(1800 - publicSummary.length))
+                        }
+                    }
                     "arguments_delta" -> {
                         val key = json.optInt("index", tools.size).toString()
                         val tool = tools.getOrPut(key) { ToolBuilder() }
@@ -243,6 +250,10 @@ class AiStreamAccumulator(private val provider: AiProvider) {
                 }
             }
             "interaction.completed" -> {
+                if (publicSummary.isNotBlank()) {
+                    onEvent(AiStreamEvent.Status(publicSummary.toString(),publicSummary = true))
+                    publicSummary.clear()
+                }
                 finalPayload = json.optJSONObject("interaction")
                 captureGeminiUsage(finalPayload?.optJSONObject("usage"))
                 if (geminiInteractionId.isBlank()) {

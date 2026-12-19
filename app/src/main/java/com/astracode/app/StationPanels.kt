@@ -39,7 +39,9 @@ internal fun StudioWindow(title: String, subtitle: String, icon: ImageVector, cl
                     IconButton(close) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
                     Brand(Modifier.weight(1f))
                 }
-                StudioTitle(title, icon, subtitle, Modifier.padding(start = 6.dp, top = 4.dp, bottom = 13.dp))
+                if (WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) {
+                    StudioTitle(title, icon, subtitle, Modifier.padding(start = 6.dp, top = 4.dp, bottom = 13.dp))
+                }
                 body()
             }
         }

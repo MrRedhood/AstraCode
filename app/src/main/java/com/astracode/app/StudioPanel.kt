@@ -114,7 +114,7 @@ internal fun StudioPanel(
     Dialog(onDismissRequest = { if (job == null) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Sky(Modifier.fillMaxWidth().height(114.dp))
+            Box(Modifier.fillMaxSize()) { Sky(Modifier.fillMaxWidth().height(114.dp)) }
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onDismiss, enabled = job == null) { Icon(Icons.Filled.ArrowBack, "Back to workspace") }

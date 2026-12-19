@@ -287,6 +287,20 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun fencedShellCodeNeedsAnExplicitReviewTap() {
+        var received: String? = null
+        composeRule.setContent {
+            AstraCodeTheme { MessageBody("~~~bash\npwd\n~~~") { received = it } }
+        }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("Review command").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(null, received)
+        composeRule.onNodeWithText("Review command").performClick()
+        composeRule.runOnIdle { assertEquals("pwd",received) }
+    }
+
+    @Test
     fun generatedMarkdownEmphasisIsConvertedToStyledText() {
         val parsed = parseChatMarkdown("**bold** *italic* _also italic_ plain_name")
 

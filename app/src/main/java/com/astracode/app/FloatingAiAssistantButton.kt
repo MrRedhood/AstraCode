@@ -42,7 +42,7 @@ internal fun FloatingAiAssistantButton(
         var moved by remember { mutableStateOf(preferences.contains(KEY_X)) }
         val docked = !moved && homeMark != null
         if (docked && (homeMark == null || homeMark.height < with(density) { 40.dp.toPx() })) return@BoxWithConstraints
-        val buttonSize = if (docked) 54.dp else 60.dp
+        val buttonSize = 54.dp
         val maxX = (maxWidth - buttonSize).coerceAtLeast(0.dp).value
         val maxY = (maxHeight - buttonSize).coerceAtLeast(0.dp).value
         val defaultX = (maxX - 14.dp.value).coerceAtLeast(8.dp.value)
@@ -108,7 +108,7 @@ internal fun FloatingAiAssistantButton(
             if (!docked) Surface(
                 modifier = Modifier.fillMaxSize(),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
+                color = androidx.compose.ui.graphics.Color(0xFF8C43E5),
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shadowElevation = 12.dp,
                 tonalElevation = 5.dp,
@@ -117,7 +117,7 @@ internal fun FloatingAiAssistantButton(
                     Icon(
                         Icons.Filled.AutoAwesome,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
+                        tint = androidx.compose.ui.graphics.Color.White,
                         modifier = Modifier.size(27.dp),
                     )
                 }

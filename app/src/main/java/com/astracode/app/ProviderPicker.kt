@@ -1,5 +1,9 @@
 package com.astracode.app
 
+import com.astracode.ui.theme.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -75,11 +79,15 @@ internal fun ColumnScope.ProviderPicker(
 
 @Composable
 private fun ProviderRow(id: String, label: String, detail: String, selected: Boolean, savedKey: Boolean, onPick: () -> Unit) {
-    Surface(onClick = onPick, modifier = Modifier.fillMaxWidth().testTag("provider-option-" + id),
+    Surface(onClick = onPick, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).glass(selected).testTag("provider-option-" + id),
         shape = MaterialTheme.shapes.medium,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background) {
+        color = androidx.compose.ui.graphics.Color.Transparent) {
         Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(31.dp).background(Nova,CircleShape),contentAlignment = Alignment.Center) {
+                Text(label.take(1).uppercase(),style = MaterialTheme.typography.labelLarge,
+                    color = androidx.compose.ui.graphics.Color.White)
+            }
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.bodyLarge)
                 if (detail.isNotEmpty()) Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis,

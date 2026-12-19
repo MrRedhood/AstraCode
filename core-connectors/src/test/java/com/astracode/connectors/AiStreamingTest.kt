@@ -9,6 +9,17 @@ import org.json.JSONObject
 
 class AiStreamingTest {
     @Test
+    fun onlyPublicSummariesEnterActivity() {
+        val events = ActivityRecorder()
+        val stream = AiStreamAccumulator(AiProvider.OPENAI)
+        stream.accept("""{"type":"response.reasoning_text.delta","delta":"ignore"}""",events::accept)
+        stream.accept("""{"type":"response.reasoning_summary_text.done","text":"Compared two layouts."}""",events::accept)
+        stream.accept("""{"type":"response.output_text.delta","delta":"Answer"}""",events::accept)
+        assertEquals("Answer",stream.result().text)
+        assertEquals(listOf(MessageActivity(ActivityKind.SUMMARY,"Compared two layouts.")),events.snapshot())
+    }
+
+    @Test
     fun parsesOpenAiTextAndFragmentedFunctionArguments() {
         val accumulator = AiStreamAccumulator(AiProvider.OPENAI)
         accumulator.accept("""{"type":"response.output_text.delta","delta":"Working"}""")
@@ -48,6 +59,20 @@ class AiStreamingTest {
             )
         }
         assertTrue(!error.retryable)
+    }
+
+    @Test
+    fun joinsPublishedGeminiSummariesAndIgnoresSignatures() {
+        val events = ActivityRecorder()
+        val stream = AiStreamAccumulator(AiProvider.GOOGLE_GEMINI)
+        stream.accept("""{"event_type":"step.delta","delta":{"type":"thought_signature","signature":"ignore"}}""",events::accept)
+        listOf("Checked ", "layout").forEach { part ->
+            stream.accept("""{"event_type":"step.delta","delta":{"type":"thought_summary","content":{"type":"text","text":"$part"}}}""",events::accept)
+        }
+        stream.accept("""{"event_type":"step.delta","delta":{"type":"text","text":"Done"}}""",events::accept)
+        stream.accept("""{"event_type":"interaction.completed","interaction":{"id":"test"}}""",events::accept)
+        assertEquals("Done",stream.result().text)
+        assertEquals(listOf(MessageActivity(ActivityKind.SUMMARY,"Checked layout")),events.snapshot())
     }
 
     @Test
