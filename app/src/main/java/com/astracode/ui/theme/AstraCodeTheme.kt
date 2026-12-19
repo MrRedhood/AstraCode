@@ -97,7 +97,10 @@ fun AstraCodeTheme(content: @Composable () -> Unit) {
         Palette.PLUM -> plum
         Palette.INK -> ink
     }
-    CompositionLocalProvider(LocalAppearance provides appearance) {
+    CompositionLocalProvider(
+        LocalAppearance provides appearance,
+        androidx.compose.material3.LocalContentColor provides colors.onBackground,
+    ) {
         MaterialTheme(
             colorScheme = colors,
             typography = Typography(),

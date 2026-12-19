@@ -91,11 +91,17 @@ def main():
     opened = screen("home-project")
     tap(opened, "Projects")
     project = screen("project")
+    tap(project, "Open workspace explorer")
+    screen("project-tree")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
     tap(project, "index.html")
     screen("editor")
     adb("shell", "wm", "size", "1514x1536")
     time.sleep(3)
-    screen("wide")
+    wide = screen("wide")
+    if not any(node.get("text") == "Explorer" for node in wide.iter()):
+        raise RuntimeError("Editor did not adapt to the expanded window")
 
 
 def capture_chat():

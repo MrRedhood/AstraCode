@@ -51,6 +51,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Archive
@@ -4414,6 +4417,7 @@ private fun FileManagementScreen(
                 .padding(padding),
         ) {
             AppTopBar(
+                navigate = ::navigate,
                 openedFile = selectedDocument?.name ?: openedFile,
                 dirty = !standaloneDocumentLoading &&
                     (openedFile != null || selectedDocument != null) && editorText != savedText,
@@ -4779,7 +4783,10 @@ private fun FileManagementScreen(
             },
         )
     }
-    if (!hasModalUi && LocalAppearance.current.assistant) {
+    val display = androidx.compose.ui.platform.LocalConfiguration.current
+    val hasEditorRail = openedFile != null && selectedDocument == null &&
+        display.screenWidthDp >= 680 && display.screenHeightDp >= 560
+    if (!hasModalUi && !hasEditorRail && LocalAppearance.current.assistant) {
         FloatingAiAssistantButton(
             homeMark = if (home) markBounds else null,
             preferences = aiPreferences,
@@ -7668,6 +7675,7 @@ private fun FileManagementScreen(
 
 @Composable
 private fun AppTopBar(
+    navigate: (Destination) -> Unit,
     openedFile: String?,
     dirty: Boolean,
     canSave: Boolean = true,
@@ -7677,6 +7685,7 @@ private fun AppTopBar(
     onSearch: () -> Unit,
     onOpenWorkspaceTree: () -> Unit,
 ) {
+    val wide = openedFile != null && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 680
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -7696,6 +7705,7 @@ private fun AppTopBar(
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
             }
         }
+        if (wide) Brand(Modifier.padding(end = 18.dp))
         if (openedFile == null) {
             Brand(Modifier.weight(1f))
             IconButton(onSearch,Modifier.testTag("bottom-nav-search")) {
@@ -7717,6 +7727,12 @@ private fun AppTopBar(
                 letterSpacing = 1.1.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+        }
+        if (wide) {
+            IconButton({ navigate(Destination.BUILD) },Modifier.glass()) { Icon(Icons.Outlined.PlayArrow,"Build project") }
+            IconButton({ navigate(Destination.TERMINAL) }) { Icon(Icons.Outlined.Terminal,"Project terminal") }
+            IconButton({ navigate(Destination.GIT) }) { Icon(Icons.Outlined.AccountTree,"Project source control") }
+            IconButton(onSearch) { Icon(Icons.Filled.Search,"Search workspace") }
         }
         IconButton(onClick = onOpenWorkspaceTree, modifier = Modifier.testTag("open-workspace-tree-button")) {
             Icon(Icons.Filled.FolderOpen, contentDescription = "Open workspace explorer")

@@ -17,6 +17,8 @@ Requirements: [Project.md](Project.md)
 
 ## Status and evidence
 
+[ab9ea88](https://github.com/MrRedhood/AstraCode/commit/ab9ea887034f26da5dacf596410addd9abf0be0a) passed [348 JVM and 31 Python checks](https://github.com/MrRedhood/AstraCode/actions/runs/50453988910), [30 Android 8 tests](https://github.com/MrRedhood/AstraCode/actions/runs/50453988906), [57 Android 16 tests](https://github.com/MrRedhood/AstraCode/actions/runs/50453988896), [Android CI](https://github.com/MrRedhood/AstraCode/actions/runs/50453988956) and [APK assembly](https://github.com/MrRedhood/AstraCode/actions/runs/50453989011). The emulator captures revealed a return to Home during resizing and low contrast in the isolated chat fixture. The follow-up preserves the active Compose window during size changes and sets a theme-wide foreground color. The screenshot job now checks for Explorer after expanding the editor.
+
 [Project.md](Project.md) describes the target product. The table below separates code in the repository from outstanding verification. See [main branch runs](https://github.com/MrRedhood/AstraCode/actions?query=branch%3Amain) for each revision.
 
 - [Android 16 UI tests](https://github.com/MrRedhood/AstraCode/actions/runs/50227588585) passed on the earlier chat, editor and build revision. [Android 8 instrumentation](https://github.com/MrRedhood/AstraCode/actions/runs/50285245001), [module tests and assembly](https://github.com/MrRedhood/AstraCode/actions/runs/50285245233) and [repository and JVM checks](https://github.com/MrRedhood/AstraCode/actions/runs/50285244941) passed at 9a44b35. This covers the Android cache path fix, journal privacy and Git commit on API 26.

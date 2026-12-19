@@ -4,6 +4,8 @@ package com.astracode.app
 
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.GridView
 import com.astracode.ui.theme.*
 import com.astracode.connectors.ActivityRecorder
 import com.astracode.connectors.MessageActivity
@@ -677,7 +679,7 @@ internal fun AiChatScreen(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (messages.isEmpty() && !isSending && chatError == null) {
                     item {
@@ -786,6 +788,11 @@ internal fun AiChatScreen(
                 enabled = !isSending && !opening,
                 onValueChange = ::updateDraft,
                 onAttach = { showAttachmentTray = !showAttachmentTray },
+                onDocument = {
+                    showAttachmentTray = false
+                    documentPicker.launch(arrayOf("text/*","application/json","application/xml","application/yaml"))
+                },
+                onActions = { showAttachmentTray = false; updateDraft("/" + draft.removePrefix("/")) },
                 onSend = { showAttachmentTray = false; sendJob = scope.launch { sendCurrentMessage() } },
                 onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },
                 sending = isSending,
@@ -1079,7 +1086,7 @@ private fun ChatMessageItem(
                     DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) }, onClick = { menuExpanded = false; onDelete() })
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (message.estimatedInputTokens != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 message.estimatedInputTokens?.let { Text("~" + it + " tokens", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelSmall) }
                 Icon(Icons.Filled.Check, contentDescription = "Saved", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             }
@@ -1109,7 +1116,7 @@ private fun ChatMessageItem(
             }
             WorkTimeline(message.activity)
             MessageBody(message.content,review)
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (message.durationMillis != null || message.estimatedInputTokens != null) Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 message.durationMillis?.let { Text(String.format(Locale.getDefault(), "%.1f s", it / 1000.0), color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelSmall) }
                 message.estimatedInputTokens?.let { Text("~" + it + " input tokens", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelSmall) }
             }
@@ -1206,6 +1213,8 @@ private fun ChatComposer(
     enabled: Boolean,
     onValueChange: (String) -> Unit,
     onAttach: () -> Unit,
+    onDocument: () -> Unit,
+    onActions: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     sending: Boolean,
@@ -1214,7 +1223,7 @@ private fun ChatComposer(
         .then(Modifier.background(Iris.copy(.07f)))) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             IconButton(onClick = onAttach, enabled = enabled, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.Add, contentDescription = "Attach text or dictate", tint = MaterialTheme.colorScheme.onSurface)
+                Icon(Icons.Filled.AutoAwesome, contentDescription = "Attach text or dictate", tint = Lilac)
             }
             Box(modifier = Modifier.weight(1f).heightIn(min = 40.dp, max = 108.dp), contentAlignment = Alignment.CenterStart) {
                 if (value.isBlank()) Text("Ask AstraCode…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
@@ -1227,6 +1236,10 @@ private fun ChatComposer(
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.onSurface),
                     maxLines = 4,
                 )
+            }
+            if (enabled && value.isEmpty() && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 370) {
+                IconButton(onDocument,Modifier.size(36.dp)) { Icon(Icons.Outlined.AttachFile,"Attach file",Modifier.size(19.dp)) }
+                IconButton(onActions,Modifier.size(36.dp)) { Icon(Icons.Outlined.GridView,"Prompt commands",Modifier.size(19.dp)) }
             }
             if (sending) {
                 IconButton(onClick = onStop, modifier = Modifier.size(42.dp)) {

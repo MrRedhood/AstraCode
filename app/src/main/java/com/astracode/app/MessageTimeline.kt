@@ -73,7 +73,7 @@ internal fun WorkTimeline(entries: List<MessageActivity>) {
                     PROPOSED -> Icons.Outlined.Difference
                     else -> Icons.Outlined.Code
                 }
-                Row(Modifier.fillMaxWidth().clickable { detail = if (detail == i) -1 else i }
+                Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).clickable { detail = if (detail == i) -1 else i }
                     .testTag("action-$i").padding(vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (detail == i) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,null,Modifier.size(15.dp))
@@ -83,12 +83,17 @@ internal fun WorkTimeline(entries: List<MessageActivity>) {
                             PROPOSED -> Lilac
                             else -> Mint
                         })
-                    Column(Modifier.weight(1f)) {
-                        Text(kind.label + if (entry.succeeded) "" else " · incomplete",fontWeight = FontWeight.SemiBold,
-                            style = MaterialTheme.typography.labelMedium)
-                        if (entry.detail.isNotBlank()) Text(entry.detail,style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,maxLines = if (detail == i) Int.MAX_VALUE else 1,
-                            overflow = TextOverflow.Ellipsis)
+                    val label = kind.label + if (entry.succeeded) "" else " · incomplete"
+                    if (detail == i || !entry.succeeded) {
+                        Column(Modifier.weight(1f)) {
+                            Text(label,fontWeight = FontWeight.SemiBold,style = MaterialTheme.typography.labelMedium)
+                            Text(entry.detail,style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        Text(label,fontWeight = FontWeight.SemiBold,style = MaterialTheme.typography.labelMedium)
+                        Text(entry.detail,Modifier.weight(1f),style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,maxLines = 1,overflow = TextOverflow.Ellipsis)
                     }
                     entry.elapsedMs?.let { Text("$it ms",style = MaterialTheme.typography.labelSmall, color = Lilac) }
                 }
@@ -104,7 +109,7 @@ internal fun WorkTimeline(entries: List<MessageActivity>) {
                 if (showFiles) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     files.forEach { entry ->
                         val index = entries.indexOf(entry)
-                        Column(Modifier.widthIn(max = 164.dp).glass().clickable { detail = index }.padding(10.dp)) {
+                        Column(Modifier.widthIn(min = 90.dp,max = 164.dp).glass().clickable { detail = index }.padding(8.dp)) {
                             Icon(Icons.Outlined.Code,null,Modifier.size(21.dp),Aurora)
                             Text(entry.detail.substringAfterLast('/'),maxLines = 1,overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelMedium)
