@@ -4825,6 +4825,70 @@ private fun FileManagementScreen(
                 conversationStore = aiConversationStore,
                 preferences = aiPreferences,
                 draftStore = chatDrafts,
+                access = ChatAccess(
+                    editor = selectedDocument?.name ?: openedFile,
+                    directory = terminalWorkingDirectory,
+                    openTerminal = {
+                        showAiChat = false
+                        returnToChat = true
+                        terminalSource = null
+                        showTerminalPanel = true
+                    },
+                    execute = { call ->
+                        val path = call.input
+                        when (call.tool) {
+                            ChatTool.BUILD -> buildOutput.takeLast(5200).ifEmpty { "No build output yet" }
+                            ChatTool.LIST, ChatTool.READ -> withContext(Dispatchers.IO) {
+                                require(isSafeWorkspaceRelativePath(path, allowEmpty = call.tool == ChatTool.LIST))
+                                if (call.tool == ChatTool.LIST) {
+                                    storage.listDirectory(path).asSequence().filter {
+                                        !WorkspaceSafety.isReservedPath(it.path) &&
+                                            (it.type == FileEntryType.DIRECTORY || isAiWorkspaceTextFile(it.path))
+                                    }.take(100).joinToString("\n") {
+                                        it.path + if (it.type == FileEntryType.DIRECTORY) "/" else ""
+                                    }
+                                } else {
+                                    require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
+                                    val entry = findWorkspaceEntry(storage, path)
+                                    require(entry != null && entry.readable && entry.type == FileEntryType.FILE &&
+                                        entry.sizeBytes in 0L..98304L) { "Choose a readable file under 96 KiB" }
+                                    storage.readText(path).text
+                                }
+                            }
+                            ChatTool.EDITOR, ChatTool.REPLACE -> {
+                                val active = selectedDocument?.name ?: openedFile ?: error("Open an editor file first")
+                                require(isAiWorkspaceTextFile(active) && !containsLikelyEmbeddedSecret(editorText))
+                                if (selectedDocument == null) require(activeEditorTab?.isLoading == false)
+                                if (call.tool == ChatTool.EDITOR) {
+                                    "$active\n$editorText"
+                                } else {
+                                    require(selectedDocument?.writable != false && editorText.length <= 100000)
+                                    val latest = if (selectedDocument != null) standaloneEditorText else
+                                        editorTabs.firstOrNull { it.path == active }?.text
+                                    check(latest == editorText) { "The editor changed. Read it again." }
+                                    check(updateCurrentEditorText(active, replaceUnique(editorText, path, call.replacement)))
+                                    "Updated editor buffer for $active"
+                                }
+                            }
+                            ChatTool.TERMINAL -> {
+                                check(!terminalBusy) { "Terminal is busy" }
+                                val runner = terminalRunner.getOrThrow()
+                                val directory = File(terminalWorkingDirectory)
+                                terminalBusy = true
+                                try {
+                                    val result = withContext(Dispatchers.IO) {
+                                        runner.execute(path, directory, timeoutMillis = 30_000L)
+                                    }
+                                    val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
+                                    val log = status + "\n" + result.standardOutput + "\n" + result.standardError
+                                    terminalOutput = (terminalOutput + "\n$ " + path + "\n" + log).takeLast(96 * 1024)
+                                    log
+                                } finally { terminalBusy = false }
+                            }
+                            else -> error("Unsupported workspace operation")
+                        }
+                    },
+                ),
                 onReviewCommand = { turn, code ->
                     terminalCommand = code
                     terminalSource = turn

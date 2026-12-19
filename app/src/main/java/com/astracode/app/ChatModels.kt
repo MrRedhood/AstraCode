@@ -64,11 +64,12 @@ internal fun ChatModels(
     startConnection: Boolean,
     onSelect: (ChatRoute) -> Unit,
     onDismiss: () -> Unit,
+    startProviders: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     var provider by remember { mutableStateOf(current.provider) }
     var cli by remember { mutableStateOf(current.cli) }
-    var providers by remember { mutableStateOf(false) }
+    var providers by remember { mutableStateOf(startProviders) }
     var connecting by remember { mutableStateOf(startConnection) }
     var refresh by remember { mutableIntStateOf(0) }
     var query by remember(provider, cli) { mutableStateOf("") }

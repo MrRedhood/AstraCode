@@ -60,14 +60,21 @@ class AiChatScreenUiTest {
                 }
             }
 
-            composeRule.onNodeWithText("Chat Stream").assertIsDisplayed()
+            composeRule.onNodeWithText("What’s on your mind?").assertIsDisplayed()
             composeRule.onAllNodesWithText("Prompts").assertCountEquals(0)
-            composeRule.onNodeWithContentDescription("AI settings").assertIsDisplayed()
-            composeRule.onNodeWithContentDescription("Provider connection").assertIsDisplayed()
-            composeRule.onNodeWithContentDescription("Close AI chat").assertIsDisplayed()
-            composeRule.onNodeWithText("Ask AstraCode…").assertExists()
+            composeRule.onNodeWithContentDescription("Chat menu").performClick()
+            composeRule.onNodeWithText("AI settings").assertIsDisplayed()
+            composeRule.onNodeWithText("Close AI chat").assertIsDisplayed()
+            composeRule.onNodeWithText("Provider connection").performClick()
+            composeRule.onNodeWithText("Cancel").performClick()
+            composeRule.onNodeWithText("Tools").performClick()
+            composeRule.onNodeWithText("Web search").assertExists()
+            composeRule.onNodeWithText("Turn off all").performScrollTo().performClick()
+            composeRule.onNodeWithText("Save").performClick()
+            assertTrue(preferences.getStringSet("chat-tools-ui-test-workspace", null)?.isEmpty() == true)
+            composeRule.onNodeWithText("Ask AstraCode anything…").assertExists()
 
-            composeRule.onNodeWithText("Models").performClick()
+            composeRule.onNodeWithTag("chat-active-model").performClick()
             composeRule.onNodeWithText("AI model").assertIsDisplayed()
             composeRule.onNodeWithTag("ai-provider-openai").assertIsDisplayed()
             composeRule.onNodeWithTag("ai-manual-model-toggle").performClick()
@@ -76,7 +83,7 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithContentDescription("Close model selector").assertExists()
             composeRule.onNodeWithContentDescription("Close model selector").performClick()
 
-            composeRule.onNodeWithText("History").performClick()
+            composeRule.onNodeWithContentDescription("History").performClick()
             composeRule.onNodeWithText("Conversations").assertIsDisplayed()
             composeRule.waitUntil(5_000) {
                 composeRule.onAllNodesWithText("No conversations in this workspace yet.")
@@ -110,7 +117,7 @@ class AiChatScreenUiTest {
             }
             composeRule.onNodeWithTag("ai-chat-composer").performTextReplacement("updated draft")
             composeRule.waitUntil(10_000) { recovery.draft(workspace, null) == "updated draft" }
-            composeRule.onNodeWithText("History").performClick()
+            composeRule.onNodeWithContentDescription("History").performClick()
             composeRule.onNodeWithTag("chat-draft-recovery").assertIsDisplayed().performClick()
             composeRule.waitUntil(10_000) { recovery.draft(workspace, null) == null }
             assertEquals(false, prefs.getBoolean("save_drafts_" + workspace, true))
@@ -191,14 +198,15 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("provider-option-groq").performScrollTo().performClick()
             composeRule.onNodeWithContentDescription("Close model selector").performClick()
             assertEquals(null, prefs.getString("provider", null))
-            composeRule.onNodeWithText("Models").performClick()
+            composeRule.onNodeWithTag("chat-active-model").performClick()
             composeRule.onNodeWithTag("ai-provider-openai").performClick()
             composeRule.onNodeWithTag("provider-option-groq").performScrollTo().performClick()
             composeRule.onNodeWithTag("ai-manual-model-toggle").performClick()
             composeRule.onNodeWithTag("ai-manual-model-input").performTextInput("custom-test")
             composeRule.onNodeWithText("Use").performClick()
             composeRule.onNodeWithText("unsent").assertExists()
-            composeRule.onNodeWithText("Groq · custom-test").assertExists()
+            composeRule.onNodeWithText("Groq").assertExists()
+            composeRule.onNodeWithText("custom-test").assertExists()
             assertEquals("groq", prefs.getString("provider", null))
             assertEquals("custom-test", prefs.getString("model_groq", null))
         } finally { store.close() }
@@ -316,8 +324,9 @@ class AiChatScreenUiTest {
             prefs.edit().clear().putString("active_ai_thread_" + workspace,thread.id).commit()
             store.appendMessage(thread.id,AiConversationRole.USER,"Add a dark theme to the project.")
             store.appendMessage(thread.id,AiConversationRole.ASSISTANT,
-                "## Theme updated\n\nThe **dark theme** now follows the *system setting*.\n\n- Updated \u0060style.css\u0060\n- Kept the existing layout",
-                providerId = "openai",modelId = "UI test fixture",activity = listOf(
+                "## Theme updated\n\nThe **dark theme** now follows the *system setting*.\n\n- Updated \u0060style.css\u0060\n- Kept the existing layout\n\n```css\nbody { color: #ffffff; }\n```",
+                providerId = "openai",modelId = "GPT-4o",durationMillis = 42000L,activity = listOf(
+                    MessageActivity(ActivityKind.SUMMARY,"Check the page and update the theme while preserving the layout."),
                     MessageActivity(ActivityKind.READ,"index.html",5L),
                     MessageActivity(ActivityKind.EDITED,"style.css"),
                 ))
@@ -332,7 +341,12 @@ class AiChatScreenUiTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("work-timeline").assertExists()
-            composeRule.onNodeWithText("Edited file").assertExists()
+            composeRule.onNodeWithText("Updated").assertExists()
+            composeRule.onNodeWithText("AI Thoughts").assertExists()
+            composeRule.onNodeWithTag("chat-changes").performClick()
+            composeRule.onNodeWithTag("chat-changes").performClick()
+            composeRule.onNodeWithContentDescription("Expand code").performClick()
+            composeRule.onNodeWithContentDescription("Close code").performClick()
             if (InstrumentationRegistry.getArguments().getString("captureSample") == "true") {
                 // Only the fixture's Compose root, never the device or any user conversation.
                 val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
@@ -344,6 +358,33 @@ class AiChatScreenUiTest {
             store.deleteThread(thread.id)
             store.close()
             prefs.edit().clear().commit()
+        }
+    }
+
+    @Test
+    fun textOnlyToolCallsNeedApprovalAndFeedResultsBack() {
+        kotlinx.coroutines.runBlocking {
+            val call = """ASTRA_TOOL {"name":"TERMINAL","input":"pwd"}"""
+            assertEquals(null,ToolCall.parse("Example " + call))
+            assertEquals(null,ToolCall.parse(call + call))
+            assertEquals(null,ToolCall.parse(call.replace("TERMINAL","UNKNOWN")))
+            assertEquals("abZ",replaceUnique("abc","c","Z"))
+            assertTrue(runCatching { replaceUnique("aaa","aa","Z") }.isFailure)
+            var ran = 0
+            val access = ChatAccess(null,"project",{ ran++; "Exit 0\n/project" },{})
+            val enabled = setOf(ChatTool.TERMINAL)
+            val actions = mutableListOf<MessageActivity>()
+            toolTurn("check folder", enabled,"Test",access,{ _,_,_ -> false },{ actions += it }) { call }
+            toolTurn("check folder", emptySet(),"Test",access,{ _,_,_ -> true },{ actions += it }) { call }
+            assertEquals(0,ran)
+            val reply = toolTurn("check folder",enabled,"Test",access,{ _,_,_ -> true },{ actions += it }) {
+                if ("project" in it) "Folder found" else call
+            }
+            assertEquals("Folder found",reply)
+            assertEquals(1,ran)
+            assertEquals(ActivityKind.COMMAND,actions.single().kind)
+            assertTrue(!publicAddress(java.net.InetAddress.getByName("127.0.0.1")))
+            assertTrue(!publicAddress(java.net.InetAddress.getByName("192.168.1.2")))
         }
     }
 

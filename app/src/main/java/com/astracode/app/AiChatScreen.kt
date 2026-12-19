@@ -3,6 +3,12 @@
 package com.astracode.app
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.GridView
@@ -223,6 +229,7 @@ internal fun AiChatScreen(
     onManageAgents: (() -> Unit)? = null,
     draftStore: ChatDrafts? = null,
     onReviewCommand: ((AiConversationMessage, String) -> Unit)? = null,
+    access: ChatAccess? = null,
     onClose: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -236,6 +243,18 @@ internal fun AiChatScreen(
     }
 
     var route by remember(activeWorkspaceId) { mutableStateOf(ChatRoute.read(preferences)) }
+    val latestAccess by rememberUpdatedState(access)
+    val gate = remember(activeWorkspaceId) { ToolGate() }
+    var showTools by remember { mutableStateOf(false) }
+    var lookup by remember { mutableStateOf<Boolean?>(null) }
+    var seen by remember { mutableStateOf<Long?>(null) }
+    var showProviders by remember { mutableStateOf(false) }
+    val options = ChatTool.entries.filter { access != null || it in setOf(ChatTool.SEARCH,ChatTool.WEB) }
+    val toolKey = "chat-tools-$activeWorkspaceId"
+    var enabledTools by remember(activeWorkspaceId) {
+        val saved = preferences.getStringSet(toolKey, null)
+        mutableStateOf(options.filter { saved == null || it.name in saved }.toSet())
+    }
     var showKeyDialog by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -284,6 +303,13 @@ internal fun AiChatScreen(
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!spoken.isNullOrBlank()) updateDraft((draft.trimEnd() + " " + spoken).trimStart())
+    }
+    fun dictate() {
+        runCatching {
+            voice.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+        }.onFailure { chatError = "Install a speech recognizer to dictate messages." }
     }
     val slashSuggestions = remember(draft) {
         val token = draft.takeIf { it.startsWith("/") && !it.contains('\n') }
@@ -532,54 +558,60 @@ internal fun AiChatScreen(
 
             val trace = ActivityRecorder()
             assistant.beginOperation()
-            val response = when {
-                team.isNotEmpty() -> {
-                    activityStatus = "Comparing " + team.size + " agents"
-                    val linux = preferences.getBoolean("cli_debian", false)
-                    compareAgents(team, { activityEvents = it }) { worker ->
-                        val destination = worker.route
-                        val prompt = "Respond as ${worker.role}.\n$question"
-                        val cli = destination.cli
-                        if (cli != null) {
-                            PhoneRuntime.ask(context, cli, linux, destination.model, cliPrompt(historyContext, prompt))
-                        } else withContext(Dispatchers.IO) {
-                            assistant.sendChatMessage(destination.provider, destination.model, worker.baseUrl,
-                                historyContext, prompt)
+            val completed = mutableListOf<MessageActivity>()
+            val linux = preferences.getBoolean("cli_debian", false)
+            suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean): String {
+                val label = destination.label + " · " + destination.modelLabel
+                return toolTurn(task, enabledTools, label, latestAccess, { title, body, action ->
+                    streamedText = ""
+                    activityStatus = title
+                    gate.review(title, body, action)
+                }, { item ->
+                    completed += item
+                    activityEvents = (activityEvents + item.kind.label).takeLast(8)
+                }) { prompt ->
+                    val history = AiSecretRedactor.redact(historyContext).content.takeLast((47900 - prompt.length).coerceAtLeast(0))
+                    val cli = destination.cli
+                    if (cli != null) {
+                        activityStatus = "Waiting for " + cli.title
+                        PhoneRuntime.ask(context, cli, linux, destination.model, cliPrompt(history, prompt))
+                    } else if (!stream) withContext(Dispatchers.IO) {
+                        assistant.sendChatMessage(destination.provider, destination.model, endpoint, history, prompt)
+                    } else kotlinx.coroutines.coroutineScope {
+                        streamedText = ""
+                        val channel = Channel<AiStreamEvent>(64)
+                        val collector = launch {
+                            for (event in channel) {
+                                trace.accept(event)
+                                when (event) {
+                                    is AiStreamEvent.TextDelta -> streamedText = (streamedText + event.text).takeLast(64_000)
+                                    is AiStreamEvent.Status -> activityStatus = event.message
+                                    is AiStreamEvent.ToolStarted -> activityEvents = (activityEvents + event.name).takeLast(8)
+                                    is AiStreamEvent.ToolFinished -> Unit
+                                    is AiStreamEvent.Usage -> usage = event.usage
+                                }
+                            }
+                        }
+                        collector.invokeOnCompletion { channel.cancel() }
+                        try {
+                            withContext(Dispatchers.IO) {
+                                assistant.sendChatMessage(provider, model, baseUrl,
+                                    history, prompt) { event ->
+                                    ensureActive()
+                                    channel.trySendBlocking(event)
+                                }
+                            }
+                        } finally {
+                            channel.close()
+                            collector.join()
                         }
                     }
                 }
-                local != null -> {
-                    activityStatus = "Waiting for " + local.title
-                    PhoneRuntime.ask(context, local, preferences.getBoolean("cli_debian", false), model,
-                        cliPrompt(historyContext, question))
-                }
-                else -> kotlinx.coroutines.coroutineScope {
-                    val channel = Channel<AiStreamEvent>(64)
-                    val collector = launch {
-                        for (event in channel) {
-                            trace.accept(event)
-                            when (event) {
-                                is AiStreamEvent.TextDelta -> streamedText = (streamedText + event.text).takeLast(64_000)
-                                is AiStreamEvent.Status -> activityStatus = event.message
-                                is AiStreamEvent.ToolStarted -> activityEvents = (activityEvents + event.name).takeLast(8)
-                                is AiStreamEvent.ToolFinished -> Unit
-                                is AiStreamEvent.Usage -> usage = event.usage
-                            }
-                        }
-                    }
-                    collector.invokeOnCompletion { channel.cancel() }
-                    try {
-                        withContext(Dispatchers.IO) {
-                            assistant.sendChatMessage(provider, model, baseUrl,
-                                AiSecretRedactor.redact(historyContext).content, question) { event ->
-                                ensureActive()
-                                channel.trySendBlocking(event)
-                            }
-                        }
-                    } finally {
-                        channel.close()
-                        collector.join()
-                    }
+            }
+            val response = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
+                activityStatus = "Comparing " + team.size + " agents"
+                compareAgents(team, { activityEvents = it }) { worker ->
+                    reply(worker.route, worker.baseUrl, "Respond as " + worker.role + ".\n" + question, false)
                 }
             }
             val assistantMessage = withContext(Dispatchers.IO) {
@@ -587,7 +619,7 @@ internal fun AiChatScreen(
                     threadId = thread.id,
                     role = AiConversationRole.ASSISTANT,
                     content = response,
-                    activity = trace.snapshot() + if (team.isEmpty()) emptyList() else activityEvents.map {
+                    activity = trace.snapshot() + completed + if (team.isEmpty()) emptyList() else activityEvents.map {
                         MessageActivity(ActivityKind.TASK, it, succeeded = it.endsWith(" · done"))
                     },
                     providerId = actualId,
@@ -655,30 +687,28 @@ internal fun AiChatScreen(
         },
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding(),
+            modifier = Modifier.fillMaxSize().background(Color(0xFF090813)).statusBarsPadding().navigationBarsPadding().imePadding(),
         ) {
             Box {
-            Sky(Modifier.fillMaxWidth().height(105.dp))
-            ChatTopBar(
-                team = if (compare) "Team on" else "Team",
-                onTeam = { showTeam = true },
-                onHistory = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
-                providerName = if (compare) "Team" else route.label,
-                modelName = if (compare) "${workers.size} agents" else route.modelLabel,
-                enabled = !isSending && !opening,
-                title = currentThread?.title ?: "Chat Stream",
-                onSelectModel = { showModelSheet = true },
-                onSettings = onOpenWorkspacePlanner,
-                onProviderSettings = { showKeyDialog = true },
-                onClose = onClose,
-            )
+                Sky(Modifier.fillMaxWidth().height(94.dp))
+                ChatBar(
+                    provider = if (compare) "Team" else route.label,
+                    model = if (compare) "${workers.size} agents" else route.modelLabel,
+                    count = workers.size, enabled = !isSending && !opening, active = enabledTools.isNotEmpty(),
+                    notices = messages.lastOrNull { it.activity.isNotEmpty() }?.id?.let { it != seen } == true,
+                    history = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
+                    search = { lookup = false },
+                    inbox = { seen = messages.lastOrNull { it.activity.isNotEmpty() }?.id; lookup = true },
+                    connection = { showKeyDialog = true }, settings = onOpenWorkspacePlanner, close = onClose,
+                    providers = { showProviders = true }, models = { showModelSheet = true },
+                    tools = { showTools = true }, skills = { if (shelf != null) showSkills = true else showTools = true },
+                    team = { showTeam = true }, newChat = ::createNewConversation,
+                )
             }
-            Divider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.7.dp)
-
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 7.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (messages.isEmpty() && !isSending && chatError == null) {
@@ -686,7 +716,8 @@ internal fun AiChatScreen(
                         Column(Modifier.fillMaxWidth().padding(top = 36.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Icon(Icons.Filled.AutoAwesome, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text("What are you building?", style = MaterialTheme.typography.titleLarge)
+                            Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
+                            Text("Ask about anything", color = Lilac, style = MaterialTheme.typography.bodyMedium)
                             TextButton(onClick = onOpenWorkspacePlanner) { Text("Plan a workspace change") }
                         }
                     }
@@ -757,11 +788,7 @@ internal fun AiChatScreen(
                     }
                     QuickChip("Dictate", Icons.Filled.Mic) {
                         showAttachmentTray = false
-                        runCatching {
-                            voice.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-                        }.onFailure { chatError = "Install a speech recognizer to dictate messages." }
+                        dictate()
                     }
                     QuickChip("Commands", Icons.Filled.Code) { showAttachmentTray = false; updateDraft("/" + draft) }
                 }
@@ -792,7 +819,11 @@ internal fun AiChatScreen(
                     showAttachmentTray = false
                     documentPicker.launch(arrayOf("text/*","application/json","application/xml","application/yaml"))
                 },
-                onActions = { showAttachmentTray = false; updateDraft("/" + draft.removePrefix("/")) },
+                onVoice = ::dictate,
+                onTerminal = access?.openTerminal,
+                onActions = { showTools = true },
+                onSkills = shelf?.let { { showSkills = true } },
+                onAgents = { showTeam = true },
                 onSend = { showAttachmentTray = false; sendJob = scope.launch { sendCurrentMessage() } },
                 onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },
                 sending = isSending,
@@ -800,9 +831,22 @@ internal fun AiChatScreen(
         }
     }
 
-    if (showModelSheet || showKeyDialog) {
+    gate.pending?.let { ReviewTool(it) }
+    lookup?.let { activity ->
+        ChatLookup(messages, activity, chatError ?: activityStatus, { lookup = null }) { index ->
+            lookup = null
+            scope.launch { listState.animateScrollToItem(index) }
+        }
+    }
+    if (showTools) ToolSettings(options, enabledTools, { selected ->
+        enabledTools = selected
+        preferences.edit().putStringSet(toolKey, selected.map { it.name }.toSet()).apply()
+        showTools = false
+    }, { showTools = false })
+    if (showModelSheet || showKeyDialog || showProviders) {
         ChatModels(route, preferences, assistant, showKeyDialog,
             onSelect = { chosen ->
+                showProviders = false
                 route = chosen
                 route.persist(preferences, currentThread?.id)
                 showKeyDialog = false
@@ -810,7 +854,7 @@ internal fun AiChatScreen(
                 workers = emptyList()
                 chatError = null
             },
-            onDismiss = { showKeyDialog = false; showModelSheet = false })
+            onDismiss = { showKeyDialog = false; showModelSheet = false; showProviders = false }, startProviders = showProviders)
     }
     if (showSkills && shelf != null) ProjectSkillPicker(shelf) { showSkills = false }
     if (showTeam) {
@@ -889,42 +933,6 @@ internal fun AiChatScreen(
             },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } },
         )
-    }
-}
-
-@Composable
-private fun ChatTopBar(
-    enabled: Boolean, title: String, providerName: String, modelName: String, team: String,
-    onSelectModel: () -> Unit, onSettings: () -> Unit, onProviderSettings: () -> Unit,
-    onHistory: () -> Unit, onTeam: () -> Unit, onClose: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClose) { Icon(Icons.Filled.Close, "Close AI chat") }
-            Brand(Modifier.weight(1f))
-            IconButton(onProviderSettings, enabled = enabled) { Icon(Icons.Filled.Key, "Provider connection") }
-            IconButton(onSettings, enabled = enabled) { Icon(Icons.Filled.Tune, "AI settings") }
-        }
-        Row(Modifier.padding(bottom = 8.dp),verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.weight(1f).glass().clickable(enabled = enabled,onClick = onSelectModel)
-                .testTag("chat-active-model").padding(horizontal = 10.dp,vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Models",style = MaterialTheme.typography.labelSmall,color = Lilac)
-                    Text("$providerName · $modelName",style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Icon(Icons.Filled.ExpandMore,"Switch model",Modifier.size(17.dp))
-            }
-            TextButton(onTeam,enabled = enabled,modifier = Modifier.glass(team == "Team on")) {
-                Icon(Icons.Filled.Groups,null,Modifier.size(17.dp))
-                Text(" " + team)
-            }
-            TextButton(onHistory,enabled = enabled,modifier = Modifier.glass()) { Text("History") }
-        }
-        Text(title,Modifier.padding(start = 6.dp,bottom = 5.dp),color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall,maxLines = 1,overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1068,17 +1076,11 @@ private fun ChatMessageItem(
     var menuExpanded by remember(message.id) { mutableStateOf(false) }
     val isUser = message.role == AiConversationRole.USER
     if (isUser) {
-        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("You  ·  " + formatTime(message.createdAtEpochMillis), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-            Box {
-                Surface(
-                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp),
-                    color = Color(0xFF28213E),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Iris.copy(.32f)),
-                    modifier = Modifier.fillMaxWidth(0.86f).combinedClickable(onClick = {}, onLongClick = { menuExpanded = true }),
-                ) {
-                    Text(message.content, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp))
-                }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Top) {
+            Box(Modifier.weight(1f, false).padding(start = 42.dp)) {
+                Text(message.content, color = Color.White, fontSize = 14.sp, lineHeight = 19.sp,
+                    modifier = Modifier.chatPane(11, true).combinedClickable(onClick = {}, onLongClick = { menuExpanded = true })
+                        .padding(horizontal = 12.dp, vertical = 8.dp))
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) }, onClick = { menuExpanded = false; onEdit() })
                     DropdownMenuItem(text = { Text("Copy") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) }, onClick = { menuExpanded = false; onCopy() })
@@ -1086,14 +1088,14 @@ private fun ChatMessageItem(
                     DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) }, onClick = { menuExpanded = false; onDelete() })
                 }
             }
-            if (message.estimatedInputTokens != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                message.estimatedInputTokens?.let { Text("~" + it + " tokens", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelSmall) }
-                Icon(Icons.Filled.Check, contentDescription = "Saved", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(7.dp))
+            Box(Modifier.size(31.dp).background(Nova,CircleShape),contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Person, "You",Modifier.size(22.dp),tint = Color.White)
             }
         }
     } else {
-        Column(modifier = Modifier.fillMaxWidth().glass(radius = 18).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Column(Modifier.fillMaxWidth().chatPane(13).padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Box(Modifier.size(27.dp), contentAlignment = Alignment.Center) {
@@ -1101,8 +1103,12 @@ private fun ChatMessageItem(
                     }
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(providerName + " · AstraCode", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("AstraCode", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                message.durationMillis?.let {
+                    Icon(Icons.Filled.Check, "Completed", Modifier.size(14.dp), tint = Mint)
+                    Text(String.format(Locale.getDefault(), "%.1fs",it / 1000.0),fontSize = 11.sp)
                 }
                 Box {
                     IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(34.dp)) {
@@ -1114,12 +1120,9 @@ private fun ChatMessageItem(
                     }
                 }
             }
-            WorkTimeline(message.activity)
+            ChatTrace(message.activity)
             MessageBody(message.content,review)
-            if (message.durationMillis != null || message.estimatedInputTokens != null) Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                message.durationMillis?.let { Text(String.format(Locale.getDefault(), "%.1f s", it / 1000.0), color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelSmall) }
-                message.estimatedInputTokens?.let { Text("~" + it + " input tokens", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelSmall) }
-            }
+            ChatTrace(message.activity, files = true)
         }
     }
 }
@@ -1127,24 +1130,49 @@ private fun ChatMessageItem(
 @Composable
 internal fun CodeMessageCard(language: String, code: String, review: ((String) -> Unit)? = null) {
     val clipboard = LocalClipboardManager.current
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(15.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column {
-            Row(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Code, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(7.dp))
-                Text(language, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+    var expanded by remember(code) { mutableStateOf(false) }
+    val colored = remember(language, code) {
+        val extension = when (language.lowercase()) {
+            "kotlin" -> "kt"
+            "python" -> "py"
+            "javascript" -> "js"
+            "typescript" -> "ts"
+            "shell","bash" -> "sh"
+            else -> language.lowercase()
+        }
+        androidx.compose.ui.text.buildAnnotatedString {
+            append(code)
+            if (code.length <= 24000) findSyntaxHighlightSpans(code, "sample.$extension").forEach {
+                addStyle(it.style, it.start, it.end)
+            }
+        }
+    }
+    @Composable fun panel(full: Boolean) {
+        Column(Modifier.fillMaxWidth().chatPane(9)) {
+            Row(Modifier.fillMaxWidth().background(Color(0xFF242039)).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Code, null, Modifier.size(15.dp))
+                Text(language, Modifier.weight(1f).padding(start = 5.dp),fontSize = 11.sp,maxLines = 1)
                 if (review != null) TextButton({ review(code) }) { Text("Review command") }
-                IconButton(onClick = { clipboard.setText(AnnotatedString(code)) }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy code", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(15.dp))
+                IconButton({ clipboard.setText(AnnotatedString(code)) }, Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.ContentCopy, "Copy code", Modifier.size(15.dp))
+                }
+                IconButton({ expanded = !full }, Modifier.size(32.dp)) {
+                    Icon(if (full) Icons.Filled.Close else Icons.Outlined.OpenInFull,
+                        if (full) "Close code" else "Expand code", Modifier.size(16.dp))
                 }
             }
-            Text(code, color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(13.dp))
+            SelectionContainer {
+                Text(colored, fontFamily = FontFamily.Monospace, fontSize = if (full) 15.sp else 12.sp,
+                    lineHeight = if (full) 22.sp else 16.sp,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = if (full) 1600.dp else 300.dp)
+                        .verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(10.dp))
+            }
         }
+    }
+    panel(false)
+    if (expanded) Dialog({ expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF090813)).statusBarsPadding().navigationBarsPadding().padding(10.dp)) { panel(true) }
     }
 }
 
@@ -1215,46 +1243,51 @@ private fun ChatComposer(
     onAttach: () -> Unit,
     onDocument: () -> Unit,
     onActions: () -> Unit,
+    onVoice: () -> Unit,
+    onTerminal: (() -> Unit)?,
+    onSkills: (() -> Unit)?,
+    onAgents: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     sending: Boolean,
 ) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp,vertical = 9.dp).glass(radius = 17)
-        .then(Modifier.background(Iris.copy(.07f)))) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            IconButton(onClick = onAttach, enabled = enabled, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = "Attach text or dictate", tint = Lilac)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).chatPane(14).padding(7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            IconButton(onAttach,Modifier.size(35.dp).background(Color(0xFF2C2443),CircleShape),enabled = enabled) {
+                Icon(Icons.Filled.Add, "Attach text or dictate",Modifier.size(22.dp))
             }
-            Box(modifier = Modifier.weight(1f).heightIn(min = 40.dp, max = 108.dp), contentAlignment = Alignment.CenterStart) {
-                if (value.isBlank()) Text("Ask AstraCode…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.onSurface),
-                    maxLines = 4,
-                )
-            }
-            if (enabled && value.isEmpty() && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 370) {
-                IconButton(onDocument,Modifier.size(36.dp)) { Icon(Icons.Outlined.AttachFile,"Attach file",Modifier.size(19.dp)) }
-                IconButton(onActions,Modifier.size(36.dp)) { Icon(Icons.Outlined.GridView,"Prompt commands",Modifier.size(19.dp)) }
-            }
-            if (sending) {
-                IconButton(onClick = onStop, modifier = Modifier.size(42.dp)) {
-                    Icon(Icons.Filled.Stop, contentDescription = "Stop response", tint = MaterialTheme.colorScheme.onSurface)
+            Row(Modifier.weight(1f).chatPane(22).padding(start = 10.dp),verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).heightIn(min = 36.dp,max = 100.dp),contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) Text("Ask AstraCode anything…",color = Color(0xFFC5BCD6),fontSize = 13.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                    BasicTextField(value,onValueChange,enabled = enabled,modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(Lilac),maxLines = 4)
                 }
-            } else {
-                Box(Modifier.size(39.dp).background(Nova,RoundedCornerShape(13.dp))
-                    .clickable(enabled = enabled && value.isNotBlank(), onClick = onSend),contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Send, "Send message", tint = Color.White)
+                IconButton(onVoice,Modifier.size(35.dp),enabled = enabled) { Icon(Icons.Filled.Mic,"Dictate message",Modifier.size(19.dp)) }
+            }
+            IconButton(if (sending) onStop else onSend,Modifier.size(36.dp).background(Nova,CircleShape),
+                enabled = sending || enabled && value.isNotBlank()) {
+                Icon(if (sending) Icons.Filled.Stop else Icons.Outlined.Send, if (sending) "Stop response" else "Send message",
+                    Modifier.size(19.dp),tint = Color.White)
+            }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            @Composable fun chip(label: String, icon: ImageVector, action: () -> Unit) {
+                Row(Modifier.chatPane(8).clickable(enabled = enabled,onClick = action).heightIn(min = 29.dp)
+                    .padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon,null,Modifier.size(14.dp))
+                    Text(label,Modifier.padding(start = 4.dp),fontSize = 11.sp, lineHeight = 14.sp)
                 }
             }
+            chip("Files", Icons.Outlined.AlternateEmail,onDocument)
+            if (onTerminal != null) chip("Terminal",Icons.Outlined.Terminal,onTerminal)
+            chip("Tools",Icons.Outlined.ViewInAr,onActions)
+            if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
+            chip("Agents",Icons.Outlined.Group,onAgents)
         }
     }
 }
-
 
 private fun historyGroup(epochMillis: Long): String {
     val now = Calendar.getInstance()

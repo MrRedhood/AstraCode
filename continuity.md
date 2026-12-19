@@ -29,18 +29,15 @@ Requirements: [Project.md](Project.md)
 - Run `python3 -m unittest discover -s tools -t . -p 'test_*.py'` from the repository root. The offline Node.js starter passed through `local_build.py`. The C++ and Android starter checks need CMake with a C++ compiler and SDK 36 with a JDK respectively. A skipped check provides no device evidence.
 - A host build cannot exercise Termux command authorization, hardware limits or vendor login. Test these on ARM64 Android with a disposable starter workspace before relying on a phone build for release.
 
-## Trying a build without replacing an installation
+## Chat and release 0.2.0
 
-The Android APKs workflow uploads each signed APK directly. Open the downloaded APK with Android's installer. Only screenshots and test reports still use ZIP archives. Compare the file with the SHA-256 value in the build summary if a download stops early.
+Chat accepts general questions and retains thread history. The provider and model buttons open separate selections. Search jumps to a message, the bell shows recorded activity, and the overflow menu opens connections, planning and new chats. Public summaries, action results and changed files expand separately. The code viewer uses the editor highlighter.
 
-| Download | Application ID | Purpose |
-|---|---|---|
-| AstraCode-standalone.apk | `com.astracode.standalone` | Release configuration with separate storage. Choose this if regular or Preview is installed. |
-| AstraCode-release.apk | `com.astracode` | Regular release configuration |
-| AstraCode-debug.apk | `com.astracode` | Debugger and development tools |
-| AstraCode-preview.apk | `com.astracode.preview` | Debug configuration with separate storage |
+Tools enables individual text requests for web search, public HTTPS text, project lists and reads, editor inspection and unique replacements, the Android shell and build output. Review each operation before execution and check the excerpt before sending it to a provider. The limit is three calls per model per turn. A model must follow the text format. Search depends on DuckDuckGo availability. Agents in Termux also have their own permission settings. Turn off all tools for plain conversation.
 
-CI signs both release configurations with a temporary installation-test key. Debug builds use the runner's debug key. A different certificate prevents updating the same package. Keep any installation containing important files. All packages can still access shared folders or the same Termux account if configured.
+## Release signing
+
+CI uploads debug and preview. It checks release and standalone using local test copies that stay on the runner. The offline signing artifact contains the unsigned regular APK and Android signing library. Never install the unsigned input. Use the same private AstraCode release key for every update to com.astracode and increase versionCode. The certificate SHA-256 fingerprint is `603A3F9AF8BD2AC924180E26709953E4438ECF781D289866D78264B230B6F3FA`. Earlier CI installations signed by a different key require a backup and clean install.
 
 For repeatable local releases, supply a private keystore outside the checkout using `ASTRA_SIGNING_FILE`, `ASTRA_KEY_ALIAS`, `ASTRA_STORE_PASSWORD` and `ASTRA_KEY_PASSWORD` through your local environment. Run `./gradlew :app:assembleRelease :app:assembleStandalone`. Keep the key and its backup private. Without the file setting, these local builds remain unsigned.
 

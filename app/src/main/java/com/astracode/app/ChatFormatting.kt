@@ -52,7 +52,7 @@ private fun AnnotatedString.Builder.render(node: Node, depth: Int = 0) {
                 else -> append(text)
             }
         }
-        is Heading -> withStyle(SpanStyle(fontSize = (23 - node.level).coerceAtLeast(16).sp, fontWeight = FontWeight.Bold)) { children() }
+        is Heading -> withStyle(SpanStyle(fontSize = (20 - node.level).coerceAtLeast(16).sp, fontWeight = FontWeight.Bold)) { children() }
         is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { children() }
         is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { children() }
         is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { children() }
@@ -123,7 +123,7 @@ internal fun MessageBody(content: String, review: ((String) -> Unit)? = null) {
             runCatching { responseBlocks(content) }.getOrElse { listOf(ResponseBlock(AnnotatedString(content))) }
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         blocks?.forEach { block ->
             val language = block.language
             if (language != null) {
@@ -132,7 +132,7 @@ internal fun MessageBody(content: String, review: ((String) -> Unit)? = null) {
             } else Text(block.text, modifier = if (block.table)
                 Modifier.fillMaxWidth().glass().horizontalScroll(rememberScrollState()).padding(10.dp) else Modifier,
                 color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp,lineHeight = 23.sp))
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp,lineHeight = 19.sp))
         }
     }
 }

@@ -1861,11 +1861,12 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("ai-floating-button").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
             runCatching {
-                composeRule.onNodeWithContentDescription("Close AI chat").assertIsDisplayed()
+                composeRule.onNodeWithContentDescription("Chat menu").assertIsDisplayed()
             }.isSuccess
         }
         composeRule.onAllNodesWithTag("ai-floating-button").assertCountEquals(0)
-        composeRule.onNodeWithContentDescription("Close AI chat").performClick()
+        composeRule.onNodeWithContentDescription("Chat menu").performClick()
+        composeRule.onNodeWithText("Close AI chat").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             runCatching { composeRule.onNodeWithTag("ai-floating-button").assertIsDisplayed() }.isSuccess
         }
