@@ -26,9 +26,7 @@ import java.io.File
 internal class EmbeddedTerminal(context: Context, root: File) :
     TerminalSessionClient, TerminalViewClient {
     private val workspace = root.canonicalFile
-    private val home = File(context.filesDir, "terminal/home")
-    private val temp = File(context.cacheDir, "terminal")
-    private val rc = File(home, ".astracoderc")
+    private val app = context.applicationContext
     private var fontPixels = 0
     private var view: TerminalView? = null
     var session by mutableStateOf<TerminalSession?>(null)
@@ -42,22 +40,13 @@ internal class EmbeddedTerminal(context: Context, root: File) :
         if (session?.isRunning == true) return
         failure = null
         try {
-            check((home.isDirectory || home.mkdirs()) && (temp.isDirectory || temp.mkdirs()))
+            val runtime = TermuxShell.get(app)
             val cwd = File(directory).canonicalFile
             require(cwd.isDirectory && (cwd == workspace || cwd.path.startsWith(workspace.path + "/")))
-            if (!rc.exists()) rc.writeText("""
-                export PS1='AstraCode ${'$'} '
-                alias ll='ls -lah'
-                alias cls='clear'
-                alias project='cd "${'$'}PROJECT"'
-                echo 'AstraCode • Termux terminal • Android shell'
-                echo 'Use toybox to list tools. Type project to return to this workspace.'
-            """.trimIndent() + "\n")
-            val env = listOf("HOME=$home","PROJECT=$workspace","ENV=$rc","TERM=xterm-256color","TMPDIR=$temp",
-                "PATH=/system/bin:/system/xbin","SHELL=/system/bin/sh","LANG=en_US.UTF-8",
-                "ANDROID_ROOT=/system","ANDROID_DATA=/data")
+            val env = runtime.environment(workspace).map { (key,value) -> "$key=$value" }
             ended = false
-            val next = TerminalSession("/system/bin/sh",cwd.path,arrayOf("sh","-i"),env.toTypedArray(),3000,this)
+            val next = TerminalSession(runtime.bash,cwd.path,
+                arrayOf("bash","--noprofile","--rcfile",runtime.init,"-i"),env.toTypedArray(),3000,this)
             next.updateSize(80,24,9,18)
             session = next
         } catch (e: Exception) { failure = e.message ?: "Could not prepare terminal" }
@@ -134,7 +123,7 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Column(modifier.padding(6.dp)) {
         if (active == null) {
-            Note("Start an interactive Android shell using the built-in Termux terminal. The private home and settings stay in AstraCode. Standard Termux pkg packages require the optional companion.")
+            Note("Termux Bash runs inside AstraCode. Use pkg list-all for the offline catalog.")
             terminal.failure?.let { Text(it) }
             Button({ terminal.start(directory) },Modifier.testTag("start-pty")) { Text("Start shell") }
         } else {

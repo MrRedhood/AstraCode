@@ -1,0 +1,89 @@
+"""Package signed-APK executables from Termux's pinned Android 7+ bootstrap.
+Only APK-owned native files are executable. No downloaded code runs at startup.
+"""
+import hashlib, os, pathlib, shutil, subprocess, sys, tempfile, zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+VERSION = "2026.02.12-r1%2Bapt.android-7"
+# Checksums from termux/termux-app app/build.gradle
+ARCHES = [
+    ("arm64-v8a", "aarch64", "ea2aeba8819e517db711f8c32369e89e7c52cee73e07930ff91185e1ab93f4f3"),
+    ("armeabi-v7a", "arm", "a38f4d3b2f735f83be2bf54eff463e86dc32a3e2f9f861c1557c4378d249c018"),
+    ("x86", "i686", "f5bc0b025b9f3b420b5fcaeefc064f888f5f22a0d6fd7090f4aac0c33eb3555b"),
+    ("x86_64", "x86_64", "b7fd0f2e3a4de534be3144f9f91acc768630fc463eaf134ab2e64c545e834f7a"),
+]
+TOOLS = set("""bash curl grep sed gawk awk tar gzip gunzip xz bzip2 diff cmp patch
+find xargs nano less more file which tree zip unzip clear tput strings lsof
+coreutils cat chmod cp cut date dirname du echo env head id ls mkdir mv nproc
+pwd realpath rm rmdir sha256sum sort tail touch tr uname uniq wc whoami
+basename base64 sha1sum sha512sum md5sum comm dirname df expr ln printf
+readlink split stat sync tee test timeout true false sleep seq yes paste rev""".split())
+
+def bundle(args):
+    abi, arch, checksum = args
+    native = out / "libs" / abi
+    native.mkdir(parents=True)
+    path = cache / (checksum + ".zip")
+    if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != checksum:
+        if offline:
+            raise RuntimeError("Cache the Termux bootstrap with an online build first")
+        url = f"https://github.com/termux/termux-packages/releases/download/bootstrap-{VERSION}/bootstrap-{arch}.zip"
+        temp = out / (arch + ".zip")
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(temp), url], check=True)
+        if hashlib.sha256(temp.read_bytes()).hexdigest() != checksum:
+            raise ValueError("Bad Termux checksum for " + arch)
+        temp.replace(path)
+    links = {}
+    assets = out / "assets" / "shell" / abi
+    assets.mkdir(parents=True)
+    with zipfile.ZipFile(path) as z:
+        names = {}
+        for name in sorted(z.namelist()):
+            part = Path(name)
+            if name.startswith("share/doc/") and part.name.lower().startswith(("copyright","license","copying")):
+                if ".." not in part.parts:
+                    (assets / part).parent.mkdir(parents=True, exist_ok=True)
+                    (assets / part).write_bytes(z.read(name))
+            if name.endswith("/xterm-256color") or name.endswith("/cert.pem"):
+                (assets / part.name).write_bytes(z.read(name))
+            if not (name in {"bin/"+t for t in TOOLS} or (str(part.parent)=="lib" and ".so" in part.name)):
+                continue
+            data = z.read(name)
+            if not data.startswith(b"\x7fELF"):
+                continue
+            key = hashlib.sha256(data).hexdigest()
+            so = names.setdefault(key, "libastra_" + arch + "_" + str(len(names)) + ".so")
+            (native / so).write_bytes(data)
+            links[name] = so
+        aliases = [s.split("←") for s in z.read("SYMLINKS.txt").decode().splitlines()]
+        for _ in range(4):
+            for pair in aliases:
+                if len(pair)!=2:
+                    continue
+                target, alias = pair
+                if alias.startswith("lib/") and alias.count("/") == 1 or alias.startswith("bin/") and alias[4:] in TOOLS:
+                    source = os.path.normpath(os.path.join(os.path.dirname(alias),target))
+                    if source in links:
+                        links[alias] = links[source]
+        if "bin/bash" not in links:
+            raise RuntimeError("Missing Termux bash: " + arch)
+        links["bin/sh"] = links["bin/bash"]
+        (assets / "index").write_text("".join(f"{name} {so}\n" for name,so in sorted(links.items())))
+        print("Termux", arch, sorted(x for x in links if x.startswith("bin/")), flush=True)
+
+if __name__ == "__main__":
+    cache = Path(sys.argv[1])
+    offline = sys.argv[2] == "true"
+    cache.mkdir(parents=True,exist_ok=True)
+    dest = cache / hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    if not dest.exists():
+        out = Path(tempfile.mkdtemp(dir=cache))
+        try:
+            with ThreadPoolExecutor(4) as pool:
+                list(pool.map(bundle, ARCHES))
+            if not dest.exists():
+                out.rename(dest)
+        finally:
+            if out.exists():
+                shutil.rmtree(out)

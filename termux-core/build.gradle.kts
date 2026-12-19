@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.nio.file.Files
 plugins { id("com.android.library") }
 
@@ -53,3 +54,17 @@ android {
     }
 }
 dependencies { implementation("androidx.annotation:annotation:1.9.1") }
+
+val bundleScript = file("bootstrap.py")
+val shellCache = File(gradle.gradleUserHomeDir, "astracode/shell")
+val bundleHash = MessageDigest.getInstance("SHA-256")
+    .digest(bundleScript.readBytes()).joinToString("") { "%02x".format(it) }
+val bundleRoot = File(shellCache, bundleHash)
+if (!bundleRoot.isDirectory) {
+    check(ProcessBuilder("python3", bundleScript.absolutePath, shellCache.absolutePath,
+        gradle.startParameter.isOffline.toString()).inheritIO().start().waitFor() == 0)
+}
+android.sourceSets.getByName("main") {
+    jniLibs.srcDir(File(bundleRoot, "libs"))
+    assets.srcDir(File(bundleRoot, "assets"))
+}

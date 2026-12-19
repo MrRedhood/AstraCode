@@ -391,6 +391,20 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun packagedToolsWorkInCommandRunner() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val folder = java.io.File(context.cacheDir,"tool-test").apply { mkdirs() }
+        val runtime = TermuxShell.get(context)
+        val runner = runtime.runner(folder)
+        val result = runner.execute("set -e; bash --version; pkg list-all; pkg install grep; grep --version; printf abc | grep abc")
+        assertTrue("Bash: " + result.standardError + result.standardOutput, result.succeeded)
+        assertTrue(result.standardOutput.contains("GNU bash"))
+        assertTrue(result.standardOutput.contains("GNU grep"))
+        assertTrue(result.standardOutput.trim().endsWith("abc"))
+        assertTrue(!runner.execute("pkg install no-such-tool").succeeded)
+    }
+
+    @Test
     fun interactiveShellRunsInProcessWithoutTermuxApp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val folder = java.io.File(context.cacheDir, "pty-test").apply { mkdirs() }
@@ -403,7 +417,7 @@ class AiChatScreenUiTest {
             composeRule.runOnIdle {
                 assertTrue(terminal.failure ?: "No shell process, pid " + terminal.session?.pid, (terminal.session?.pid ?: 0) > 0)
             }
-            composeRule.runOnIdle { terminal.session!!.write("test -t 0 && echo ok > pty-result\r") }
+            composeRule.runOnIdle { terminal.session!!.write("test -t 0 && test -n \"\$BASH_VERSION\" && pkg list-installed | grep -qx bash && echo ok > pty-result\r") }
             composeRule.waitUntil(8000) { java.io.File(folder,"pty-result").length() > 0 }
             assertEquals("ok",java.io.File(folder,"pty-result").readText().trim())
         } finally {

@@ -203,7 +203,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
     var help by remember { mutableStateOf(false) }
     StudioWindow("Terminal","Run commands, build, and manage your project",Icons.Outlined.Terminal,close) {
         val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-        if (!typing) SegmentBar(listOf("Terminal","Tasks","Logs","Termux"),page) { page = it }
+        if (!typing) SegmentBar(listOf("Quick Run","Tasks","Logs","Termux"),page) { page = it }
         Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = 10.dp).glass()) {
             Row(Modifier.fillMaxWidth().background(Iris.copy(.08f)).padding(start = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -215,7 +215,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
             }
             Text(directory,Modifier.padding(horizontal = 10.dp,vertical = 4.dp),color = Lilac,
                 maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.labelSmall)
-            if (help) Text("Android shell · $shell\nEach command runs with app permissions in a new shell. Only cd persists in Quick Run. The Termux tab keeps an interactive session open.",
+            if (help) Text("Termux Bash · $shell\nEach command runs with app permissions in a new shell. Only cd persists in Quick Run. The Termux tab keeps an interactive session open.",
                 Modifier.padding(10.dp),style = MaterialTheme.typography.bodySmall)
             if (!privateWorkspace) Text("Linked folders use a separate private shell directory.",Modifier.padding(8.dp),
                 color = Lilac,style = MaterialTheme.typography.bodySmall)
@@ -228,7 +228,10 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                             fontFamily = FontFamily.Monospace)
                     }
                 }
-                3 -> TerminalPane(terminal, directory, Modifier.fillMaxWidth().weight(1f))
+                3 -> {
+                    LaunchedEffect(terminal) { if (terminal.session == null) terminal.start(directory) }
+                    TerminalPane(terminal, directory, Modifier.fillMaxWidth().weight(1f))
+                }
                 2 -> ConsoleText(buildLog.ifBlank { "No build output yet" },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                 else -> {
                     ConsoleText(output.ifEmpty { "$ " },Modifier.fillMaxWidth().weight(1f).padding(10.dp))

@@ -61,6 +61,8 @@ def main():
                                 "files": "Open file"}[name])
         if name == "menu":
             tap(current, "Terminal")
+            terminal = screen("termux", "Quick Run")
+            tap(terminal, "Quick Run")
             terminal = screen("terminal", "Run")
             tap(terminal, "Run")
             screen("terminal")

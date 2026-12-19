@@ -28,7 +28,7 @@ internal enum class ChatTool(val label: String, val argument: String, val kind: 
     READ("Read file", "relative text file path", ActivityKind.READ),
     EDITOR("Read editor", "empty", ActivityKind.READ),
     REPLACE("Edit active file", "unique literal to find", ActivityKind.EDITED),
-    TERMINAL("Run in terminal", "Android shell command", ActivityKind.COMMAND),
+    TERMINAL("Run in terminal", "Termux Bash command (pkg list-all for offline tools)", ActivityKind.COMMAND),
     BUILD("Read build log", "empty", ActivityKind.OTHER)
 }
 

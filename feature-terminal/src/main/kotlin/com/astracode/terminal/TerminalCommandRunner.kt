@@ -64,6 +64,7 @@ class TerminalCommandRunner(
     private val maxOutputCharacters: Int = 128 * 1024,
     private val maximumTimeoutMillis: Long = 120_000L,
     shellOverride: String? = null,
+    private val shellEnvironment: Map<String,String> = emptyMap(),
 ) {
     val workspaceRoot: File = workspaceRoot.canonicalFile
     val shellPath: String = shellOverride ?: detectShell()
@@ -145,6 +146,7 @@ class TerminalCommandRunner(
                         .filter { it.isNotBlank() }
                         .distinct()
                         .joinToString(File.pathSeparator)
+                    env.putAll(shellEnvironment)
                 }
                 .start()
         } catch (failure: Exception) {

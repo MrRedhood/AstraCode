@@ -150,7 +150,6 @@ import com.astracode.editor.EditorBuffer
 import com.astracode.editor.EditorDiagnostic
 import com.astracode.editor.LanguageServerConfiguration
 import com.astracode.editor.LspWorkspaceManager
-import com.astracode.terminal.TerminalCommandRunner
 import com.astracode.connectors.AiChangeOperation
 import com.astracode.connectors.AiWorkspaceProposal
 import com.astracode.connectors.AiProvider
@@ -1151,7 +1150,7 @@ private fun FileManagementScreen(
         root.canonicalFile
     }
     val terminalRunner = remember(terminalWorkspaceRoot) {
-        runCatching { TerminalCommandRunner(terminalWorkspaceRoot) }
+        runCatching { TermuxShell.get(context).runner(terminalWorkspaceRoot) }
     }
     val editorPreferences = remember(context) {
         context.getSharedPreferences("astracode_editor_preferences", Context.MODE_PRIVATE)
@@ -1333,7 +1332,7 @@ private fun FileManagementScreen(
     var buildArtifacts by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildArtifact>()) }
     val embeddedTerminal = remember(terminalWorkspaceRoot) { EmbeddedTerminal(context, terminalWorkspaceRoot) }
     androidx.compose.runtime.DisposableEffect(embeddedTerminal) { onDispose { embeddedTerminal.close() } }
-    var interactiveTerminal by remember(storage) { mutableStateOf(false) }
+    var interactiveTerminal by remember(storage) { mutableStateOf(true) }
     var terminalCommand by remember(storage) { mutableStateOf("pwd") }
     var terminalWorkingDirectory by remember(terminalWorkspaceRoot) {
         mutableStateOf(terminalWorkspaceRoot.absolutePath)
@@ -4902,6 +4901,7 @@ private fun FileManagementScreen(
                 ),
                 onReviewCommand = { turn, code ->
                     terminalCommand = code
+                    interactiveTerminal = false
                     terminalSource = turn
                     showAiChat = false
                     returnToChat = true
@@ -6594,7 +6594,7 @@ private fun FileManagementScreen(
             if (terminalBusy) return
             terminalSource = null
             showTerminalPanel = false
-            interactiveTerminal = false
+            interactiveTerminal = true
             if (returnToChat) {
                 showAiChat = true
                 terminalCommand = ""
