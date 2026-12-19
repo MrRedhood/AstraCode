@@ -17,6 +17,11 @@ import androidx.compose.ui.test.performScrollTo
 import com.astracode.buildengine.BuildDiagnostic
 import com.astracode.buildengine.BuildDiagnosticSeverity
 import com.astracode.connectors.AiRecovery
+import com.astracode.connectors.ActivityRecorder
+import com.astracode.connectors.ActivityKind
+import com.astracode.connectors.AiStreamEvent
+import com.astracode.connectors.AiConversationRole
+import com.astracode.connectors.MessageActivity
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.connectors.AiConversationStore
 import com.astracode.connectors.WorkspaceAiAssistant
@@ -56,7 +61,7 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithContentDescription("AI settings").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Provider connection").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Close AI chat").assertIsDisplayed()
-            composeRule.onNodeWithText("Message or /command").assertExists()
+            composeRule.onNodeWithText("Ask AstraCode…").assertExists()
 
             composeRule.onNodeWithText("Models").performClick()
             composeRule.onNodeWithText("AI model").assertIsDisplayed()
@@ -240,6 +245,45 @@ class AiChatScreenUiTest {
         composeRule.onNodeWithText("View all").performClick()
         composeRule.onNodeWithTag("build-problem-src/Main.kt:3:2").performClick()
         composeRule.runOnIdle { assertEquals(issues[2], selected) }
+    }
+
+    @Test
+    fun nestedMarkdownKeepsCodeLiteralAndSeparatesBlocks() {
+        val blocks = responseBlocks("## Summary\n\n1. **Bold and *italic***\n2. ~old~\n\n~~~bash\necho '**literal**'\n~~~")
+        assertEquals(3, blocks.size)
+        assertEquals("Summary", blocks[0].text.text)
+        assertTrue(blocks[0].text.spanStyles.any { it.item.fontWeight == FontWeight.Bold })
+        assertTrue(blocks[1].text.spanStyles.any { it.item.fontStyle == FontStyle.Italic })
+        assertTrue(blocks[1].text.text.startsWith("1.  Bold and italic"))
+        assertEquals("bash", blocks.last().language)
+        assertEquals("echo '**literal**'", blocks.last().text.text)
+        assertTrue(responseBlocks("| A | B |\n|---|---|\n| c | d |").single().table)
+    }
+
+    @Test
+    fun savedTimelineDistinguishesWritesAndOnlyAcceptsExplicitSummaries() {
+        val recorder = ActivityRecorder()
+        recorder.accept(AiStreamEvent.Status("internal"))
+        recorder.accept(AiStreamEvent.Status("Public summary",publicSummary = true))
+        recorder.accept(AiStreamEvent.ToolFinished("read_workspace_file",true,"notes.txt",7L))
+        val store = AiConversationStore(ApplicationProvider.getApplicationContext<Context>())
+        val id = store.createThread("ui-activity").id
+        try {
+            val reply = store.appendMessage(id,AiConversationRole.ASSISTANT,"Ready",
+                activity = recorder.snapshot() + MessageActivity(ActivityKind.PROPOSED,"draft.txt"))
+            assertEquals(3, reply.activity.size)
+            store.addActivity(id,reply.id,listOf(MessageActivity(ActivityKind.CREATED,"draft.txt")),applied = true)
+            val events = store.loadMessages(id).single().activity
+            assertEquals(listOf(ActivityKind.SUMMARY, ActivityKind.READ, ActivityKind.CREATED), events.map { it.kind })
+            assertTrue(!store.buildHistoryContext(id).contains("Public summary"))
+            composeRule.setContent { AstraCodeTheme { WorkTimeline(events) } }
+            composeRule.onNodeWithText("7 ms").assertExists()
+            composeRule.onNodeWithTag("work-timeline").performClick()
+            composeRule.onAllNodesWithText("7 ms").assertCountEquals(0)
+        } finally {
+            store.deleteThread(id)
+            store.close()
+        }
     }
 
     @Test

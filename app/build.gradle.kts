@@ -89,6 +89,9 @@ kotlin {
 dependencies {
     implementation(project(":core-filesystem"))
     implementation(project(":feature-editor"))
+    implementation("org.commonmark:commonmark:0.26.0")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.26.0")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.26.0")
     implementation(project(":feature-terminal"))
     implementation(project(":core-connectors"))
     implementation(project(":core-buildengine"))

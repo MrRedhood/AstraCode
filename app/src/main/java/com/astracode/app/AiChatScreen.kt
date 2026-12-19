@@ -2,6 +2,12 @@
 
 package com.astracode.app
 
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.Send
+import com.astracode.ui.theme.*
+import com.astracode.connectors.ActivityRecorder
+import com.astracode.connectors.MessageActivity
+import com.astracode.connectors.ActivityKind
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Key
@@ -168,61 +174,6 @@ internal fun expandChatSlashCommand(raw: String): String? {
     return instruction + "\n\n" + arguments
 }
 
-internal fun parseChatMarkdown(content: String): AnnotatedString {
-    val builder = AnnotatedString.Builder()
-    appendChatMarkdown(builder, content, 0, content.length)
-    return builder.toAnnotatedString()
-}
-
-private fun appendChatMarkdown(
-    builder: AnnotatedString.Builder,
-    source: String,
-    start: Int,
-    end: Int,
-) {
-    var index = start
-    while (index < end) {
-        val strongDelimiter = when {
-            index + 2 <= end && source.startsWith("**", index) -> "**"
-            index + 2 <= end && source.startsWith("__", index) -> "__"
-            else -> null
-        }
-        if (strongDelimiter != null) {
-            val closing = source.indexOf(strongDelimiter, index + 2)
-            if (closing > index + 2 && closing + 2 <= end) {
-                builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                appendChatMarkdown(builder, source, index + 2, closing)
-                builder.pop()
-                index = closing + 2
-                continue
-            }
-        }
-
-        val delimiter = source[index]
-        if (delimiter == '*' || delimiter == '_') {
-            val closing = source.indexOf(delimiter, index + 1)
-            val underscoreIsPartOfWord = delimiter == '_' &&
-                index > start && index + 1 < end &&
-                source[index - 1].isLetterOrDigit() && source[index + 1].isLetterOrDigit()
-            val closingUnderscoreIsPartOfWord = delimiter == '_' &&
-                closing > index && closing + 1 < end &&
-                source[closing - 1].isLetterOrDigit() && source[closing + 1].isLetterOrDigit()
-            if (closing > index + 1 && closing < end &&
-                !underscoreIsPartOfWord && !closingUnderscoreIsPartOfWord
-            ) {
-                builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-                appendChatMarkdown(builder, source, index + 1, closing)
-                builder.pop()
-                index = closing + 1
-                continue
-            }
-        }
-
-        builder.append(source[index])
-        index++
-    }
-}
-
 /** A late disk read must never replace a new edit or cross conversations. */
 internal class ChatDrafts(thread: String? = null, initial: String = "") {
     var current by mutableStateOf(thread)
@@ -269,6 +220,7 @@ internal fun AiChatScreen(
     shelf: ExtensionShelf? = null,
     onManageAgents: (() -> Unit)? = null,
     draftStore: ChatDrafts? = null,
+    onReviewCommand: ((AiConversationMessage, String) -> Unit)? = null,
     onClose: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -576,6 +528,7 @@ internal fun AiChatScreen(
             }
             if (retry == null) messages = messages + userMessage
 
+            val trace = ActivityRecorder()
             assistant.beginOperation()
             val response = when {
                 team.isNotEmpty() -> {
@@ -602,6 +555,7 @@ internal fun AiChatScreen(
                     val channel = Channel<AiStreamEvent>(64)
                     val collector = launch {
                         for (event in channel) {
+                            trace.accept(event)
                             when (event) {
                                 is AiStreamEvent.TextDelta -> streamedText = (streamedText + event.text).takeLast(64_000)
                                 is AiStreamEvent.Status -> activityStatus = event.message
@@ -631,6 +585,9 @@ internal fun AiChatScreen(
                     threadId = thread.id,
                     role = AiConversationRole.ASSISTANT,
                     content = response,
+                    activity = trace.snapshot() + if (team.isEmpty()) emptyList() else activityEvents.map {
+                        MessageActivity(ActivityKind.TASK, it, succeeded = it.endsWith(" · done"))
+                    },
                     providerId = actualId,
                     modelId = actualModel,
                     durationMillis = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
@@ -698,7 +655,12 @@ internal fun AiChatScreen(
         Column(
             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding(),
         ) {
+            Box {
+            Sky(Modifier.fillMaxWidth().height(105.dp))
             ChatTopBar(
+                team = if (compare) "Team on" else "Team",
+                onTeam = { showTeam = true },
+                onHistory = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
                 providerName = if (compare) "Team" else route.label,
                 modelName = if (compare) "${workers.size} agents" else route.modelLabel,
                 enabled = !isSending && !opening,
@@ -708,6 +670,7 @@ internal fun AiChatScreen(
                 onProviderSettings = { showKeyDialog = true },
                 onClose = onClose,
             )
+            }
             Divider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.7.dp)
 
             LazyColumn(
@@ -737,6 +700,9 @@ internal fun AiChatScreen(
                             chatError = "Message copied."
                         },
                         onShare = { shareText(context, message.content) },
+                        review = onReviewCommand?.takeIf { !isSending && !opening }?.let { open ->
+                            { code -> open(message, code) }
+                        },
                         onEdit = {
                             if (!isSending) {
                                 updateDraft(message.content)
@@ -758,7 +724,7 @@ internal fun AiChatScreen(
                         StreamingMessage(providerName = route.label, modelName = route.modelLabel, text = streamedText)
                     }
                 }
-                if (activityEvents.isNotEmpty() || activityStatus.isNotBlank() || usage != null) {
+                if (isSending && (activityEvents.isNotEmpty() || activityStatus.isNotBlank() || usage != null)) {
                     item(key = "activity-metrics") { ActivityTray(activityStatus, activityEvents, usage) }
                 }
             }
@@ -824,13 +790,6 @@ internal fun AiChatScreen(
                 onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },
                 sending = isSending,
             )
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton({ showModelSheet = true }, enabled = !isSending && !opening) { Text("Models") }
-                TextButton({ showTeam = true }, enabled = !isSending && !opening) { Text(if (compare) "Team on" else "Team") }
-                TextButton({ scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
-                    enabled = !isSending && !opening) { Text("History") }
-            }
         }
     }
 
@@ -928,30 +887,37 @@ internal fun AiChatScreen(
 
 @Composable
 private fun ChatTopBar(
-    enabled: Boolean,
-    title: String,
-    providerName: String,
-    modelName: String,
-    onSelectModel: () -> Unit,
-    onSettings: () -> Unit,
-    onProviderSettings: () -> Unit,
-    onClose: () -> Unit,
+    enabled: Boolean, title: String, providerName: String, modelName: String, team: String,
+    onSelectModel: () -> Unit, onSettings: () -> Unit, onProviderSettings: () -> Unit,
+    onHistory: () -> Unit, onTeam: () -> Unit, onClose: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClose) { Icon(Icons.Filled.Close, "Close AI chat") }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Surface(onSelectModel, enabled = enabled, shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.testTag("chat-active-model")) {
-                Row(Modifier.padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("$providerName · $modelName", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Filled.ExpandMore, "Switch model", Modifier.size(18.dp))
-                }
-            }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClose) { Icon(Icons.Filled.Close, "Close AI chat") }
+            Brand(Modifier.weight(1f))
+            IconButton(onProviderSettings, enabled = enabled) { Icon(Icons.Filled.Key, "Provider connection") }
+            IconButton(onSettings, enabled = enabled) { Icon(Icons.Filled.Tune, "AI settings") }
         }
-        IconButton(onProviderSettings, enabled = enabled) { Icon(Icons.Filled.Key, "Provider connection") }
-        IconButton(onSettings, enabled = enabled) { Icon(Icons.Filled.Tune, "AI settings") }
+        Row(Modifier.padding(bottom = 8.dp),verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.weight(1f).glass().clickable(enabled = enabled,onClick = onSelectModel)
+                .testTag("chat-active-model").padding(horizontal = 10.dp,vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Models",style = MaterialTheme.typography.labelSmall,color = Lilac)
+                    Text("$providerName · $modelName",style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Filled.ExpandMore,"Switch model",Modifier.size(17.dp))
+            }
+            TextButton(onTeam,enabled = enabled,modifier = Modifier.glass(team == "Team on")) {
+                Icon(Icons.Filled.Groups,null,Modifier.size(17.dp))
+                Text(" " + team)
+            }
+            TextButton(onHistory,enabled = enabled,modifier = Modifier.glass()) { Text("History") }
+        }
+        Text(title,Modifier.padding(start = 6.dp,bottom = 5.dp),color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall,maxLines = 1,overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1090,6 +1056,7 @@ private fun ChatMessageItem(
     onShare: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    review: ((String) -> Unit)?,
 ) {
     var menuExpanded by remember(message.id) { mutableStateOf(false) }
     val isUser = message.role == AiConversationRole.USER
@@ -1099,7 +1066,8 @@ private fun ChatMessageItem(
             Box {
                 Surface(
                     shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = Color(0xFF28213E),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Iris.copy(.32f)),
                     modifier = Modifier.fillMaxWidth(0.86f).combinedClickable(onClick = {}, onLongClick = { menuExpanded = true }),
                 ) {
                     Text(message.content, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp))
@@ -1117,11 +1085,12 @@ private fun ChatMessageItem(
             }
         }
     } else {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().glass(radius = 18).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Box(Modifier.size(27.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
+                        AstraMark(Modifier.size(24.dp))
                     }
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -1138,7 +1107,8 @@ private fun ChatMessageItem(
                     }
                 }
             }
-            MessageBody(message.content)
+            WorkTimeline(message.activity)
+            MessageBody(message.content,review)
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 message.durationMillis?.let { Text(String.format(Locale.getDefault(), "%.1f s", it / 1000.0), color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelSmall) }
                 message.estimatedInputTokens?.let { Text("~" + it + " input tokens", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelSmall) }
@@ -1148,28 +1118,7 @@ private fun ChatMessageItem(
 }
 
 @Composable
-private fun MessageBody(content: String) {
-    val codeBlock = Regex("\\x60\\x60\\x60([A-Za-z0-9_+.-]*)\\s*\\n([\\s\\S]*?)\\x60\\x60\\x60")
-    val matches = codeBlock.findAll(content).toList()
-    if (matches.isEmpty()) {
-        Text(parseChatMarkdown(content), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        var cursor = 0
-        matches.forEach { match ->
-            if (match.range.first > cursor) {
-                Text(parseChatMarkdown(content.substring(cursor, match.range.first).trim()), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
-            }
-            CodeMessageCard(language = match.groupValues[1].ifBlank { "code" }, code = match.groupValues[2].trimEnd())
-            cursor = match.range.last + 1
-        }
-        if (cursor < content.length) Text(parseChatMarkdown(content.substring(cursor).trim()), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun CodeMessageCard(language: String, code: String) {
+internal fun CodeMessageCard(language: String, code: String, review: ((String) -> Unit)? = null) {
     val clipboard = LocalClipboardManager.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -1182,6 +1131,7 @@ private fun CodeMessageCard(language: String, code: String) {
                 Icon(Icons.Filled.Code, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(7.dp))
                 Text(language, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                if (review != null) TextButton({ review(code) }) { Text("Review command") }
                 IconButton(onClick = { clipboard.setText(AnnotatedString(code)) }, modifier = Modifier.size(30.dp)) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = "Copy code", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(15.dp))
                 }
@@ -1197,12 +1147,12 @@ private fun StreamingMessage(providerName: String, modelName: String, text: Stri
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Box(Modifier.size(27.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
+                    AstraMark(Modifier.size(24.dp))
                 }
             }
             Text(providerName + " · " + modelName, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }
-        MessageBody(text)
+        Text(text,style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -1260,13 +1210,14 @@ private fun ChatComposer(
     onStop: () -> Unit,
     sending: Boolean,
 ) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp)) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp,vertical = 9.dp).glass(radius = 17)
+        .then(Modifier.background(Iris.copy(.07f)))) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             IconButton(onClick = onAttach, enabled = enabled, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Filled.Add, contentDescription = "Attach text or dictate", tint = MaterialTheme.colorScheme.onSurface)
             }
             Box(modifier = Modifier.weight(1f).heightIn(min = 40.dp, max = 108.dp), contentAlignment = Alignment.CenterStart) {
-                if (value.isBlank()) Text("Message or /command", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                if (value.isBlank()) Text("Ask AstraCode…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
@@ -1282,10 +1233,9 @@ private fun ChatComposer(
                     Icon(Icons.Filled.Stop, contentDescription = "Stop response", tint = MaterialTheme.colorScheme.onSurface)
                 }
             } else {
-                Surface(onClick = onSend, enabled = enabled && value.isNotBlank(), shape = CircleShape, color = if (value.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.size(42.dp)) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.ArrowUpward, contentDescription = "Send message", tint = if (value.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline)
-                    }
+                Box(Modifier.size(39.dp).background(Nova,RoundedCornerShape(13.dp))
+                    .clickable(enabled = enabled && value.isNotBlank(), onClick = onSend),contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Send, "Send message", tint = Color.White)
                 }
             }
         }

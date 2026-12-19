@@ -159,6 +159,10 @@ import com.astracode.connectors.AiAgentOrchestrator
 import com.astracode.connectors.AiAgentProfile
 import com.astracode.connectors.AiToolRegistry
 import com.astracode.connectors.AiStreamEvent
+import com.astracode.connectors.ActivityKind
+import com.astracode.connectors.ActivityRecorder
+import com.astracode.connectors.MessageActivity
+import com.astracode.connectors.AiAgentTaskStatus
 import com.astracode.connectors.AiTokenUsage
 import com.astracode.connectors.AiConversationStore
 import com.astracode.connectors.AiRecovery
@@ -250,6 +254,8 @@ private data class AiWorkspaceRequestResult(
     val agentAuditTrail: List<String> = emptyList(),
     val conversationThread: AiConversationThread? = null,
     val conversationMessages: List<AiConversationMessage> = emptyList(),
+    val turn: AiConversationMessage? = null,
+    val tasks: List<MessageActivity> = emptyList(),
 )
 
 private fun editorTabBufferBytes(tab: EditorTab): Long =
@@ -1290,6 +1296,8 @@ private fun FileManagementScreen(
     var aiAgentAuditTrail by remember(storage) { mutableStateOf(emptyList<String>()) }
     var saveProgress by remember(aiPreferences) { mutableStateOf(aiPreferences.getBoolean("save_agent_progress", false)) }
     var savedRun by remember(storage) { mutableStateOf<SavedAgentRun?>(null) }
+    var proposalTurn by remember(storage) { mutableStateOf<AiConversationMessage?>(null) }
+    var terminalSource by remember(storage) { mutableStateOf<AiConversationMessage?>(null) }
     var activeRunMessage by remember(storage) { mutableStateOf<Long?>(null) }
     var recoveryWarning by remember(storage) { mutableStateOf<String?>(null) }
     var aiPrompt by remember(storage) { mutableStateOf("") }
@@ -1738,7 +1746,9 @@ private fun FileManagementScreen(
         aiAgentSummary = null
         aiAgentAuditTrail = emptyList()
 
+        val recording = ActivityRecorder()
         fun onAiStreamEvent(event: AiStreamEvent) {
+            recording.accept(event)
             scope.launch(Dispatchers.Main.immediate) {
                 when (event) {
                     is AiStreamEvent.TextDelta -> {
@@ -1950,6 +1960,10 @@ private fun FileManagementScreen(
                             report.auditTrail.map { entry ->
                                 entry.agentId + " · " + entry.action + " · " + entry.detail
                             },
+                            tasks = report.taskResults.map {
+                                MessageActivity(ActivityKind.TASK, it.task.title + " · " + it.status.name.lowercase(),
+                                    succeeded = it.status == AiAgentTaskStatus.COMPLETED)
+                            },
                         )
                     } else {
                         val proposal = workspaceAiAssistant.createWorkspaceProposal(
@@ -1973,6 +1987,7 @@ private fun FileManagementScreen(
                             aiConversationStore.appendMessage(
                                 threadId = currentThread.id,
                                 role = AiConversationRole.ASSISTANT,
+                                activity = recording.snapshot(),
                                 content = "Request failed: " +
                                     (error.message ?: "The provider request did not complete."),
                                 providerId = requestedProvider.id,
@@ -1996,7 +2011,10 @@ private fun FileManagementScreen(
                             appendLine("No file changes were proposed.")
                         }
                     }.take(24_000)
-                    if (resume?.reported != true) aiConversationStore.appendMessage(
+                    val turn = if (resume?.reported != true) aiConversationStore.appendMessage(
+                        activity = recording.snapshot() + requestResult.tasks + requestResult.proposal.changes.map {
+                            MessageActivity(ActivityKind.PROPOSED, it.operation.name.lowercase() + " · " + it.path)
+                        },
                         threadId = currentThread.id,
                         role = AiConversationRole.ASSISTANT,
                         content = assistantRecord,
@@ -2004,11 +2022,17 @@ private fun FileManagementScreen(
                         modelId = requestedModel,
                         durationMillis = (SystemClock.elapsedRealtime() - aiStartedAt).coerceAtLeast(0L),
                         estimatedInputTokens = estimatedInputTokens,
-                    )
+                    ) else {
+                        val safeRecord = AiSecretRedactor.redact(assistantRecord).content
+                        aiConversationStore.loadMessages(currentThread.id).firstOrNull {
+                            it.id > resume.messageId && it.role == AiConversationRole.ASSISTANT && it.content == safeRecord
+                        }
+                    }
                     session?.reported()
                     val updatedThread = aiConversationStore.getThread(currentThread.id)
                         ?: currentThread
                     requestResult.copy(
+                        turn = turn,
                         conversationThread = updatedThread,
                         conversationMessages = aiConversationStore.loadMessages(currentThread.id),
                     )
@@ -2029,6 +2053,7 @@ private fun FileManagementScreen(
                     activeRunMessage = session?.latest?.messageId
                     aiBaselineFiles = request.baselines
                     aiContextFileCount = request.contextFileCount
+                    proposalTurn = request.turn
                     aiProposal = request.proposal
                     aiAgentSummary = request.agentSummary
                     aiAgentAuditTrail = request.agentAuditTrail
@@ -2066,6 +2091,7 @@ private fun FileManagementScreen(
     }
 
     fun applyAiWorkspacePlan() {
+        val sourceTurn = proposalTurn
         val proposal = aiProposal ?: return
         if (aiBusy) return
         if (
@@ -2177,6 +2203,13 @@ private fun FileManagementScreen(
                         throw failure
                     }
 
+                    sourceTurn?.let { turn ->
+                        // A history write must never roll back a successful workspace transaction.
+                        runCatching {
+                            aiConversationStore.addActivity(turn.threadId, turn.id,
+                                proposal.changes.map { MessageActivity.applied(it) }, applied = true)
+                        }
+                    }
                     proposal
                 }
             }
@@ -2376,6 +2409,8 @@ private fun FileManagementScreen(
             return
         }
 
+        val source = terminalSource
+        terminalSource = null
         // A one-shot shell is used for each command. Handle cd in the app so that
         // the selected working directory remains stable between commands.
         val cdMatch = Regex("^cd(?:\\s+(.+))?$").matchEntire(command)
@@ -2412,7 +2447,18 @@ private fun FileManagementScreen(
         scope.launch {
             val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
-                    runner.execute(command, workingDirectory, timeoutMillis = 60_000L)
+                    runner.execute(command, workingDirectory, timeoutMillis = 60_000L).also { result ->
+                        if (source != null) runCatching {
+                            val label = command.takeWhile { !it.isWhitespace() }.takeIf { it in setOf(
+                                "ls", "pwd", "cat", "gradle", "./gradlew", "git", "node", "npm", "flutter",
+                                "echo", "find", "grep", "java", "cmake", "kotlinc", "python", "python3",
+                            ) } ?: "Shell"
+                            val outcome = if (result.timedOut) "timed out" else "exit " + result.exitCode
+                            aiConversationStore.addActivity(source.threadId, source.id, listOf(
+                                MessageActivity(ActivityKind.COMMAND, "$label · $outcome",
+                                    result.durationMillis, !result.timedOut && result.exitCode == 0)))
+                        }
+                    }
                 }
             }
             if (storage === requestedStorage) {
@@ -4681,6 +4727,13 @@ private fun FileManagementScreen(
                 conversationStore = aiConversationStore,
                 preferences = aiPreferences,
                 draftStore = chatDrafts,
+                onReviewCommand = { turn, code ->
+                    terminalCommand = code
+                    terminalSource = turn
+                    showAiChat = false
+                    returnToChat = true
+                    showTerminalPanel = true
+                },
                 onClose = { showAiChat = false },
                 shelf = shelf,
                 onManageAgents = { showAiChat = false; returnToChat = true; studioPage = StudioPage.AGENTS },
@@ -6460,8 +6513,18 @@ private fun FileManagementScreen(
     }
 
     if (showTerminalPanel) {
+        fun closeTerminal() {
+            if (terminalBusy) return
+            terminalSource = null
+            showTerminalPanel = false
+            if (returnToChat) {
+                showAiChat = true
+                terminalCommand = ""
+                returnToChat = false
+            }
+        }
         AlertDialog(
-            onDismissRequest = { if (!terminalBusy) showTerminalPanel = false },
+            onDismissRequest = ::closeTerminal,
             title = { Text("Terminal") },
             text = {
                 Column(
@@ -6495,7 +6558,7 @@ private fun FileManagementScreen(
                     )
                     OutlinedTextField(
                         value = terminalCommand,
-                        onValueChange = { terminalCommand = it },
+                        onValueChange = { terminalSource = null; terminalCommand = it },
                         modifier = Modifier.fillMaxWidth().testTag("terminal-command-input"),
                         label = { Text("Command") },
                         placeholder = { Text("ls -la") },
@@ -6528,7 +6591,7 @@ private fun FileManagementScreen(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { showTerminalPanel = false },
+                    onClick = ::closeTerminal,
                     enabled = !terminalBusy,
                 ) { Text("Close") }
             },
