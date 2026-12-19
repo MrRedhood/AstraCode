@@ -92,12 +92,12 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             """.trimIndent(),
         )
         db.execSQL("CREATE INDEX messages_thread_created ON messages(thread_id, created_at, id)")
+        AiRecovery.create(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        throw IllegalStateException(
-            "Unsupported AI conversation database upgrade: " + oldVersion + " -> " + newVersion,
-        )
+        require(oldVersion == 1 && newVersion == 2)
+        AiRecovery.create(db)
     }
 
     fun createThread(
@@ -468,7 +468,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "astracode_ai_conversations.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
         const val DEFAULT_TITLE = "New conversation"
         const val MAX_WORKSPACE_ID_CHARS = 256
         const val MAX_TITLE_CHARS = 80

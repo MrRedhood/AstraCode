@@ -223,9 +223,19 @@ private fun appendChatMarkdown(
     }
 }
 
-/** In-memory only. Switching models, opening settings or changing conversations keeps unsent text. */
+/** A late disk read must never replace a new edit or cross conversations. */
 internal class ChatDrafts(thread: String? = null, initial: String = "") {
-    private var current = thread
+    var current by mutableStateOf(thread)
+        private set
+    private val touched = mutableSetOf<String?>()
+    fun edited() { touched.add(current) }
+
+    fun restore(thread: String?, recovered: String?) {
+        if (current == thread && thread !in touched && !recovered.isNullOrBlank() && text.value.isEmpty()) {
+            text.value = recovered
+        }
+    }
+
     private val parked = linkedMapOf<String?, String>()
     val text = mutableStateOf(initial)
 
@@ -234,10 +244,15 @@ internal class ChatDrafts(thread: String? = null, initial: String = "") {
         if (text.value.isNotEmpty()) parked[current] = text.value else parked.remove(current)
         current = thread
         text.value = parked.remove(thread).orEmpty()
-        while (parked.size > 12) parked.remove(parked.keys.first())
+        while (parked.size > 12) {
+            val oldest = parked.keys.first()
+            parked.remove(oldest)
+            touched.remove(oldest)
+        }
     }
 
     fun remove(thread: String) {
+        touched.remove(thread)
         parked.remove(thread)
         if (thread == current) text.value = ""
     }
@@ -288,7 +303,14 @@ internal fun AiChatScreen(
     val drafts = draftStore ?: remember(activeWorkspaceId) {
         ChatDrafts(preferences.getString("active_ai_thread_" + activeWorkspaceId, null), initialPrompt)
     }
-    var draft by drafts.text
+    val disk = remember(activeWorkspaceId, preferences) { DraftRecovery(context, preferences, activeWorkspaceId) }
+    var draft by remember(drafts, disk) { DraftValue(drafts, disk) }
+    LaunchedEffect(drafts.current, disk.enabled) {
+        if (disk.enabled) {
+            val target = drafts.current
+            drafts.restore(target, disk.load(target))
+        }
+    }
     var threadGeneration by remember(activeWorkspaceId) { mutableStateOf(0) }
     var opening by remember(activeWorkspaceId) {
         mutableStateOf(!preferences.getString("active_ai_thread_" + activeWorkspaceId, null).isNullOrBlank())
@@ -660,6 +682,9 @@ internal fun AiChatScreen(
                     },
                     onDelete = { deleteTarget = it },
                     onWorkspacePlan = onOpenWorkspacePlanner,
+                    draftRecovery = disk.enabled,
+                    recoveryError = disk.failed,
+                    onDraftRecovery = { disk.enable(it, drafts.current, draft) },
                 )
             }
         },
@@ -932,6 +957,9 @@ private fun HistoryDrawer(
     onRename: (AiConversationThread) -> Unit,
     onDelete: (AiConversationThread) -> Unit,
     onWorkspacePlan: () -> Unit,
+    draftRecovery: Boolean,
+    recoveryError: Boolean,
+    onDraftRecovery: (Boolean) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
         Row(
@@ -1024,9 +1052,13 @@ private fun HistoryDrawer(
         Divider(color = MaterialTheme.colorScheme.outlineVariant)
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(8.dp))
-
+                Column(Modifier.weight(1f)) {
+                    Text("Recover drafts", style = MaterialTheme.typography.labelLarge)
+                    if (recoveryError) Note("Couldn’t update saved drafts")
+                    else if (draftRecovery) Note("Encrypted for 7 days · Turn off to clear")
+                }
+                androidx.compose.material3.Switch(draftRecovery, onDraftRecovery,
+                    modifier = Modifier.testTag("chat-draft-recovery"))
             }
             Surface(onClick = onWorkspacePlan, color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {

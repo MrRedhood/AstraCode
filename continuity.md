@@ -1,7 +1,9 @@
 # AstraCode — Development Continuity
 
-Updated: 2026-12-18  
-The verified starter and navigation baseline is [5d0cdff](https://github.com/MrRedhood/AstraCode/commit/5d0cdff63de894db5e048b637dfaa1059e79e36e).
+Updated 2026-12-19
+
+The verified baseline is [db0e220](https://github.com/MrRedhood/AstraCode/commit/db0e2200ccfdf8cb64a2621ad2b8df585bdb6759). It passed [50 Android 16 tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854638), [20 Android 8 tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854743), [module checks](https://github.com/MrRedhood/AstraCode/actions/runs/50291855010), [Python and JVM tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854696) and [debug assembly](https://github.com/MrRedhood/AstraCode/actions/runs/50291854655).
+
 Requirements: [Project.md](Project.md)
 
 ## Status and evidence
@@ -16,12 +18,19 @@ Requirements: [Project.md](Project.md)
 - Run `python3 -m unittest discover -s tools -t . -p 'test_*.py'` from the repository root. The offline Node.js starter passed through `local_build.py`. The C++ and Android starter checks need CMake with a C++ compiler and SDK 36 with a JDK respectively. A skipped check provides no device evidence.
 - A host build cannot exercise Termux command authorization, hardware limits or vendor login. Test these on ARM64 Android with a disposable starter workspace before relying on a phone build for release.
 
+## Recovery on main
+
+- In the workspace planner, turn on Split work across agents and Save progress under Team. The last saved run per workspace can reopen under Task. The app asks before continuing pending tasks. Completed proposals can be reopened locally. Applying or discarding a proposal clears the matching copy. Forget leaves the conversation intact. Deleting the source message removes its saved run.
+- Chat → History → Recover drafts saves unsent text for this workspace after a short delay. Turning it off clears stored drafts for the workspace. Blank, oversized and detected secret-bearing drafts are excluded.
+- Both options start off. Recovery uses Android Keystore and a separate encrypted table in the conversation database. Entries expire after seven days and are pruned on access. Limits are eight runs of 768 KiB and 24 drafts of 64 KiB across the app. Recovery does not encrypt existing chat history. Keep a separate backup of important work.
+- Regression coverage includes conversation database migration, partial failure, cancelled workers, offline review, changed inputs, draft isolation, encrypted reopen and deletion. Check the current revision’s Actions results for test outcomes.
+
 ## Feature coverage and boundaries
 
 | Workflow | Code and entry point | What still needs work |
 |---|---|---|
 | Model selection and accounts | `ChatModels.kt` stores per-thread routing. OpenAI, Gemini, Anthropic, OpenRouter, DeepSeek, Groq, Mistral, xAI and custom HTTPS endpoints are API routes. `PhoneRuntime.kt` calls agy, Claude Code, Codex, OpenCode or DeepSeek Harness. | Exercise authenticated requests and quotas with real accounts. Antigravity switching uses CLI logout followed by login, one account at a time. |
-| Teams and skills | Chat → Team runs two to four independent answers with up to three running at once. Agents → Plan a workspace change uses `AiAgentOrchestrator.kt` with API workers, task dependencies, scoped files, proposal merging and a review step. `AiTaskGate.kt` pauses new batches. | `AgentRuns.kt` keeps status and tool names for the last eight runs. Resuming after process death would require additional checkpoint storage and revalidation of edited files. CLI answers cannot directly modify the private workspace. |
+| Teams and skills | Chat → Team runs two to four independent answers with up to three running at once. Agents → Plan a workspace change uses `AiAgentOrchestrator.kt` with API workers, task dependencies, scoped files, proposal merging and a review step. `AiTaskGate.kt` pauses new batches. | `AgentRuns.kt` keeps status and tool names for the last eight runs. With Save progress on, Task → Resume revalidates files, editor drafts, settings and destinations before retrying only unfinished workers. Test interruptions with real providers and large workspaces. CLI answers cannot directly modify the private workspace. |
 | Local development | Build → Toolchains connects Termux. Install Python and the selected toolchain. `PhoneBuild.kt` transfers saved files, skips recovery and common secret files, and validates a returned debug APK or bundle. `BuildHistory.kt` keeps up to twelve outcomes and the most recent successful binary while cached. | Verify Flutter, SDK and native binaries on the target architecture. Package availability depends on enabled repositories. Build cancellation and optional notifications are tied to the running app. There is no persistent job service or release signing wizard. |
 | Plugins and preview | `DeveloperExtensions.kt` reads snippet contributions from compatible VSIX files and instructions from Markdown or ZIP skills. `ExtensionHost.kt` manages compatible extensions in code-server on a separate Termux copy. `WorkspacePreview.kt` handles saved static sites. | Review edits brings one existing, unchanged UTF-8 file up to 32 KiB back to the editor after approval. New and deleted files, bulk sync and merge conflicts still need manual handling. Test specific extensions and runtimes on a phone. General desktop extension compatibility, signed updates, rollback and a full MCP host remain open. |
 | Source control | `WorkspaceGit.kt` supports private local repositories, diffs, staging, commit and recent history. `WorkspaceHub.kt` provides GitHub browsing. `SourceControl.kt` launches SSH and SFTP in Termux. | Integrated push, pull, merge conflict resolution, GitHub mutations, remote agent sessions and automatic transfer reconciliation remain open. |
@@ -39,7 +48,7 @@ Requirements: [Project.md](Project.md)
 | GitHub | Read-only project browser | Verify repository authentication, pagination, PRs, issues, Actions logs/artifacts and releases |
 | SSH | Connection profiles and target validation | Verify host-key handling, remote shell, transfer/sync, tunnels and reconnect |
 | AI providers | Additional chat APIs, explicit agent routes, simplified provider/model selection | Check provider capabilities, streaming, fallback and credential handling with real accounts |
-| AI chat | Native chat, rich text, per-thread model switching, isolated in-memory drafts, selected-file AI tools | Verify persistent conversation lifecycle, context budgets, secret filtering, attachments, usage and draft recovery across process death |
+| AI chat | Native chat, rich text, per-thread model switching, isolated drafts with optional encrypted recovery, selected-file AI tools | Verify persistent conversation lifecycle, context budgets, secret filtering, attachments, usage and draft recovery across process death |
 | AI agents | CLI account bridge, shared skills, API/CLI comparison, dependency scheduling, queue pause, review and run history | Verify cross-provider plan execution, recovery and partial checkpoints on real projects |
 | Antigravity | Debian/Termux setup, installer flow, CLI model listing and quota UI | Verify actual supported CLI sign-in, account switching and isolation, model discovery, quota and execution on ARM64; do not assume unofficial authentication works |
 | Plugins/skills | Bounded VSIX and skill importers, extensions UI, shared skills for CLI agents | Validate host installation, extension runtime compatibility, file return and removal on a real phone. Versioned updates, rollback and a broader catalog remain open. Importing VSIX is not full VS Code compatibility |

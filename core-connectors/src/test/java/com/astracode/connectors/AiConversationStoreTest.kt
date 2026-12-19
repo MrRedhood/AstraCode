@@ -215,4 +215,20 @@ class AiConversationStoreTest {
         val longTitle = store.createThread("workspace-one", "x".repeat(120))
         assertEquals(80, longTitle.title.length)
     }
+
+    @Test
+    fun databaseMigrationKeepsExistingThreadsAndMessages() {
+        val thread = store.createThread("old", "Old version")
+        val original = store.appendMessage(thread.id, AiConversationRole.USER, "Existing content")
+        store.writableDatabase.apply {
+            execSQL("DROP TABLE ai_recovery")
+            version = 1
+        }
+        store.close()
+        store = AiConversationStore(context)
+        assertEquals(2, store.readableDatabase.version)
+        assertEquals(original, store.loadMessages(thread.id).single())
+        assertEquals("old", store.getThread(thread.id)?.workspaceId)
+        assertNull(AiRecovery(store).load("old"))
+    }
 }

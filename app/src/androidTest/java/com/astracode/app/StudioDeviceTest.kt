@@ -2,7 +2,7 @@ package com.astracode.app
 
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
-import com.astracode.connectors.WorkspaceGit
+import com.astracode.connectors.*
 import com.astracode.filesystem.FileManagementSystem
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -84,6 +84,14 @@ class StudioDeviceTest {
         assertEquals("a", drafts.text.value)
         drafts.remove("second")
         drafts.select("second")
+        assertEquals("", drafts.text.value)
+        drafts.restore("first", "old request")
+        assertEquals("", drafts.text.value)
+        drafts.restore("second", "recovered")
+        assertEquals("recovered", drafts.text.value)
+        drafts.edited()
+        drafts.text.value = ""
+        drafts.restore("second", "late")
         assertEquals("", drafts.text.value)
     }
 
@@ -184,5 +192,57 @@ class StudioDeviceTest {
         assertEquals(first, ChatRoute.read(prefs, "one"))
         assertEquals(second, ChatRoute.read(prefs, "two"))
         assertEquals(first.model, prefs.getString("model_groq", null))
+    }
+
+    @Test fun encryptedProgressSurvivesReopenAndFollowsConversationDeletion() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val workspace = "recovery-" + java.util.UUID.randomUUID()
+        val store = AiConversationStore(context)
+        val thread = store.createThread(workspace, "Resume sample")
+        val request = store.appendMessage(thread.id, AiConversationRole.USER, "Create a file")
+        val task = AiAgentTask("task", "Edit", "Edit file", expectedOutput = "source")
+        val result = AiWorkspaceProposal("draft", listOf(
+            AiWorkspaceFileChange(AiChangeOperation.CREATE, "Main.kt", "private proposal body", "requested"),
+        ))
+        val run = SavedAgentRun(thread.id, request.id, "Create a file", "original context", "provider",
+            "settings", "inputs", AiAgentCheckpoint(listOf(task), mapOf(task.id to result)))
+        try {
+            val recovery = AiRecovery(store)
+            recovery.save(workspace, run)
+            recovery.saveDraft(workspace, thread.id, "unfinished draft")
+            recovery.saveDraft(workspace, null, "unassigned")
+            assertNull(recovery.load(workspace + "-other"))
+            assertTrue(runCatching { recovery.save("unrelated", run) }.isFailure)
+            store.readableDatabase.rawQuery("SELECT payload FROM ai_recovery WHERE workspace_id=?", arrayOf(workspace))
+                .use { rows ->
+                    assertEquals(3, rows.count)
+                    while (rows.moveToNext()) {
+                        val bytes = rows.getBlob(0).decodeToString()
+                        assertFalse(bytes.contains("private proposal body"))
+                        assertFalse(bytes.contains("unfinished draft"))
+                    }
+                }
+            store.close()
+            AiConversationStore(context).use { reopened ->
+                val restored = AiRecovery(reopened)
+                assertEquals(run, restored.load(workspace))
+                assertEquals("unfinished draft", restored.draft(workspace, thread.id))
+                restored.saveDraft(workspace, thread.id, "password=example-value-for-test")
+                assertNull(restored.draft(workspace, thread.id))
+                restored.saveDraft(workspace, thread.id, "new draft")
+                restored.discard(workspace, request.id + 1)
+                assertNotNull(restored.load(workspace))
+                reopened.removeMessagesFrom(thread.id, request.id)
+                assertNull(restored.load(workspace))
+                assertTrue(runCatching { restored.save(workspace, run) }.isFailure)
+                reopened.deleteThread(thread.id)
+                assertNull(restored.draft(workspace, thread.id))
+                assertEquals("unassigned", restored.draft(workspace, null))
+            }
+        } finally {
+            AiRecovery(store).clearDrafts(workspace)
+            if (store.getThread(thread.id) != null) store.deleteThread(thread.id)
+            store.close()
+        }
     }
 }

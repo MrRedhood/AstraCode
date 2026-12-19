@@ -12,6 +12,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import com.astracode.connectors.AiRecovery
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.connectors.AiConversationStore
 import com.astracode.connectors.WorkspaceAiAssistant
@@ -70,6 +72,39 @@ class AiChatScreenUiTest {
             }
             composeRule.onNodeWithText("No conversations in this workspace yet.").assertIsDisplayed()
         } finally {
+            store.close()
+        }
+    }
+
+    @Test
+    fun chatRestoresChangesAndClearsDraftsOnRequest() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val workspace = "draft-" + java.util.UUID.randomUUID()
+        val prefs = context.getSharedPreferences("ai_chat_recovery_test", Context.MODE_PRIVATE)
+        prefs.edit().clear().putBoolean("save_drafts_" + workspace, true).commit()
+        val store = AiConversationStore(context)
+        val recovery = AiRecovery(store)
+        val assistant = WorkspaceAiAssistant(context)
+        try {
+            recovery.saveDraft(workspace, null, "restore this")
+            composeRule.setContent {
+                AstraCodeTheme {
+                    AiChatScreen(activeWorkspaceId = workspace, assistant = assistant, conversationStore = store,
+                        preferences = prefs, onOpenWorkspacePlanner = {})
+                }
+            }
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithText("restore this").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("ai-chat-composer").performTextReplacement("updated draft")
+            composeRule.waitUntil(10_000) { recovery.draft(workspace, null) == "updated draft" }
+            composeRule.onNodeWithText("History").performClick()
+            composeRule.onNodeWithTag("chat-draft-recovery").assertIsDisplayed().performClick()
+            composeRule.waitUntil(10_000) { recovery.draft(workspace, null) == null }
+            assertEquals(false, prefs.getBoolean("save_drafts_" + workspace, true))
+        } finally {
+            prefs.edit().clear().commit()
+            recovery.clearDrafts(workspace)
             store.close()
         }
     }

@@ -101,9 +101,9 @@ data class AiAgentRunReport(
  * execute concurrently. File writes are never performed by an agent; all
  * changes are returned to the existing user review/apply workflow.
  */
-class AiAgentOrchestrator(
-    private val assistant: WorkspaceAiAssistant,
-) {
+class AiAgentOrchestrator internal constructor(private val backend: AgentBackend) {
+    constructor(assistant: WorkspaceAiAssistant) : this(ProviderAgentBackend(assistant))
+
     @Throws(IOException::class)
     fun execute(
         provider: AiProvider,
@@ -117,6 +117,8 @@ class AiAgentOrchestrator(
         fallbackBaseUrls: Map<String, String> = emptyMap(),
         enableReadOnlyTools: Boolean = true,
         gate: AiTaskGate = AiTaskGate(),
+        checkpoint: AiAgentCheckpoint? = null,
+        onCheckpoint: (AiAgentCheckpoint) -> Unit = {},
         onAudit: (AiAgentAuditEntry) -> Unit = {},
         onEvent: (AiStreamEvent) -> Unit = {},
     ): AiAgentRunReport {
@@ -148,24 +150,17 @@ class AiAgentOrchestrator(
 
         record(
             profile.id,
-            "planning",
+            if (checkpoint == null) "planning" else "resuming",
             "Provider=" + agentProvider.id + " · model=" + agentModel +
                 " · parallel=" + profile.maxParallelAgents +
                 " · maxTasks=" + profile.maxAgentTasks,
         )
-        onEvent(AiStreamEvent.Status("Agent planner: breaking the task into independent subtasks"))
-        val plannedTasks = try {
-            assistant.planAgentTasks(
-                provider = agentProvider,
-                model = agentModel,
-                customBaseUrl = agentBaseUrl,
-                objective = objective,
-                maximumTasks = profile.maxAgentTasks,
-                files = files,
-                fallbackPolicy = fallbackPolicy,
-                fallbackModels = fallbackModels,
-                fallbackBaseUrls = fallbackBaseUrls,
-                onEvent = onEvent,
+        onEvent(AiStreamEvent.Status(if (checkpoint == null) "Planning tasks" else "Checking saved progress"))
+        val plannedTasks = checkpoint?.tasks ?: try {
+            backend.plan(
+                AgentCall(agentProvider, agentModel, agentBaseUrl, objective, files,
+                    fallbackPolicy, fallbackModels, fallbackBaseUrls, onEvent),
+                profile.maxAgentTasks,
             )
         } catch (cancelled: AiRequestCancelledException) {
             val summary = "Agent run cancelled during planning. No worker tasks were started."
@@ -192,12 +187,16 @@ class AiAgentOrchestrator(
             },
         )
 
+        val restored = checkpoint?.restore(tasks, files).orEmpty()
+        val progress = AgentProgress(tasks, checkpoint?.completed.orEmpty(), onCheckpoint)
+        if (checkpoint == null) progress.save()
         val routes = tasks.mapIndexed { index, task ->
-            record(task.id, "queued", "Waiting for " + task.dependsOn.size + " dependencies")
+            if (task.id in restored) record(task.id, "restored", "Using completed proposal")
+            else record(task.id, "queued", "Waiting for " + task.dependsOn.size + " dependencies")
             task.id to profile.workers.getOrNull(index)
         }.toMap()
-        val completed = linkedMapOf<String, AiAgentTaskResult>()
-        val pending = tasks.toMutableList()
+        val completed = restored.toMutableMap()
+        val pending = tasks.filterNot { it.id in restored }.toMutableList()
         while (pending.isNotEmpty()) {
             val ready = pending.filter { task ->
                 task.dependsOn.all { dependency ->
@@ -216,7 +215,7 @@ class AiAgentOrchestrator(
             }
 
             for (wave in ready.chunked(profile.maxParallelAgents)) {
-                if (!gate.awaitReady { assistant.isCancellationRequested() }) break
+                if (!gate.awaitReady { backend.isCancellationRequested() }) break
                 val executor = Executors.newFixedThreadPool(wave.size)
                 try {
                     val futures = executor.invokeAll(wave.map { task ->
@@ -279,33 +278,24 @@ class AiAgentOrchestrator(
                             record(task.id, "started", "$label — ${task.title}")
                             onEvent(AiStreamEvent.Status("$label · ${task.title}", task.id))
                             try {
-                                val proposal = assistant.createWorkspaceProposal(
-                                    provider = destination,
-                                    model = chosenModel,
-                                    customBaseUrl = worker?.baseUrl ?: agentBaseUrl,
-                                    task = prompt,
-                                    files = scopedFiles,
-                                    fallbackPolicy = fallbackPolicy,
-                                    fallbackModels = fallbackModels,
-                                    fallbackBaseUrls = fallbackBaseUrls,
-                                    enableTools = enableReadOnlyTools && profile.allowedToolNames.isNotEmpty(),
-                                    allowedToolNames = profile.allowedToolNames,
-                                    maxToolRounds = profile.maxToolRounds,
-                                    onEvent = { event ->
-                                        when (event) {
-                                            is AiStreamEvent.ToolStarted ->
-                                                record(task.id, "tool_started", event.name)
-                                            is AiStreamEvent.ToolFinished ->
-                                                record(
-                                                    task.id,
-                                                    "tool_finished",
-                                                    event.name + if (event.succeeded) " succeeded" else " failed",
-                                                )
-                                            else -> Unit
-                                        }
-                                        onEvent(withAgentId(event, task.id))
-                                    },
-                                )
+                                val call = AgentCall(destination, chosenModel, worker?.baseUrl ?: agentBaseUrl,
+                                    prompt, scopedFiles, fallbackPolicy, fallbackModels, fallbackBaseUrls) { event ->
+                                    when (event) {
+                                        is AiStreamEvent.ToolStarted ->
+                                            record(task.id, "tool_started", event.name)
+                                        is AiStreamEvent.ToolFinished ->
+                                            record(
+                                                task.id,
+                                                "tool_finished",
+                                                event.name + if (event.succeeded) " succeeded" else " failed",
+                                            )
+                                        else -> Unit
+                                    }
+                                    onEvent(withAgentId(event, task.id))
+                                }
+                                val proposal = backend.propose(call,
+                                    if (enableReadOnlyTools) profile.allowedToolNames else emptySet(), profile.maxToolRounds)
+                                progress.save(task.id, proposal)
                                 record(task.id, "completed", proposal.summary)
                                 onEvent(AiStreamEvent.Status("$label · complete", task.id))
                                 AiAgentTaskResult(task, AiAgentTaskStatus.COMPLETED, proposal)
@@ -361,10 +351,10 @@ class AiAgentOrchestrator(
                 }
             }
             pending.removeAll(ready.toSet())
-            if (assistant.isCancellationRequested()) break
+            if (backend.isCancellationRequested()) break
         }
 
-        if (assistant.isCancellationRequested()) {
+        if (backend.isCancellationRequested()) {
             tasks.filterNot { it.id in completed }.forEach { task ->
                 completed[task.id] = AiAgentTaskResult(
                     task,
