@@ -44,6 +44,17 @@ class StudioDeviceTest {
         } finally { root.deleteRecursively(); archive.delete() }
     }
 
+    @Test fun compilerLocationsRespectLineEndingsAndColumnBounds() {
+        val text = "first\r\nabcdef\n"
+        val location = SourceJump("main.cpp", 2, 4)
+        assertEquals(10, location.offset(text))
+        assertEquals(13, location.copy(column = Int.MAX_VALUE).offset(text))
+        assertEquals(14, location.copy(line = 3).offset(text))
+        assertNull(location.copy(line = 4).offset(text))
+        assertNull(location.copy(line = 0).offset(text))
+        assertEquals(0, SourceJump("app.kt", 1, 2).offset("\uD83D\uDEF0"))
+    }
+
     @Test fun localGitCommitsASavedFileOnAndroid() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "git-project").toFile()

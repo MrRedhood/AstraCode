@@ -172,6 +172,7 @@ import com.astracode.connectors.WorkspaceAiAssistant
 import com.astracode.connectors.WorkspaceFileSnapshot
 import com.astracode.buildengine.BuildArtifactScanner
 import com.astracode.buildengine.BuildDiagnosticParser
+import com.astracode.buildengine.BuildDiagnostic
 import com.astracode.buildengine.BuildExecutionEvent
 import com.astracode.buildengine.BuildExecutionProfile
 import com.astracode.buildengine.BuildProcessRunner
@@ -1163,7 +1164,7 @@ private fun FileManagementScreen(
     var showLspReferencesDialog by remember(storage) { mutableStateOf(false) }
     var lspHoverText by remember(storage) { mutableStateOf("") }
     var showLspHoverDialog by remember(storage) { mutableStateOf(false) }
-    var pendingLspNavigation by remember(storage) { mutableStateOf<Pair<String, Int>?>(null) }
+    var pendingSourceJump by remember(storage) { mutableStateOf<SourceJump?>(null) }
     val lspSyncMutex = remember(storage) { Mutex() }
     val snackbarHostState = remember { SnackbarHostState() }
     val editorSaveMutex = remember(storage) { Mutex() }
@@ -1375,7 +1376,7 @@ private fun FileManagementScreen(
     var showGoToLineDialog by remember(storage) { mutableStateOf(false) }
     var goToLineInput by remember(storage) { mutableStateOf("") }
     var goToLineError by remember(storage) { mutableStateOf<String?>(null) }
-    var goToLineRequest by remember(storage) { mutableStateOf<Int?>(null) }
+    var goToLineRequest by remember(storage) { mutableStateOf<SourceJump?>(null) }
     val editorFontSize = LocalAppearance.current.fontSize
     val editorWordWrap = LocalAppearance.current.wrap
     var treeWorkspaceContextEntry by remember(storage) { mutableStateOf<WorkspaceTreeWorkspace?>(null) }
@@ -2614,7 +2615,7 @@ private fun FileManagementScreen(
         val relativePath = localRoot.toPath().relativize(targetFile.toPath()).toString()
             .replace(File.separatorChar, '/')
         showEditorDrawer = false
-        pendingLspNavigation = relativePath to targetLine
+        pendingSourceJump = SourceJump(relativePath, targetLine)
     }
 
     fun requestLspDefinition() {
@@ -3584,11 +3585,39 @@ private fun FileManagementScreen(
         }
     }
 
-    LaunchedEffect(pendingLspNavigation) {
-        val target = pendingLspNavigation ?: return@LaunchedEffect
-        pendingLspNavigation = null
-        goToLineRequest = target.second
-        if (openedFile != target.first) openWorkspaceEditorPath(target.first)
+    fun openBuildProblem(problem: BuildDiagnostic) {
+        returnToChat = false
+        studioPage = null
+        showBuildPanel = false
+        pendingSourceJump = SourceJump(problem.path, problem.line, problem.column)
+    }
+
+    LaunchedEffect(pendingSourceJump, storage) {
+        val target = pendingSourceJump ?: return@LaunchedEffect
+        val entry = withContext(Dispatchers.IO) {
+            runCatching { findWorkspaceEntry(storage, target.path) }.getOrNull()
+        }
+        pendingSourceJump = null
+        if (entry?.type != FileEntryType.FILE || target.line < 1) {
+            notify("This source location is unavailable in the current project.")
+            return@LaunchedEffect
+        }
+        fun jump() {
+            showEditorDrawer = false
+            showWorkspaceTree = false
+            goToLineRequest = target
+            openFile(target.path, entry.sizeBytes)
+        }
+        if (selectedDocument != null) {
+            requestNavigation {
+                onCloseStandaloneDocument()
+                scope.launch {
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    jump()
+                }
+            }
+        } else jump()
     }
 
     fun saveFile() {
@@ -4286,7 +4315,9 @@ private fun FileManagementScreen(
                             onWordWrapChanged = { enabled ->
                                 editorPreferences.edit().putBoolean("word_wrap", enabled).apply()
                             },
-                            goToLineRequest = goToLineRequest,
+                            goToLineRequest = goToLineRequest?.takeIf {
+                                it.path == panelPath && it.documentId == panelDocumentId
+                            },
                             onGoToLineConsumed = { goToLineRequest = null },
                         )
                     }
@@ -4522,6 +4553,7 @@ private fun FileManagementScreen(
                     true
                 } else false
             },
+            diagnostics = buildDiagnostics, onProblem = ::openBuildProblem,
             onBuildLog = { output ->
                 buildOutput = output
                 buildDiagnostics = emptyList()
@@ -5011,7 +5043,8 @@ private fun FileManagementScreen(
                             goToLineError = "Enter a valid line number between 1 and " + maximumLine + "."
                         } else {
                             goToLineError = null
-                            goToLineRequest = requestedLine
+                            goToLineRequest = SourceJump(selectedDocument?.name ?: openedFile.orEmpty(),
+                                requestedLine, documentId = selectedDocument?.id)
                             showGoToLineDialog = false
                         }
                     },
@@ -6277,21 +6310,7 @@ private fun FileManagementScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    if (buildDiagnostics.isNotEmpty()) {
-                        Text(
-                            "Compiler diagnostics · " + buildDiagnostics.size,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        buildDiagnostics.take(20).forEach { diagnostic ->
-                            Text(
-                                diagnostic.path + ":" + diagnostic.line +
-                                    (diagnostic.column?.let { ":" + it } ?: "") +
-                                    " · " + diagnostic.message,
-                                color = if (diagnostic.severity.name == "ERROR") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
+                    BuildProblems(buildDiagnostics, ::openBuildProblem)
                     if (buildArtifacts.isNotEmpty()) {
                         Text("Artifacts", style = MaterialTheme.typography.labelLarge)
                         buildArtifacts.take(12).forEach { artifact ->
@@ -8278,7 +8297,7 @@ private fun EditorPanel(
     fontSizeSp: Int = 14,
     wordWrapEnabled: Boolean = true,
     onWordWrapChanged: (Boolean) -> Unit = {},
-    goToLineRequest: Int? = null,
+    goToLineRequest: SourceJump? = null,
     onGoToLineConsumed: () -> Unit = {},
 ) {
     var editorFieldValue by remember(path) { mutableStateOf(TextFieldValue(text)) }
@@ -8363,15 +8382,9 @@ private fun EditorPanel(
     }
 
     LaunchedEffect(path, goToLineRequest) {
-        val requestedLine = goToLineRequest ?: return@LaunchedEffect
-        val source = editorFieldValue.text
-        val lineStarts = buildList {
-            add(0)
-            source.forEachIndexed { index, character ->
-                if (character == '\n') add(index + 1)
-            }
-        }
-        val targetOffset = lineStarts.getOrNull(requestedLine - 1)
+        val target = goToLineRequest ?: return@LaunchedEffect
+        val requestedLine = target.line
+        val targetOffset = target.offset(editorFieldValue.text)
         if (targetOffset != null) {
             editorFieldValue = editorFieldValue.copy(selection = TextRange(targetOffset))
             editorToolMessage = "Moved to line " + requestedLine + "."

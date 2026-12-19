@@ -12,7 +12,6 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import kotlin.reflect.KProperty
 
 /** Serialize disk updates off the UI thread. A closed chat never retains the activity. */
 internal class DraftRecovery(context: Context, private val prefs: SharedPreferences, private val workspace: String) {
@@ -71,14 +70,5 @@ internal class DraftRecovery(context: Context, private val prefs: SharedPreferen
         if (current != null) return@withContext current.value
         try { AiConversationStore(app).use { AiRecovery(it).draft(workspace, thread) } }
         catch (_: Exception) { failed = true; null }
-    }
-}
-
-internal class DraftValue(private val drafts: ChatDrafts, private val recovery: DraftRecovery) {
-    operator fun getValue(owner: Any?, property: KProperty<*>): String = drafts.text.value
-    operator fun setValue(owner: Any?, property: KProperty<*>, text: String) {
-        drafts.edited()
-        drafts.text.value = text
-        recovery.save(drafts.current, text)
     }
 }

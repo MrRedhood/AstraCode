@@ -58,6 +58,26 @@ class BuildDiagnosticsTest {
     }
 
     @Test
+    fun recognizesFlutterTypeScriptAndColoredNativeOutput() {
+        val root = java.nio.file.Files.createTempDirectory("diagnostics").toFile()
+        try {
+            val issues = BuildDiagnosticParser().parse(
+                "lib/main.dart:21:9: Error: Not found\n" +
+                    "src/App.tsx(15,4): error TS2304: Cannot find name 'Button'\n" +
+                    "\u001B[31msrc/Main.cxx:10:1: warning: unused result\u001B[0m\n" +
+                    "../external.dart:12:4: Error: ignored\n" +
+                    "lib/Main.kt:0:3: error: invalid\n", root,
+            )
+            assertEquals(listOf("lib/main.dart", "src/App.tsx", "src/Main.cxx"), issues.map { it.path })
+            assertEquals(listOf(21, 15, 10), issues.map { it.line })
+            assertEquals(listOf(9, 4, 1), issues.map { it.column })
+            assertEquals("TS2304: Cannot find name 'Button'", issues[1].message)
+            assertEquals("unused result", issues[2].message)
+            assertEquals(BuildDiagnosticSeverity.WARNING, issues[2].severity)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun ignoresMalformedAndExternalCompilerLines() {
         val root = java.nio.file.Files.createTempDirectory("astracode-diagnostics-").toFile()
         try {

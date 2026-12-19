@@ -74,8 +74,23 @@ def command(profile, workspace, env):
     return cmd + ["--no-daemon", "--max-workers=2", "--console=plain", task]
 
 
-def execute(sock, args, workspace, env):
-    process = subprocess.Popen(args, cwd=workspace, env=env, stdin=subprocess.DEVNULL,
+def execute(sock, args, directory, env, workspace):
+    # A command can run in a subfolder. All reported locations use the project's root.
+    uri = workspace.as_uri().encode() + b"/"
+    path = os.fsencode(workspace) + b"/"
+    pending = b""
+
+    def publish(data):
+        data = data.replace(uri, b"").replace(path, b"")
+        while data:
+            end = min(8192, len(data))
+            while 0 < end < len(data) and data[end] & 0xc0 == 0x80:
+                end -= 1
+            end = end or 8192
+            frame(sock, b"L", data[:end])
+            data = data[end:]
+
+    process = subprocess.Popen(args, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         deadline = time.monotonic() + 1800
@@ -86,9 +101,15 @@ def execute(sock, args, workspace, env):
             if process.stdout in ready:
                 data = os.read(process.stdout.fileno(), 8192)
                 if not data:
+                    publish(pending)
                     return process.wait(timeout=max(1, deadline - time.monotonic()))
-                data = data.replace(workspace.as_uri().encode() + b"/", b"").replace(os.fsencode(workspace) + b"/", b"")
-                frame(sock, b"L", data)
+                # A pipe read may end halfway through the temporary directory name.
+                data = pending + data
+                cut = data.rfind(b"\n") + 1
+                if len(data) - cut > 8192:
+                    cut = len(data)
+                publish(data[:cut])
+                pending = data[cut:]
         raise TimeoutError("Build timed out")
     finally:
         if process.poll() is None:
@@ -133,7 +154,7 @@ def build(sock, profile):
         if profile == "node":
             commands.append((workspace, ["npm", "run", "build"]))
         for directory, args in commands:
-            code = execute(sock, args, directory, env)
+            code = execute(sock, args, directory, env, workspace)
             if code:
                 raise RuntimeError(f"Build exited with code {code}")
         if profile in ("debug", "bundle", "flutter", "react"):

@@ -105,10 +105,28 @@ class PhoneBuildTest(unittest.TestCase):
             frames = self.run_worker({"package-lock.json": "{}", "android/gradlew": """
 set -e
 test -e dependencies-ready
+echo "w: file://$PWD/app/src/React.kt:3:2 A warning"
 mkdir -p app/build/outputs/apk/debug
 printf built > app/build/outputs/apk/debug/app-debug.apk
 """}, "react", dict(os.environ, PATH=prefix+os.pathsep+os.environ["PATH"]))
         self.assertIn((b"A", b"built"), frames)
+        self.assertIn(b"w: android/app/src/React.kt:3:2 A warning", b"".join(d for k, d in frames if k == b"L"))
+
+    def test_compiler_path_split_across_writes_and_final_line_without_newline(self):
+        frames = self.run_worker({"gradlew": """
+printf 'e: file://%s' "$(dirname "$PWD")"
+sleep 0.1
+printf '/%s/src/Main.kt:3:5 Missing import' "$(basename "$PWD")"
+exit 1
+"""})
+        self.assertEqual(b"e: src/Main.kt:3:5 Missing import", b"".join(d for k, d in frames if k == b"L"))
+        self.assertEqual(b"E", frames[-1][0])
+
+    def test_long_diagnostics_keep_transport_limit(self):
+        frames = self.run_worker({"gradlew": "printf '%019000d' 1\nexit 1\n"})
+        logs = [data for kind, data in frames if kind == b"L"]
+        self.assertTrue(all(len(chunk) <= 8192 for chunk in logs))
+        self.assertEqual(19000, sum(map(len, logs)))
 
     def test_debug_copy_log_and_binary_return(self):
         frames = self.run_worker({"gradlew": """

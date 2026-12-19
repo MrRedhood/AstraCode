@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.astracode.buildengine.BuildDiagnostic
 import com.astracode.connectors.AiProvider
 import com.astracode.connectors.AiSecretRedactor
 import com.astracode.connectors.AiWorker
@@ -72,6 +73,7 @@ internal fun StudioPanel(
     initial: StudioPage, workspaceId: String, storage: WorkspaceStorage, shelf: ExtensionShelf,
     assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
     target: CopyTarget?, onApplyCopy: (CopyChange) -> Boolean,
+    diagnostics: List<BuildDiagnostic>, onProblem: (BuildDiagnostic) -> Unit,
     onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -140,6 +142,7 @@ internal fun StudioPanel(
                         }
                         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium)
                         if (job != null && pending != null) TextButton({ job?.cancel() }) { Text(if (pending == PhoneBuild.EDITOR) "Stop copy" else "Stop build") }
+                        if (page == StudioPage.BUILD && job == null) BuildProblems(diagnostics, onProblem)
                         if (logs.isNotBlank()) {
                             val scroll = rememberScrollState()
                             LaunchedEffect(logs) { scroll.scrollTo(scroll.maxValue) }

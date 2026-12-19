@@ -304,7 +304,12 @@ internal fun AiChatScreen(
         ChatDrafts(preferences.getString("active_ai_thread_" + activeWorkspaceId, null), initialPrompt)
     }
     val disk = remember(activeWorkspaceId, preferences) { DraftRecovery(context, preferences, activeWorkspaceId) }
-    var draft by remember(drafts, disk) { DraftValue(drafts, disk) }
+    val draft by drafts.text
+    fun updateDraft(value: String) {
+        drafts.edited()
+        drafts.text.value = value
+        disk.save(drafts.current, value)
+    }
     LaunchedEffect(drafts.current, disk.enabled) {
         if (disk.enabled) {
             val target = drafts.current
@@ -323,7 +328,7 @@ internal fun AiChatScreen(
     var usage by remember { mutableStateOf<AiTokenUsage?>(null) }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!spoken.isNullOrBlank()) draft = (draft.trimEnd() + " " + spoken).trimStart()
+        if (!spoken.isNullOrBlank()) updateDraft((draft.trimEnd() + " " + spoken).trimStart())
     }
     val slashSuggestions = remember(draft) {
         val token = draft.takeIf { it.startsWith("/") && !it.contains('\n') }
@@ -383,7 +388,7 @@ internal fun AiChatScreen(
         if (isSending) return
         threadGeneration++
         opening = false
-        if (currentThread == null) draft = ""
+        if (currentThread == null) updateDraft("")
         drafts.select(null)
         currentThread = null
         messages = emptyList()
@@ -405,7 +410,7 @@ internal fun AiChatScreen(
             scope.launch {
                 val result = runCatching { withContext(Dispatchers.IO) { readTextDocument(context, uri) } }
                 result.onSuccess { attachment ->
-                    draft = (draft.trimEnd() + "\n\n[Attached text: " + attachment.first + "]\n" + attachment.second).trimStart()
+                    updateDraft((draft.trimEnd() + "\n\n[Attached text: " + attachment.first + "]\n" + attachment.second).trimStart())
                     chatError = null
                 }.onFailure { chatError = it.message ?: "The selected document could not be read." }
             }
@@ -455,35 +460,35 @@ internal fun AiChatScreen(
         if (raw.startsWith("/")) {
             when (commandName) {
                 "/help" -> {
-                    draft = ""
+                    updateDraft("")
                     chatError = "Commands: /help, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
                     return
                 }
                 "/new" -> {
-                    draft = ""
+                    updateDraft("")
                     createNewConversation()
                     chatError = "Started a new conversation."
                     return
                 }
                 "/models", "/model" -> {
-                    draft = ""
+                    updateDraft("")
                     showModelSheet = true
                     return
                 }
                 "/provider" -> {
-                    draft = ""
+                    updateDraft("")
                     showKeyDialog = true
                     return
                 }
                 "/history" -> {
-                    draft = ""
+                    updateDraft("")
                     historySearch = ""
                     refreshHistory("")
                     scope.launch { drawerState.open() }
                     return
                 }
                 "/settings" -> {
-                    draft = ""
+                    updateDraft("")
                     onOpenWorkspacePlanner()
                     return
                 }
@@ -541,7 +546,7 @@ internal fun AiChatScreen(
         activityStatus = "Preparing request…"
         activityEvents = emptyList()
         usage = null
-        draft = ""
+        updateDraft("")
         val startedAt = System.currentTimeMillis()
 
         try {
@@ -637,17 +642,17 @@ internal fun AiChatScreen(
             activityStatus = "Response complete"
             refreshHistory()
         } catch (cancelled: AiRequestCancelledException) {
-            draft = raw
+            updateDraft(raw)
             streamedText = ""
             chatError = cancelled.message ?: "The AI request was cancelled."
             activityStatus = "Request cancelled"
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            draft = raw
+            updateDraft(raw)
             streamedText = ""
             activityStatus = if (local != null) "Reply detached. The CLI may still finish in Termux." else "Stopped"
             throw cancelled
         } catch (error: Exception) {
-            draft = raw
+            updateDraft(raw)
             streamedText = ""
             chatError = error.message ?: "The AI request did not complete."
             if (streamedText.isBlank()) activityStatus = "Request failed"
@@ -733,7 +738,7 @@ internal fun AiChatScreen(
                         onShare = { shareText(context, message.content) },
                         onEdit = {
                             if (!isSending) {
-                                draft = message.content
+                                updateDraft(message.content)
                                 chatError = "Editing a copy. Send to add a new turn."
                             }
                         },
@@ -785,7 +790,7 @@ internal fun AiChatScreen(
                                     android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
                         }.onFailure { chatError = "Install a speech recognizer to dictate messages." }
                     }
-                    QuickChip("Commands", Icons.Filled.Code) { showAttachmentTray = false; draft = "/" + draft }
+                    QuickChip("Commands", Icons.Filled.Code) { showAttachmentTray = false; updateDraft("/" + draft) }
                 }
             }
             if (slashSuggestions.isNotEmpty()) {
@@ -800,7 +805,7 @@ internal fun AiChatScreen(
                             label = command.name,
                             modifier = Modifier.testTag("ai-slash-" + command.name.removePrefix("/")),
                         ) {
-                            draft = command.name + " "
+                            updateDraft(command.name + " ")
                         }
                     }
                 }
@@ -808,7 +813,7 @@ internal fun AiChatScreen(
             ChatComposer(
                 value = draft,
                 enabled = !isSending && !opening,
-                onValueChange = { draft = it },
+                onValueChange = ::updateDraft,
                 onAttach = { showAttachmentTray = !showAttachmentTray },
                 onSend = { showAttachmentTray = false; sendJob = scope.launch { sendCurrentMessage() } },
                 onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },

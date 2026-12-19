@@ -30,9 +30,15 @@ class BuildDiagnosticParser {
         RegexOption.IGNORE_CASE,
     )
     private val javaDiagnostic = Regex(
-        """^(.+?\.(?:java|kts?|c|cc|cpp|h|hpp)):(\d+)(?::(\d+))?:\s*(error|warning):\s*(.*)$""",
+        """^(.+?\.(?:java|kts?|c|cc|cpp|cxx|h|hpp|dart|tsx?|jsx?|xml)):(\d+)(?::(\d+))?:\s*(error|warning):\s*(.*)$""",
         RegexOption.IGNORE_CASE,
     )
+
+    private val typeScriptDiagnostic = Regex(
+        """^(.+?\.(?:tsx?|jsx?))\((\d+),\s*(\d+)\):\s*(error|warning)\s+(TS\d+:.*)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val ansi = Regex("""\x1B\[[0-9;]*m""")
 
     fun parse(output: String, workspaceRoot: File): List<BuildDiagnostic> {
         val root = runCatching { workspaceRoot.canonicalFile }.getOrNull() ?: return emptyList()
@@ -40,14 +46,14 @@ class BuildDiagnosticParser {
         val diagnostics = mutableListOf<BuildDiagnostic>()
 
         output.lineSequence().forEach { raw ->
-            if (diagnostics.size >= MAX_DIAGNOSTICS) return@forEach
-            val line = raw.trim()
+            if (diagnostics.size >= MAX_DIAGNOSTICS) return diagnostics
+            val line = ansi.replace(raw.take(MAX_RAW_LINE_CHARS), "").trim()
             val kotlinMatch = kotlinDiagnostic.matchEntire(line) ?: modernKotlinDiagnostic.matchEntire(line)
             if (kotlinMatch != null) {
                 val path = resolveWorkspacePath(root, kotlinMatch.groupValues[1]) ?: return@forEach
                 diagnostics += BuildDiagnostic(
                     path = path,
-                    line = kotlinMatch.groupValues[2].toIntOrNull() ?: return@forEach,
+                    line = kotlinMatch.groupValues[2].toIntOrNull()?.takeIf { it > 0 } ?: return@forEach,
                     column = kotlinMatch.groupValues[3].toIntOrNull(),
                     severity = severityFromPrefix(line),
                     message = kotlinMatch.groupValues[4].trim(),
@@ -56,11 +62,11 @@ class BuildDiagnosticParser {
                 return@forEach
             }
 
-            val javaMatch = javaDiagnostic.matchEntire(line) ?: return@forEach
+            val javaMatch = javaDiagnostic.matchEntire(line) ?: typeScriptDiagnostic.matchEntire(line) ?: return@forEach
             val path = resolveWorkspacePath(root, javaMatch.groupValues[1]) ?: return@forEach
             diagnostics += BuildDiagnostic(
                 path = path,
-                line = javaMatch.groupValues[2].toIntOrNull() ?: return@forEach,
+                line = javaMatch.groupValues[2].toIntOrNull()?.takeIf { it > 0 } ?: return@forEach,
                 column = javaMatch.groupValues[3].toIntOrNull(),
                 severity = if (javaMatch.groupValues[4].equals("warning", true)) {
                     BuildDiagnosticSeverity.WARNING
