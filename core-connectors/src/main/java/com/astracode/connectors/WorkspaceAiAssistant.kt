@@ -1113,8 +1113,15 @@ class WorkspaceAiAssistant(context: Context) {
         }
         return calls.map { call ->
             onEvent(AiStreamEvent.ToolStarted(call.name))
+            val started = System.nanoTime()
             val result = registry.execute(AiToolCall(call.id, call.name, call.arguments))
-            onEvent(AiStreamEvent.ToolFinished(call.name, result.succeeded))
+            val elapsed = (System.nanoTime() - started) / 1_000_000
+            val target = when (call.name) {
+                "read_workspace_file", "outline_workspace_file" -> call.arguments.optString("path")
+                "search_workspace_files" -> "Workspace context"
+                else -> ""
+            }
+            onEvent(AiStreamEvent.ToolFinished(call.name, result.succeeded, target = target, elapsedMs = elapsed))
             result
         }
     }

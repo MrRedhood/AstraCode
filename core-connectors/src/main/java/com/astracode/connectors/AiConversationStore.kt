@@ -38,6 +38,7 @@ data class AiConversationMessage(
     val createdAtEpochMillis: Long,
     val durationMillis: Long?,
     val estimatedInputTokens: Long?,
+    val activity: List<MessageActivity> = emptyList(),
 )
 
 /**
@@ -90,6 +91,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 created_at INTEGER NOT NULL,
                 duration_ms INTEGER,
                 estimated_input_tokens INTEGER,
+                activity TEXT,
                 FOREIGN KEY(thread_id) REFERENCES conversations(id) ON DELETE CASCADE
             )
             """.trimIndent(),
@@ -99,8 +101,10 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion == 1 && newVersion == 2)
-        AiRecovery.create(db)
+        require(oldVersion in 1..2 && newVersion == 3)
+        if (oldVersion == 1) AiRecovery.create(db)
+        val missing = db.rawQuery("SELECT * FROM messages LIMIT 0", null).use { it.getColumnIndex("activity") == -1 }
+        if (missing) db.execSQL("ALTER TABLE messages ADD COLUMN activity TEXT")
     }
 
     fun createThread(
@@ -264,6 +268,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         durationMillis: Long? = null,
         estimatedInputTokens: Long? = null,
         nowEpochMillis: Long = System.currentTimeMillis(),
+        activity: List<MessageActivity> = emptyList(),
     ): AiConversationMessage {
         require(content.isNotBlank()) { "Conversation messages cannot be empty" }
         require(content.length <= MAX_MESSAGE_CHARS) { "Conversation message is too large" }
@@ -286,6 +291,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 put("created_at", nowEpochMillis)
                 putNullable("duration_ms", durationMillis)
                 putNullable("estimated_input_tokens", estimatedInputTokens)
+                if (activity.isNotEmpty()) put("activity", MessageActivity.encode(activity))
             }
             id = db.insertOrThrow("messages", null, values)
             val title = if (
@@ -330,7 +336,25 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             createdAtEpochMillis = nowEpochMillis,
             durationMillis = durationMillis,
             estimatedInputTokens = estimatedInputTokens,
+            activity = activity.takeLast(80).map { it.safe() },
         )
+    }
+
+    /** Update only the originating assistant turn. A deleted turn is never resurrected. */
+    fun addActivity(thread: String, id: Long, entries: List<MessageActivity>, applied: Boolean = false) {
+        val db = writableDatabase
+        val where = "id=? AND thread_id=? AND role='assistant'"
+        val args = arrayOf(id.toString(),thread)
+        db.beginTransaction()
+        try {
+            val previous = db.query("messages",arrayOf("activity"),where,args,null,null,null).use {
+                if (!it.moveToFirst()) return
+                MessageActivity.decode(it.getString(0))
+            }
+            val keep = if (applied) previous.filterNot { it.kind == ActivityKind.PROPOSED } else previous
+            db.update("messages",ContentValues().apply { put("activity",MessageActivity.encode(keep + entries)) }, where, args)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 
     fun loadMessages(threadId: String, limit: Int = MAX_MESSAGES_PER_THREAD): List<AiConversationMessage> {
@@ -466,12 +490,13 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             createdAtEpochMillis = getLong(getColumnIndexOrThrow("created_at")),
             durationMillis = nullableLong("duration_ms"),
             estimatedInputTokens = nullableLong("estimated_input_tokens"),
+            activity = MessageActivity.decode(nullableString("activity")),
         )
     }
 
     private companion object {
         const val DATABASE_NAME = "astracode_ai_conversations.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
         const val DEFAULT_TITLE = "New conversation"
         const val MAX_WORKSPACE_ID_CHARS = 256
         const val MAX_TITLE_CHARS = 80
@@ -487,7 +512,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         )
         val MESSAGE_COLUMNS = arrayOf(
             "id", "thread_id", "role", "content", "provider_id", "model_id",
-            "created_at", "duration_ms", "estimated_input_tokens",
+            "created_at", "duration_ms", "estimated_input_tokens", "activity",
         )
     }
 }

@@ -1,0 +1,78 @@
+package com.astracode.connectors
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class ActivityKind(val label: String) {
+    SUMMARY("Reasoning summary"), TASK("Agent task"), READ("Read file"), SEARCH("Searched files"),
+    LIST("Listed files"), DEPENDENCIES("Checked dependencies"), OUTLINE("Outlined file"),
+    PROPOSED("Proposed change"), CREATED("Created file"), EDITED("Edited file"), REMOVED("Moved to recovery"),
+    COMMAND("Ran command"), OTHER("Tool call")
+}
+
+/** Presentation metadata only. It is never included in a later provider request. */
+data class MessageActivity(
+    val kind: ActivityKind, val detail: String, val elapsedMs: Long? = null, val succeeded: Boolean = true,
+) {
+    fun safe(): MessageActivity = copy(
+        detail = AiSecretRedactor.redact(detail.take(4096)).content
+            .filterNot { it.isISOControl() && it != '\n' }.take(if (kind == ActivityKind.SUMMARY) 1800 else 240),
+        elapsedMs = elapsedMs?.coerceAtLeast(0),
+    )
+
+    companion object {
+        internal fun encode(events: List<MessageActivity>): String {
+            val result = JSONArray()
+            events.takeLast(80).forEach { event ->
+                val clean = event.safe()
+                result.put(JSONObject().put("kind",clean.kind.name).put("detail",clean.detail)
+                    .put("ms",clean.elapsedMs ?: -1L).put("ok",clean.succeeded))
+            }
+            return result.toString()
+        }
+
+        internal fun decode(text: String?): List<MessageActivity> {
+            if (text.isNullOrBlank()) return emptyList()
+            val items = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
+            return (0 until minOf(items.length(),80)).mapNotNull {
+                val row = items.optJSONObject(it) ?: return@mapNotNull null
+                val kind = ActivityKind.entries.find { item -> item.name == row.optString("kind") } ?: return@mapNotNull null
+                MessageActivity(kind, row.optString("detail"),row.optLong("ms",-1).takeIf { ms -> ms >= 0 },
+                    row.optBoolean("ok",false))
+            }
+        }
+
+        fun applied(change: AiWorkspaceFileChange) = MessageActivity(when (change.operation) {
+            AiChangeOperation.CREATE -> ActivityKind.CREATED
+            AiChangeOperation.MODIFY -> ActivityKind.EDITED
+            AiChangeOperation.DELETE -> ActivityKind.REMOVED
+        }, change.path)
+    }
+}
+
+class ActivityRecorder {
+    private val entries = ArrayDeque<MessageActivity>()
+
+    @Synchronized fun accept(event: AiStreamEvent) {
+        val entry = when (event) {
+            is AiStreamEvent.Status -> if (event.publicSummary && event.message.isNotBlank())
+                MessageActivity(ActivityKind.SUMMARY,event.message) else return
+            is AiStreamEvent.ToolFinished -> {
+                val kind = when (event.name) {
+                    "read_workspace_file" -> ActivityKind.READ
+                    "outline_workspace_file" -> ActivityKind.OUTLINE
+                    "search_workspace_files" -> ActivityKind.SEARCH
+                    "list_workspace_files" -> ActivityKind.LIST
+                    "list_workspace_dependencies" -> ActivityKind.DEPENDENCIES
+                    else -> ActivityKind.OTHER
+                }
+                MessageActivity(kind, event.target, event.elapsedMs, event.succeeded)
+            }
+            else -> return
+        }
+        if (entries.size == 40) entries.removeFirst()
+        entries.addLast(entry.safe())
+    }
+
+    @Synchronized fun snapshot(): List<MessageActivity> = entries.toList()
+}

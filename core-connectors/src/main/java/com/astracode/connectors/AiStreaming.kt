@@ -6,11 +6,13 @@ import java.io.IOException
 
 sealed interface AiStreamEvent {
     data class TextDelta(val text: String, val agentId: String? = null) : AiStreamEvent
-    data class Status(val message: String, val agentId: String? = null) : AiStreamEvent
+    data class Status(val message: String, val agentId: String? = null, val publicSummary: Boolean = false) : AiStreamEvent
     data class ToolStarted(val name: String, val agentId: String? = null) : AiStreamEvent
     data class ToolFinished(
         val name: String,
         val succeeded: Boolean,
+        val target: String = "",
+        val elapsedMs: Long? = null,
         val agentId: String? = null,
     ) : AiStreamEvent
     data class Usage(
@@ -171,6 +173,10 @@ class AiStreamAccumulator(private val provider: AiProvider) {
 
     private fun acceptOpenAi(json: JSONObject, onEvent: (AiStreamEvent) -> Unit) {
         when (json.optString("type")) {
+            "response.reasoning_summary_text.done" -> {
+                val summary = json.optString("text").trim()
+                if (summary.isNotEmpty()) onEvent(AiStreamEvent.Status(summary.take(1800), publicSummary = true))
+            }
             "response.output_text.delta" -> appendText(json.optString("delta"), onEvent)
             "response.output_item.added", "response.output_item.done" -> {
                 val item = json.optJSONObject("item") ?: return

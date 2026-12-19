@@ -4405,7 +4405,6 @@ private fun FileManagementScreen(
                             if (mode == "Build" && homeText.isNotBlank() && !aiBusy && aiProposal == null) {
                                 aiPrompt = listOf(aiPrompt, homeText).filter { it.isNotBlank() }.joinToString("\n")
                                 homeText = ""
-                                plannerPage = "Task"
                                 openPlanner()
                             } else {
                                 if (homeText.isNotBlank()) {

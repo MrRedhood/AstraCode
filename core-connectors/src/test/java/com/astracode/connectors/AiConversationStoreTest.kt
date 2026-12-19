@@ -217,6 +217,23 @@ class AiConversationStoreTest {
     }
 
     @Test
+    fun activityPersistsWithoutEnteringHistoryOrOtherThreads() {
+        val thread = store.createThread("one")
+        val other = store.createThread("two")
+        val answer = store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"Review",
+            activity = listOf(MessageActivity(ActivityKind.PROPOSED,"src/Changed.kt")))
+        val edit = MessageActivity(ActivityKind.EDITED,"src/Changed.kt",12)
+        store.addActivity(other.id,answer.id,listOf(edit),true)
+        assertEquals(answer,store.loadMessages(thread.id).single())
+        store.addActivity(thread.id,answer.id,listOf(edit),true)
+        assertEquals(listOf(edit),store.loadMessages(thread.id).single().activity)
+        assertFalse(store.buildHistoryContext(thread.id).contains("Changed.kt"))
+        store.deleteThread(thread.id)
+        store.addActivity(thread.id,answer.id,listOf(edit))
+        assertNull(store.getThread(thread.id))
+    }
+
+    @Test
     fun databaseMigrationKeepsExistingThreadsAndMessages() {
         val thread = store.createThread("old", "Old version")
         val original = store.appendMessage(thread.id, AiConversationRole.USER, "Existing content")
@@ -226,7 +243,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(2, store.readableDatabase.version)
+        assertEquals(3, store.readableDatabase.version)
         assertEquals(original, store.loadMessages(thread.id).single())
         assertEquals("old", store.getThread(thread.id)?.workspaceId)
         assertNull(AiRecovery(store).load("old"))
