@@ -92,7 +92,7 @@ private fun AnnotatedString.Builder.render(node: Node, depth: Int = 0) {
         is TableRow -> { if (length > 0) append("\n"); children() }
         is TableCell -> { if (node.previous != null) append("   │   "); children() }
         is TableHead -> withStyle(accent) { children() }
-        is Paragraph -> { if (node.previous != null) append("\n"); children() }
+        is org.commonmark.node.Paragraph -> { if (node.previous != null) append("\n"); children() }
         else -> children()
     }
 }

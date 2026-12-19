@@ -43,7 +43,15 @@ def main():
     for name, control in (("menu", "Open editor drawer"), ("chat", "Chat"), ("create", "New Project"),
                           ("files", "Projects")):
         tap(home, control)
-        screen(name)
+        current = screen(name)
+        if name == "menu":
+            tap(current, "Terminal")
+            screen("terminal")
+        elif name == "chat":
+            tap(current, "Models")
+            screen("models")
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            time.sleep(1)
         if name != "files":
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
             time.sleep(1)

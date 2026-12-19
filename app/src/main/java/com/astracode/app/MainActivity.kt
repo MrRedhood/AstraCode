@@ -467,7 +467,7 @@ class MainActivity : ComponentActivity() {
                     }
             }
 
-            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectStarter): Boolean {
+            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectStarter, readme: Boolean, ignore: Boolean): Boolean {
                 val name = rawName.trim()
                 if (name.isBlank()) {
                     workspaceNotice = "Enter a workspace name."
@@ -495,6 +495,12 @@ class MainActivity : ComponentActivity() {
                         createManagedWorkspace(bookmark).also { next ->
                             allocated = next
                             starter.populate(next, assets)
+                            if (readme && !next.exists("README.md")) {
+                                next.writeText("README.md", "# $name\n\n" + starter.hint + "\n")
+                            }
+                            if (ignore && !next.exists(".gitignore")) {
+                                next.writeText(".gitignore", ".gradle/\nbuild/\nlocal.properties\n.env\nnode_modules/\n")
+                            }
                         }
                     }
                 }.onFailure { failure ->
@@ -776,7 +782,7 @@ class MainActivity : ComponentActivity() {
                             else -> storage.displayName
                         },
                         onSelectManagedWorkspace = { bookmark -> activateManagedWorkspace(bookmark) },
-                        onCreateManagedWorkspace = { name, starter -> createManagedWorkspaceFromName(name, starter) },
+                        onCreateManagedWorkspace = ::createManagedWorkspaceFromName,
                         onRenameWorkspaceEntry = { entry, name -> renameWorkspaceEntry(entry, name) },
                         onDeleteWorkspaceEntry = { entry -> deleteWorkspaceEntry(entry) },
                     )
@@ -1105,7 +1111,7 @@ private fun FileManagementScreen(
     privateWorkspaceName: String,
     workspaceDisplayName: String,
     onSelectManagedWorkspace: (ManagedWorkspaceBookmark) -> Unit,
-    onCreateManagedWorkspace: suspend (String, ProjectStarter) -> Boolean,
+    onCreateManagedWorkspace: suspend (String, ProjectStarter, Boolean, Boolean) -> Boolean,
     onRenameWorkspaceEntry: (WorkspaceTreeWorkspace, String) -> Boolean,
     onDeleteWorkspaceEntry: (WorkspaceTreeWorkspace) -> Unit,
 ) {
@@ -4300,6 +4306,7 @@ private fun FileManagementScreen(
             } catch (e: Exception) { notify(e.message ?: "Could not read attachment") }
         }
     }
+    var markBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     val home = activeMainScreen == Screen.Editor && selectedDocument == null && openedFile == null
     fun homeMenu() {
         if (openedFile == null && selectedDocument == null) navigate(Destination.MORE)
@@ -4431,6 +4438,7 @@ private fun FileManagementScreen(
             } else {
                 when (activeMainScreen) {
                     Screen.Editor -> EditorWelcomeScreen(
+                        markPosition = { markBounds = it },
                         recent = editorTabs.asReversed().filterNot { it.isLoading }.map { it.path },
                         onResume = { openWorkspaceEditorPath(it) },
                         onNewFile = {
@@ -4689,8 +4697,9 @@ private fun FileManagementScreen(
             },
         )
     }
-    if (!hasModalUi && LocalAppearance.current.assistant) {
+    if (!hasModalUi && LocalAppearance.current.assistant && (activeMainScreen != Screen.Files || openedFile != null)) {
         FloatingAiAssistantButton(
+            homeMark = if (home) markBounds else null,
             preferences = aiPreferences,
             modifier = Modifier.fillMaxSize(),
             onOpenChat = { origin ->
@@ -5308,57 +5317,25 @@ private fun FileManagementScreen(
         AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text("Creating project…") })
     }
     if (showCreateWorkspaceDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreateWorkspaceDialog = false },
-            title = { Text("Create workspace") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StarterChooser(projectStarter) { projectStarter = it }
-                    OutlinedTextField(
-                        value = newWorkspaceName,
-                        onValueChange = { newWorkspaceName = it },
-                        label = { Text("Workspace name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("workspace-create-name"),
-                    )
+        ProjectWindow(newWorkspaceName, { newWorkspaceName = it }, projectStarter, { projectStarter = it },
+            listOf(privateWorkspaceName) + managedWorkspaceFolders.map { it.name } + savedWorkspaceFolders.map { it.name },
+            openFolder = {
+                showCreateWorkspaceDialog = false
+                requestWorkspaceSwitch(onAddWorkspace)
+            }, close = { showCreateWorkspaceDialog = false }) { readme, ignore ->
+            val name = newWorkspaceName.trim()
+            val selectedStarter = projectStarter
+            showCreateWorkspaceDialog = false
+            requestWorkspaceSwitch {
+                scope.launch {
+                    creatingProject = true
+                    try {
+                        if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore)) newWorkspaceName = ""
+                        else showCreateWorkspaceDialog = true
+                    } finally { creatingProject = false }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val name = newWorkspaceName.trim()
-                        if (name.isBlank()) {
-                            notify("Enter a workspace name.")
-                        } else if (buildList {
-                                add(privateWorkspaceName)
-                                addAll(managedWorkspaceFolders.map { it.name })
-                                addAll(savedWorkspaceFolders.map { it.name })
-                            }.any { it.equals(name, ignoreCase = true) }) {
-                            notify("A workspace with that name already exists.")
-                        } else {
-                            val selectedStarter = projectStarter
-                            showCreateWorkspaceDialog = false
-                            requestWorkspaceSwitch {
-                                scope.launch {
-                                    creatingProject = true
-                                    try {
-                                        if (onCreateManagedWorkspace(name, selectedStarter)) {
-                                            newWorkspaceName = ""
-                                        } else {
-                                            showCreateWorkspaceDialog = true
-                                        }
-                                    } finally { creatingProject = false }
-                                }
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("workspace-create-confirm"),
-                ) { Text("Create") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreateWorkspaceDialog = false }) { Text("Cancel") }
-            },
-        )
+            }
+        }
     }
 
     renameWorkspaceEntry?.let { entry ->
@@ -6523,79 +6500,11 @@ private fun FileManagementScreen(
                 returnToChat = false
             }
         }
-        AlertDialog(
-            onDismissRequest = ::closeTerminal,
-            title = { Text("Terminal") },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "Android system shell · " + (terminalRunner.getOrNull()?.shellDescription ?: "unavailable"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Text(
-                        if (storage is FileManagementSystem) {
-                            "Commands start in the selected private workspace. The Android app's normal file permissions still apply."
-                        } else {
-                            "This SAF workspace cannot be mounted into the app shell yet. Commands run in a separate private terminal folder."
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        "This is not a full Ubuntu/Debian Linux environment. Only Android-installed commands are available. Every command starts a new shell, and cd is remembered here. The shell has the Android app's normal permissions; the workspace is its starting folder, not an operating-system sandbox.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        terminalWorkingDirectory,
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    OutlinedTextField(
-                        value = terminalCommand,
-                        onValueChange = { terminalSource = null; terminalCommand = it },
-                        modifier = Modifier.fillMaxWidth().testTag("terminal-command-input"),
-                        label = { Text("Command") },
-                        placeholder = { Text("ls -la") },
-                        enabled = !terminalBusy,
-                        singleLine = false,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = { executeTerminalCommand() },
-                            enabled = !terminalBusy && terminalCommand.isNotBlank(),
-                            modifier = Modifier.testTag("terminal-run-command"),
-                        ) {
-                            Text(if (terminalBusy) "Running…" else "Run")
-                        }
-                        TextButton(
-                            onClick = { terminalOutput = "" },
-                            enabled = !terminalBusy,
-                        ) { Text("Clear") }
-                    }
-                    if (terminalOutput.isNotBlank()) {
-                        Text(
-                            terminalOutput,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.fillMaxWidth().testTag("terminal-output"),
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = ::closeTerminal,
-                    enabled = !terminalBusy,
-                ) { Text("Close") }
-            },
-        )
+        TerminalWindow(workspaceDisplayName, terminalWorkingDirectory,
+            terminalRunner.getOrNull()?.shellDescription ?: "unavailable", storage is FileManagementSystem,
+            terminalCommand, { terminalSource = null; terminalCommand = it },
+            terminalOutput, { terminalOutput = "" }, terminalBusy, terminalSource != null,
+            ::executeTerminalCommand, buildOutput, ::closeTerminal)
     }
 
     if (showAiWorkspacePlanner) {

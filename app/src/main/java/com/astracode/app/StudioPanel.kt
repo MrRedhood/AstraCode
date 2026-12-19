@@ -1,5 +1,7 @@
 package com.astracode.app
 
+import com.astracode.ui.theme.*
+
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -55,7 +57,7 @@ internal fun SectionHeading(title: String) {
 internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: @Composable () -> Unit = {
     Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(onClick = onClick, modifier = Modifier.glass(), shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.Transparent) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
@@ -112,10 +114,12 @@ internal fun StudioPanel(
     Dialog(onDismissRequest = { if (job == null) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Sky(Modifier.fillMaxWidth().height(114.dp))
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onDismiss, enabled = job == null) { Icon(Icons.Filled.ArrowBack, "Back to workspace") }
-                    Text(page.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Brand(Modifier.weight(1f))
+                    Text(page.title, style = MaterialTheme.typography.labelLarge, color = Lilac)
                     if (job != null) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),

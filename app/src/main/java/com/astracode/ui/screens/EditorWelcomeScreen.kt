@@ -15,6 +15,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -39,6 +41,7 @@ private val tiles = listOf(
 @Composable
 internal fun EditorWelcomeScreen(
     modifier: Modifier, displayName: String, model: String,
+    markPosition: (androidx.compose.ui.geometry.Rect) -> Unit,
     prompt: String, onPrompt: (String) -> Unit, onContinue: (String) -> Unit,
     navigate: (Destination) -> Unit, projects: List<WorkspaceUi>, onSelectProject: (WorkspaceUi) -> Unit,
     onWorkspaces: () -> Unit, onNewProject: () -> Unit, onNewFile: () -> Unit, onOpenExternalFile: () -> Unit,
@@ -55,7 +58,7 @@ internal fun EditorWelcomeScreen(
         val narrow = maxWidth < 380.dp
         Column(Modifier.widthIn(max = 660.dp).fillMaxWidth().verticalScroll(rememberScrollState())
             .imePadding().padding(horizontal = 12.dp, vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            AstraMark(Modifier.size(54.dp))
+            AstraMark(Modifier.size(54.dp).onGloballyPositioned { markPosition(it.boundsInRoot()) })
             Text("Welcome back" + displayName.takeIf { it.isNotBlank() }?.let { ", " + it }.orEmpty() + " 👋",
                 fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("Build, code and create with AI — all in one place.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

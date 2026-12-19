@@ -1,5 +1,7 @@
 package com.astracode.app
 
+import com.astracode.ui.theme.*
+
 import android.content.SharedPreferences
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -103,6 +105,7 @@ internal fun ChatModels(
     val keyboard = LocalSoftwareKeyboardController.current
     Dialog(onDismissRequest = { if (providers) providers = false else onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Sky(Modifier.fillMaxWidth().height(128.dp))
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (providers) {
@@ -120,8 +123,8 @@ internal fun ChatModels(
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close model selector") }
                 }
-                Surface({ keyboard?.hide(); providers = true }, Modifier.fillMaxWidth().testTag("ai-provider-$id"),
-                    shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
+                Surface({ keyboard?.hide(); providers = true }, Modifier.fillMaxWidth().glass().testTag("ai-provider-$id"),
+                    shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
                     Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(local?.title ?: provider.displayName, Modifier.weight(1f), fontWeight = FontWeight.Medium)
                         Icon(Icons.Filled.ExpandMore, "Choose provider")

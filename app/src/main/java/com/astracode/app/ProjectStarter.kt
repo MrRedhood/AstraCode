@@ -1,15 +1,6 @@
 package com.astracode.app
 
 import android.content.res.AssetManager
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import com.astracode.filesystem.FileManagementSystem
 import org.json.JSONObject
 
@@ -40,15 +31,4 @@ internal enum class ProjectStarter(val title: String, val hint: String) {
             }
         }
     }
-}
-
-@Composable
-internal fun StarterChooser(value: ProjectStarter, choose: (ProjectStarter) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        ProjectStarter.entries.forEach { starter ->
-            FilterChip(value == starter, { choose(starter) }, { Text(starter.title) },
-                modifier = Modifier.testTag("starter-" + starter.name))
-        }
-    }
-    if (value.hint.isNotEmpty()) Note(value.hint)
 }

@@ -33,12 +33,16 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun FloatingAiAssistantButton(
     preferences: SharedPreferences,
+    homeMark: androidx.compose.ui.geometry.Rect? = null,
     modifier: Modifier = Modifier,
     onOpenChat: (TransformOrigin) -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier) {
         val density = LocalDensity.current
-        val buttonSize = 60.dp
+        var moved by remember { mutableStateOf(preferences.contains(KEY_X)) }
+        val docked = !moved && homeMark != null
+        if (docked && (homeMark == null || homeMark.height < with(density) { 40.dp.toPx() })) return@BoxWithConstraints
+        val buttonSize = if (docked) 54.dp else 60.dp
         val maxX = (maxWidth - buttonSize).coerceAtLeast(0.dp).value
         val maxY = (maxHeight - buttonSize).coerceAtLeast(0.dp).value
         val defaultX = (maxX - 14.dp.value).coerceAtLeast(8.dp.value)
@@ -55,8 +59,10 @@ internal fun FloatingAiAssistantButton(
                 if (preferences.contains(KEY_Y)) preferences.getFloat(KEY_Y, defaultY) else defaultY,
             )
         }
-        val x = savedX.coerceIn(0f, maxX)
-        val y = savedY.coerceIn(0f, maxY)
+        val x = (if (docked) homeMark!!.left / density.density else savedX).coerceIn(0f, maxX)
+        val y = (if (docked) homeMark!!.top / density.density else savedY).coerceIn(0f, maxY)
+        val anchorX by androidx.compose.runtime.rememberUpdatedState(x)
+        val anchorY by androidx.compose.runtime.rememberUpdatedState(y)
 
         Box(
             modifier = Modifier
@@ -70,6 +76,11 @@ internal fun FloatingAiAssistantButton(
                 .pointerInput(maxWidth, maxHeight) {
                     detectDragGesturesAfterLongPress { change, dragAmount ->
                         change.consume()
+                        if (!moved) {
+                            savedX = anchorX
+                            savedY = anchorY
+                            moved = true
+                        }
                         val dx = with(density) { dragAmount.x.toDp().value }
                         val dy = with(density) { dragAmount.y.toDp().value }
                         savedX = (savedX + dx).coerceIn(0f, maxX)
@@ -94,7 +105,7 @@ internal fun FloatingAiAssistantButton(
                 .testTag("ai-floating-button"),
             contentAlignment = Alignment.Center,
         ) {
-            Surface(
+            if (!docked) Surface(
                 modifier = Modifier.fillMaxSize(),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,

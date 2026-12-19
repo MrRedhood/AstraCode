@@ -1,0 +1,248 @@
+package com.astracode.app
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.astracode.ui.theme.*
+import org.json.JSONObject
+
+private data class Stack(val icon: ImageVector, val type: String, val framework: String, val language: String, val color: Color)
+private val stacks = mapOf(
+    ProjectStarter.WEB to Stack(Icons.Outlined.Language, "Web", "HTML5", "HTML / CSS", Aurora),
+    ProjectStarter.ANDROID to Stack(Icons.Outlined.PhoneAndroid, "Mobile", "Android", "Kotlin", Mint),
+    ProjectStarter.NODE to Stack(Icons.Outlined.Dns, "Server", "Node.js", "JavaScript", Color(0xFFFFCF52)),
+    ProjectStarter.CPP to Stack(Icons.Outlined.Memory, "Native", "CMake", "C++", Color(0xFF83ADFF)),
+    ProjectStarter.EMPTY to Stack(Icons.Outlined.Folder, "Empty", "None", "Other", Lilac),
+)
+
+@Composable
+private fun PanelLabel(icon: ImageVector, text: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(9.dp),verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon,null,Modifier.size(18.dp),Lilac)
+        Text(text,style = MaterialTheme.typography.titleSmall)
+    }
+}
+
+@Composable
+private fun SegmentBar(labels: List<String>, active: Int, select: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().glass().padding(3.dp)) {
+        labels.forEachIndexed { i,text ->
+            Box(Modifier.weight(1f).height(37.dp).then(if (i == active) Modifier.glass(true) else Modifier)
+                .clickable { select(i) },contentAlignment = Alignment.Center) {
+                Text(text,style = MaterialTheme.typography.labelLarge,maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: ProjectStarter,
+    choose: (ProjectStarter) -> Unit, existing: List<String>, openFolder: () -> Unit, close: () -> Unit,
+    create: (Boolean,Boolean) -> Unit) {
+    var tab by remember { mutableIntStateOf(0) }
+    var options by remember { mutableStateOf(false) }
+    var readme by remember { mutableStateOf(false) }
+    var ignore by remember { mutableStateOf(false) }
+    val duplicate = existing.any { it.equals(name.trim(),ignoreCase = true) }
+    val context = LocalContext.current
+    val contents = remember(selected) {
+        if (selected == ProjectStarter.EMPTY) emptyList() else runCatching {
+            context.assets.open("starters/" + selected.name.lowercase() + ".json").bufferedReader().use {
+                JSONObject(it.readText()).keys().asSequence().toList().sorted()
+            }
+        }.getOrDefault(emptyList())
+    }
+    StudioWindow("Create Project","Scaffold a new project with your preferred stack",Icons.Outlined.Layers,close) {
+        SegmentBar(listOf("Scaffold","Templates","Import"),tab) { tab = it }
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.weight(1f).fillMaxWidth().glass().verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (tab == 2) {
+                PanelLabel(Icons.Outlined.FolderOpen,"Open an existing project")
+                Note("Choose a project folder with Android’s file picker. Edits stay in that folder.")
+                OutlinedButton(openFolder) { Text("Choose folder") }
+            } else if (tab == 1) {
+                stacks.forEach { (starter,stack) ->
+                    Column(Modifier.fillMaxWidth().glass(selected == starter).clickable { choose(starter); tab = 0 }
+                        .padding(12.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PanelLabel(stack.icon,starter.title)
+                        Note(starter.hint.ifEmpty { "Start with an empty folder" })
+                    }
+                }
+            } else {
+                PanelLabel(Icons.Outlined.Folder,"Project Name")
+                OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("workspace-create-name"),
+                    placeholder = { Text("my-app") },singleLine = true,isError = duplicate,
+                    shape = RoundedCornerShape(11.dp))
+                if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
+                PanelLabel(Icons.Outlined.FolderOpen,"Location")
+                Row(Modifier.fillMaxWidth().glass().clickable { tab = 2 }.padding(11.dp),verticalAlignment = Alignment.CenterVertically) {
+                    Text("AstraCode / Private projects",Modifier.weight(1f),style = MaterialTheme.typography.bodyMedium)
+                    Icon(Icons.Outlined.FolderOpen,"Import existing folder",Modifier.size(19.dp))
+                }
+                listOf("Project Type","Framework / Stack","Language").forEachIndexed { index,label ->
+                    HorizontalDivider(color = Lilac.copy(.13f))
+                    PanelLabel(if (index == 0) Icons.Outlined.Layers else Icons.Outlined.Code,label)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        stacks.forEach { (starter,stack) ->
+                            Column(Modifier.weight(1f).glass(selected == starter,radius = 10)
+                                .clickable { choose(starter) }.then(if (index == 0) Modifier.testTag("starter-" + starter.name)
+                                else Modifier).heightIn(min = 57.dp).padding(vertical = 7.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Icon(when(index) { 0 -> stack.icon; 1 -> Icons.Outlined.Layers; else -> Icons.Outlined.Code },
+                                    null,Modifier.size(18.dp),stack.color)
+                                Text(when (index) { 0 -> stack.type; 1 -> stack.framework; else -> stack.language },
+                                    fontSize = 10.sp,lineHeight = 14.sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                if (selected.hint.isNotEmpty()) Note(selected.hint)
+                Row(Modifier.fillMaxWidth().glass().clickable { options = !options }.padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    PanelLabel(Icons.Outlined.Settings,"Options")
+                    Icon(if (options) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null)
+                }
+                if (options) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(readme,{ readme = it })
+                        Text("README.md")
+                        Checkbox(ignore,{ ignore = it })
+                        Text(".gitignore")
+                    }
+                    if (contents.isNotEmpty()) Note(contents.joinToString("\n"))
+                }
+            }
+        }
+        if (tab == 0) {
+            val enabled = name.isNotBlank() && !duplicate
+            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp).glass(true)
+                .clickable(enabled = enabled) { create(readme,ignore) }.testTag("workspace-create-confirm")
+                .heightIn(min = 46.dp),verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center) {
+                PanelLabel(Icons.Outlined.AutoAwesome,"Create Project")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ConsoleText(output: String, modifier: Modifier = Modifier) {
+    val scroll = rememberScrollState()
+    val text = remember(output) {
+        buildAnnotatedString {
+            output.lineSequence().forEach { line ->
+                val tint = when {
+                    line.startsWith("$ ") -> Aurora
+                    line.startsWith("[exit 0 ") -> Mint
+                    line.startsWith("[exit ") || line.startsWith("Terminal error") || line.startsWith("[command timed") ->
+                        Color(0xFFFF859A)
+                    else -> Color(0xFFE6E2F7)
+                }
+                withStyle(SpanStyle(color = tint)) { append(line); append("\n") }
+            }
+        }
+    }
+    LaunchedEffect(output) { scroll.scrollTo(scroll.maxValue) }
+    Box(modifier.verticalScroll(scroll)) {
+        SelectionContainer {
+            Text(text,Modifier.fillMaxWidth().testTag("terminal-output"),fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,lineHeight = 19.sp)
+        }
+    }
+}
+
+@Composable
+internal fun TerminalWindow(workspace: String, directory: String, shell: String, privateWorkspace: Boolean,
+    command: String, edit: (String) -> Unit, output: String, clear: () -> Unit,
+    busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit) {
+    var page by remember { mutableIntStateOf(0) }
+    var history by remember { mutableStateOf(emptyList<String>()) }
+    var index by remember { mutableIntStateOf(0) }
+    var help by remember { mutableStateOf(false) }
+    StudioWindow("Terminal","Run commands, build, and manage your project",Icons.Outlined.Terminal,close) {
+        SegmentBar(listOf("Terminal","Tasks","Logs"),page) { page = it }
+        Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = 10.dp).glass()) {
+            Row(Modifier.fillMaxWidth().background(Iris.copy(.08f)).padding(start = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("●  ",color = if (busy) Lilac else Mint)
+                Text(if (privateWorkspace) workspace else "Private terminal",Modifier.weight(1f),fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                IconButton({ help = !help }) { Icon(Icons.Outlined.Info,"Shell details") }
+                if (page == 0) IconButton(clear,enabled = !busy) { Icon(Icons.Outlined.DeleteOutline,"Clear") }
+            }
+            Text(directory,Modifier.padding(horizontal = 10.dp,vertical = 4.dp),color = Lilac,
+                maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.labelSmall)
+            if (help) Text("Android shell · $shell\nEach command runs with app permissions in a new shell. Only cd persists. Installed Termux packages run separately in Build & Run.",
+                Modifier.padding(10.dp),style = MaterialTheme.typography.bodySmall)
+            if (!privateWorkspace) Text("Linked folders use a separate private shell directory.",Modifier.padding(8.dp),
+                color = Lilac,style = MaterialTheme.typography.bodySmall)
+            when (page) {
+                1 -> Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
+                    PanelLabel(Icons.Outlined.History,"This session")
+                    if (history.isEmpty()) Note("No commands yet")
+                    history.asReversed().forEach { line ->
+                        Text(line,Modifier.fillMaxWidth().clickable(enabled = !busy) { edit(line); page = 0 }.padding(10.dp),
+                            fontFamily = FontFamily.Monospace)
+                    }
+                }
+                2 -> ConsoleText(buildLog.ifBlank { "No build output yet" },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
+                else -> {
+                    ConsoleText(output.ifEmpty { "$ " },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (label in listOf("ls -la","pwd","git status","npm run dev","npm run build","npm test","./gradlew tasks")) {
+                            OutlinedButton({ edit(label) }, enabled = !busy) { Text(label,fontSize = 12.sp) }
+                        }
+                    }
+                    if (reviewing) Text("From chat · Review the whole script before running with app permissions.",
+                        Modifier.padding(horizontal = 10.dp),color = Lilac,style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(command,edit,Modifier.fillMaxWidth().padding(8.dp).testTag("terminal-command-input"),
+                        enabled = !busy,maxLines = if (reviewing) 6 else 3,shape = RoundedCornerShape(14.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        placeholder = { Text("Type a command…") },leadingIcon = { Text("$") },
+                        trailingIcon = {
+                            IconButton({
+                                history = (history + command).takeLast(40)
+                                index = history.size
+                                run()
+                            },enabled = !busy && command.isNotBlank(),modifier = Modifier.padding(6.dp)
+                                .size(38.dp).background(Nova,RoundedCornerShape(11.dp)).testTag("terminal-run-command")) {
+                                Icon(Icons.Outlined.Send,"Run")
+                            }
+                        })
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton({ edit("") },enabled = !busy) { Text("Esc") }
+                        IconButton({ index--; edit(history[index]) },enabled = !busy && index > 0) {
+                            Icon(Icons.Outlined.ArrowUpward,"Previous command")
+                        }
+                        IconButton({ index++; edit(history.getOrNull(index).orEmpty()) },enabled = !busy && index < history.size) {
+                            Icon(Icons.Outlined.ArrowDownward,"Next command")
+                        }
+                        for (symbol in listOf("..","/","-","|","&&","~")) {
+                            TextButton({ edit(command + symbol) },enabled = !busy) { Text(symbol) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
