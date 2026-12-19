@@ -1,30 +1,18 @@
 package com.astracode.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.*
+import com.astracode.ui.screens.Destination
+import com.astracode.ui.theme.*
 
 sealed class Screen(val route: String, val title: String) {
     data object Editor : Screen("editor", "Editor")
@@ -33,61 +21,31 @@ sealed class Screen(val route: String, val title: String) {
 }
 
 @Composable
-fun AstraCodeBottomNav(
-    currentScreen: Screen,
-    onTabSelected: (Screen) -> Unit,
-    onBuild: () -> Unit,
-    modifier: Modifier = Modifier,
+internal fun AstraCodeBottomNav(
+    currentScreen: Screen, navigate: (Destination) -> Unit, modifier: Modifier = Modifier,
 ) {
-    val screens = listOf(Screen.Editor, Screen.Files, Screen.Search)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .clip(MaterialTheme.shapes.large)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        screens.forEach { screen ->
-            val selected = currentScreen == screen
-            val contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-            Surface(
-                onClick = { onTabSelected(screen) },
-                shape = MaterialTheme.shapes.medium,
-                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(54.dp)
-                    .testTag("bottom-nav-${screen.route}"),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    val icon = when (screen) {
-                        Screen.Editor -> Icons.Outlined.Code
-                        Screen.Files -> Icons.Outlined.FolderOpen
-                        Screen.Search -> Icons.Outlined.Search
-                    }
-                    Icon(imageVector = icon, contentDescription = null, tint = contentColor)
-                    Text(
-                        text = screen.title,
-                        color = contentColor,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                    )
-                }
+    Row(modifier.padding(horizontal = 10.dp, vertical = 8.dp).glass(radius = 21).padding(5.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        val tabs = listOf(
+            Triple("Home",Icons.Outlined.Home,Destination.HOME),
+            Triple("Chat",Icons.Outlined.ChatBubbleOutline,Destination.CHAT),
+            Triple("Agents",Icons.Outlined.Hub,Destination.AGENTS),
+            Triple("Projects",Icons.Outlined.FolderOpen,Destination.PROJECTS),
+            Triple("Build",Icons.Outlined.PlayArrow,Destination.BUILD),
+            Triple("More",Icons.Outlined.GridView,Destination.MORE))
+        tabs.forEach { (title,icon,target) ->
+            val active = (target == Destination.HOME && currentScreen == Screen.Editor) ||
+                (target == Destination.PROJECTS && currentScreen == Screen.Files)
+            val tag = when(target) {
+                Destination.HOME -> "editor"
+                Destination.PROJECTS -> "files"
+                else -> title.lowercase()
             }
-        }
-        Surface(onClick = onBuild, shape = MaterialTheme.shapes.medium, color = Color.Transparent,
-            modifier = Modifier.weight(1f).height(54.dp).testTag("bottom-nav-build")) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(Icons.Outlined.PlayArrow, null, tint = MaterialTheme.colorScheme.primary)
-                Text("Build", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+            Column(Modifier.weight(1f).height(48.dp).then(if (active) Modifier.glass(true) else Modifier)
+                .clickable { navigate(target) }.testTag("bottom-nav-" + tag),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(icon,null,Modifier.size(20.dp),tint = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(title,maxLines = 1,fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
     }

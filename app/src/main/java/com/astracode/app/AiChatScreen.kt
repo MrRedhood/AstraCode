@@ -1311,7 +1311,7 @@ private fun formatCount(value: Long): String =
     else if (value >= 1_000) String.format(Locale.US, "%.0fk", value / 1_000.0)
     else value.toString()
 
-private fun readTextDocument(context: Context, uri: Uri): Pair<String, String> {
+internal fun readTextDocument(context: Context, uri: Uri): Pair<String, String> {
     val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
         ?: "attached-document.txt"

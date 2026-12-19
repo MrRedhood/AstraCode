@@ -669,7 +669,7 @@ class MainActivityUiTest {
         composeRule.waitUntil(timeoutMillis = 10_000) {
             runCatching { composeRule.onNodeWithTag("editor-welcome-screen").assertIsDisplayed() }.isSuccess
         }
-        composeRule.onNodeWithText("Ready to code").assertIsDisplayed()
+        composeRule.onNodeWithText("Welcome back", substring = true).assertIsDisplayed()
 
         composeRule.onNodeWithTag("bottom-nav-files").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {

@@ -52,6 +52,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Code
@@ -206,6 +207,10 @@ import com.astracode.ui.screens.FilesScreen
 import com.astracode.ui.screens.SearchScreen
 import com.astracode.ui.theme.AstraCodeTheme
 import com.astracode.ui.theme.LocalAppearance
+import com.astracode.ui.theme.Brand
+import com.astracode.ui.theme.Sky
+import com.astracode.ui.theme.glass
+import com.astracode.ui.screens.Destination
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1180,6 +1185,10 @@ private fun FileManagementScreen(
     val chatDrafts = remember(storage) { ChatDrafts(aiPreferences.getString("active_ai_thread_" + activeWorkspaceId, null)) }
     var returnToChat by remember(storage) { mutableStateOf(false) }
     var showAiChat by remember(storage) { mutableStateOf(false) }
+    var homeText by remember(storage) { mutableStateOf("") }
+    var homeOverlay by remember(storage) { mutableStateOf<Destination?>(null) }
+    var displayName by remember { mutableStateOf(aiPreferences.getString("display_name", "").orEmpty()) }
+    var autoSave by remember { mutableStateOf(aiPreferences.getBoolean("editor_auto_save", true)) }
     var aiChatTransformOrigin by remember { mutableStateOf(TransformOrigin(0.92f, 0.88f)) }
     var aiProvider by remember(aiPreferences) {
         mutableStateOf(AiProvider.fromId(aiPreferences.getString("provider", "openai")))
@@ -3902,6 +3911,7 @@ private fun FileManagementScreen(
         firstDirtyAt,
         lastEditedAt,
         autosaveRetryAt,
+        autoSave,
         autosaveInProgress,
         savingEditorPath,
         replacingOldestTab,
@@ -3910,7 +3920,7 @@ private fun FileManagementScreen(
     ) {
         // Do not start another save while the user is deciding whether to discard a draft.
         // Any save already in flight is tracked and disables the destructive action.
-        if (replacingOldestTab || autosaveInProgress || savingEditorPath != null || showEditorTabDiscardDialog) {
+        if (!autoSave || replacingOldestTab || autosaveInProgress || savingEditorPath != null || showEditorTabDiscardDialog) {
             return@LaunchedEffect
         }
 
@@ -4021,7 +4031,7 @@ private fun FileManagementScreen(
         statusMessage = null
     }
 
-    val hasModalUi = studioPage != null || showNewFileDialog || showNewFolderDialog || pendingDeletePath != null ||
+    val hasModalUi = homeOverlay != null || studioPage != null || showNewFileDialog || showNewFolderDialog || pendingDeletePath != null ||
         showWorkspaceTree || showEditorDrawer || showRecentFilesDialog || showGoToLineDialog ||
         contextMenuEntry != null || treeContextEntry != null || changePathEntry != null || operationEntry != null || syncEntry != null ||
         treeWorkspaceContextEntry != null || showCreateWorkspaceDialog || creatingProject || renameWorkspaceEntry != null ||
@@ -4193,6 +4203,63 @@ private fun FileManagementScreen(
         }
     }
 
+    fun openPlanner() {
+        if (aiBusy) return
+        val provider = AiProvider.fromId(aiPreferences.getString("provider", "openai"))
+        aiProvider = provider
+        aiModel = aiPreferences.getString("model_" + provider.id, "").orEmpty()
+        aiCustomBaseUrl = aiPreferences.getString("base_url_" + provider.id, "").orEmpty()
+        aiApiKeyInput = ""
+        aiKeyRefresh++
+        aiModelCatalog = emptyList()
+        aiModels = emptyList()
+        showAiChat = false
+        studioPage = null
+        showAiWorkspacePlanner = true
+    }
+    fun navigate(target: Destination) {
+        homeOverlay = null
+        when (target) {
+            Destination.HOME, Destination.PROJECTS, Destination.SEARCH -> {
+                val screen = when (target) {
+                    Destination.PROJECTS -> Screen.Files
+                    Destination.SEARCH -> Screen.Search
+                    else -> Screen.Editor
+                }
+                if (screen != activeMainScreen) screenBackStack.add(activeMainScreen)
+                activeMainScreen = screen
+                selectionMode = false
+                selectedPaths = emptySet()
+                openedFile = null
+            }
+            Destination.CHAT -> showAiChat = true
+            Destination.AGENTS -> studioPage = StudioPage.AGENTS
+            Destination.EXTENSIONS -> studioPage = StudioPage.EXTENSIONS
+            Destination.BUILD -> studioPage = StudioPage.BUILD
+            Destination.TOOLS -> studioPage = StudioPage.TOOLS
+            Destination.GIT -> studioPage = StudioPage.GIT
+            Destination.PREVIEW -> studioPage = StudioPage.PREVIEW
+            Destination.TERMINAL -> showTerminalPanel = true
+            Destination.TREE -> showWorkspaceTree = true
+            else -> homeOverlay = target
+        }
+    }
+    val homeThread = aiPreferences.getString("active_ai_thread_" + activeWorkspaceId, null)
+    val homeRoute = ChatRoute.read(aiPreferences, homeThread)
+    val homeAttachment = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val attachment = withContext(Dispatchers.IO) { readTextDocument(context, uri) }
+                homeText += "\n[Attached text: " + attachment.first + "]\n" + attachment.second
+            } catch (e: Exception) { notify(e.message ?: "Could not read attachment") }
+        }
+    }
+    val home = activeMainScreen == Screen.Editor && selectedDocument == null && openedFile == null
+    fun homeMenu() {
+        if (openedFile == null && selectedDocument == null) navigate(Destination.MORE)
+        else showEditorDrawer = true
+    }
+
     BackHandler(enabled = showAiChat) {
         showAiChat = false
     }
@@ -4205,25 +4272,17 @@ private fun FileManagementScreen(
         // Reserve the tab bar's measured height so notices never intercept its taps.
         bottomBar = {
             if (openedFile == null && selectedDocument == null) {
-                AstraCodeBottomNav(
-                    onBuild = { studioPage = StudioPage.BUILD },
-                    currentScreen = activeMainScreen,
-                    onTabSelected = { screen ->
-                        if (screen != activeMainScreen) screenBackStack.add(activeMainScreen)
-                        activeMainScreen = screen
-                        selectionMode = false
-                        selectedPaths = emptySet()
-                    },
+                AstraCodeBottomNav(activeMainScreen, ::navigate,
                     modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                 )
             }
         },
     ) { padding ->
+        Sky(Modifier.fillMaxWidth().height(if (home) 203.dp else 98.dp), planet = home)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .background(MaterialTheme.colorScheme.background),
+                .padding(padding),
         ) {
             AppTopBar(
                 openedFile = selectedDocument?.name ?: openedFile,
@@ -4243,14 +4302,15 @@ private fun FileManagementScreen(
                 onSave = ::saveFile,
                 onOpenEditorDrawer = {
                     showWorkspaceTree = false
-                    showEditorDrawer = true
+                    homeMenu()
                 },
+                onSearch = { navigate(Destination.SEARCH) },
                 onOpenWorkspaceTree = {
                     showEditorDrawer = false
                     showWorkspaceTree = true
                 },
             )
-            Divider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+            if (!home) Divider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
 
             if (openedFile != null || selectedDocument != null) {
                 if (selectedDocument != null && standaloneDocumentLoading) {
@@ -4337,18 +4397,42 @@ private fun FileManagementScreen(
                             newWorkspaceName = ""
                             showCreateWorkspaceDialog = true
                         },
-                        onBuild = { studioPage = StudioPage.BUILD },
-                        onTerminal = { showTerminalPanel = true },
                         modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
-                        workspaceName = workspaceDisplayName,
-                        onOpenProjectFiles = { showWorkspaceTree = true },
-                        onOpenExternalFile = { requestNavigation(onOpenStandaloneFile) },
-                        onManageFiles = {
-                            if (activeMainScreen != Screen.Files) screenBackStack.add(activeMainScreen)
-                            activeMainScreen = Screen.Files
-                            selectionMode = false
-                            selectedPaths = emptySet()
+                        displayName = displayName, model = if (homeRoute.model.isBlank()) homeRoute.label else homeRoute.model,
+                        prompt = homeText, onPrompt = { homeText = it.take(96_000) },
+                        onAttach = { homeAttachment.launch(arrayOf("text/*","application/json","application/xml")) },
+                        onContinue = { mode ->
+                            if (mode == "Build" && homeText.isNotBlank() && !aiBusy && aiProposal == null) {
+                                aiPrompt = listOf(aiPrompt, homeText).filter { it.isNotBlank() }.joinToString("\n")
+                                homeText = ""
+                                plannerPage = "Task"
+                                openPlanner()
+                            } else {
+                                if (homeText.isNotBlank()) {
+                                    val extra = (if (mode == "Debug") "Help me debug this.\n" else "") + homeText
+                                    chatDrafts.select(homeThread)
+                                    chatDrafts.text.value = listOf(chatDrafts.text.value, extra).filter { it.isNotBlank() }.joinToString("\n")
+                                    chatDrafts.edited()
+                                    DraftRecovery(context, aiPreferences, activeWorkspaceId).save(homeThread, chatDrafts.text.value)
+                                    homeText = ""
+                                }
+                                navigate(Destination.CHAT)
+                            }
                         },
+                        navigate = ::navigate, projects = drawerWorkspaces,
+                        onSelectProject = { item ->
+                            if (item.isActive) navigate(Destination.PROJECTS)
+                            else requestWorkspaceSwitch {
+                                when (item.kind) {
+                                    WorkspaceKind.Private -> onSelectPrivateWorkspace()
+                                    WorkspaceKind.Managed -> managedWorkspaceFolders.firstOrNull { it.id == item.id }?.let(onSelectManagedWorkspace)
+                                    WorkspaceKind.RemoteBookmark -> savedWorkspaceFolders.firstOrNull { it.id == item.id }?.let(onSelectSavedWorkspace)
+                                    WorkspaceKind.Active -> Unit
+                                }
+                            }
+                        },
+                        onOpenExternalFile = { requestNavigation(onOpenStandaloneFile) },
+                        onWorkspaces = { showWorkspaceManager = true },
                     )
                     Screen.Files -> FilesScreen(
                         modifier = Modifier.weight(1f),
@@ -4520,20 +4604,6 @@ private fun FileManagementScreen(
         }
     }
 
-    fun openPlanner() {
-        if (aiBusy) return
-        val provider = AiProvider.fromId(aiPreferences.getString("provider", "openai"))
-        aiProvider = provider
-        aiModel = aiPreferences.getString("model_" + provider.id, "").orEmpty()
-        aiCustomBaseUrl = aiPreferences.getString("base_url_" + provider.id, "").orEmpty()
-        aiApiKeyInput = ""
-        aiKeyRefresh++
-        aiModelCatalog = emptyList()
-        aiModels = emptyList()
-        showAiChat = false
-        studioPage = null
-        showAiWorkspacePlanner = true
-    }
     studioPage?.let { page ->
         StudioPanel(
             initial = page, workspaceId = activeWorkspaceId, storage = storage, shelf = shelf,
@@ -4622,6 +4692,33 @@ private fun FileManagementScreen(
     }
 
 
+    when (homeOverlay) {
+        Destination.MORE -> MainMenu(displayName, workspaceDisplayName, activeMainScreen, ::navigate,
+            { homeOverlay = null; showWorkspaceManager = true },
+            { homeOverlay = null; drawerSelectedSection = DrawerSection.Commands; showEditorDrawer = true },
+            { homeOverlay = null })
+        Destination.SETTINGS -> StudioSettings(displayName, { displayName = it; aiPreferences.edit().putString("display_name", it).apply() },
+            autoSave, { autoSave = it; aiPreferences.edit().putBoolean("editor_auto_save", it).apply() },
+            homeRoute, workspaceDisplayName, ::navigate, { homeOverlay = null; showWorkspaceManager = true },
+            { homeOverlay = null; recoveryOnly = true; showWorkspaceSafety = true }, { homeOverlay = null })
+        Destination.MODELS -> ChatModels(homeRoute, aiPreferences, workspaceAiAssistant, false,
+            { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null }, { homeOverlay = null })
+        Destination.SKILLS -> ProjectSkillPicker(shelf) { homeOverlay = null }
+        Destination.GUIDE -> com.astracode.app.ui.drawer.WorkspaceGuide({ homeOverlay = null }) { action ->
+            homeOverlay = null
+            when (action) {
+                DrawerAction.Chat -> showAiChat = true
+                DrawerAction.Agents -> studioPage = StudioPage.AGENTS
+                DrawerAction.Toolchains -> studioPage = StudioPage.TOOLS
+                DrawerAction.Extensions -> studioPage = StudioPage.EXTENSIONS
+                DrawerAction.Recovery -> { recoveryOnly = true; showWorkspaceSafety = true }
+                DrawerAction.Preview -> studioPage = StudioPage.PREVIEW
+                DrawerAction.CreateWorkspace -> { newWorkspaceName = ""; projectStarter = ProjectStarter.EMPTY; showCreateWorkspaceDialog = true }
+                else -> showWorkspaceTree = true
+            }
+        }
+        else -> Unit
+    }
     if (showEditorDrawer) {
         AstraEditorDrawer(
             state = drawerUiState,
@@ -7588,6 +7685,7 @@ private fun AppTopBar(
     onBack: () -> Unit,
     onSave: () -> Unit,
     onOpenEditorDrawer: () -> Unit,
+    onSearch: () -> Unit,
     onOpenWorkspaceTree: () -> Unit,
 ) {
     Row(
@@ -7609,10 +7707,14 @@ private fun AppTopBar(
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
             }
         }
-        Spacer(Modifier.width(6.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        if (openedFile == null) {
+            Brand(Modifier.weight(1f))
+            IconButton(onSearch,Modifier.testTag("bottom-nav-search")) {
+                Icon(Icons.Filled.Search, "Search workspace")
+            }
+        } else Column(modifier = Modifier.weight(1f)) {
             Text(
-                if (openedFile == null) "AstraCode" else fileName(openedFile),
+                fileName(openedFile),
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
