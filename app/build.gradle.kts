@@ -22,8 +22,27 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // Keep a separate data directory when a CI debug certificate changes.
+    // Leave local release builds unsigned unless the owner provides a keystore.
+    val signingFile = providers.environmentVariable("ASTRA_SIGNING_FILE").orNull
+    val apkSigning = signingFile?.let { location ->
+        signingConfigs.create("apkSigning") {
+            storeFile = rootProject.file(location)
+            storePassword = providers.environmentVariable("ASTRA_STORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("ASTRA_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("ASTRA_KEY_PASSWORD").get()
+        }
+    }
     buildTypes {
+        getByName("release") {
+            signingConfig = apkSigning
+        }
+        // This release can coexist with both the regular and preview installs.
+        create("standalone") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".standalone"
+            versionNameSuffix = "-standalone"
+            matchingFallbacks += listOf("release")
+        }
         create("preview") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".preview"

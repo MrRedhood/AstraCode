@@ -31,9 +31,18 @@ Requirements: [Project.md](Project.md)
 
 ## Trying a build without replacing an installation
 
-The Debug APK workflow produces two debug-signed apps. AstraCode uses the usual application ID. AstraCode Preview uses `com.astracode.preview` and can coexist with the regular app. To build locally, run `./gradlew :app:assemblePreview`. The preview has its own private files, settings and credentials. Choosing an existing shared folder or the same Termux environment can still affect the original files and CLI accounts. Use a disposable copy to try changes.
+The Android APKs workflow uploads each signed APK directly. Open the downloaded APK with Android's installer. Only screenshots and test reports still use ZIP archives. Compare the file with the SHA-256 value in the build summary if a download stops early.
 
-Hosted runners generate temporary debug certificates. A later build with a different certificate cannot update an existing copy of the same package. Back up important projects outside app storage before removing any installation. Publishing stable updates still requires a managed signing identity.
+| Download | Application ID | Purpose |
+|---|---|---|
+| AstraCode-standalone.apk | `com.astracode.standalone` | Release configuration with separate storage. Choose this if regular or Preview is installed. |
+| AstraCode-release.apk | `com.astracode` | Regular release configuration |
+| AstraCode-debug.apk | `com.astracode` | Debugger and development tools |
+| AstraCode-preview.apk | `com.astracode.preview` | Debug configuration with separate storage |
+
+CI signs both release configurations with a temporary installation-test key. Debug builds use the runner's debug key. A different certificate prevents updating the same package. Keep any installation containing important files. All packages can still access shared folders or the same Termux account if configured.
+
+For repeatable local releases, supply a private keystore outside the checkout using `ASTRA_SIGNING_FILE`, `ASTRA_KEY_ALIAS`, `ASTRA_STORE_PASSWORD` and `ASTRA_KEY_PASSWORD` through your local environment. Run `./gradlew :app:assembleRelease :app:assembleStandalone`. Keep the key and its backup private. Without the file setting, these local builds remain unsigned.
 
 ## Recovery on main
 
