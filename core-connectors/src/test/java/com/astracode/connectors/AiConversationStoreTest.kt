@@ -234,6 +234,29 @@ class AiConversationStoreTest {
     }
 
     @Test
+    fun migrationAddsUsageToRealVersionThreeColumns() {
+        val thread = store.createThread("migration", "Activity")
+        val original = store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"Saved reply",
+            estimatedInputTokens = 17L, activity = listOf(MessageActivity(ActivityKind.READ,"app.kt")))
+        store.writableDatabase.apply {
+            execSQL("ALTER TABLE messages RENAME TO prior_messages")
+            execSQL("""CREATE TABLE messages AS SELECT id, thread_id, role, content, provider_id,
+                model_id, created_at, duration_ms, estimated_input_tokens, activity FROM prior_messages""")
+            execSQL("DROP TABLE prior_messages")
+            version = 3
+        }
+        store.close()
+        store = AiConversationStore(context)
+        assertEquals(4, store.readableDatabase.version)
+        assertEquals(original,store.loadMessages(thread.id).single())
+        val usage = AiTokenUsage(inputTokens = 41L,outputTokens = 23L)
+        store.writableDatabase.execSQL("UPDATE messages SET input_tokens=41, output_tokens=23")
+        val updated = store.loadMessages(thread.id).single()
+        assertEquals(usage.inputTokens,updated.inputTokens)
+        assertEquals(usage.outputTokens,updated.outputTokens)
+    }
+
+    @Test
     fun databaseMigrationKeepsExistingThreadsAndMessages() {
         val thread = store.createThread("old", "Old version")
         val original = store.appendMessage(thread.id, AiConversationRole.USER, "Existing content")
@@ -243,7 +266,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(3, store.readableDatabase.version)
+        assertEquals(4, store.readableDatabase.version)
         assertEquals(original, store.loadMessages(thread.id).single())
         assertEquals("old", store.getThread(thread.id)?.workspaceId)
         assertNull(AiRecovery(store).load("old"))
