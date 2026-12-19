@@ -62,7 +62,7 @@ jobs:
         uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6
 
       - name: Assemble debug and preview APKs
-        run: ./gradlew :app:assembleDebug :app:assemblePreview --no-daemon --stacktrace
+        run: ./gradlew :app:assembleDebug :app:assemblePreview :app:assembleDebugAndroidTest --no-daemon --stacktrace
 
       - name: Check signatures and distinct package names
         run: |

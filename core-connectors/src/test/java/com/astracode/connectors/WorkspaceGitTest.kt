@@ -20,6 +20,8 @@ class WorkspaceGitTest {
             ProjectClone.cloneNew(source.toURI().toString(),target)
             assertEquals("class Screen",target.resolve("screen.kt").readText())
             assertEquals(git.summary().head,WorkspaceGit(target).summary().head)
+            assertEquals(git.summary().branch, WorkspaceGit(target).summary().branch)
+            assertTrue(WorkspaceGit(target).summary().staged.isEmpty())
             assertTrue(WorkspaceGit(target).summary().changed.isEmpty())
             assertFails { ProjectClone.cloneNew(source.toURI().toString(),target) }
         } finally { parent.deleteRecursively() }

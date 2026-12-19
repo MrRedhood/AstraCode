@@ -1,6 +1,10 @@
 package com.astracode.app
 
 import android.content.Context
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -298,6 +302,49 @@ class AiChatScreenUiTest {
         assertEquals(null, received)
         composeRule.onNodeWithText("Review command").performClick()
         composeRule.runOnIdle { assertEquals("pwd",received) }
+    }
+
+    @Test
+    fun restoredResponseDisplaysActivityAndRichText() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("chat_render_test",Context.MODE_PRIVATE)
+        val workspace = "sample-ui"
+        val store = AiConversationStore(context)
+        val assistant = WorkspaceAiAssistant(context)
+        val thread = store.createThread(workspace, "Sample conversation")
+        try {
+            prefs.edit().clear().putString("active_ai_thread_" + workspace,thread.id).commit()
+            store.appendMessage(thread.id,AiConversationRole.USER,"Add a dark theme to the project.")
+            store.appendMessage(thread.id,AiConversationRole.ASSISTANT,
+                "## Theme updated\n\nThe **dark theme** now follows the *system setting*.\n\n- Updated \u0060style.css\u0060\n- Kept the existing layout",
+                providerId = "openai",modelId = "UI test fixture",activity = listOf(
+                    MessageActivity(ActivityKind.READ,"index.html",5L),
+                    MessageActivity(ActivityKind.EDITED,"style.css"),
+                ))
+            composeRule.setContent {
+                AstraCodeTheme {
+                    AiChatScreen(workspace,assistant = assistant,conversationStore = store,
+                        preferences = prefs,onOpenWorkspacePlanner = {})
+                }
+            }
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithText("Theme updated").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("work-timeline").assertExists()
+            composeRule.onNodeWithText("Edited file").assertExists()
+            if (InstrumentationRegistry.getArguments().getString("captureSample") == "true") {
+                // Only the fixture's Compose root, never the device or any user conversation.
+                val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+                java.io.File(context.getExternalFilesDir(null),"sample-chat.png").outputStream().use {
+                    check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it))
+                }
+            }
+        } finally {
+            store.deleteThread(thread.id)
+            store.close()
+            prefs.edit().clear().commit()
+        }
     }
 
     @Test

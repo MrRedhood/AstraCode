@@ -23,8 +23,9 @@ def screen(label):
     return tree
 
 
-def tap(tree, text):
-    for node in tree.iter():
+def tap(tree, text, *, last=False):
+    nodes = list(tree.iter())
+    for node in reversed(nodes) if last else nodes:
         if text in (node.get("text"), node.get("content-desc")) and node.get("package") == PACKAGE:
             x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
             adb("shell", "input", "tap", (x + right) // 2, (y + bottom) // 2)
@@ -84,7 +85,9 @@ def main():
     time.sleep(1)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     ready = screen("starter")
-    tap(ready, "Create Project")
+    # The same label also appears in the non-interactive page heading.
+    tap(ready, "Create Project", last=True)
+    time.sleep(2)
     opened = screen("home-project")
     tap(opened, "Projects")
     project = screen("project")
@@ -95,5 +98,19 @@ def main():
     screen("wide")
 
 
+def capture_chat():
+    adb("shell", "wm", "size", "864x1536")
+    adb("install", "-r", "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")
+    result = adb("shell", "am", "instrument", "-w", "-e", "captureSample", "true", "-e", "class",
+                 PACKAGE + ".app.AiChatScreenUiTest#restoredResponseDisplaysActivityAndRichText",
+                 PACKAGE + ".test/androidx.test.runner.AndroidJUnitRunner")
+    if b"OK (1 test)" not in result:
+        raise RuntimeError(result.decode(errors="replace")[-850:])
+    adb("pull", "/sdcard/Android/data/" + PACKAGE + "/files/sample-chat.png", DEST / "sample-chat.png")
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        capture_chat()

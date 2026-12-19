@@ -88,7 +88,7 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
         SegmentBar(listOf("Scaffold","Templates","Import","Clone"),tab) { tab = it }
         Spacer(Modifier.height(10.dp))
         Column(Modifier.weight(1f).fillMaxWidth().glass().verticalScroll(rememberScrollState()).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (tab == 3) {
                 PanelLabel(Icons.Outlined.AccountTree,"Public GitHub repository")
                 OutlinedTextField(repository,{ repository = it },Modifier.fillMaxWidth().testTag("clone-source"),
@@ -128,7 +128,7 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
                         stacks.forEach { (starter,stack) ->
                             Column(Modifier.weight(1f).glass(selected == starter,radius = 10)
                                 .clickable { choose(starter) }.then(if (index == 0) Modifier.testTag("starter-" + starter.name)
-                                else Modifier).heightIn(min = 57.dp).padding(vertical = 7.dp),
+                                else Modifier).heightIn(min = 48.dp).padding(vertical = 5.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 Icon(when(index) { 0 -> stack.icon; 1 -> Icons.Outlined.Layers; else -> Icons.Outlined.Code },
                                     null,Modifier.size(18.dp),stack.color)
