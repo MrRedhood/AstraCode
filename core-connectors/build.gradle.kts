@@ -32,6 +32,7 @@ dependencies {
     implementation("org.eclipse.jgit:org.eclipse.jgit:5.13.5.202508271544-r")
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     // Android's stub org.json throws in local JVM tests; use the reference implementation.
     testImplementation("org.json:json:20260814")
     testImplementation("org.robolectric:robolectric:4.18.1")
