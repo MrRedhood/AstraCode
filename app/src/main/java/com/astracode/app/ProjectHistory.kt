@@ -130,7 +130,7 @@ internal fun applyRevisions(storage: WorkspaceStorage, records: ProjectRecords, 
             check(projectText(storage,it.path) == it.after)
         }
     } catch (error: Exception) {
-        val complete = changes.asReversed().all {
+        val complete = changes.asReversed().map {
             runCatching {
                 when (projectText(storage,it.path)) {
                     it.before -> true
@@ -138,7 +138,7 @@ internal fun applyRevisions(storage: WorkspaceStorage, records: ProjectRecords, 
                     else -> false
                 }
             }.getOrDefault(false)
-        }
+        }.all { it }
         if (complete) records.save("pending",emptyMap())
         throw error
     }

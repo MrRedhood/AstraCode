@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun EditorKeys(
     path: String, value: TextFieldValue, shelf: ExtensionShelf,
-    onChange: (TextFieldValue) -> Boolean, onFind: () -> Unit, onError: (String) -> Unit,
+    onChange: (TextFieldValue) -> Boolean, sourceTools: () -> Unit, onFind: () -> Unit, onError: (String) -> Unit,
 ) {
     var showSnippets by remember(path) { mutableStateOf(false) }
     val selection = value.selection
@@ -32,6 +32,7 @@ internal fun EditorKeys(
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ showSnippets = true }, Modifier.testTag("insert-snippet")) { Icon(Icons.Filled.Extension, "Snippets") }
+            IconButton(sourceTools, Modifier.testTag("source-tools")) { Icon(Icons.Filled.AutoFixHigh, "Source tools and inline edit") }
             IconButton(onFind) { Icon(Icons.Filled.Search, "Find or replace") }
             listOf("Tab", "{", "}", "(", ")", "[", "]", ";", "=", "/", "|", "\\", "\"", ":", "<", ">").forEach { key ->
                 TextButton({ insert(if (key == "Tab") "\t" else key) },

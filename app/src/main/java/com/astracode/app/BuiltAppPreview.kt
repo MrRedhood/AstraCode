@@ -1,0 +1,191 @@
+package com.astracode.app
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.astracode.filesystem.FileManagementSystem
+import com.astracode.filesystem.WorkspaceStorage
+import kotlinx.coroutines.*
+import java.io.File
+import java.io.InputStream
+import java.nio.file.Files
+import java.security.MessageDigest
+
+class PreviewApkProvider : FileProvider()
+
+internal data class PreviewPackage(val file: File, val packageName: String, val version: String, val digest: String)
+
+internal fun previewOutputs(root: File): List<File> {
+    val base = root.canonicalFile
+    val modules = listOf(base) + base.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith('.') &&
+        !Files.isSymbolicLink(it.toPath()) }.take(100)
+    return modules.flatMap { module ->
+        val dir = File(module,"build/outputs")
+        if (dir.canonicalFile != dir || !dir.isDirectory) emptyList() else
+            dir.walkTopDown().maxDepth(8).onEnter { !Files.isSymbolicLink(it.toPath()) && it.name != "androidTest" }
+                .filter { it.extension.equals("apk",true) && it.isFile && !Files.isSymbolicLink(it.toPath()) &&
+                    it.canonicalFile == it }.take(100).toList()
+    }.distinct().sortedByDescending { it.lastModified() }.take(20)
+}
+
+private suspend fun digestStream(input: InputStream, output: java.io.OutputStream? = null): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val block = ByteArray(65536)
+    var size = 0L
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val n = input.read(block)
+        if (n < 0) break
+        size += n
+        require(size <= 512L * 1024 * 1024) { "Choose a standalone APK under 512 MiB" }
+        output?.write(block,0,n)
+        digest.update(block,0,n)
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+@Suppress("DEPRECATION")
+internal suspend fun stagePreview(context: Context, open: () -> InputStream): PreviewPackage {
+    val folder = File(context.cacheDir,"preview-apks").apply { mkdirs() }
+    folder.listFiles().orEmpty().filter { System.currentTimeMillis()-it.lastModified() > 86400000 }.forEach { it.delete() }
+    val file = File.createTempFile("preview-",".apk",folder)
+    try {
+        val digest = open().use { src -> file.outputStream().use { dest -> digestStream(src,dest) } }
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val info = requireNotNull(context.packageManager.getPackageArchiveInfo(file.absolutePath,flags)) {
+            "Select a valid, signed APK. Bundles and split APKs need a standalone build."
+        }
+        val signed = if (Build.VERSION.SDK_INT >= 28) !info.signingInfo?.apkContentsSigners.isNullOrEmpty()
+            else !info.signatures.isNullOrEmpty()
+        require(signed) { "Sign the release APK or build a debug APK first." }
+        require(info.packageName != context.packageName) { "Use a different application ID to preview alongside AstraCode." }
+        val minimum = info.applicationInfo?.minSdkVersion ?: 0
+        require(minimum <= Build.VERSION.SDK_INT) { "This build requires Android API $minimum or later." }
+        return PreviewPackage(file,info.packageName,info.versionName.orEmpty(),digest)
+    } catch (error: Throwable) { file.delete(); throw error }
+}
+
+@Suppress("DEPRECATION")
+internal suspend fun matchingLaunch(context: Context, preview: PreviewPackage): Intent? {
+    val pm = context.packageManager
+    val installed = try { pm.getApplicationInfo(preview.packageName,0) }
+        catch (_: PackageManager.NameNotFoundException) { return null }
+    val actual = File(installed.sourceDir).inputStream().use { digestStream(it) }
+    if (actual != preview.digest) return null
+    return pm.getLaunchIntentForPackage(preview.packageName)?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expanded: Boolean = false) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var show by remember { mutableStateOf(expanded) }
+    var results by remember(storage) { mutableStateOf(emptyList<File>()) }
+    var app by remember(storage) { mutableStateOf<PreviewPackage?>(null) }
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var installing by remember { mutableStateOf(false) }
+    fun work(action: suspend () -> Unit) {
+        if (busy || installing) return
+        busy = true
+        scope.launch {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { message = e.message ?: "Preview unavailable" }
+            finally { busy = false }
+        }
+    }
+    fun choose(open: () -> InputStream) = work {
+        message = "Checking APK…"
+        val old = app
+        app = null
+        old?.file?.delete()
+        app = withContext(Dispatchers.IO) { stagePreview(context,open) }
+        message = ""
+    }
+    fun launchVerified() = work {
+        val item = requireNotNull(app)
+        val intent = withContext(Dispatchers.IO) { matchingLaunch(context,item) }
+        if (intent == null) message = "Install this exact build first. The app must have a launcher activity."
+        else {
+            message = "Opened " + item.packageName
+            context.startActivity(intent)
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) choose { requireNotNull(context.contentResolver.openInputStream(uri)) }
+    }
+    val installer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        installing = false
+        if (result.resultCode == Activity.RESULT_OK && app != null) launchVerified()
+        else message = "If Android finished installing, tap Launch build. Check the signature, CPU and version if installation failed."
+    }
+    val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        message = "Tap Install and launch to continue."
+    }
+    if (!expanded) OutlinedButton({ show = !show },Modifier.fillMaxWidth().testTag("preview-built-app")) {
+        Text("Preview built app")
+    }
+    if (!show) return
+    LaunchedEffect(storage,refresh,artifact) {
+        results = withContext(Dispatchers.IO) {
+            val root = (storage as? FileManagementSystem)?.rootDirectory?.toFile()
+            val cache = artifact?.takeIf { it.isFile && it.extension == "apk" }
+            (listOfNotNull(cache) + root?.let { previewOutputs(it) }.orEmpty()).distinct()
+        }
+    }
+    Note("Runs the real app through Android. A new installation or update stays on this device. Only install builds you trust.")
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        TextButton({ picker.launch(arrayOf("*/*")) },enabled = !busy && !installing) { Text("Choose APK") }
+        TextButton({ refresh++ },enabled = !busy && !installing) { Text("Rescan builds") }
+    }
+    if (results.isEmpty()) Note("Build a debug APK or choose a signed APK from storage.")
+    val root = (storage as? FileManagementSystem)?.rootDirectory?.toFile()
+    results.forEach { file ->
+        ActionRow(if (file == artifact) "Last successful build" else file.name,
+            (if (file == artifact || root == null) file.name else file.relativeToOrNull(root)?.path ?: file.name) +
+                " · " + (file.length()/1024) + " KiB",{
+                choose {
+                    require(file.canonicalFile == file.absoluteFile) { "Build path changed. Rescan first." }
+                    file.inputStream()
+                }
+            })
+    }
+    if (busy || installing) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (message.isNotBlank()) Note(message)
+    app?.let { item ->
+        Text(item.packageName + " · " + item.version,style = MaterialTheme.typography.titleMedium)
+        Note("SHA-256 · " + item.digest)
+        Button({
+            runCatching {
+                if (!context.packageManager.canRequestPackageInstalls()) {
+                    message = "Android requires permission to install from AstraCode."
+                    settings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:" + context.packageName)))
+                } else {
+                    val uri = FileProvider.getUriForFile(context,context.packageName + ".previewfiles",item.file)
+                    val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra(Intent.EXTRA_RETURN_RESULT,true)
+                    installing = true
+                    installer.launch(intent)
+                }
+            }.onFailure { installing = false; message = "Android could not open the installer. Check device restrictions." }
+        },enabled = !busy && !installing) { Text("Install and launch") }
+        TextButton({ launchVerified() },enabled = !busy && !installing) { Text("Launch build") }
+    }
+}

@@ -110,6 +110,7 @@ internal data class ChatAccess(
     val privateProject: Boolean = true,
     val shelf: ExtensionShelf? = null,
     val develop: ((String) -> Unit)? = null,
+    val checkpoint: (suspend () -> Unit)? = null,
     val jump: ((String,Int) -> Unit)? = null,
     val command: (suspend (String, (MessageActivity) -> Unit) -> String)? = null,
 )
@@ -235,6 +236,9 @@ internal class ToolSession(
         progress("$destination · Step ${step + 1} · $operation")
         val start = android.os.SystemClock.elapsedRealtime()
         val result = try {
+            if (tool in setOf(ChatTool.CREATE,ChatTool.WRITE,ChatTool.MOVE,ChatTool.DELETE,ChatTool.REPLACE)) {
+                access?.checkpoint?.invoke()
+            }
             when (tool) {
                 ChatTool.CATALOG -> requireNotNull(access?.shelf).catalog(call.input)
                 ChatTool.SKILL -> requireNotNull(access?.shelf).readSkill(call.input)

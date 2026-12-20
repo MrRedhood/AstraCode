@@ -1,0 +1,153 @@
+package com.astracode.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.core.content.FileProvider
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.astracode.filesystem.FileManagementSystem
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
+
+class DevelopmentUiTest {
+    private val context get() = ApplicationProvider.getApplicationContext<Context>()
+
+    @Test fun autonomousRepairChecksRealExitCodesAndCanRevert() {
+        val root = Files.createTempDirectory(context.cacheDir.toPath(),"repair").toFile()
+        val id = UUID.randomUUID().toString()
+        try {
+            FileManagementSystem(root.toPath()).use { storage ->
+                val prefs = context.getSharedPreferences("development-test",Context.MODE_PRIVATE)
+                ChatPermissions(AccessLevel.FULL).save(prefs,id)
+                val run = DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex())
+                val shell = TermuxShell.get(context).runner(root)
+                val calls = mutableListOf<String>()
+                run.latest = {
+                    ChatAccess(null,root.path,{ error("unexpected tool") },{},command = { script,_ ->
+                        calls += script
+                        val r = shell.execute(script)
+                        "Exit " + r.exitCode + "\n" + r.standardOutput + r.standardError
+                    })
+                }
+                runBlocking {
+                    run.load()
+                    run.goal = "Write and verify example"
+                    run.build = "grep -q fixed Demo.kt || { echo broken; exit 1; }"
+                    run.tests = "test -f Check.kt"
+                    run.retries = 1
+                    run.lowPower = false
+                    var plans = 0
+                    var workers = 0
+                    var peak = 0
+                    run.develop { prompt ->
+                        when {
+                            prompt.startsWith("Plan this") -> {
+                                if (++plans == 2) assertTrue("broken" in prompt)
+                                """{"summary":"repair","tasks":[{"task":"implement","files":["Demo.kt"]},{"task":"verify","files":["Check.kt"]}]}"""
+                            }
+                            prompt.startsWith("Implement only") -> {
+                                workers++
+                                peak = maxOf(peak,workers)
+                                delay(50)
+                                workers--
+                                if ("\nAssigned\nverify" in prompt) """{"files":{"Check.kt":"// test"}}"""
+                                else if (plans == 1) """{"files":{"Demo.kt":"// broken"}}"""
+                                else """{"files":{"Demo.kt":"// fixed"}}"""
+                            }
+                            else -> "Verified project"
+                        }
+                    }
+                    assertEquals(2,peak)
+                    assertEquals(listOf(run.build,run.build,run.tests),calls)
+                    assertEquals("// fixed",storage.readText("Demo.kt").text)
+                    assertTrue(run.notes.contains("Verified project"))
+                    assertEquals(2,run.changes.size)
+                    run.applyBatch(run.changes.map { it.reverse() },false)
+                    assertFalse(storage.exists("Demo.kt"))
+                    assertTrue(run.changes.isEmpty())
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun recoveryRespectsStaleEditsAndProjectIsolation() {
+        val root = Files.createTempDirectory(context.cacheDir.toPath(),"journal")
+        try {
+            FileManagementSystem(root).use { storage ->
+                val key = UUID.randomUUID().toString()
+                val records = ProjectRecords(context,key)
+                records.save("drafts",mapOf("a.kt" to "draft"))
+                assertEquals("draft",ProjectRecords(context,key).read("drafts")["a.kt"])
+                assertTrue(ProjectRecords(context,key+"x").read("drafts").isEmpty())
+                storage.writeText("a.kt","before")
+                storage.writeText("b.kt","changed")
+                assertTrue(runCatching { applyRevisions(storage,records,listOf(
+                    Revision("a.kt","before","first"), Revision("b.kt","before","second"))) }.isFailure)
+                assertEquals("before",storage.readText("a.kt").text)
+                records.save("pending", mapOf("a.kt" to """{"old":"before","new":"first"}"""))
+                storage.writeText("a.kt","first")
+                recoverTransaction(storage,ProjectRecords(context,key))
+                assertEquals("before",storage.readText("a.kt").text)
+                assertTrue(records.read("pending").isEmpty())
+                assertTrue(runCatching {
+                    assignments(JSONObject("""{"tasks":[{"task":"one","files":["a.kt"]},{"task":"two","files":["a.kt"]}]}"""))
+                }.isFailure)
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun previewFindsArtifactsAndRestrictsSharedFiles() {
+        val root = Files.createTempDirectory(context.cacheDir.toPath(),"outputs").toFile()
+        try {
+            val apk = root.resolve("app/build/outputs/apk/debug/app-debug.apk")
+            apk.parentFile!!.mkdirs()
+            apk.writeText("invalid")
+            root.resolve("app/build/outputs/apk/androidTest").mkdir()
+            root.resolve("app/build/outputs/apk/androidTest/test.apk").writeText("ignore")
+            assertEquals(listOf(apk),previewOutputs(root))
+            val authority = context.packageName + ".previewfiles"
+            assertTrue(runCatching { FileProvider.getUriForFile(context,authority,apk) }.isFailure)
+            runBlocking {
+                assertTrue(runCatching { stagePreview(context) { apk.inputStream() } }.isFailure)
+                val fixture = InstrumentationRegistry.getInstrumentation().context
+                val item = stagePreview(context) { File(fixture.applicationInfo.sourceDir).inputStream() }
+                try {
+                    assertEquals(fixture.packageName,item.packageName)
+                    val uri = FileProvider.getUriForFile(context,authority,item.file)
+                    assertEquals("content",uri.scheme)
+                    assertEquals(64,item.digest.length)
+                    assertNull(matchingLaunch(context,item.copy(digest = "wrong")))
+                } finally { item.file.delete() }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun layoutModelsImagesAndStackFrames() {
+        val xml = layoutModel("main.xml","""<LinearLayout><TextView android:text="Title"/></LinearLayout>""")
+        assertEquals("Title",xml.children.single().children.single().label)
+        val compose = layoutModel("View.kt","""Column { Text("Hello") }""")
+        assertEquals("Hello",compose.children.single().children.single().label)
+        val white = Bitmap.createBitmap(20,20,Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val black = Bitmap.createBitmap(15,15,Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        assertEquals(0,imageDifference(white,white))
+        assertEquals(100,imageDifference(white,black))
+        assertEquals(listOf("src/Main.kt" to 45),crashLocations("at ui.App.onCreate(Main.kt:45)",setOf("src/Main.kt")))
+    }
+
+    @Test fun importedToolsAreDerivedFromActualSteps() {
+        val item = Contribution("Build","TERMINAL sh gradlew test","Run tests")
+        val manifest = JSONObject(item.encode())
+        manifest.getJSONArray("items").getJSONObject(0).remove("permissions")
+        val entry = readContributions(manifest.toString()).single()
+        assertEquals("COMMAND",entry.manifest().getJSONArray("permissions").getString(0))
+        assertEquals(item.id,entry.id)
+        assertTrue(runCatching { readContributions(item.encode().replace("TERMINAL sh gradlew test","AGENT Build")) }.isFailure)
+    }
+}

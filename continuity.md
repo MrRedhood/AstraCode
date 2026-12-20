@@ -2,6 +2,14 @@
 
 Updated 2026-12-20
 
+## Development, recovery and preview in 0.7.0
+
+- Use Build → Preview built app or Preview → Built app. Select a signed standalone APK from build outputs or the file picker. Check its package, version and SHA-256 before choosing Install and launch. Android handles approval. This installs or updates the real app and leaves it installed. Launch build checks for an exact installed APK and launcher activity. Bundles and split packages need a standalone build first.
+- Use Develop or /auto for a goal with shell build and test commands. Check the working directory first. A planner assigns separate files to workers. The selected model receives relevant source excerpts and redacted diagnostics. The run checks shell exit codes and can try up to three repairs. The time and request budgets limit new work. Stop from the notification or panel. Check saved state and resume manually after interruption.
+- Inspect changes before reverting. Encrypted local checkpoints cover eligible text sources up to 512 KiB per file, 4 MiB total and 2,000 files. They exclude sensitive and generated files and cannot undo arbitrary command effects. Save drafts before batch edits. Resolve external conflicts before retrying recovery.
+- Source tools include language-server rename where supported and project replacements. Analyze compares APK metadata, inspects direct DEX calls and finds possible source locations from stack traces. Dynamic calls may be missing. Visual shows a schematic view of common Compose or XML elements. Image comparison supports a reference and current screenshot. Automated retries need a working capture command and a model that accepts images.
+- Check installed tools and package availability before using environment presets. GitHub Actions dispatch builds the selected remote ref. Commit and push local work separately. Review imported agent recipes and skill instructions before use. A changed recipe needs fresh trust for automatic permissions.
+
 ## Local agents, skills and GitHub in 0.6.0
 
 - Work on the existing main branch. The 0.5.0 release was fast-forwarded to main at 2cf8338.

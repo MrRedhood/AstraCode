@@ -632,6 +632,8 @@ internal fun AiChatScreen(
             val trace = ActivityRecorder()
             var estimatedIn = 0L
             val linux = preferences.getBoolean("cli_debian", false)
+            val checkpointLock = kotlinx.coroutines.sync.Mutex()
+            var backedUp = false
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean): String {
                 val label = destination.label + " · " + destination.modelLabel
                 val tools = enabledTools
@@ -641,7 +643,15 @@ internal fun AiChatScreen(
                         check(active.directory == original.directory) { "Workspace changed. Start a new request." }
                         return active
                     }
-                    original.copy(execute = { call ->
+                    original.copy(checkpoint = {
+                        checkpointLock.lock()
+                        try {
+                            if (!backedUp) {
+                                current().checkpoint?.invoke()
+                                backedUp = true
+                            }
+                        } finally { checkpointLock.unlock() }
+                    },execute = { call ->
                         val active = current()
                         if (call.tool == ChatTool.EDITOR || call.tool == ChatTool.REPLACE)
                             check(original.editor == active.editor) { "Active file changed. Read it again." }

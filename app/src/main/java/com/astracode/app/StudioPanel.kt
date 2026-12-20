@@ -39,7 +39,7 @@ import java.io.File
 import kotlinx.coroutines.*
 
 internal enum class StudioPage(val title: String) {
-    BUILD("Build"), AUTO("Develop"), SOURCE("Source tools"), INSPECT("Analyze"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
+    BUILD("Build"), AUTO("Develop"), SOURCE("Source tools"), INSPECT("Analyze"), VISUAL("Visual"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
 }
 
 @Composable
@@ -80,7 +80,7 @@ internal fun StudioPanel(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var page by remember { mutableStateOf(initial) }
+    var page by remember(initial) { mutableStateOf(initial) }
     var job by remember { mutableStateOf<Job?>(null) }
     var pending by remember { mutableStateOf<PhoneBuild?>(null) }
     var installing by remember { mutableStateOf<PackageGroup?>(null) }
@@ -131,7 +131,14 @@ internal fun StudioPanel(
                     }
                 }
                 if (page == StudioPage.PREVIEW) {
-                    WorkspacePreview(storage)
+                    var android by remember { mutableStateOf(false) }
+                    Row(Modifier.padding(horizontal = 16.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(!android,{ android = false },{ Text("Web") })
+                        FilterChip(android,{ android = true },{ Text("Built app") })
+                    }
+                    if (android) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        BuiltAppPreview(storage,artifact,true)
+                    } else WorkspacePreview(storage)
                 } else key(page) {
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -162,8 +169,10 @@ internal fun StudioPanel(
                         }
                         if (job == null) when (page) {
                             StudioPage.INSPECT -> PackageInspector(run,access)
+                            StudioPage.VISUAL -> VisualStudio(run,owner,access)
                             StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)
                             StudioPage.BUILD -> {
+                                BuiltAppPreview(storage,artifact)
                                 BuildWorkspace(run,owner,false)
                                 val binary = artifact
                                 if (binary != null) {

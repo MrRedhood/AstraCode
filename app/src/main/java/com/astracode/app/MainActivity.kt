@@ -1157,7 +1157,7 @@ private fun FileManagementScreen(
     LaunchedEffect(development) {
         try {
             development.load()
-            if (development.drafts.isNotEmpty() || development.pending || development.status.startsWith("Interrupted")) {
+            if (development.pending || development.status.startsWith("Interrupted")) {
                 studioPage = StudioPage.SOURCE
             }
         } catch (failure: Exception) { development.status = "Cannot read recovery data" }
@@ -1550,6 +1550,7 @@ private fun FileManagementScreen(
 
         scope.launch {
             val result = runCatchingCancellable {
+                development.saveAutomaticCheckpoint()
                 withContext(Dispatchers.IO) {
                     val before = linkedMapOf<String, String?>()
                     val createdDirectories = mutableListOf<String>()
@@ -4422,6 +4423,7 @@ private fun FileManagementScreen(
                         key(panelKey) {
                         EditorPanel(
                             shelf = shelf,
+                            sourceTools = { studioPage = StudioPage.SOURCE },
                             path = panelPath,
                             text = editorText,
                             readOnly = replacingOldestTab || selectedDocument?.writable == false,
@@ -4731,6 +4733,7 @@ private fun FileManagementScreen(
     fun currentChatAccess() = ChatAccess(
         shelf = shelf,
         jump = { path,line -> studioPage = null; showAiChat = false; activeMainScreen = Screen.Editor; pendingSourceJump = SourceJump(path,line) },
+        checkpoint = development::saveAutomaticCheckpoint,
         develop = { goal ->
             if (!development.active && goal.isNotBlank()) development.goal = goal
             showAiChat = false
@@ -4814,7 +4817,7 @@ private fun FileManagementScreen(
 
     SideEffect {
         development.latest = ::currentChatAccess
-        development.dirty = { editorTabs.any { it.isLoading || it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy }
+        development.dirty = { editorTabs.any { !it.isLoading && it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy }
         development.refresh = ::refreshChatFiles
         development.editorSource = { if (selectedDocument == null) editorTabs.find { it.path == openedFile && !it.isLoading }?.text else null }
         development.inline = { before, after ->
@@ -4829,6 +4832,10 @@ private fun FileManagementScreen(
                 }
             }
         } else null
+    }
+    if (development.drafts.isNotEmpty() && !development.active && home && studioPage == null && !showAiChat) {
+        androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.SOURCE },
+            Modifier.padding(12.dp).zIndex(15f)) { Text("Recover editor drafts") }
     }
     if (development.active && studioPage == null && !showAiChat) {
         androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.AUTO },
@@ -6580,6 +6587,7 @@ private fun FileManagementScreen(
                     }
                     BuildProblems(buildDiagnostics, ::openBuildProblem)
                     if (buildArtifacts.isNotEmpty()) {
+                        BuiltAppPreview(storage,null)
                         Text("Artifacts", style = MaterialTheme.typography.labelLarge)
                         buildArtifacts.take(12).forEach { artifact ->
                             Text(
@@ -8323,6 +8331,7 @@ private fun StandaloneDocumentLoadingPanel(name: String) {
 @Composable
 private fun EditorPanel(
     shelf: ExtensionShelf,
+    sourceTools: () -> Unit,
     path: String,
     text: String,
     readOnly: Boolean = false,
@@ -8473,7 +8482,7 @@ private fun EditorPanel(
             }
         }
         if (!readOnly && !showFindReplace && LocalAppearance.current.keys) {
-            EditorKeys(path, editorFieldValue, shelf, ::commitEditorValue,
+            EditorKeys(path, editorFieldValue, shelf, ::commitEditorValue, sourceTools = sourceTools,
                 onFind = { showFindReplace = true }, onError = { editorToolMessage = it })
         }
         Spacer(Modifier.height(2.dp))

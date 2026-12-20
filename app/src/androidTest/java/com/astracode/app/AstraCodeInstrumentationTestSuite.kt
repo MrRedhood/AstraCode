@@ -12,5 +12,6 @@ import org.junit.runners.Suite
     AiChatScreenUiTest::class,
     StudioDeviceTest::class,
     LocalAgentsUiTest::class,
+    DevelopmentUiTest::class,
 )
 class AstraCodeInstrumentationTestSuite
