@@ -21,6 +21,8 @@ import com.astracode.connectors.Snippet
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal class ExtensionShelf(context: Context, workspace: String) {
@@ -70,10 +72,66 @@ internal class ExtensionShelf(context: Context, workspace: String) {
         error = null
     }
 
+    private val hub = com.astracode.connectors.WorkspaceHub(context)
+    val library = AgentLibrary(context)
+    private val writing = kotlinx.coroutines.sync.Mutex()
+
+    fun catalog(filter: String): String {
+        val query = filter.trim().takeUnless { it == "all" }.orEmpty()
+        val agents = library.agents.map { it.name + " · " + it.purpose }.filter { it.contains(query, true) }
+        val skills = installed.filter { it.skill != null && it.name.contains(query, true) }
+        return "Agents\n" + agents.joinToString("\n") + "\nSkills\n" +
+            skills.joinToString("\n") { it.name + " · " + it.id }
+    }
+
+    fun readSkill(name: String): String {
+        val entry = installed.filter { it.skill != null }.singleOrNull { it.name.equals(name, true) || it.id == name }
+        return requireNotNull(entry) { "Use CATALOG to find a unique skill name or ID" }.skill!!
+    }
+
+    private fun saveDocument(bytes: ByteArray, fallback: String): Boolean {
+        val label = fallback.replace(Regex("[^a-zA-Z0-9_.-]"), "_").take(90).ifBlank { "Skill" }
+        val ext = DeveloperExtensions.parse("$label.md",bytes.inputStream())
+        require(ext.name.none { it.isISOControl() } && ext.name.none { it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' })
+        root.mkdirs()
+        val files = root.listFiles().orEmpty()
+        if (files.any { it.name.startsWith(ext.digest + "-") }) return false
+        require(files.count { it.extension == "md" } < 200) { "Remove a saved skill first" }
+        val staged = File.createTempFile("skill-", ".tmp", root)
+        try {
+            staged.writeBytes(bytes)
+            check(staged.renameTo(File(root,ext.digest + "-" + label + ".md"))) { "Cannot save skill" }
+        } finally { staged.delete() }
+        return true
+    }
+
+    suspend fun addSkills(name: String, value: String, github: Boolean): String = writing.withLock {
+        try {
+            withContext(Dispatchers.IO) {
+                val task = kotlinx.coroutines.currentCoroutineContext()
+                if (github) hub.installSkills(name,value) { doc ->
+                    task.ensureActive()
+                    saveDocument(doc.content,doc.path.substringBeforeLast('/',"Skill").substringAfterLast('/'))
+                } else {
+                    val title = name.trim()
+                    require(title.length in 1..96 && title.none { it.isISOControl() || it == '"' || it == '\'' })
+                    require(value.isNotBlank() && value.length <= 8192) { "Enter up to 8,192 characters" }
+                    require(!com.astracode.connectors.AiSecretRedactor.redact("$title\n$value").wasRedacted) {
+                        "Remove credentials before saving"
+                    }
+                    val content = "---\nname: $title\n---\n" + value.trim()
+                    if (saveDocument(content.toByteArray(),title)) "Saved $title in Skills" else "Already installed"
+                }
+            }
+        } finally { withContext(kotlinx.coroutines.NonCancellable) { reload() } }
+    }
+
     suspend fun reload() {
         val result = withContext(Dispatchers.IO) {
             root.listFiles().orEmpty().filter { it.isFile && it.name.matches(Regex("[a-f0-9]{64}-.+")) }
-                .sortedBy { it.name }.take(20).map { file ->
+                .sortedBy { it.name }.let { files ->
+                    files.filter { it.extension == "md" }.take(200) + files.filter { it.extension != "md" }.take(20)
+                }.map { file ->
                     runCatching {
                         val ext = file.inputStream().use { DeveloperExtensions.parse(file.name.substringAfter('-'), it) }
                         check(ext.digest == file.name.substringBefore('-'))
@@ -115,9 +173,12 @@ internal class ExtensionShelf(context: Context, workspace: String) {
 
     suspend fun install(ext: DeveloperExtension, staged: File) {
         require(installed.none { it.id == ext.id }) { "Already installed" }
-        require(installed.size < DeveloperExtensions.bundled.size + 20) { "Remove an extension first" }
+
         withContext(Dispatchers.IO) {
             root.mkdirs()
+            val markdown = staged.extension == "md"
+            require(root.listFiles().orEmpty().count { (it.extension == "md") == markdown } <
+                (if (markdown) 200 else 20)) { "Remove an extension first" }
             val dest = File(root, ext.digest + "-" + staged.name.substringAfter(".tmp-"))
             check(staged.renameTo(dest)) { "Cannot save the extension" }
         }
@@ -165,6 +226,7 @@ internal fun ExtensionsPanel(shelf: ExtensionShelf) {
     }
     Note("VSIX snippets, .code-snippets, SKILL.md or a skill ZIP. Imported code never runs automatically.")
     shelf.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    var search by remember { mutableStateOf("") }
     for (skill in listOf(false, true)) {
         SectionHeading(when {
             !skill -> "Editor snippets"
@@ -172,12 +234,14 @@ internal fun ExtensionsPanel(shelf: ExtensionShelf) {
             else -> "Shared skills"
         })
         if (skill) {
+            SkillActions(shelf)
+            OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find a skill") })
             Note("Skills accompany chat and agent requests across providers.")
             TextButton({ shelf.setProjectSkills(if (shelf.customized) null else shelf.skills.map { it.id }.toSet()) }) {
                 Text(if (shelf.customized) "Use shared skills" else "Customize for this project")
             }
         }
-        shelf.installed.filter { (it.skill != null) == skill }.forEach { item ->
+        shelf.installed.filter { (it.skill != null) == skill && (!skill || it.name.contains(search,true)) }.forEach { item ->
             ActionRow(item.name, if (skill) "View instructions" else "${item.snippets.size} snippets", { detail = item }) {
                 Switch(checked = shelf.selected(item), onCheckedChange = { shelf.toggle(item, it) })
             }

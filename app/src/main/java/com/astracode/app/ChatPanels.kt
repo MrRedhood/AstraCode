@@ -201,7 +201,7 @@ internal fun ToolSettings(options: List<ChatTool>, selected: Set<ChatTool>, save
     var pending by remember { mutableStateOf(selected) }
     AlertDialog(onDismissRequest = close, title = { Text("Chat tools") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Note("Agents can use up to $MAX_AGENT_STEPS tools per turn. Disabled tools cannot be requested. Results are shared automatically.")
+            Note("Up to $MAX_AGENT_STEPS requests per turn. Each local agent runs up to six steps. Model assignments can use four tools each. Disabled tools cannot be requested. Results are shared automatically.")
             options.forEach { tool ->
                 Row(Modifier.fillMaxWidth().clickable { pending = if (tool in pending) pending - tool else pending + tool }
                     .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

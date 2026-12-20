@@ -1,6 +1,8 @@
 package com.astracode.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -15,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun ProjectSkillPicker(shelf: ExtensionShelf, close: () -> Unit) {
     val options = shelf.installed.filter { it.skill != null }
-    var selected by remember(shelf, options) { mutableStateOf(shelf.skills.map { it.id }.toSet()) }
+    var selected by remember(shelf) { mutableStateOf(shelf.skills.map { it.id }.toSet()) }
     var expanded by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = close,
@@ -23,7 +25,10 @@ internal fun ProjectSkillPicker(shelf: ExtensionShelf, close: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Note("Selected instructions go to chat and workspace agents in this project.")
-                options.forEach { item ->
+                SkillActions(shelf)
+                var query by remember { mutableStateOf("") }
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find a skill") })
+                options.filter { it.name.contains(query, true) }.forEach { item ->
                     val checked = item.id in selected
                     val available = checked || selected.size < 3
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -52,4 +57,50 @@ internal fun ProjectSkillPicker(shelf: ExtensionShelf, close: () -> Unit) {
         },
         dismissButton = { TextButton(close) { Text("Cancel") } },
     )
+}
+
+@Composable
+internal fun SkillActions(shelf: ExtensionShelf) {
+    var github by remember { mutableStateOf<Boolean?>(null) }
+    Row {
+        TextButton({ github = false },Modifier.testTag("new-skill")) { Text("Create skill") }
+        TextButton({ github = true },Modifier.testTag("github-skills")) { Text("From GitHub") }
+    }
+    github?.let { remote ->
+        var title by remember { mutableStateOf("") }
+        var value by remember { mutableStateOf("") }
+        var message by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        var done by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        val close = { if (!busy) github = null }
+        AlertDialog(onDismissRequest = close,
+            title = { Text(if (remote) "Install from GitHub" else "Create skill") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (remote) Note("Reads SKILL.md on the default branch using your saved GitHub token if connected. Scripts and linked files are skipped.")
+                    OutlinedTextField(title,{ title = it.take(240) },singleLine = true,enabled = !busy && !done,
+                        label = { Text(if (remote) "owner/repo or repository URL" else "Skill name") })
+                    OutlinedTextField(value,{ value = it.take(if (remote) 6000 else 8192) },enabled = !busy && !done,
+                        minLines = if (remote) 1 else 5, label = { Text(if (remote) "Folders, paths or all" else "Instructions") })
+                    if (remote) Note("Separate folders with commas or enter all. Up to 100 per import, 8,192 characters per skill.")
+                    Note("Saved across projects. Review instructions before use.")
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (message.isNotBlank()) SelectionContainer { Text(message) }
+                }
+            },confirmButton = {
+                if (done) TextButton(close) { Text("Done") }
+                else TextButton({
+                    busy = true
+                    scope.launch {
+                        try {
+                            message = shelf.addSkills(title,value,remote)
+                            done = true
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { message = e.message ?: "Unable to save skill" }
+                        finally { busy = false }
+                    }
+                },enabled = !busy && title.isNotBlank() && value.isNotBlank()) { Text(if (remote) "Install" else "Save skill") }
+            },dismissButton = { if (!done) TextButton(close,enabled = !busy) { Text("Cancel") } })
+    }
 }

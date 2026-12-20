@@ -2,6 +2,15 @@
 
 Updated 2026-12-20
 
+## Local agents, skills and GitHub in 0.6.0
+
+- Work on the existing main branch. The 0.5.0 release was fast-forwarded to main at 2cf8338.
+- Go to Agents → Local agents to run a specialist or create a recipe. Completion, failure or cancellation returns the agent to Ready. Commands use the terminal folder and installed toolchain. Project tools use the active workspace. Check the terminal folder before building, especially with Android document trees.
+- Add one to six steps, one per line. For example, use LIST followed by READ {input}. A new file uses CREATE notes.txt => {input}. Commands run with app access. Every step must be enabled and goes through the project permission policy. A failed or declined step stops the recipe.
+- Chat offers AGENT for a deterministic run and DELEGATE for a specialist using the selected model. Each parent turn can request up to two specialist turns of up to four tools each. The caller gets a redacted excerpt. No nested delegation. Models must follow the text protocol. The phone provides web access when online. Offline recipes can inspect files and archives, run installed commands and use downloaded instructions. They do not supply a local language model.
+- Skills → Create skill or From GitHub saves instructions on this device. Choose up to three for project prompts. CATALOG and SKILL allow additional lookups on demand. SAVE_AGENT and SAVE_SKILL create new entries. IMPORT_SKILLS accepts a repository root URL or owner/repo and a comma-separated selection of folder names, paths or all. It reads ordinary SKILL.md blobs on the default branch. No repo scripts are installed or executed. Up to 100 per import, 200 Markdown documents and 8,192 instruction characters per skill. Check the import summary for failures.
+- In Source control → GitHub connect a PAT with read access to the intended repositories. Repositories load after connection. New Project → Clone and Git → Fetch offer Public, Saved PAT and SSH key. SSH requires git, openssh and the registered noninteractive terminal key at ~/.ssh/id_ed25519. The host key is pinned. Fetch uses an isolated temporary checkout and updates remote tracking refs without merging. Check free space and mobile checkout limits. Live private repository access still needs a test with authorized account credentials.
+
 An earlier verified baseline is [db0e220](https://github.com/MrRedhood/AstraCode/commit/db0e2200ccfdf8cb64a2621ad2b8df585bdb6759). It passed [50 Android 16 tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854638), [20 Android 8 tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854743), [module checks](https://github.com/MrRedhood/AstraCode/actions/runs/50291855010), [Python and JVM tests](https://github.com/MrRedhood/AstraCode/actions/runs/50291854696) and [debug assembly](https://github.com/MrRedhood/AstraCode/actions/runs/50291854655).
 
 Requirements: [Project.md](Project.md)
@@ -9,7 +18,7 @@ Requirements: [Project.md](Project.md)
 ## Android interface and activity on main
 
 - The Home mark opens Chat and can be dragged. Set a display name under the hamburger menu → Settings → General. The five tabs open Home, Chat, Agents, Projects and Build. All project names, active models and file actions come from app state.
-- New Project offers five local starters, an Android folder picker and a public GitHub clone into a fresh private project. Cloning downloads history. The checkout accepts up to 12,000 ordinary files, 100 MiB total and 20 MiB per file. Links and submodules are unsupported. Inspect any downloaded scripts before running them.
+- New Project offers five local starters, an Android folder picker and a GitHub clone into a fresh private project. Cloning downloads history. The checkout accepts up to 12,000 ordinary files, 100 MiB total and 20 MiB per file. Links and submodules are unsupported. Inspect any downloaded scripts before running them.
 - Large Android windows can dock the explorer, open files, use the code map and review terminal output or build problems. The smaller layout keeps the same project tree available from the folder button. Terminal, Quick Run and chat use bundled Termux Bash.
 - Chat renders completed Markdown through CommonMark with table and strikethrough extensions. The conversation database records proposal events separately from completed actions. Tool records show available file names, search matches and timings. Tap Review command on a shell block and inspect the script before Run. Only linked, unchanged commands record a result on the source message. Arguments and output are excluded from activity.
 - Under Chat → Provider connection, compatible OpenAI and Gemini accounts can opt into public reasoning summaries. Other models may provide no summary. Private reasoning, thought signatures and raw tool output stay out of the timeline. Provider support, CLI sign-in and complete phone builds still need live validation.

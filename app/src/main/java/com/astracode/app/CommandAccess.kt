@@ -20,11 +20,14 @@ internal enum class AccessLevel(val label: String) {
 internal enum class Grant(val label: String) {
     READ("Read files, drafts and logs"), WRITE("Create and edit files"),
     MOVE("Move and rename files"), DELETE("Delete files"), WEB("Search and browse the web"),
+    LIBRARY("Save agents and install skills"),
     COMMAND("Run commands and install packages")
 }
 
 internal val ChatTool.grant get() = when (this) {
     ChatTool.SEARCH, ChatTool.WEB -> Grant.WEB
+    ChatTool.AGENT, ChatTool.DELEGATE, ChatTool.CATALOG, ChatTool.SKILL, ChatTool.FIND, ChatTool.MANIFESTS, ChatTool.INSPECT -> Grant.READ
+    ChatTool.SAVE_AGENT, ChatTool.SAVE_SKILL, ChatTool.IMPORT_SKILLS -> Grant.LIBRARY
     ChatTool.LIST, ChatTool.READ, ChatTool.EDITOR, ChatTool.BUILD -> Grant.READ
     ChatTool.CREATE, ChatTool.WRITE, ChatTool.REPLACE -> Grant.WRITE
     ChatTool.MOVE -> Grant.MOVE

@@ -72,7 +72,7 @@ internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: 
 
 @Composable
 internal fun StudioPanel(
-    initial: StudioPage, workspaceId: String, storage: WorkspaceStorage, shelf: ExtensionShelf,
+    initial: StudioPage, access: ChatAccess, workspaceId: String, storage: WorkspaceStorage, shelf: ExtensionShelf,
     assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
     target: CopyTarget?, onApplyCopy: (CopyChange) -> Boolean,
     diagnostics: List<BuildDiagnostic>, onProblem: (BuildDiagnostic) -> Unit,
@@ -225,6 +225,7 @@ internal fun StudioPanel(
                             }
                             StudioPage.AGENTS -> {
                                 Button(onOpenPlanner, Modifier.fillMaxWidth()) { Text("Plan a workspace change") }
+                                AgentPanel(workspaceId, preferences, shelf, access)
                                 WorkerSettings(preferences, assistant)
                                 AgentHistory(workspaceId)
                                 if (granted) {

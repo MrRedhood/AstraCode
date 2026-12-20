@@ -4664,9 +4664,126 @@ private fun FileManagementScreen(
         }
     }
 
+    fun refreshChatFiles(changes: Map<String, ActivityKind>) {
+        refreshKey++
+        if (changes.isEmpty()) return
+        editorTabs = editorTabs.mapNotNull { tab ->
+            val change = changes[tab.path] ?: return@mapNotNull tab
+            if (tab.text != tab.savedText || tab.path == savingEditorPath) return@mapNotNull tab
+            clearEditorAutosaveSchedule(tab.path)
+            editorBuffers.remove(tab.path)
+            if (change == ActivityKind.DELETED) null else EditorTab(path = tab.path, isLoading = true)
+        }
+        if (editorTabs.none { it.path == openedFile }) openedFile = null
+    }
+
+    suspend fun runChatCommand(script: String, record: (MessageActivity) -> Unit): String = commandQueue.withLock {
+        check(!terminalBusy && !aiBusy) { "Workspace is busy" }
+        val runner = terminalRunner.getOrThrow()
+        val directory = File(terminalWorkingDirectory)
+        terminalBusy = true
+        try {
+            val before = if (storage is FileManagementSystem) withContext(Dispatchers.IO) { chatSnapshot(storage) } else null
+            try {
+                val result = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                    runner.execute(script, directory, timeoutMillis = 900_000L)
+                }
+                val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
+                val log = status + "\n" + result.standardOutput + "\n" + result.standardError
+                terminalOutput = (terminalOutput + "\n$ " + script + "\n" + log).takeLast(96 * 1024)
+                log
+            } finally {
+                if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {
+                    val changes = withContext(Dispatchers.IO) {
+                        chatChanges(before, chatSnapshot(storage)).map { it.safe() }
+                    }
+                    refreshChatFiles(changes.filter { it.succeeded }.associate { it.detail to it.kind })
+                    changes.forEach(record)
+                }
+            }
+        } finally { terminalBusy = false }
+    }
+
+    fun currentChatAccess() = ChatAccess(
+        shelf = shelf,
+        editor = selectedDocument?.name ?: openedFile,
+        directory = terminalWorkingDirectory,
+        privateProject = storage is FileManagementSystem,
+        command = ::runChatCommand,
+        openFile = { path ->
+            showAiChat = false
+            returnToChat = false
+            studioPage = null
+            activeMainScreen = Screen.Editor
+            showWorkspaceTree = false
+            if (selectedDocument?.name != path) openWorkspaceEditorPath(path)
+        },
+        developer = runCatching { TermuxShell.get(context).developer }.getOrDefault(false),
+        openTerminal = {
+            showAiChat = false
+            returnToChat = true
+            terminalSource = null
+            showTerminalPanel = true
+        },
+        execute = { call ->
+            val path = call.input
+            when (call.tool) {
+                ChatTool.FIND, ChatTool.MANIFESTS, ChatTool.INSPECT -> withContext(Dispatchers.IO) {
+                    agentWorkspaceTool(storage, call)
+                }
+                ChatTool.BUILD -> buildOutput.takeLast(5200).ifEmpty { "No build output yet" }
+                ChatTool.LIST, ChatTool.READ -> withContext(Dispatchers.IO) {
+                    require(isSafeWorkspaceRelativePath(path, allowEmpty = call.tool == ChatTool.LIST))
+                    if (call.tool == ChatTool.LIST) {
+                        storage.listDirectory(path).asSequence().filter {
+                            !WorkspaceSafety.isReservedPath(it.path) &&
+                                (it.type == FileEntryType.DIRECTORY || isAiWorkspaceTextFile(it.path))
+                        }.take(100).joinToString("\n") {
+                            it.path + if (it.type == FileEntryType.DIRECTORY) "/" else ""
+                        }
+                    } else {
+                        require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
+                        val entry = findWorkspaceEntry(storage, path)
+                        require(entry != null && entry.readable && entry.type == FileEntryType.FILE &&
+                            entry.sizeBytes in 0L..98304L) { "Choose a readable file under 96 KiB" }
+                        storage.readText(path).text
+                    }
+                }
+                ChatTool.EDITOR, ChatTool.REPLACE -> {
+                    val active = selectedDocument?.name ?: openedFile ?: error("Open an editor file first")
+                    require(isAiWorkspaceTextFile(active) && !containsLikelyEmbeddedSecret(editorText))
+                    if (selectedDocument == null) require(activeEditorTab?.isLoading == false)
+                    if (call.tool == ChatTool.EDITOR) {
+                        "$active\n$editorText"
+                    } else {
+                        require(selectedDocument?.writable != false && editorText.length <= 100000)
+                        val latest = if (selectedDocument != null) standaloneEditorText else
+                            editorTabs.firstOrNull { it.path == active }?.text
+                        check(latest == editorText) { "The editor changed. Read it again." }
+                        check(updateCurrentEditorText(active, replaceUnique(editorText, path, call.replacement)))
+                        "Updated editor buffer for $active"
+                    }
+                }
+                ChatTool.CREATE, ChatTool.WRITE, ChatTool.MOVE, ChatTool.DELETE -> commandQueue.withLock {
+                    check(!terminalBusy && !aiBusy) { "Workspace is busy" }
+                    val paths = if (call.tool == ChatTool.MOVE) setOf(path, call.replacement) else setOf(path)
+                    check(editorTabs.none { it.path in paths && (it.isLoading || it.text != it.savedText) } &&
+                        savingEditorPath?.let { it in paths } != true) { "Save the open draft before changing this file." }
+                    val response = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                        changeChatFile(storage, call)
+                    }
+                    val removed = call.tool == ChatTool.MOVE || call.tool == ChatTool.DELETE
+                    refreshChatFiles(mapOf(path to if (removed) ActivityKind.DELETED else call.tool.kind))
+                    response
+                }
+                else -> error("Unsupported workspace operation")
+            }
+        },
+    )
+
     studioPage?.let { page ->
         StudioPanel(
-            initial = page, workspaceId = activeWorkspaceId, storage = storage, shelf = shelf,
+            initial = page, access = currentChatAccess(), workspaceId = activeWorkspaceId, storage = storage, shelf = shelf,
             preferences = aiPreferences, assistant = workspaceAiAssistant, dirty = dirtyWorkspaceBufferCount > 0,
             target = activeEditorTab?.takeIf { selectedDocument == null && !it.isLoading && it.text == it.savedText }
                 ?.let { CopyTarget(it.path, it.text) },
@@ -4730,46 +4847,6 @@ private fun FileManagementScreen(
         )
     }
 
-    fun refreshChatFiles(changes: Map<String, ActivityKind>) {
-        refreshKey++
-        if (changes.isEmpty()) return
-        editorTabs = editorTabs.mapNotNull { tab ->
-            val change = changes[tab.path] ?: return@mapNotNull tab
-            if (tab.text != tab.savedText || tab.path == savingEditorPath) return@mapNotNull tab
-            clearEditorAutosaveSchedule(tab.path)
-            editorBuffers.remove(tab.path)
-            if (change == ActivityKind.DELETED) null else EditorTab(path = tab.path, isLoading = true)
-        }
-        if (editorTabs.none { it.path == openedFile }) openedFile = null
-    }
-
-    suspend fun runChatCommand(script: String, record: (MessageActivity) -> Unit): String = commandQueue.withLock {
-        check(!terminalBusy && !aiBusy) { "Workspace is busy" }
-        val runner = terminalRunner.getOrThrow()
-        val directory = File(terminalWorkingDirectory)
-        terminalBusy = true
-        try {
-            val before = if (storage is FileManagementSystem) withContext(Dispatchers.IO) { chatSnapshot(storage) } else null
-            try {
-                val result = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-                    runner.execute(script, directory, timeoutMillis = 900_000L)
-                }
-                val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
-                val log = status + "\n" + result.standardOutput + "\n" + result.standardError
-                terminalOutput = (terminalOutput + "\n$ " + script + "\n" + log).takeLast(96 * 1024)
-                log
-            } finally {
-                if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {
-                    val changes = withContext(Dispatchers.IO) {
-                        chatChanges(before, chatSnapshot(storage)).map { it.safe() }
-                    }
-                    refreshChatFiles(changes.filter { it.succeeded }.associate { it.detail to it.kind })
-                    changes.forEach(record)
-                }
-            }
-        } finally { terminalBusy = false }
-    }
-
     AnimatedVisibility(
         visible = showAiChat,
         modifier = Modifier.fillMaxSize().zIndex(10f),
@@ -4796,78 +4873,7 @@ private fun FileManagementScreen(
                 conversationStore = aiConversationStore,
                 preferences = aiPreferences,
                 draftStore = chatDrafts,
-                access = ChatAccess(
-                    editor = selectedDocument?.name ?: openedFile,
-                    directory = terminalWorkingDirectory,
-                    privateProject = storage is FileManagementSystem,
-                    command = ::runChatCommand,
-                    openFile = { path ->
-                        showAiChat = false
-                        returnToChat = false
-                        studioPage = null
-                        activeMainScreen = Screen.Editor
-                        showWorkspaceTree = false
-                        if (selectedDocument?.name != path) openWorkspaceEditorPath(path)
-                    },
-                    developer = runCatching { TermuxShell.get(context).developer }.getOrDefault(false),
-                    openTerminal = {
-                        showAiChat = false
-                        returnToChat = true
-                        terminalSource = null
-                        showTerminalPanel = true
-                    },
-                    execute = { call ->
-                        val path = call.input
-                        when (call.tool) {
-                            ChatTool.BUILD -> buildOutput.takeLast(5200).ifEmpty { "No build output yet" }
-                            ChatTool.LIST, ChatTool.READ -> withContext(Dispatchers.IO) {
-                                require(isSafeWorkspaceRelativePath(path, allowEmpty = call.tool == ChatTool.LIST))
-                                if (call.tool == ChatTool.LIST) {
-                                    storage.listDirectory(path).asSequence().filter {
-                                        !WorkspaceSafety.isReservedPath(it.path) &&
-                                            (it.type == FileEntryType.DIRECTORY || isAiWorkspaceTextFile(it.path))
-                                    }.take(100).joinToString("\n") {
-                                        it.path + if (it.type == FileEntryType.DIRECTORY) "/" else ""
-                                    }
-                                } else {
-                                    require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
-                                    val entry = findWorkspaceEntry(storage, path)
-                                    require(entry != null && entry.readable && entry.type == FileEntryType.FILE &&
-                                        entry.sizeBytes in 0L..98304L) { "Choose a readable file under 96 KiB" }
-                                    storage.readText(path).text
-                                }
-                            }
-                            ChatTool.EDITOR, ChatTool.REPLACE -> {
-                                val active = selectedDocument?.name ?: openedFile ?: error("Open an editor file first")
-                                require(isAiWorkspaceTextFile(active) && !containsLikelyEmbeddedSecret(editorText))
-                                if (selectedDocument == null) require(activeEditorTab?.isLoading == false)
-                                if (call.tool == ChatTool.EDITOR) {
-                                    "$active\n$editorText"
-                                } else {
-                                    require(selectedDocument?.writable != false && editorText.length <= 100000)
-                                    val latest = if (selectedDocument != null) standaloneEditorText else
-                                        editorTabs.firstOrNull { it.path == active }?.text
-                                    check(latest == editorText) { "The editor changed. Read it again." }
-                                    check(updateCurrentEditorText(active, replaceUnique(editorText, path, call.replacement)))
-                                    "Updated editor buffer for $active"
-                                }
-                            }
-                            ChatTool.CREATE, ChatTool.WRITE, ChatTool.MOVE, ChatTool.DELETE -> commandQueue.withLock {
-                                check(!terminalBusy && !aiBusy) { "Workspace is busy" }
-                                val paths = if (call.tool == ChatTool.MOVE) setOf(path, call.replacement) else setOf(path)
-                                check(editorTabs.none { it.path in paths && (it.isLoading || it.text != it.savedText) } &&
-                                    savingEditorPath?.let { it in paths } != true) { "Save the open draft before changing this file." }
-                                val response = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                                    changeChatFile(storage, call)
-                                }
-                                val removed = call.tool == ChatTool.MOVE || call.tool == ChatTool.DELETE
-                                refreshChatFiles(mapOf(path to if (removed) ActivityKind.DELETED else call.tool.kind))
-                                response
-                            }
-                            else -> error("Unsupported workspace operation")
-                        }
-                    },
-                ),
+                access = currentChatAccess(),
                 onReviewCommand = { turn, code ->
                     terminalCommand = code
                     interactiveTerminal = false
