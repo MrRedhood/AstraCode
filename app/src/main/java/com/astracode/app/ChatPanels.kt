@@ -48,8 +48,6 @@ internal fun ChatBar(
                 AstraMark(Modifier.size(28.dp))
                 Text("AstraCode", Modifier.padding(start = 5.dp).weight(1f, false), fontWeight = FontWeight.Bold,
                     fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Beta", Modifier.padding(start = 5.dp).background(Color(0xFF462671), CircleShape)
-                    .padding(horizontal = 6.dp, vertical = 2.dp), color = Color(0xFFE8CAFF), fontSize = 10.sp, lineHeight = 12.sp)
             }
             IconButton(search, Modifier.size(36.dp)) { Icon(Icons.Outlined.Search, "Search messages", Modifier.size(20.dp)) }
             IconButton(inbox, Modifier.size(36.dp)) {
