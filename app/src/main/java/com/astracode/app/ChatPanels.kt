@@ -174,7 +174,7 @@ internal fun ToolSettings(options: List<ChatTool>, selected: Set<ChatTool>, save
     var pending by remember { mutableStateOf(selected) }
     AlertDialog(onDismissRequest = close, title = { Text("Chat tools") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Note("Text models can request up to three steps per reply. Review each action and its result before sharing. Turn everything off for plain chat.")
+            Note("Agents can use up to $MAX_AGENT_STEPS tools per turn. Review commands and choose what output to share.")
             TextButton(permissions) { Text("Command permissions") }
             options.forEach { tool ->
                 Row(Modifier.fillMaxWidth().clickable { pending = if (tool in pending) pending - tool else pending + tool }

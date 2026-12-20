@@ -1,6 +1,7 @@
 package com.astracode.app
 
 import android.content.Context
+import kotlinx.coroutines.sync.withLock
 import android.os.Bundle
 import android.os.SystemClock
 import android.content.Intent
@@ -1149,6 +1150,7 @@ private fun FileManagementScreen(
         root.mkdirs()
         root.canonicalFile
     }
+    val commandQueue = remember(storage) { kotlinx.coroutines.sync.Mutex() }
     val terminalRunner = remember(terminalWorkspaceRoot) {
         runCatching { TermuxShell.get(context).runner(terminalWorkspaceRoot) }
     }
@@ -2183,18 +2185,23 @@ private fun FileManagementScreen(
             buildMessage = "Enter one to sixteen Gradle task names, separated by spaces. Example: :app:assembleDebug"
             return
         }
+        val dev = TermuxShell.get(context).developer
+        val packageRoot = File("/data/data/com.astracode/tx/usr")
         val runtimeRoot = File(context.filesDir, "runtimes/jdks")
         val runtime = BuildRuntimeRegistry(
             runtimeRoot,
             BuildRuntimeArchitecture.from(System.getProperty("os.arch")),
-        ).findUsableJdk()
+        ).findUsableJdk() ?: if (dev) BuildRuntimeRegistry(File(packageRoot, "lib/jvm")).discoverJdks()
+            .filter { it.isUsable }.maxByOrNull { it.version } else null
         if (runtime == null) {
-            buildMessage = "No compatible JDK was found in " + runtimeRoot.absolutePath +
-                ". Install an ARM64-compatible JDK before building."
+            buildMessage = if (dev) "Install OpenJDK in Toolchains or run pkg install openjdk-17 in Terminal."
+                else "No compatible JDK found. Use the Developer APK for on-device package installation."
             return
         }
 
-        val sdkRoot = File(context.filesDir, "runtimes/android-sdk")
+        val sdkRoot = File(context.filesDir, "runtimes/android-sdk").let {
+            if (dev && !it.isDirectory) File(packageRoot,"opt/android-sdk") else it
+        }
         val environment = if (sdkRoot.isDirectory) {
             mapOf(
                 "ANDROID_HOME" to sdkRoot.absolutePath,
@@ -2210,7 +2217,11 @@ private fun FileManagementScreen(
                 workspaceRoot = workspace,
                 workingDirectory = workspace,
                 command = listOf(shell.absolutePath, "./gradlew", "--no-daemon", "--stacktrace") + tasks,
-                environment = environment,
+                environment = if (dev && File(packageRoot,"bin/bash").canExecute()) environment + mapOf(
+                    "PREFIX" to packageRoot.path, "PATH" to "${runtime.home}/bin:$packageRoot/bin:/system/bin",
+                    "HOME" to TermuxShell.get(context).home.path, "TMPDIR" to "$packageRoot/tmp",
+                    "LD_LIBRARY_PATH" to "$packageRoot/lib"
+                ) else environment,
                 javaHome = runtime.home,
                 timeoutMillis = 30 * 60 * 1_000L,
                 maximumOutputCharacters = 512 * 1024,
@@ -2346,7 +2357,7 @@ private fun FileManagementScreen(
         scope.launch {
             val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
-                    runner.execute(command, workingDirectory, timeoutMillis = 60_000L).also { result ->
+                    runner.execute(command, workingDirectory, timeoutMillis = 900_000L).also { result ->
                         if (source != null) runCatching {
                             val label = command.takeWhile { !it.isWhitespace() }.takeIf { it in setOf(
                                 "ls", "pwd", "cat", "gradle", "./gradlew", "git", "node", "npm", "flutter",
@@ -4736,6 +4747,7 @@ private fun FileManagementScreen(
                 access = ChatAccess(
                     editor = selectedDocument?.name ?: openedFile,
                     directory = terminalWorkingDirectory,
+                    developer = runCatching { TermuxShell.get(context).developer }.getOrDefault(false),
                     openTerminal = {
                         showAiChat = false
                         returnToChat = true
@@ -4778,14 +4790,14 @@ private fun FileManagementScreen(
                                     "Updated editor buffer for $active"
                                 }
                             }
-                            ChatTool.TERMINAL -> {
+                            ChatTool.TERMINAL -> commandQueue.withLock {
                                 check(!terminalBusy) { "Terminal is busy" }
                                 val runner = terminalRunner.getOrThrow()
                                 val directory = File(terminalWorkingDirectory)
                                 terminalBusy = true
                                 try {
-                                    val result = withContext(Dispatchers.IO) {
-                                        runner.execute(path, directory, timeoutMillis = 30_000L)
+                                    val result = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                                        runner.execute(path, directory, timeoutMillis = 900_000L)
                                     }
                                     val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
                                     val log = status + "\n" + result.standardOutput + "\n" + result.standardError

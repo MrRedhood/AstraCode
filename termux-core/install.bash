@@ -20,12 +20,11 @@ while IFS= read -r deb; do
         mv "$dir$old" "$dir$new"
         rmdir "$dir/data/data/com.termux"
     fi
-    find "$dir" -type f ! -name '*.jar' ! -name '*.apk' ! -name '*.zip' ! -name '*.gz' ! -name '*.dex' -print0 > "$stage/files"
-    while IFS= read -r -d '' file; do
-        if grep -aFq "$old" "$file"; then
-            sed -i 's@/data/data/com\.termux/files@/data/data/com.astracode/tx@g' "$file"
-        fi
-    done < "$stage/files"
+    # One traversal per package. Spawning grep for every header in a large
+    # toolchain takes minutes on a phone. GNU grep -r skips symlinks.
+    grep -ralFZ --exclude='*.jar' --exclude='*.apk' --exclude='*.zip' --exclude='*.gz' --exclude='*.dex' \
+        "$old" "$dir" > "$stage/files" || [[ $? == 1 ]]
+    xargs -0 -r sed -i 's@/data/data/com\.termux/files@/data/data/com.astracode/tx@g' < "$stage/files"
     find "$dir" -type l -print0 > "$stage/links"
     while IFS= read -r -d '' link; do
         target=$(readlink "$link")

@@ -447,6 +447,7 @@ private fun BundledTools() {
         Note(runtime.exceptionOrNull()?.message ?: "Bundled tools unavailable")
         return
     }
+    if (shell.developer) DeveloperPackages(shell) else Note("For OpenJDK and online packages, use AstraCode Developer in the main Android profile.")
     val catalog = remember(shell) { shell.catalog().filter { it.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9._+-]*")) } }
     var selected by remember { mutableStateOf(catalog.filter(shell::installed).toSet()) }
     var search by remember { mutableStateOf("") }
@@ -482,5 +483,67 @@ private fun BundledTools() {
                 Text(if (pending == name) "Working…" else if (installed) "Remove" else "Install")
             }
         }
+    }
+}
+
+// Keep an approved package transaction alive when the user returns to chat.
+private object PackageInstall {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    var running by mutableStateOf<String?>(null)
+        private set
+    var message by mutableStateOf("")
+        private set
+
+    fun valid(name: String) = name.matches(Regex("[a-z0-9][a-z0-9+.-]{0,65}"))
+    fun start(shell: TermuxShell, name: String) {
+        if (!shell.developer || running != null || !valid(name)) return
+        running = name
+        message = ""
+        scope.launch {
+            try {
+                val checkJava = if (name in setOf("openjdk-17","openjdk-21"))
+                    " && \"\$PREFIX/lib/jvm/java-${name.substringAfter('-')}-openjdk/bin/javac\" -version" else ""
+                val result = runInterruptible(Dispatchers.IO) {
+                    shell.runner(shell.tmp).execute(
+                        "pkg install -y $name && dpkg -s $name | grep -qx 'Status: install ok installed' && dpkg-query -W $name$checkJava",
+                        timeoutMillis = 900_000L)
+                }
+                message = when {
+                    result.timedOut -> "Install timed out. Check pkg list-installed in Terminal."
+                    result.succeeded -> "Installed $name\n" + result.standardOutput.trim().lines().takeLast(if (checkJava.isEmpty()) 1 else 2).joinToString("\n")
+                    else -> "Could not verify $name\n" + (result.standardOutput + "\n" + result.standardError).trim().takeLast(1200)
+                }
+            } catch (e: Exception) {
+                message = e.message ?: "Could not install $name"
+            } finally { running = null }
+        }
+    }
+}
+
+@Composable
+private fun DeveloperPackages(shell: TermuxShell) {
+    var name by remember { mutableStateOf("openjdk-17") }
+    var confirm by remember { mutableStateOf<String?>(null) }
+    SectionHeading("Install packages")
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (pkg in listOf("openjdk-17","openjdk-21","git","python","make","nodejs-lts","gradle")) {
+            FilterChip(selected = name == pkg, onClick = { name = pkg }, label = { Text(pkg) })
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(name, { name = it.trim().take(67) }, Modifier.weight(1f), singleLine = true,
+            label = { Text("Package name") })
+        Button({ confirm = name }, enabled = PackageInstall.running == null && PackageInstall.valid(name)) { Text("Install") }
+    }
+    PackageInstall.running?.let {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Note("Installing $it… You can return to chat. Keep AstraCode open.")
+    }
+    if (PackageInstall.message.isNotBlank()) SelectionContainer { Note(PackageInstall.message) }
+    confirm?.let { pkg ->
+        AlertDialog(onDismissRequest = { confirm = null }, title = { Text("Install $pkg?") },
+            text = { Text("Download $pkg and its dependencies from the signed Termux repository. Installation scripts run with AstraCode’s access to your files. Large packages can use hundreds of MB.") },
+            confirmButton = { TextButton({ confirm = null; PackageInstall.start(shell,pkg) }) { Text("Install") } },
+            dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } })
     }
 }

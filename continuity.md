@@ -29,16 +29,21 @@ Requirements: [Project.md](Project.md)
 - Run `python3 -m unittest discover -s tools -t . -p 'test_*.py'` from the repository root. The offline Node.js starter passed through `local_build.py`. The C++ and Android starter checks need CMake with a C++ compiler and SDK 36 with a JDK respectively. A skipped check provides no device evidence.
 - A host build cannot exercise Termux command authorization, hardware limits or vendor login. Test these on ARM64 Android with a disposable starter workspace before relying on a phone build for release.
 
-## Chat and release 0.3.0
+## Chat and release 0.4.0
+
+Both release builds use com.astracode and version code 5. Choose one. The standard build targets 36 and offers the offline catalog. Build with `-PastraDeveloper=true :app:assembleRelease` for the optional API 28 compatibility target, which allows native package execution but forgoes newer target-specific Android protections. Use the primary Android profile. Package scripts run with the app's privileges. Only approve trusted commands.
+
+Developer includes a private relocated Termux bootstrap. Install from Toolchains or run `pkg install openjdk-17 make`, then `javac -version`. The first install needs network access and space to unpack dependencies. Package availability depends on architecture, repository and Android support. Changes apply to new sessions. For an open terminal, reopen it after installing through Toolchains. A JDK alone does not install the Android SDK. Vendor CLI integrations that use the optional external bridge are separate.
+
 
 New Project → Continue in AstraCode chat, Build, Debug and ordinary messages use AiChatScreen. Plan requests and progress stay in chat. The separate review and settings screen has no conversation picker or second composer.
 
 The offline catalog manages links to verified executables shipped with the app. Use Toolchains or `pkg list-all`, `pkg install NAME` and `pkg uninstall NAME`. A system fallback may still exist. This is a local catalog, not the upstream apt repository. External toolchains are disabled by default. Compatible snippet and skill packs use the in-app extension shelf.
 
 
-Chat accepts general questions and retains thread history. The provider and model buttons open separate selections. Search jumps to a message, the bell shows recorded activity, and the overflow menu opens connections, planning and new chats. Public summaries, action results and changed files expand separately. The code viewer uses the editor highlighter.
+Chat accepts general questions and retains thread history. The provider and model buttons open separate selections. Search jumps to a message, the menu shows recorded activity, and the overflow menu opens connections, planning and new chats. Public summaries, action results and changed files expand separately. The code viewer uses the editor highlighter.
 
-Tools enables individual text requests for web search, public HTTPS text, project lists and reads, editor inspection and unique replacements, Termux Bash and build output. Review each operation before execution and check the excerpt before sending it to a provider. The limit is three calls per model per turn. A model must follow the text format. Search depends on DuckDuckGo availability. Agents in Termux also have their own permission settings. Turn off all tools for plain conversation.
+Tools enables individual text requests for web search, public HTTPS text, project lists and reads, editor inspection and unique replacements, Termux Bash and build output. Review each operation before execution and check the excerpt before sending it to a provider. The limit is twelve calls per model per turn. A model must follow the text format. Search depends on DuckDuckGo availability. Agents in Termux also have their own permission settings. Turn off all tools for plain conversation.
 
 ## Android chat and terminal details
 

@@ -64,7 +64,8 @@ _astra_bootstrap() (
     "$ASTRA_CORE/catalog/unzip" -p "$ASTRA_APK" "assets/shell/$ASTRA_ABI/usr.tgz" |
         "$ASTRA_CORE/catalog/gzip" -dc | "$ASTRA_CORE/catalog/tar" --no-same-owner -xf - -C "$temp"
     [[ -x $temp/bin/apt-get && -x $temp/bin/bash ]] || exit 1
-    /system/bin/mkdir -p "$temp/tmp"
+    /system/bin/mkdir -p "$temp/tmp" "$temp/var/cache/apt/archives/partial" "$temp/var/lib/apt/lists/partial" "$temp/etc/apt/preferences.d" "$temp/etc/apt/sources.list.d" "$temp/var/log/apt"
+    if [[ ! -e $root/home ]]; then /system/bin/ln -s "$HOME" "$root/home" || [[ -d $root/home ]]; fi
     printf 'deb https://packages.termux.dev/apt/termux-main stable main\n' > "$temp/etc/apt/sources.list"
     /system/bin/mv -T "$temp" "$root/usr" || [[ -x $root/usr/bin/apt-get ]]
 )
@@ -109,6 +110,7 @@ pkg() {
                 args+=("$item")
             done
             if (( online )); then
+                if [[ ! -t 0 && $action == install ]]; then args=(-y "${args[@]}"); fi
                 _astra_apt "$action" "${args[@]}"
             else
                 _astra_offline "$action" "$@"

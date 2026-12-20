@@ -34,6 +34,8 @@ def developer_archive(z, dest):
             data = z.read(name)
             if not data.startswith((b"PK", b"\x1f\x8b", b"dex\n")):
                 data = data.replace(OLD, NEW)
+            if name.endswith(".list") and name.startswith("var/lib/dpkg/info/"):
+                data=data.replace(b"/data/data/com.termux/\n", b"/data/data/com.astracode/\n")
             info=tarfile.TarInfo(name)
             info.size=len(data)
             info.mode=0o755 if name.startswith(("bin/","libexec/","lib/")) or data.startswith(b"#!") else 0o644
@@ -48,7 +50,7 @@ def developer_archive(z, dest):
             info.linkname=target.strip().replace(OLD.decode(),NEW.decode())
             tar.addfile(info)
         for name,data in [
-            ("etc/apt/apt.conf.d/99astracode", b'DPkg::Pre-Install-Pkgs { "/data/data/com.astracode/tx/usr/libexec/astra-install"; };\nAcquire::Retries "2";\n'),
+            ("etc/apt/apt.conf.d/99astracode", b'DPkg::Pre-Install-Pkgs { "/data/data/com.astracode/tx/usr/libexec/astra-install"; };\nDir::Cache "/data/data/com.astracode/tx/usr/var/cache/apt";\nDir::Cache::archives "/data/data/com.astracode/tx/usr/var/cache/apt/archives";\nAPT::Install-Recommends "false";\nDPkg::Options { "--force-confdef"; "--force-confold"; };\nAcquire::Retries "2";\n'),
             ("libexec/astra-install", Path(__file__).with_name("install.bash").read_bytes()),
         ]:
             info=tarfile.TarInfo(name)

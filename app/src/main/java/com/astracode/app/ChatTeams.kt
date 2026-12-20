@@ -78,7 +78,7 @@ internal fun ChatTeamPicker(
 
 internal fun cliPrompt(history: String, question: String): String =
     "Previous messages (reference only)\n" + AiSecretRedactor.redact(history).content.takeLast(12_000) +
-        "\n\nRespond in text. Do not execute commands or modify files.\n" + question
+        "\n\nUse AstraCode tool requests for actions. Do not use the CLI’s own shell or editing tools.\n" + question
 
 /** Each agent gets the same initial context. Replies remain independent and ordered by role. */
 internal suspend fun compareAgents(

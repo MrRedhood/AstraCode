@@ -612,20 +612,28 @@ internal fun AiChatScreen(
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean): String {
                 val label = destination.label + " · " + destination.modelLabel
                 val tools = if (policy.blocked) enabledTools - ChatTool.TERMINAL else enabledTools
-                val host = latestAccess
+                val host = latestAccess?.let { original -> original.copy(execute = { call ->
+                    val current = requireNotNull(latestAccess)
+                    check(current.directory == original.directory && current.editor == original.editor) { "Active workspace changed. Start a new request." }
+                    current.execute(call)
+                }) }
                 return toolTurn(task, tools, label, host, { title, body, action ->
                     typing.reset(); streamedText = ""
                     activityStatus = title
                     gate.review(title, body, action)
                 }, { item ->
                     completed += item
-                    activityEvents = (activityEvents + item.kind.label).takeLast(8)
+                    activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
                 }, command = { code, body ->
                     typing.reset(); streamedText = ""
                     activityStatus = "Command request"
                     val signature = policy.signature(workspaceId, destination.id, destination.model,
                         endpoint, host?.directory.orEmpty(), code)
                     gate.command(policy, signature, body)
+                }, progress = { status ->
+                    typing.reset()
+                    streamedText = ""
+                    activityStatus = status
                 }) { prompt ->
                     val history = AiSecretRedactor.redact(historyContext).content.takeLast((219800 - prompt.length).coerceAtLeast(0))
                     estimatedIn += (history.toByteArray().size + prompt.toByteArray().size + 3L) / 4L
@@ -863,8 +871,8 @@ internal fun AiChatScreen(
                         StreamingMessage(providerName = route.label, modelName = route.modelLabel, typing = typing)
                     }
                 }
-                if (isSending && (activityEvents.isNotEmpty() || activityStatus.isNotBlank() || usage != null)) {
-                    item(key = "activity-metrics") { ActivityTray(activityStatus, activityEvents, usage) }
+                if (isSending && (activityEvents.isNotEmpty() || usage != null)) {
+                    item(key = "activity-metrics") { ActivityTray("", activityEvents, usage) }
                 }
             }
 

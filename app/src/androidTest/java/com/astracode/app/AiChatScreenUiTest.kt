@@ -391,6 +391,39 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun approvedAgentCanRecoverAndVerifyUsingRealBash() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dir = java.io.File(context.cacheDir, "agent-check").apply { mkdirs() }
+        val runner = TermuxShell.get(context).runner(dir)
+        val commands = listOf("exit 7", "printf 'ok' > message", "test -s message", "cat message")
+        val approved = mutableListOf<String>()
+        val steps = mutableListOf<MessageActivity>()
+        val access = ChatAccess(null,dir.path,{ call ->
+            val result = runner.execute(call.input)
+            "Exit " + result.exitCode + "\n" + result.standardOutput
+        },{})
+        val answer = kotlinx.coroutines.runBlocking {
+            toolTurn("verify result", setOf(ChatTool.TERMINAL), "Test",access,
+                { title,_,_ -> title == "Share result?" }, { steps += it },
+                command = { line,_ -> approved += line; true }) { prompt ->
+                if (steps.size == 1) assertTrue("Exit 7" in prompt)
+                if (steps.size == commands.size) {
+                    assertTrue("Exit 0\\nok" in prompt)
+                    "Verified"
+                } else {
+                    "```json\nASTRA_TOOL " + org.json.JSONObject().put("name","TERMINAL")
+                        .put("input",commands[steps.size]).toString() + "\n```"
+                }
+            }
+        }
+        assertEquals("Verified",answer)
+        assertEquals(commands,approved)
+        assertEquals(4,steps.size)
+        assertTrue(steps.first().detail.contains("Exit 7"))
+        java.io.File(dir,"message").delete()
+    }
+
+    @Test
     fun developerJdkCompilesAndRuns() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         if (context.applicationInfo.targetSdkVersion != 28) return
