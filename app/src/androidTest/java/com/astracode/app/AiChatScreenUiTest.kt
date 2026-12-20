@@ -18,6 +18,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import com.astracode.buildengine.BuildDiagnostic
 import com.astracode.buildengine.BuildDiagnosticSeverity
 import com.astracode.connectors.AiRecovery
@@ -357,9 +361,10 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithText("AI Thoughts").assertExists()
             composeRule.onNodeWithText("Input 218  ·  Output 94 tokens").assertExists()
             composeRule.onNodeWithTag("chat-changes").performClick()
-            composeRule.onNodeWithText("src/theme.kt").performScrollTo().performClick()
+            composeRule.onNode(hasText("src/theme.kt") and hasClickAction())
+                .performSemanticsAction(SemanticsActions.OnClick)
             composeRule.runOnIdle { assertEquals("src/theme.kt", opened) }
-            composeRule.onNodeWithTag("chat-changes").performScrollTo().performClick()
+            composeRule.onNodeWithTag("chat-changes").performSemanticsAction(SemanticsActions.OnClick)
             composeRule.onNodeWithContentDescription("Expand code").performClick()
             composeRule.onNodeWithContentDescription("Close code").performClick()
             if (InstrumentationRegistry.getArguments().getString("captureSample") == "true") {
@@ -529,7 +534,17 @@ class AiChatScreenUiTest {
                     toolTurn("change",ChatTool.entries.toSet(),"test",access,
                         { title,_,_ -> prompts++; assertEquals(ChatTool.DELETE.label,title); true },
                         { actions += it }, permissions = ChatPermissions(AccessLevel.CUSTOM, setOf(Grant.WRITE, Grant.MOVE))) {
-                        if (actions.size == 1) assertTrue("Created src/a.txt" in it)
+                        when (actions.size) {
+                            1 -> {
+                                assertEquals("hello", files.readText("src/a.txt").text)
+                                assertTrue(org.json.JSONObject.quote("Created src/a.txt") in it)
+                            }
+                            2 -> {
+                                assertTrue(!files.exists("src/a.txt"))
+                                assertEquals("hello", files.readText("out/b.txt").text)
+                            }
+                            3 -> assertEquals("edited", files.readText("out/b.txt").text)
+                        }
                         calls.getOrNull(actions.size) ?: "Done"
                     }
                 }

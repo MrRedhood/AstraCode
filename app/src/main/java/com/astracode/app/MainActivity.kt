@@ -3152,7 +3152,7 @@ private fun FileManagementScreen(
         val requestedStorage = storage
         val requestedWorkspaceId = activeWorkspaceId
         changingWorkspacePath = true
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             try {
                 val affectedTabs = editorTabs.filter {
                     it.path == sourcePath ||
@@ -3244,7 +3244,7 @@ private fun FileManagementScreen(
         destinationFolderName = ""
         creatingDestinationFolder = false
         val requestedStorage = storage
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     requestedStorage.scanTree(maxDepth = 64)
@@ -3276,7 +3276,7 @@ private fun FileManagementScreen(
         val folderPath = joinPath(parentPath(entry.path), name)
         val requestedStorage = storage
         val requestedWorkspaceId = activeWorkspaceId
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             val result = runCatchingCancellable {
                 withTimeoutOrNull(EDITOR_SAVE_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) {
