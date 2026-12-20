@@ -476,9 +476,15 @@ internal fun AiChatScreen(
         val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
         if (raw.startsWith("/")) {
             when (commandName) {
+                "/auto" -> {
+                    val start = access?.develop
+                    if (start == null || attached.isNotEmpty()) chatError = "Open a project and remove attachments to start development."
+                    else { start(raw.substringAfter(' ', "")); updateDraft("") }
+                    return
+                }
                 "/help" -> {
                     updateDraft("")
-                    chatError = "Commands: /help, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
+                    chatError = "Commands: /help, /auto, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
                     return
                 }
                 "/new" -> {

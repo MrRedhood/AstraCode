@@ -1,0 +1,223 @@
+package com.astracode.app
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.astracode.connectors.*
+import com.astracode.editor.*
+import com.astracode.filesystem.FileManagementSystem
+import kotlinx.coroutines.*
+import java.io.File
+import java.net.URI
+
+internal suspend fun symbolEdits(storage: FileManagementSystem, bridge: LanguageServerBridge, uri: String, version: Int,
+                                 text: String, index: Int, name: String): List<Revision> {
+    require(name.matches(Regex("""[\p{L}_][\p{L}\p{N}_]*"""))) { "Enter an identifier" }
+    val result = CompletableDeferred<Map<String,Any?>>()
+    bridge.requestRename(uri,EditorBuffer(text).byteOffsetForTextIndex(index),version,name) { reply ->
+        reply.onSuccess { result.complete(it) }.onFailure { result.completeExceptionally(it) }
+    }
+    val edit = withTimeout(15000) { result.await() }
+    val grouped = mutableMapOf<String,List<*>>()
+    (edit["changes"] as? Map<*,*>)?.forEach { (key,value) -> grouped[key as String] = value as List<*> }
+    (edit["documentChanges"] as? List<*>)?.forEach { item ->
+        val change = item as Map<*,*>
+        val doc = requireNotNull(change["textDocument"] as? Map<*,*>) { "File operations are unsupported in rename" }
+        val id = doc["uri"] as String
+        require(id !in grouped && (doc["version"] == null || (id == uri && (doc["version"] as Number).toInt() == version)))
+        grouped[id] = change["edits"] as List<*>
+    }
+    require(grouped.isNotEmpty()) { "No references to rename" }
+    return withContext(Dispatchers.IO) {
+        val root = storage.rootDirectory.toRealPath()
+        grouped.map { (url, edits) ->
+            val file = File(URI(url)).toPath().toRealPath()
+            require(file.startsWith(root))
+            val path = root.relativize(file).toString()
+            val before = requireNotNull(projectText(storage,path))
+            if (url == uri) check(before == text) { "Save the active file first" }
+            val buf = EditorBuffer(before)
+            fun offset(value: Any?): Int {
+                val point = value as Map<*,*>
+                return buf.textIndexForLspPosition(LspPosition((point["line"] as Number).toInt(),(point["character"] as Number).toInt()))
+            }
+            val data = StringBuilder(before)
+            var boundary = before.length
+            edits.map {
+                val obj = it as Map<*,*>
+                val range = obj["range"] as Map<*,*>
+                Triple(offset(range["start"]),offset(range["end"]),obj["newText"] as String)
+            }.sortedByDescending { it.first }.forEach { (start,end,newText) ->
+                require(start in 0..end && end <= boundary)
+                data.replace(start,end,newText)
+                boundary = start
+            }
+            Revision(path,before,data.toString())
+        }
+    }
+}
+
+@Composable
+internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access: ChatAccess, editor: Boolean) {
+    var query by remember { mutableStateOf("") }
+    var replacement by remember { mutableStateOf("") }
+    var instruction by remember { mutableStateOf("") }
+    var showPermission by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf<String?>(null) }
+
+    val idle = run.loaded && !run.active
+    fun start(title: String, block: suspend DevelopmentRun.() -> Unit) = run.launch(owner,title,block)
+    @Composable fun field(label: String, value: String, limit: Int = 5000, change: (String) -> Unit) {
+        OutlinedTextField(value,{ change(it.take(limit)) },enabled = idle,modifier = Modifier.fillMaxWidth(),
+            label = { Text(label) },maxLines = 6)
+    }
+    @Composable fun button(label: String, action: () -> Unit) {
+        OutlinedButton(action,enabled = idle) { Text(label) }
+    }
+    SectionHeading(if (editor) "Source tools" else "Autonomous project")
+    Text(run.status,style = MaterialTheme.typography.titleMedium)
+    if (run.active) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Button(run::cancel) { Text("Stop project task") }
+        Note("You can close this panel. Stay in this project while the task runs.")
+    }
+    if (run.pending) {
+        Note("A file transaction was interrupted. Restore the original files before editing.")
+        button("Recover transaction") {
+            start("Recovery") {
+                val rows = withContext(Dispatchers.IO) { recoverTransaction(storage,records) }
+                refresh(rows.associate { it.path to if (it.after == null) ActivityKind.DELETED else ActivityKind.EDITED })
+                pending = false
+            }
+        }
+    }
+    if (run.drafts.isNotEmpty()) {
+        SectionHeading("Recover unsaved edits")
+        run.drafts.forEach { (path,text) ->
+            button("Review $path") {
+                start("Review draft") {
+                    val original = withContext(Dispatchers.IO) { projectText(storage,path) }
+                    preview = listOf(Revision(path,original,text))
+                    reviewMode = path
+                }
+            }
+        }
+        button("Dismiss recovered drafts") { run.drafts = emptyMap() }
+    }
+    if (!editor) {
+        Note(run.route.label + " · " + run.route.modelLabel + " · " + run.permissions.level.label)
+        field("What should the agents build?",run.goal) { run.goal = it }
+        field("Build command",run.build,1000) { run.build = it }
+        field("Test command",run.tests,1000) { run.tests = it }
+        Note("Commands start in " + access.directory + ". Project files can be edited directly. A source checkpoint is saved before development.")
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            button("Retries · " + run.retries) { run.retries = (run.retries+1)%4 }
+            button("Workers · " + run.parallel) { run.parallel = run.parallel%3+1 }
+            button("Minutes · " + run.minutes) { run.minutes = when(run.minutes) { 15 -> 30; 30 -> 5; else -> 15 } }
+        }
+        Row { Checkbox(run.lowPower,{ run.lowPower = it },enabled = idle); Text("Pause new work below 15% battery",Modifier.padding(top=12.dp)) }
+        Note("Up to 24 model calls per run. API usage may cost money.")
+        Button({ start("Development") { develop() } },Modifier.fillMaxWidth().testTag("develop-project"),enabled = idle && !run.pending) {
+            Text("Plan, build and test")
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            button("Build only") { start("Build") { check(command(build).ok) { "Build failed" } } }
+            button("Test only") { start("Test") { check(command(tests).ok) { "Tests failed" } } }
+            button("Permissions") { showPermission = true }
+        }
+        field("Project memory",run.notes) { run.notes = it }
+        button("Save memory and commands") { start("Save settings") { persist() } }
+        if (showPermission) PermissionDialog(run.permissions,{ showPermission = false }) {
+            it.save(run.prefs,run.workspace); showPermission = false
+        }
+    } else {
+        field("Find in source files",query,512) { query = it }
+        field("Replace with or new symbol name",replacement) { replacement = it }
+        button("Preview project replacement") {
+            start("Search") {
+                require(query.isNotEmpty())
+                reviewMode = null
+                preview = withContext(Dispatchers.IO) {
+                    projectSources(storage).filterValues { query in it }.map { (path,text) ->
+                        val count = Regex(Regex.escape(query)).findAll(text).count()
+                        require(text.length.toLong() + count.toLong() * (replacement.length - query.length) <= 524288)
+                        Revision(path,text,text.replace(query,replacement))
+                    }
+                }
+                event("Matched " + preview.size + " files")
+            }
+        }
+        button("Preview LSP rename at caret") {
+            start("Rename") {
+                check(!dirty()) { "Save open edits first" }
+                reviewMode = null
+                preview = requireNotNull(rename) { "Connect a language server to the active file first" }(replacement)
+            }
+        }
+        run.diagnostics.take(20).forEach { Note(it) }
+        field("Inline edit instruction",instruction) { instruction = it }
+        button("Suggest edit to active buffer") {
+            start("Inline suggestion") {
+                authorize(ChatTool.EDITOR,"Send the current source to " + route.label)
+                val path = requireNotNull(access.editor)
+                val old = requireNotNull(editorSource?.invoke()) { "Open a source file" }
+                require(isAiWorkspaceTextFile(path) && old == cleaned(old) && old.length <= 40000)
+                val change = jsonReply(ask("Return only JSON with keys find and replacement. Find must be one unique literal. $instruction\nSource data\n$old"))
+                val new = replaceUnique(old,change.getString("find"),change.getString("replacement"))
+                preview = listOf(Revision(path,old,new))
+                reviewMode = "@inline"
+            }
+        }
+    }
+    if (run.preview.isNotEmpty()) {
+        SectionHeading("Review · " + run.preview.size + " files")
+        run.preview.forEach { row ->
+            ActionRow(row.path,"Show changed lines",{ expanded = if (expanded == row.path) null else row.path })
+            if (expanded == row.path) SelectionContainer { Text(row.diff(),fontFamily = FontFamily.Monospace) }
+        }
+        button(if (run.reviewMode == "@inline") "Apply to editor" else "Apply reviewed edits") {
+            start("Apply") {
+                if (reviewMode == "@inline") {
+                    val edit = preview.single()
+                    check(ChatTool.REPLACE in enabled() && latest?.invoke()?.editor == edit.path &&
+                        inline?.invoke(requireNotNull(edit.before),requireNotNull(edit.after)) == true) { "Editor changed or editing disabled" }
+                    preview = emptyList()
+                } else {
+                    if (reviewMode != "@rollback") checkpoint()
+                    applyBatch(preview,false)
+                    reviewMode?.let { drafts = drafts - it }
+                }
+                reviewMode = null
+            }
+        }
+        button("Discard preview") { run.preview = emptyList(); run.reviewMode = null }
+    }
+    SectionHeading("Source history")
+    Note("One encrypted checkpoint per project. Covers supported text files up to 512 KiB each and 4 MiB total. Binary, credential and generated files are excluded.")
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        button("New checkpoint") { start("Checkpoint") { checkpoint() } }
+        button("Compare with checkpoint") { start("Compare") { inspect() } }
+    }
+    run.changes.take(100).forEach { row ->
+        ActionRow(row.path,"Review changes",{ expanded = if (expanded == row.path) null else row.path })
+        if (expanded == row.path) {
+            SelectionContainer { Text(row.diff(),fontFamily = FontFamily.Monospace) }
+            button("Revert this file") { start("Revert") { applyBatch(listOf(row.reverse()),false) } }
+        }
+    }
+    if (run.changes.isNotEmpty()) button("Review all reversions") {
+        run.preview = run.changes.map { it.reverse() }
+        run.reviewMode = "@rollback"
+    }
+    if (run.events.isNotEmpty()) {
+        SectionHeading("Activity · " + run.calls + " model calls")
+        SelectionContainer { Text(run.events.asReversed().joinToString("\n\n").take(9000),style = MaterialTheme.typography.bodySmall) }
+    }
+}

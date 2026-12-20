@@ -75,7 +75,7 @@ internal fun PermissionDialog(current: ChatPermissions, close: () -> Unit, save:
             }
             when (pending.level) {
                 AccessLevel.MODERATE -> Note("Ask before each tool action and before applying a file plan.")
-                AccessLevel.FULL -> Note("Allow all tools and apply plans automatically, including file deletion.")
+                AccessLevel.FULL -> Note("Trust this project. Allow all tools and apply plans automatically, including file deletion and commands. Only select this for a trusted workspace.")
                 AccessLevel.CUSTOM -> {
                     Note("Turn on automatic approval for each tool group. Other enabled tools ask first.")
                     Grant.entries.forEach { grant ->

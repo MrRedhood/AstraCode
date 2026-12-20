@@ -94,6 +94,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -1152,6 +1153,16 @@ private fun FileManagementScreen(
         root.canonicalFile
     }
     val commandQueue = remember(storage) { kotlinx.coroutines.sync.Mutex() }
+    val development = remember(storage) { DevelopmentRun(context,activeWorkspaceId,storage,aiPreferences,shelf,commandQueue) }
+    LaunchedEffect(development) {
+        try {
+            development.load()
+            if (development.drafts.isNotEmpty() || development.pending || development.status.startsWith("Interrupted")) {
+                studioPage = StudioPage.SOURCE
+            }
+        } catch (failure: Exception) { development.status = "Cannot read recovery data" }
+    }
+    DisposableEffect(development) { onDispose { development.cancel() } }
     val terminalRunner = remember(terminalWorkspaceRoot) {
         runCatching { TermuxShell.get(context).runner(terminalWorkspaceRoot) }
     }
@@ -1473,6 +1484,16 @@ private fun FileManagementScreen(
     val editorText = if (selectedDocument != null) standaloneEditorText else activeEditorTab?.text.orEmpty()
     val savedText = if (selectedDocument != null) standaloneSavedText else activeEditorTab?.savedText.orEmpty()
 
+    LaunchedEffect(editorTabs,development.loaded,development.drafts) {
+        if (development.loaded) {
+            kotlinx.coroutines.delay(650)
+            val open = editorTabs.filter { !it.isLoading && it.text != it.savedText && it.text.length <= 524288 && isAiWorkspaceTextFile(it.path) }
+            withContext(Dispatchers.IO) {
+                val texts = open.filter { cleaned(it.text) == it.text }.associate { it.path to it.text }
+                runCatching { development.records.save("drafts",development.drafts + texts) }
+            }
+        }
+    }
     fun notify(message: String) {
         scope.launch { snackbarHostState.showSnackbar(message) }
     }
@@ -2531,6 +2552,7 @@ private fun FileManagementScreen(
                 var openedDocument = document.copy(text = latestText)
                 bridge.setDiagnosticsListener { diagnostics ->
                     scope.launch {
+                        development.diagnostics = diagnostics.take(50).map { it.severity.name + " · byte " + it.startOffset + " · " + it.message }
                         lspErrors = diagnostics.count { it.severity == EditorDiagnostic.Severity.ERROR }
                         lspWarnings = diagnostics.count { it.severity == EditorDiagnostic.Severity.WARNING }
                     }
@@ -2916,6 +2938,7 @@ private fun FileManagementScreen(
     }
 
     fun requestWorkspaceSwitch(action: () -> Unit) {
+        if (development.active) { notify("Stop the current project task before switching workspaces"); return }
         val hasUnsavedWorkspaceTab = editorTabs.any { it.text != it.savedText }
         val hasUnsavedStandaloneDocument = selectedDocument != null && editorText != savedText
         if (hasUnsavedWorkspaceTab || hasUnsavedStandaloneDocument) {
@@ -4394,6 +4417,7 @@ private fun FileManagementScreen(
                     EditorFrame(panelPath, editorText, editorCaretTextIndex, selectedDocument != null,
                         terminalOutput, buildOutput, buildDiagnostics, ::openBuildProblem, ::navigate,
                         jump = { goToLineRequest = SourceJump(panelPath, it, documentId = panelDocumentId) },
+                        sourceTools = { studioPage = StudioPage.SOURCE },
                         explorer = { key(refreshKey) { renderTree(true) } }) {
                         key(panelKey) {
                         EditorPanel(
@@ -4690,7 +4714,7 @@ private fun FileManagementScreen(
                 }
                 val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
                 val log = status + "\n" + result.standardOutput + "\n" + result.standardError
-                terminalOutput = (terminalOutput + "\n$ " + script + "\n" + log).takeLast(96 * 1024)
+                terminalOutput = (terminalOutput + "\n$ " + cleaned(script) + "\n" + cleaned(log)).takeLast(96 * 1024)
                 log
             } finally {
                 if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {
@@ -4706,6 +4730,12 @@ private fun FileManagementScreen(
 
     fun currentChatAccess() = ChatAccess(
         shelf = shelf,
+        develop = { goal ->
+            if (!development.active && goal.isNotBlank()) development.goal = goal
+            showAiChat = false
+            returnToChat = true
+            studioPage = StudioPage.AUTO
+        },
         editor = selectedDocument?.name ?: openedFile,
         directory = terminalWorkingDirectory,
         privateProject = storage is FileManagementSystem,
@@ -4781,9 +4811,31 @@ private fun FileManagementScreen(
         },
     )
 
+    SideEffect {
+        development.latest = ::currentChatAccess
+        development.dirty = { editorTabs.any { it.isLoading || it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy }
+        development.refresh = ::refreshChatFiles
+        development.editorSource = { if (selectedDocument == null) editorTabs.find { it.path == openedFile && !it.isLoading }?.text else null }
+        development.inline = { before, after ->
+            val path = openedFile
+            path != null && development.editorSource?.invoke() == before && updateCurrentEditorText(path,after)
+        }
+        development.rename = if (storage is FileManagementSystem && lspBridge != null && lspDocumentPath == openedFile) {
+            { name ->
+                lspSyncMutex.withLock {
+                    symbolEdits(storage,requireNotNull(lspBridge),requireNotNull(lspDocumentUri),
+                        lspDocumentVersion,editorText,editorCaretTextIndex,name)
+                }
+            }
+        } else null
+    }
+    if (development.active && studioPage == null && !showAiChat) {
+        androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.AUTO },
+            Modifier.padding(12.dp).zIndex(15f)) { Text("Project task · " + development.status.take(32)) }
+    }
     studioPage?.let { page ->
         StudioPanel(
-            initial = page, access = currentChatAccess(), workspaceId = activeWorkspaceId, storage = storage, shelf = shelf,
+            initial = page, run = development, owner = scope, access = currentChatAccess(), workspaceId = activeWorkspaceId, storage = storage, shelf = shelf,
             preferences = aiPreferences, assistant = workspaceAiAssistant, dirty = dirtyWorkspaceBufferCount > 0,
             target = activeEditorTab?.takeIf { selectedDocument == null && !it.isLoading && it.text == it.savedText }
                 ?.let { CopyTarget(it.path, it.text) },
@@ -4831,6 +4883,7 @@ private fun FileManagementScreen(
             },
         )
     }
+    development.gate.pending?.let { key(it) { ReviewTool(it) } }
     val display = androidx.compose.ui.platform.LocalConfiguration.current
     val hasEditorRail = openedFile != null && selectedDocument == null &&
         display.screenWidthDp >= 680 && display.screenHeightDp >= 560

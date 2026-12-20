@@ -26,7 +26,7 @@ internal fun EditorFrame(
     path: String, text: String, caret: Int, standalone: Boolean,
     shellLog: String, buildLog: String, diagnostics: List<BuildDiagnostic>,
     openIssue: (BuildDiagnostic) -> Unit, go: (Destination) -> Unit,
-    jump: (Int) -> Unit, explorer: @Composable () -> Unit, editor: @Composable () -> Unit,
+    jump: (Int) -> Unit, sourceTools: () -> Unit, explorer: @Composable () -> Unit, editor: @Composable () -> Unit,
 ) {
     var showTree by rememberSaveable { mutableStateOf(true) }
     var panel by rememberSaveable { mutableIntStateOf(0) }
@@ -62,7 +62,8 @@ internal fun EditorFrame(
                 if (wide && room) {
                     Column(Modifier.fillMaxWidth().height(if (expanded) dockHeight else 42.dp).glass(radius = 11)) {
                         Row(Modifier.fillMaxWidth().height(42.dp),verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                            TextButton(sourceTools) { Text("Source") }
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 listOf("Terminal","Output","Problems (${diagnostics.size})").forEachIndexed { i,label ->
                                     Text(label,Modifier.then(if (i == panel) Modifier.glass(true,radius = 8) else Modifier)

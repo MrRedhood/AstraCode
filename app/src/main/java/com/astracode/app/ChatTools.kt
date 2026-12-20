@@ -109,6 +109,7 @@ internal data class ChatAccess(
     val openFile: ((String) -> Unit)? = null,
     val privateProject: Boolean = true,
     val shelf: ExtensionShelf? = null,
+    val develop: ((String) -> Unit)? = null,
     val command: (suspend (String, (MessageActivity) -> Unit) -> String)? = null,
 )
 

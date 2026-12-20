@@ -39,7 +39,7 @@ import java.io.File
 import kotlinx.coroutines.*
 
 internal enum class StudioPage(val title: String) {
-    BUILD("Build"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
+    BUILD("Build"), AUTO("Develop"), SOURCE("Source tools"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
 }
 
 @Composable
@@ -72,7 +72,7 @@ internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: 
 
 @Composable
 internal fun StudioPanel(
-    initial: StudioPage, access: ChatAccess, workspaceId: String, storage: WorkspaceStorage, shelf: ExtensionShelf,
+    initial: StudioPage, run: DevelopmentRun, owner: CoroutineScope, access: ChatAccess, workspaceId: String, storage: WorkspaceStorage, shelf: ExtensionShelf,
     assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
     target: CopyTarget?, onApplyCopy: (CopyChange) -> Boolean,
     diagnostics: List<BuildDiagnostic>, onProblem: (BuildDiagnostic) -> Unit,
@@ -161,6 +161,7 @@ internal fun StudioPanel(
                             }
                         }
                         if (job == null) when (page) {
+                            StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)
                             StudioPage.BUILD -> {
                                 val binary = artifact
                                 if (binary != null) {
@@ -224,6 +225,7 @@ internal fun StudioPanel(
                                 }
                             }
                             StudioPage.AGENTS -> {
+                                OutlinedButton({ page = StudioPage.AUTO },Modifier.fillMaxWidth()) { Text("Autonomous development") }
                                 Button(onOpenPlanner, Modifier.fillMaxWidth()) { Text("Plan a workspace change") }
                                 AgentPanel(workspaceId, preferences, shelf, access)
                                 WorkerSettings(preferences, assistant)

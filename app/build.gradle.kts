@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.astracode"
-version = "0.6.0"
+version = "0.7.0"
 
 android {
     namespace = "com.astracode.app"
@@ -22,8 +22,8 @@ android {
         minSdk = 26
         // Direct-distribution runtime for native Termux packages.
         targetSdk = if (providers.gradleProperty("astraOnlinePackages").orElse(providers.gradleProperty("astraDeveloper")).orNull == "true") 28 else 36
-        versionCode = 7
-        versionName = "0.6.0"
+        versionCode = 8
+        versionName = "0.7.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
