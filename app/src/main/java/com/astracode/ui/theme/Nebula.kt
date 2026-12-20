@@ -45,8 +45,6 @@ fun Brand(modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         AstraMark()
         Text("AstraCode", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
-        Text("Beta", color = Lilac, fontSize = 10.sp, fontWeight = FontWeight.Medium,
-            modifier = Modifier.background(Color(0xFF39196D), RoundedCornerShape(9.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
     }
 }
 

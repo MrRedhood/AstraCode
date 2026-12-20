@@ -116,9 +116,9 @@ internal fun EditorWelcomeScreen(
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 14.dp),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("Build" to Icons.Outlined.Code,"Generate" to Icons.Outlined.AutoAwesome,
-                    "Debug" to Icons.Outlined.BugReport,"More" to Icons.Outlined.GridView).forEach { (title,icon) ->
+                    "Debug" to Icons.Outlined.BugReport).forEach { (title,icon) ->
                     Row(Modifier.weight(if (title == "Generate") 1.22f else 1f).height(36.dp)
-                        .glass(mode == title, radius = 22).clickable { if (title == "More") navigate(Destination.MORE) else mode = title },
+                        .glass(mode == title, radius = 22).clickable { mode = title },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                         Icon(icon,null,Modifier.size(15.dp))
                         Text(title, Modifier.padding(start = 4.dp),fontSize = if (narrow) 10.sp else 11.sp, maxLines = 1)
