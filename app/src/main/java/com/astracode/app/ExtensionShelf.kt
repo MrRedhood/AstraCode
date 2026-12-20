@@ -73,7 +73,7 @@ internal class ExtensionShelf(context: Context, workspace: String) {
     }
 
     private val hub = com.astracode.connectors.WorkspaceHub(context)
-    val library = AgentLibrary(context)
+    val library = AgentLibrary(context,workspace)
     private val writing = kotlinx.coroutines.sync.Mutex()
 
     fun catalog(filter: String): String {

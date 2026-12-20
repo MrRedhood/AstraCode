@@ -39,7 +39,7 @@ import java.io.File
 import kotlinx.coroutines.*
 
 internal enum class StudioPage(val title: String) {
-    BUILD("Build"), AUTO("Develop"), SOURCE("Source tools"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
+    BUILD("Build"), AUTO("Develop"), SOURCE("Source tools"), INSPECT("Analyze"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
 }
 
 @Composable
@@ -161,6 +161,7 @@ internal fun StudioPanel(
                             }
                         }
                         if (job == null) when (page) {
+                            StudioPage.INSPECT -> PackageInspector(run,access)
                             StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)
                             StudioPage.BUILD -> {
                                 BuildWorkspace(run,owner,false)
@@ -238,6 +239,7 @@ internal fun StudioPanel(
                                 }
                             }
                             StudioPage.EXTENSIONS -> {
+                                Exchange(shelf)
                                 ExtensionsPanel(shelf)
                                 if (granted) {
                                     if (dirty) Note("Save edits before copying the project.")

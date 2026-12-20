@@ -4730,6 +4730,7 @@ private fun FileManagementScreen(
 
     fun currentChatAccess() = ChatAccess(
         shelf = shelf,
+        jump = { path,line -> studioPage = null; showAiChat = false; activeMainScreen = Screen.Editor; pendingSourceJump = SourceJump(path,line) },
         develop = { goal ->
             if (!development.active && goal.isNotBlank()) development.goal = goal
             showAiChat = false

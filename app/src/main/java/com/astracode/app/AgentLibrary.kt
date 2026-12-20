@@ -4,7 +4,8 @@ import android.content.Context
 import androidx.compose.runtime.*
 import com.astracode.connectors.*
 
-internal class AgentLibrary(context: Context) {
+internal class AgentLibrary(context: Context, private val workspace: String) {
+    private val trusted = context.getSharedPreferences("agent_trust", Context.MODE_PRIVATE)
     private val prefs = context.getSharedPreferences("agent_recipes", Context.MODE_PRIVATE)
     var agents by mutableStateOf(specialists + prefs.all.mapNotNull { (name, raw) ->
         runCatching { decode(name, raw as String) }.getOrNull()
@@ -20,17 +21,23 @@ internal class AgentLibrary(context: Context) {
         return AgentRecipe(name, description, body).also { it.calls("example") }
     }
 
-    fun save(name: String, text: String): String {
+    private fun revision(agent: AgentRecipe) = workspace + ":" + Contribution(agent.name,agent.recipe,agent.purpose).id
+    fun automatic(agent: AgentRecipe) = agent in specialists || trusted.getBoolean(revision(agent),false)
+    fun trust(agent: AgentRecipe, value: Boolean) { trusted.edit().putBoolean(revision(agent),value).apply() }
+
+    fun save(name: String, text: String, replace: AgentRecipe? = null): String {
         val agent = decode(name.trim(), text.trim())
-        require(agents.none { it.name.equals(agent.name, true) }) { "Choose a unique agent name" }
-        require(agents.size < specialists.size + 100) { "Remove a custom agent first" }
+        if (replace != null) require(replace !in specialists && replace in agents && replace.name == agent.name)
+        require(agents.none { it.name.equals(agent.name, true) && it != replace }) { "Choose a unique agent name" }
+        require(replace != null || agents.size < specialists.size + 100) { "Remove a custom agent first" }
         prefs.edit().putString(agent.name, text.trim()).apply()
-        agents = agents + agent
+        agents = agents.filterNot { it == replace } + agent
         return "Saved " + agent.name + " in Agents"
     }
 
     fun remove(agent: AgentRecipe) {
         require(agent !in specialists)
+        trust(agent,false)
         prefs.edit().remove(agent.name).apply()
         agents = agents - agent
     }

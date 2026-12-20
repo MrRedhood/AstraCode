@@ -113,6 +113,7 @@ kotlin {
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.18.3")
+    implementation("org.smali:dexlib2:2.5.2")
     implementation(project(":core-filesystem"))
     implementation(project(":feature-editor"))
     implementation("org.commonmark:commonmark:0.26.0")

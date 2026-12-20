@@ -61,6 +61,10 @@ class LocalAgentsUiTest {
                 assertTrue(first.run(ToolCall(ChatTool.SAVE_AGENT,id,"Report\nSKILL $id\nLIST"))!!.ok)
                 val reopened = ExtensionShelf(context,id)
                 reopened.reload()
+                assertNull(session(reopened).run(ToolCall(ChatTool.AGENT,id)))
+                val saved = reopened.library.agents.single { it.name == id }
+                reopened.library.trust(saved,true)
+                assertFalse(ExtensionShelf(context,id + "-other").library.automatic(saved))
                 val result = session(reopened).run(ToolCall(ChatTool.AGENT,id))!!
                 assertTrue(result.text, result.ok && "existing layout" in result.text && "sample-file.kt" in result.text)
                 assertEquals(59, DeveloperExtensions.bundled.count { it.skill != null })

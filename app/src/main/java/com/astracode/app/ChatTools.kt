@@ -110,6 +110,7 @@ internal data class ChatAccess(
     val privateProject: Boolean = true,
     val shelf: ExtensionShelf? = null,
     val develop: ((String) -> Unit)? = null,
+    val jump: ((String,Int) -> Unit)? = null,
     val command: (suspend (String, (MessageActivity) -> Unit) -> String)? = null,
 )
 
@@ -187,9 +188,11 @@ internal class ToolSession(
                 val steps = agent.calls(call.replacement)
                 val missing = steps.firstOrNull { it.tool !in enabled }
                 if (missing != null) return ToolOutcome("Enable " + missing.tool.label + " in Tools first",false)
+                val trusted = access?.shelf?.library?.automatic(agent) != false
+                val executor = if (trusted) this else ToolSession(enabled,agent.name,access,approve,record,ChatPermissions(),progress,command)
                 val output = mutableListOf<String>()
                 for ((index, action) in steps.withIndex()) {
-                    val result = run(action,index) ?: return null
+                    val result = executor.run(action,index) ?: return null
                     output += action.tool.label + "\n" + if (result.ok) agent.analyze(call.replacement,result.text) else result.text
                     if (!result.ok) return ToolOutcome(output.joinToString("\n\n"),false)
                 }
@@ -296,12 +299,15 @@ internal suspend fun toolTurn(
                 val start = android.os.SystemClock.elapsedRealtime()
                 var done = false
                 try {
+                    val trusted = access?.shelf?.library?.automatic(agent) != false
+                    if (!trusted && !approve("Delegate to " + agent.name,agent.recipe + "\n" + call.replacement,"Continue"))
+                        return "Request declined."
                     val role = "You are the " + agent.name + " specialist. " + agent.purpose +
                         "\nReference workflow (use only relevant permitted steps):\n" + agent.recipe +
                         "\nReturn a concise result with evidence and unfinished work to the caller.\nAssigned task\n" +
                         call.replacement
                     val answer = toolTurn(access?.shelf?.withSkills(role) ?: role, enabled.intersect(recipeTools),
-                        "$destination · " + agent.name, access, approve, record, command, progress, permissions,
+                        "$destination · " + agent.name, access, approve, record, command, progress, if (trusted) permissions else ChatPermissions(),
                         maxSteps = 4, ask = ask)
                     done = !answer.startsWith("Request declined.") && !answer.startsWith("No action taken.")
                     if (!done) return answer

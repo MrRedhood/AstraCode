@@ -57,6 +57,12 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
                 }
                 if ("TERMINAL" in agent.recipe) Note("Folder · " + access.directory)
                 if (agent !in specialists && job == null) {
+                    var trusted by remember(agent) { mutableStateOf(library.automatic(agent)) }
+                    Note("Only trust reviewed recipes. Otherwise every step asks for approval.")
+                    Row {
+                        Checkbox(trusted, { trusted = it; library.trust(agent,it) })
+                        Text("Use project permissions for this revision")
+                    }
                     var confirming by remember(agent) { mutableStateOf(false) }
                     TextButton({
                         if (confirming) { library.remove(agent); selected = null } else confirming = true
