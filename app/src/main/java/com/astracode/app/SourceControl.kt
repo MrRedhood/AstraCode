@@ -76,6 +76,19 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean) {
         Button({ refresh { git.initialize(); "Repository created" } }) { Text("Initialize Git") }
     }
     if (state != null) {
+        var fetch by remember { mutableStateOf(false) }
+        TextButton({ fetch = !fetch }, enabled = !busy) { Text("Fetch from GitHub") }
+        if (fetch) {
+            Note("Updates origin branches only. SSH uses the terminal’s id_ed25519 key.")
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                GitAuth.entries.forEach { method ->
+                    TextButton({
+                        fetch = false
+                        refresh { fetchGitHub(context, storage.rootDirectory.toFile(), method) }
+                    }, enabled = !busy) { Text(method.label) }
+                }
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(state.branch, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             IconButton({ refresh() }, enabled = !busy) { Icon(Icons.Filled.Refresh, "Refresh Git") }
@@ -183,8 +196,9 @@ private fun GitHubBrowser() {
                     connected = !remove
                     auth = false
                     results = emptyList()
+                    if (connected) load(HubSection.REPOS, 1)
                 } catch (e: Exception) { message = e.message.orEmpty() }
-                finally { busy = false }
+                finally { if (!connected || auth) busy = false }
             }
         }, enabled = !busy && (connected || token.isNotBlank())) { Text(if (connected) "Disconnect" else "Connect") }
     }

@@ -124,7 +124,7 @@ object DeveloperExtensions {
             Snippet("Log", "log", "console.log(\$TM_SELECTED_TEXT\$0);", "javascript,typescript,typescriptreact,javascriptreact"),
             Snippet("HTML document", "html", "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><title>\${1:Title}</title></head>\n<body>\$0</body>\n</html>", "html"),
         )),
-    )
+    ) + developmentSkills
 
     fun parse(filename: String, input: InputStream): DeveloperExtension {
         val bytes = boundedRead(input, 5 * 1024 * 1024)

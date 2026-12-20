@@ -68,10 +68,11 @@ private fun SegmentBar(labels: List<String>, active: Int, select: (Int) -> Unit)
 @Composable
 internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: ProjectStarter,
     choose: (ProjectStarter) -> Unit, existing: List<String>, openFolder: () -> Unit, close: () -> Unit,
-    create: (Boolean,Boolean,String?,Boolean) -> Unit) {
+    create: (Boolean,Boolean,CloneSource?,Boolean) -> Unit) {
     var useChat by remember { mutableStateOf(false) }
     var repository by remember { mutableStateOf("") }
-    val remote = com.astracode.connectors.ProjectClone.githubUrl(repository)
+    var auth by remember { mutableStateOf(GitAuth.PUBLIC) }
+    val remote = com.astracode.connectors.ProjectClone.githubUrl(repository.trim().removePrefix("git@github.com:"))
     var tab by remember { mutableIntStateOf(0) }
     var options by remember { mutableStateOf(false) }
     var readme by remember { mutableStateOf(false) }
@@ -91,7 +92,10 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
         Column(Modifier.weight(1f).fillMaxWidth().glass().verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (tab == 3) {
-                PanelLabel(Icons.Outlined.AccountTree,"Public GitHub repository")
+                PanelLabel(Icons.Outlined.AccountTree,"GitHub repository")
+                SegmentBar(GitAuth.entries.map { it.label }, auth.ordinal) { auth = GitAuth.entries[it] }
+                if (auth == GitAuth.PAT) Note("Connect your token in GitHub with repository contents read access.")
+                if (auth == GitAuth.SSH) Note("Install git and openssh in Terminal. Register ~/.ssh/id_ed25519.pub with GitHub. The matching key must work without a prompt.")
                 OutlinedTextField(repository,{ repository = it },Modifier.fillMaxWidth().testTag("clone-source"),
                     singleLine = true,placeholder = { Text("owner/repository") },isError = repository.isNotBlank() && remote == null)
                 PanelLabel(Icons.Outlined.Folder,"Project Name")
@@ -163,7 +167,7 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
             }
             val enabled = name.isNotBlank() && !duplicate && (tab != 3 || remote != null)
             Row(Modifier.fillMaxWidth().padding(vertical = 9.dp).glass(true)
-                .clickable(enabled = enabled) { create(readme, ignore, if (tab == 3) remote else null, useChat) }.testTag("workspace-create-confirm")
+                .clickable(enabled = enabled) { create(readme, ignore, if (tab == 3 && remote != null) CloneSource(remote, auth) else null, useChat) }.testTag("workspace-create-confirm")
                 .heightIn(min = 46.dp),verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center) {
                 PanelLabel(Icons.Outlined.AutoAwesome,if (tab == 3) "Clone Project" else "Create Project")

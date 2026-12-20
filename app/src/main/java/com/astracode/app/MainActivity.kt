@@ -471,7 +471,7 @@ class MainActivity : ComponentActivity() {
                     }
             }
 
-            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectStarter, readme: Boolean, ignore: Boolean, remote: String?): Boolean {
+            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectStarter, readme: Boolean, ignore: Boolean, remote: CloneSource?): Boolean {
                 val name = rawName.trim()
                 if (name.isBlank()) {
                     workspaceNotice = "Enter a workspace name."
@@ -499,7 +499,7 @@ class MainActivity : ComponentActivity() {
                         createManagedWorkspace(bookmark).also { next ->
                             allocated = next
                             if (remote != null) {
-                                com.astracode.connectors.ProjectClone.github(remote, target.toFile())
+                                remote.cloneInto(this@MainActivity, target.toFile())
                                 return@also
                             }
                             starter.populate(next, assets)
@@ -1119,7 +1119,7 @@ private fun FileManagementScreen(
     privateWorkspaceName: String,
     workspaceDisplayName: String,
     onSelectManagedWorkspace: (ManagedWorkspaceBookmark) -> Unit,
-    onCreateManagedWorkspace: suspend (String, ProjectStarter, Boolean, Boolean, String?) -> Boolean,
+    onCreateManagedWorkspace: suspend (String, ProjectStarter, Boolean, Boolean, CloneSource?) -> Boolean,
     onRenameWorkspaceEntry: (WorkspaceTreeWorkspace, String) -> Boolean,
     onDeleteWorkspaceEntry: (WorkspaceTreeWorkspace) -> Unit,
 ) {

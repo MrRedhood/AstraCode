@@ -56,6 +56,11 @@ class WorkspaceHub(context: Context) {
         } finally { connection.disconnect() }
     }
 
+    fun installSkills(repo: String, selection: String, save: (SkillDocument) -> Boolean): String {
+        val token = vault.read()
+        return GitHubSkills.load(repo, selection, { request(it, token) }, save)
+    }
+
     fun list(repo: String, section: HubSection, page: Int): List<HubItem> {
         require(page in 1..100)
         val token = vault.read()
