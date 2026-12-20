@@ -14,15 +14,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  runtime-audit:
-    name: Verify signed package indexes and JDK availability
+  developer:
+    name: Developer APK and on-device Java compilation
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: python3 -B termux-core/repository.py
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6
+      - name: Build developer runtime
+        run: ./gradlew -PastraDeveloper=true :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: developer-signing-input
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Enable KVM
+        run: sudo chmod 666 /dev/kvm
+      - name: Install OpenJDK and compile Java on Android
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          disk-size: 4096M
+          script: bash tools/ci/test_jdk.sh
 
   detect:
     name: Detect Android app module

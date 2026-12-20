@@ -1,7 +1,7 @@
 """Package signed-APK executables from Termux's pinned Android 7+ bootstrap.
 Only APK-owned native files are executable. No downloaded code runs at startup.
 """
-import hashlib, os, re, shutil, subprocess, sys, tempfile, zipfile
+import tarfile, io, hashlib, os, re, shutil, subprocess, sys, tempfile, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -19,6 +19,42 @@ coreutils cat chmod cp cut date dirname du echo env head id ls mkdir mv nproc
 pwd realpath rm rmdir sha256sum sort tail touch tr uname uniq wc whoami
 basename base64 sha1sum sha512sum md5sum comm dirname df expr ln printf
 readlink split stat sync tee test timeout true false sleep seq yes paste rev""".split())
+
+OLD=b"/data/data/com.termux/files"
+NEW=b"/data/data/com.astracode/tx"
+assert len(OLD)==len(NEW)
+
+def developer_archive(z, dest):
+    """Keep executable modes and symlinks in the authenticated Termux bootstrap."""
+    with tarfile.open(dest, "w:gz", compresslevel=5) as tar:
+        for name in z.namelist():
+            if name.endswith("/") or name=="SYMLINKS.txt":
+                continue
+            assert not name.startswith("/") and ".." not in Path(name).parts
+            data = z.read(name)
+            if not data.startswith((b"PK", b"\x1f\x8b", b"dex\n")):
+                data = data.replace(OLD, NEW)
+            info=tarfile.TarInfo(name)
+            info.size=len(data)
+            info.mode=0o755 if name.startswith(("bin/","libexec/","lib/")) or data.startswith(b"#!") else 0o644
+            tar.addfile(info,io.BytesIO(data))
+        for line in z.read("SYMLINKS.txt").decode().splitlines():
+            if not line: continue
+            target,name=line.strip().split("←")
+            name=name.strip().lstrip("./")
+            assert ".." not in Path(name).parts
+            info=tarfile.TarInfo(name)
+            info.type=tarfile.SYMTYPE
+            info.linkname=target.strip().replace(OLD.decode(),NEW.decode())
+            tar.addfile(info)
+        for name,data in [
+            ("etc/apt/apt.conf.d/99astracode", b'DPkg::Pre-Install-Pkgs { "/data/data/com.astracode/tx/usr/libexec/astra-install"; };\nAcquire::Retries "2";\n'),
+            ("libexec/astra-install", Path(__file__).with_name("install.bash").read_bytes()),
+        ]:
+            info=tarfile.TarInfo(name)
+            info.size=len(data)
+            info.mode=0o755
+            tar.addfile(info,io.BytesIO(data))
 
 def bundle(args):
     abi, arch, checksum = args
@@ -38,6 +74,8 @@ def bundle(args):
     assets = out / "assets" / "shell" / abi
     assets.mkdir(parents=True)
     with zipfile.ZipFile(path) as z:
+        if developer:
+            developer_archive(z, assets/"usr.tgz")
         names = {}
         for name in sorted(z.namelist()):
             part = Path(name)
@@ -91,7 +129,8 @@ if __name__ == "__main__":
     cache = Path(sys.argv[1])
     offline = sys.argv[2] == "true"
     cache.mkdir(parents=True,exist_ok=True)
-    dest = cache / hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    developer = sys.argv[3]=="true"
+    dest = cache / sys.argv[4]
     if not dest.exists():
         out = Path(tempfile.mkdtemp(dir=cache))
         try:

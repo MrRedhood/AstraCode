@@ -391,6 +391,21 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun developerJdkCompilesAndRuns() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        if (context.applicationInfo.targetSdkVersion != 28) return
+        val runtime = TermuxShell.get(context)
+        assertTrue(runtime.developer)
+        val dir = java.io.File(context.cacheDir,"dev-check").apply { mkdirs() }
+        java.io.File(dir,"Hello.java").writeText("""public class Hello { public static void main(String[] a) { System.out.println("Hello from AstraCode"); } }""")
+        val runner = runtime.runner(dir)
+        val install = runner.execute("pkg install -y openjdk-17 make",timeoutMillis=750000)
+        assertTrue(("Install: " + install.standardOutput.takeLast(1500) + install.standardError.takeLast(2600)), install.succeeded)
+        val run = runner.execute("make --version && javac Hello.java && java -cp . Hello",timeoutMillis=90000)
+        assertTrue(run.standardError + run.standardOutput, run.succeeded && run.standardOutput.contains("Hello from AstraCode"))
+    }
+
+    @Test
     fun packagedToolsWorkInCommandRunner() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val folder = java.io.File(context.cacheDir,"tool-test").apply { mkdirs() }

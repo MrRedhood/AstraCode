@@ -6,6 +6,7 @@
     <queries><package android:name="com.termux" /></queries>
 
     <application
+        android:usesCleartextTraffic="false"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"

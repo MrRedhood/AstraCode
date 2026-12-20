@@ -756,22 +756,20 @@ internal fun AiChatScreen(
         },
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().background(Color(0xFF090813)).statusBarsPadding().navigationBarsPadding().imePadding(),
+            modifier = Modifier.fillMaxSize().background(Color(0xFF101016)).statusBarsPadding().navigationBarsPadding().imePadding(),
         ) {
             Box {
-                Sky(Modifier.fillMaxWidth().height(94.dp))
                 ChatBar(
                     provider = if (compare) "Team" else route.label,
                     model = if (compare) "${workers.size} agents" else route.modelLabel,
-                    count = workers.size, enabled = !isSending && !opening, active = enabledTools.isNotEmpty(),
+                    enabled = !isSending && !opening,
                     notices = messages.lastOrNull { it.activity.isNotEmpty() }?.id?.let { it != seen } == true,
                     history = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
                     search = { lookup = false },
                     inbox = { seen = messages.lastOrNull { it.activity.isNotEmpty() }?.id; lookup = true },
                     connection = { showKeyDialog = true }, settings = onOpenWorkspacePlanner, close = onClose,
                     providers = { showProviders = true }, models = { showModelSheet = true },
-                    tools = { showTools = true }, skills = { if (shelf != null) showSkills = true else showTools = true },
-                    team = { showTeam = true }, newChat = ::createNewConversation,
+                    newChat = ::createNewConversation,
                 )
             }
             LazyColumn(
@@ -782,11 +780,10 @@ internal fun AiChatScreen(
             ) {
                 if (messages.isEmpty() && !isSending && chatError == null) {
                     item {
-                        Column(Modifier.fillMaxWidth().padding(top = 36.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
+                            AstraMark(Modifier.size(48.dp))
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
-                            Text("Ask about anything", color = Lilac, style = MaterialTheme.typography.bodyMedium)
                             if (!drafts.planning) TextButton(onClick = { drafts.planning = true }) { Text("Plan a workspace change") }
                         }
                     }
@@ -943,6 +940,7 @@ internal fun AiChatScreen(
                 onVoice = ::dictate,
                 onTerminal = access?.openTerminal,
                 onActions = { showTools = true },
+                toolsEnabled = enabledTools.isNotEmpty(),
                 onSkills = shelf?.let { { showSkills = true } },
                 onAgents = { showTeam = true },
                 onSend = {
@@ -1215,9 +1213,9 @@ private fun ChatMessageItem(
     val isUser = message.role == AiConversationRole.USER
     if (isUser) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Top) {
-            Box(Modifier.weight(1f, false).padding(start = 42.dp)) {
+            Box(Modifier.weight(1f, false).padding(start = 46.dp, end = 6.dp)) {
                 Text(message.content, color = Color.White, fontSize = 14.sp, lineHeight = 19.sp,
-                    modifier = Modifier.chatPane(11, true).combinedClickable(onClick = {}, onLongClick = { menuExpanded = true })
+                    modifier = Modifier.chatPane(18, true).combinedClickable(onClick = {}, onLongClick = { menuExpanded = true })
                         .padding(horizontal = 12.dp, vertical = 8.dp))
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) }, onClick = { menuExpanded = false; onEdit() })
@@ -1226,13 +1224,10 @@ private fun ChatMessageItem(
                     DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) }, onClick = { menuExpanded = false; onDelete() })
                 }
             }
-            Spacer(Modifier.width(7.dp))
-            Box(Modifier.size(31.dp).background(Nova,CircleShape),contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Person, "You",Modifier.size(22.dp),tint = Color.White)
-            }
+
         }
     } else {
-        Column(Modifier.fillMaxWidth().chatPane(13).padding(horizontal = 10.dp, vertical = 7.dp),
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -1313,7 +1308,7 @@ internal fun CodeMessageCard(language: String, code: String, review: ((String) -
     }
     panel(false)
     if (expanded) Dialog({ expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color(0xFF090813)).statusBarsPadding().navigationBarsPadding().padding(10.dp)) { panel(true) }
+        Box(Modifier.fillMaxSize().background(Color(0xFF101016)).statusBarsPadding().navigationBarsPadding().padding(10.dp)) { panel(true) }
     }
 }
 
@@ -1385,6 +1380,7 @@ private fun ChatComposer(
     onDocument: () -> Unit,
     hasFiles: Boolean,
     onActions: () -> Unit,
+    toolsEnabled: Boolean,
     onVoice: () -> Unit,
     onTerminal: (() -> Unit)?,
     onSkills: (() -> Unit)?,
@@ -1393,13 +1389,13 @@ private fun ChatComposer(
     onStop: () -> Unit,
     sending: Boolean,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).chatPane(14).padding(7.dp),
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).chatPane(21).padding(9.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             IconButton(onAttach,Modifier.size(35.dp).background(Color(0xFF2C2443),CircleShape),enabled = enabled) {
                 Icon(Icons.Filled.Add, "Attach text or dictate",Modifier.size(22.dp))
             }
-            Row(Modifier.weight(1f).chatPane(22).padding(start = 10.dp),verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).padding(start = 8.dp),verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).heightIn(min = 36.dp,max = 100.dp),contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) Text("Ask AstraCode anything…",color = Color(0xFFC5BCD6),fontSize = 13.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
                     BasicTextField(value,onValueChange,enabled = enabled,modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
@@ -1416,9 +1412,9 @@ private fun ChatComposer(
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             @Composable fun chip(label: String, icon: ImageVector, action: () -> Unit) {
-                Row(Modifier.chatPane(8).clickable(enabled = enabled,onClick = action).heightIn(min = 29.dp)
-                    .padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon,null,Modifier.size(14.dp))
+                Row(Modifier.clickable(enabled = enabled,onClick = action).heightIn(min = 29.dp)
+                    .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon,null,Modifier.size(15.dp),tint = if (label == "Tools" && toolsEnabled) Lilac else Color(0xFFC9C6D4))
                     Text(label,Modifier.padding(start = 4.dp),fontSize = 11.sp, lineHeight = 14.sp)
                 }
             }

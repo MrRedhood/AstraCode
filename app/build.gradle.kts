@@ -20,7 +20,8 @@ android {
     defaultConfig {
         applicationId = "com.astracode"
         minSdk = 26
-        targetSdk = 36
+        // Optional direct-distribution developer runtime for native Termux packages.
+        targetSdk = if (providers.gradleProperty("astraDeveloper").orNull == "true") 28 else 36
         versionCode = 5
         versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

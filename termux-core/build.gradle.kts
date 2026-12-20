@@ -57,12 +57,13 @@ dependencies { implementation("androidx.annotation:annotation:1.9.1") }
 
 val bundleScript = file("bootstrap.py")
 val shellCache = File(gradle.gradleUserHomeDir, "astracode/shell")
+val withPackages = providers.gradleProperty("astraDeveloper").orNull == "true"
 val bundleHash = MessageDigest.getInstance("SHA-256")
-    .digest(bundleScript.readBytes()).joinToString("") { "%02x".format(it) }
+    .digest(bundleScript.readBytes() + file("install.bash").readBytes() + withPackages.toString().toByteArray()).joinToString("") { "%02x".format(it) }
 val bundleRoot = File(shellCache, bundleHash)
 if (!bundleRoot.isDirectory) {
     check(ProcessBuilder("python3", bundleScript.absolutePath, shellCache.absolutePath,
-        gradle.startParameter.isOffline.toString()).inheritIO().start().waitFor() == 0)
+        gradle.startParameter.isOffline.toString(), withPackages.toString(), bundleHash).inheritIO().start().waitFor() == 0)
 }
 android.sourceSets.getByName("main") {
     jniLibs.srcDir(File(bundleRoot, "libs"))

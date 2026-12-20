@@ -7,10 +7,12 @@ import com.astracode.terminal.TerminalCommandRunner
 import java.io.File
 
 /** Binaries stay in the signed APK installation. Only links and data live in the private prefix. */
-internal class TermuxShell private constructor(val prefix: File, val home: File, val tmp: File) {
+internal class TermuxShell private constructor(val prefix: File, val home: File, val tmp: File, val archive: String, val abi: String) {
+    val developer get() = archive.isNotEmpty()
     val bash = File(prefix,"bin/bash").absolutePath
     val init = File(prefix,"astracode.bash").absolutePath
     fun environment(workspace: File) = mapOf(
+        "ASTRA_APK" to archive, "ASTRA_ABI" to abi, "ASTRA_CORE" to prefix.path,
         "HOME" to home.path, "PREFIX" to prefix.path, "PROJECT" to workspace.canonicalPath,
         "PATH" to "$prefix/bin:/system/bin:/system/xbin", "TMPDIR" to tmp.path,
         "LD_LIBRARY_PATH" to "$prefix/lib", "BASH_ENV" to init,
@@ -18,7 +20,7 @@ internal class TermuxShell private constructor(val prefix: File, val home: File,
         "LANG" to "en_US.UTF-8", "SHELL" to bash, "ANDROID_ROOT" to "/system",
         "ANDROID_DATA" to "/data", "CURL_CA_BUNDLE" to "$prefix/cert.pem"
     )
-    fun runner(root: File) = TerminalCommandRunner(root, shellOverride = bash, shellEnvironment = environment(root))
+    fun runner(root: File) = TerminalCommandRunner(root, shellOverride = bash, maximumTimeoutMillis = 900_000L, shellEnvironment = environment(root))
     fun catalog() = File(prefix,"catalog").list().orEmpty().sorted()
     fun installed(name: String) = File(prefix,"bin/$name").canExecute()
 
@@ -72,7 +74,10 @@ internal class TermuxShell private constructor(val prefix: File, val home: File,
             val data = assets.list("shell/$abi").orEmpty()
             if ("xterm-256color" in data) copy("shell/$abi/xterm-256color","terminfo/x/xterm-256color")
             if ("cert.pem" in data) copy("shell/$abi/cert.pem","cert.pem")
-            return TermuxShell(prefix,home,tmp).also { current = it }
+            val archive = if ("usr.tgz" in data && context.packageName == "com.astracode" &&
+                runCatching { java.nio.file.Files.isSameFile(context.dataDir.toPath(), File("/data/data/com.astracode").toPath()) }.getOrDefault(false))
+                context.applicationInfo.sourceDir else ""
+            return TermuxShell(prefix,home,tmp,archive,abi).also { current = it }
         }
     }
 }

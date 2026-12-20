@@ -26,66 +26,46 @@ import com.astracode.ui.theme.*
 
 internal fun Modifier.chatPane(radius: Int = 10, active: Boolean = false): Modifier {
     val shape = RoundedCornerShape(radius.dp)
-    return clip(shape).background(Brush.verticalGradient(if (active)
-        listOf(Color(0xFF4B2B73), Color(0xFF24173F)) else
-        listOf(Color(0xFF1B192E), Color(0xFF0E0D1B))))
-        .border(0.8.dp, Brush.linearGradient(listOf(if (active) Color(0xFFDA9DFF) else Color(0xFF88669B),
-            Color(0xFF37304F), Color(0xFF59466E))), shape)
+    return clip(shape).background(if (active) Color(0xFF392959) else Color(0xFF1A1922))
 }
 
 @Composable
 internal fun ChatBar(
-    provider: String, model: String, count: Int, enabled: Boolean, active: Boolean, notices: Boolean,
+    provider: String, model: String, enabled: Boolean, notices: Boolean,
     history: () -> Unit, search: () -> Unit, inbox: () -> Unit, connection: () -> Unit,
     settings: () -> Unit, close: () -> Unit, providers: () -> Unit, models: () -> Unit,
-    tools: () -> Unit, skills: () -> Unit, team: () -> Unit, newChat: () -> Unit,
+    newChat: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 7.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(history, enabled = enabled, modifier = Modifier.size(40.dp)) { Icon(Icons.Outlined.Menu, "History", Modifier.size(21.dp)) }
-            Row(Modifier.weight(1f).clickable(onClick = close).height(46.dp), verticalAlignment = Alignment.CenterVertically) {
-                AstraMark(Modifier.size(28.dp))
-                Text("AstraCode", Modifier.padding(start = 5.dp).weight(1f, false), fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        IconButton(history, enabled = enabled) { Icon(Icons.Outlined.Menu, "History") }
+        Column(Modifier.weight(1f)) {
+            Row(Modifier.testTag("chat-active-model").clickable(enabled = enabled, onClick = models)
+                .padding(vertical = 2.dp),verticalAlignment = Alignment.CenterVertically) {
+                Text(model, Modifier.weight(1f,false),fontSize = 16.sp, lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Outlined.ExpandMore, "Models", Modifier.size(18.dp))
             }
-            IconButton(search, Modifier.size(36.dp)) { Icon(Icons.Outlined.Search, "Search messages", Modifier.size(20.dp)) }
-            IconButton(inbox, Modifier.size(36.dp)) {
-                Box {
-                    Icon(Icons.Outlined.Notifications, "Chat activity", Modifier.size(20.dp))
-                    if (notices) Box(Modifier.align(Alignment.TopEnd).size(6.dp).background(Color(0xFFFF6498), CircleShape))
-                }
-            }
-            Box {
-                IconButton({ more = true }, Modifier.size(34.dp)) { Icon(Icons.Outlined.MoreVert, "Chat menu", Modifier.size(19.dp)) }
-                DropdownMenu(more, { more = false }) {
-                    DropdownMenuItem({ Text("New chat") }, { more = false; newChat() }, enabled = enabled)
-                    DropdownMenuItem({ Text("Provider connection") }, { more = false; connection() }, enabled = enabled)
-                    DropdownMenuItem({ Text("AI settings") }, { more = false; settings() }, enabled = enabled)
-                    DropdownMenuItem({ Text("Close AI chat") }, { more = false; close() })
-                }
+            Row(Modifier.testTag("chat-active-provider").clickable(enabled = enabled, onClick = providers)
+                .padding(vertical = 2.dp),verticalAlignment = Alignment.CenterVertically) {
+                Text(provider,Modifier.weight(1f,false),color = Lilac,fontSize = 12.sp,lineHeight = 16.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Outlined.ExpandMore,"Switch provider",Modifier.size(14.dp),tint = Lilac)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
-            @Composable fun choice(tag: String, label: String, description: String, click: () -> Unit) {
-                Row(Modifier.weight(1f).chatPane().testTag(tag).clickable(enabled = enabled, onClick = click)
-                    .heightIn(min = 35.dp).padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Outlined.ExpandMore, description, Modifier.size(15.dp))
+        IconButton(newChat, enabled = enabled) { Icon(Icons.Outlined.Edit,"New chat",Modifier.size(21.dp)) }
+        Box {
+            IconButton({ more = true }) { Icon(Icons.Outlined.MoreVert, "Chat menu") }
+            DropdownMenu(more, { more = false }) {
+                @Composable fun action(label: String, click: () -> Unit, available: Boolean = enabled) {
+                    DropdownMenuItem({ Text(label) }, { more = false; click() }, enabled = available)
                 }
-            }
-            choice("chat-active-provider", provider, "Switch provider", providers)
-            choice("chat-active-model", model, "Models", models)
-            IconButton(tools, Modifier.size(36.dp).chatPane(active = active), enabled = enabled) {
-                Icon(Icons.Outlined.AutoAwesome, "Chat tools", Modifier.size(18.dp))
-            }
-            IconButton(skills, Modifier.size(36.dp).chatPane(), enabled = enabled) {
-                Icon(Icons.Outlined.Layers, "Select skills", Modifier.size(18.dp))
-            }
-            Row(Modifier.height(36.dp).chatPane(active = count > 0).clickable(enabled = enabled, onClick = team)
-                .padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Group, "Compare answers", Modifier.size(17.dp))
-                if (count > 0) Text(" $count", fontSize = 11.sp)
+                action("Search messages",search,true)
+                action(if (notices) "Chat activity •" else "Chat activity",inbox,true)
+                action("Provider connection",connection)
+                action("AI settings",settings)
+                action("Close AI chat",close,true)
             }
         }
     }
@@ -97,7 +77,7 @@ private fun Foldout(title: String, icon: ImageVector, tag: String, caption: Stri
     var expanded by remember { mutableStateOf(initial) }
     Column(Modifier.fillMaxWidth().chatPane(8)) {
         Row(Modifier.fillMaxWidth().testTag(tag).clickable { expanded = !expanded }
-            .background(Brush.horizontalGradient(listOf(Color(0xFF302344),Color(0xFF1F1D33))))
+            .background(Color(0xFF201F2B))
             .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, Modifier.size(16.dp), tint = Color(0xFFE0C3FF))
             Text(title, Modifier.weight(1f).padding(start = 8.dp), fontSize = 12.sp, lineHeight = 16.sp,
