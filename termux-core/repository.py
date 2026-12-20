@@ -1,5 +1,5 @@
 """Authenticate Termux repository metadata with the bootstrap's pinned keyring."""
-import hashlib, lzma, os, re, shutil, subprocess, tempfile, zipfile
+import gzip, bz2, hashlib, lzma, os, re, shutil, subprocess, tempfile, zipfile
 from pathlib import Path
 
 MIRRORS = [
@@ -34,10 +34,16 @@ def index(bootstrap, arch, root):
             rel = root/'InRelease'
             fetch(url+'/InRelease',rel)
             subprocess.run(['gpgv',*keys,str(rel)],check=True)
-            target='main/binary-'+arch+'/Packages.xz'
-            digest = re.search(r'^\s*([0-9a-f]{64})\s+\d+\s+'+re.escape(target)+r'$',rel.read_text(),re.M)[1]
-            fetch(url+'/'+target,root/'Packages.xz',digest)
-            raw = lzma.decompress((root/'Packages.xz').read_bytes()).decode()
+            records={parts[2]:parts[0] for line in rel.read_text().splitlines()
+                     if len(parts:=line.split())==3 and re.fullmatch('[a-f0-9]{64}',parts[0])}
+            key='main/binary-'+arch+'/Packages'
+            names=[key+ext for ext in ['.xz','.gz','.bz2',''] if key+ext in records]
+            if not names:
+                raise ValueError(str(list(records)[:15]))
+            target=names[0]
+            fetch(url+'/'+target,root/'Index',records[target])
+            decode={'.xz':lzma.decompress,'.gz':gzip.decompress,'.bz2':bz2.decompress,'':lambda x:x}
+            raw = decode[Path(target).suffix]((root/'Index').read_bytes()).decode()
             data=[dict(re.findall(r'^([\w-]+): (.*)$',entry,re.M)) for entry in raw.split('\n\n') if entry.startswith('Package: ')]
             return {item['Package']: item for item in data},mirror
         except Exception as exc:
