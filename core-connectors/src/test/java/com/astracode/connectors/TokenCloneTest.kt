@@ -29,12 +29,12 @@ class TokenCloneTest {
             repo.resolve("Test.kt").writeText("object Test")
             git.stage("Test.kt")
             git.commit(git.summary(),"Test","test@example.com","First")
-            server.createContext("/") { exchange ->
-                exchange.use { http ->
+            server.createContext("/") { http ->
+                try {
                     if (http.requestHeaders.getFirst("Authorization") != expected) {
                         http.responseHeaders.set("WWW-Authenticate","Basic realm=\"fixture\"")
                         http.sendResponseHeaders(401,-1)
-                        return@use
+                        return@createContext
                     }
                     requests.incrementAndGet()
                     val cgi = ProcessBuilder("git","http-backend")
@@ -60,7 +60,7 @@ class TokenCloneTest {
                     val body = response.substringAfter("\r\n\r\n").toByteArray(Charsets.ISO_8859_1)
                     http.sendResponseHeaders(200,body.size.toLong())
                     http.responseBody.write(body)
-                }
+                } finally { http.close() }
             }
             server.start()
             HttpTransport.setConnectionFactory(object : HttpConnectionFactory {
