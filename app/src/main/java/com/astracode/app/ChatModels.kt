@@ -28,14 +28,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class ChatRoute(val provider: AiProvider, val model: String, val cli: LocalAgent? = null) {
-    val id get() = cli?.let { "cli-" + it.name } ?: provider.id
-    val label get() = cli?.title ?: provider.displayName
-    val modelLabel get() = model.ifBlank { if (cli != null) "Default" else "Choose model" }
+internal data class ChatRoute(val provider: AiProvider, val model: String, val cli: LocalAgent? = null, val web: WebChat? = null) {
+    val id get() = web?.id ?: cli?.let { "cli-" + it.name } ?: provider.id
+    val label get() = web?.title ?: cli?.title ?: provider.displayName
+    val modelLabel get() = if (web != null) "Open web chat" else model.ifBlank { if (cli != null) "Default" else "Choose model" }
 
     fun persist(prefs: SharedPreferences, thread: String?) {
         val edit = prefs.edit().putString("chat_route", id).putString("model_$id", model)
-        if (cli == null) edit.putString("provider", provider.id)
+        if (cli == null && web == null) edit.putString("provider", provider.id)
         if (thread != null) {
             edit.putString("chat_route_$thread", id).putString("chat_model_$thread", model)
         }
@@ -49,6 +49,9 @@ internal data class ChatRoute(val provider: AiProvider, val model: String, val c
             val saved = if (thread == null) null else prefs.getString("chat_route_$thread", null)
             val id = saved ?: prefs.getString("chat_route", null) ?: prefs.getString("provider", "openai")
             val model = if (saved == null) null else prefs.getString("chat_model_$thread", null)
+            WebChat.entries.firstOrNull { it.id == id }?.let {
+                return ChatRoute(AiProvider.fromId(prefs.getString("provider","openai")), "", web = it)
+            }
             val local = cli(id)
             return ChatRoute(AiProvider.fromId(if (local != null) prefs.getString("provider", "openai") else id),
                 model ?: prefs.getString("model_$id", "").orEmpty(), local)
@@ -69,7 +72,7 @@ internal fun ChatModels(
     val scope = rememberCoroutineScope()
     var provider by remember { mutableStateOf(current.provider) }
     var cli by remember { mutableStateOf(current.cli) }
-    var providers by remember { mutableStateOf(startProviders) }
+    var providers by remember { mutableStateOf(startProviders || current.web != null) }
     var connecting by remember { mutableStateOf(startConnection) }
     var refresh by remember { mutableIntStateOf(0) }
     var query by remember(provider, cli) { mutableStateOf("") }
@@ -81,7 +84,7 @@ internal fun ChatModels(
     val local = cli
     val id = local?.let { "cli-" + it.name } ?: provider.id
     var custom by remember(id) { mutableStateOf(if (current.id == id) current.model else prefs.getString("model_$id", "").orEmpty()) }
-    val approved = connected?.contains(provider) == true
+    val approved = provider.onDevice || connected?.contains(provider) == true
     val base = prefs.getString("base_url_" + provider.id, "").orEmpty()
     var starred by remember(id) { mutableStateOf(prefs.getStringSet("starred_$id", emptySet()).orEmpty().toSet()) }
     val filtered = remember(catalog, query, starred, current) {
@@ -90,7 +93,7 @@ internal fun ChatModels(
             .toList()
     }
     LaunchedEffect(id, approved, connecting, refresh) {
-        if (!approved || local != null || connecting) return@LaunchedEffect
+        if (!approved || local != null || (connecting && !provider.onDevice)) return@LaunchedEffect
         loading = true
         val destination = provider
         try {
@@ -110,7 +113,7 @@ internal fun ChatModels(
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (providers) {
-                    ProviderPicker(prefs, provider, local, connected.orEmpty(), onBack = { providers = false }) { chosen, tool ->
+                    ProviderPicker(prefs, provider, local, connected.orEmpty(), current.web, { onSelect(ChatRoute(provider,"",web = it)) }, onBack = { if (current.web != null) onDismiss() else providers = false }) { chosen, tool ->
                         keyboard?.hide()
                         provider = chosen
                         cli = tool
@@ -147,7 +150,7 @@ internal fun ChatModels(
                         Note("Sends this chat’s recent messages to the local CLI. Its provider and tools use your CLI settings.")
                         CliAccounts(prefs, local) { onSelect(ChatRoute(provider, it, local)) }
                     }
-                } else if (connecting) {
+                } else if (connecting && !provider.onDevice) {
                     key(provider) {
                         var key by remember { mutableStateOf("") }
                         var url by remember { mutableStateOf(base) }
@@ -195,6 +198,7 @@ internal fun ChatModels(
                                     },Modifier.testTag("chat-summaries"))
                                 }
                             }
+                            if (provider == AiProvider.QWEN) Note("Use your Alibaba Cloud Model Studio workspace HTTPS endpoint ending in /compatible-mode/v1.")
                             if (provider.customEndpoint) OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(),
                                 label = { Text("HTTPS base URL") }, singleLine = true)
                             OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth().testTag("connect-key"), singleLine = true,
@@ -210,15 +214,20 @@ internal fun ChatModels(
                     }
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ connecting = true }, Modifier.weight(1f)) { Text(if (approved) "Manage key" else "Connect provider") }
+                        if (!provider.onDevice) TextButton({ connecting = true }, Modifier.weight(1f)) { Text(if (approved) "Manage key" else "Connect provider") }
                         TextButton({ manual = !manual }, Modifier.testTag("ai-manual-model-toggle")) { Text("Custom ID") }
                         IconButton({ refresh++ }, enabled = approved && !loading) { Icon(Icons.Filled.Refresh, "Refresh models") }
+                    }
+                    if (provider.onDevice) {
+                        val example = if (provider == AiProvider.QWEN_LOCAL) "qwen2.5-coder:1.5b" else "deepseek-r1:1.5b"
+                        Note("Start a trusted Ollama server on this phone at 127.0.0.1:11434. Under Toolchains → Local environments install the model, then refresh. Local apps can listen on this port. Only use a server you control.")
+                        ActionRow(example,"Select after download", { onSelect(ChatRoute(provider,example)) })
                     }
                     if (manual) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(custom, { custom = it.take(256) }, Modifier.weight(1f).testTag("ai-manual-model-input"),
                                 label = { Text("Model ID") }, singleLine = true)
-                            Button({ onSelect(ChatRoute(provider, custom.trim())) }, enabled = custom.isNotBlank()) { Text("Use") }
+                            Button({ onSelect(ChatRoute(provider, custom.trim())) }, enabled = custom.isNotBlank() && (!provider.onDevice || provider.acceptsLocalModel(custom.trim()))) { Text("Use") }
                         }
                     }
                     val previous = prefs.getString("model_" + id, "").orEmpty()
@@ -240,7 +249,7 @@ internal fun ChatModels(
                             items(alternatives,key = { it.id }) { destination ->
                                 val last = prefs.getString("model_" + destination.id,"").orEmpty()
                                 ActionRow(destination.displayName, last.ifBlank {
-                                    if (destination in connected.orEmpty()) "Key saved" else "API"
+                                    if (destination.onDevice) "No API key" else if (destination in connected.orEmpty()) "Key saved" else "API"
                                 }, { provider = destination })
                             }
                         }

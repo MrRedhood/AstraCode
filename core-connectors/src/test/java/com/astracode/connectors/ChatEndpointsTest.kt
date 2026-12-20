@@ -3,6 +3,19 @@ package com.astracode.connectors
 import kotlin.test.*
 
 class ChatEndpointsTest {
+    @Test fun localModelsNeverUseAnApiKeyOrCloudFallback() {
+        for (provider in listOf(AiProvider.QWEN_LOCAL, AiProvider.DEEPSEEK_LOCAL)) {
+            val adapter = AiProviderAdapters.forProvider(provider)
+            assertEquals("http://127.0.0.1:11434/v1/chat/completions",adapter.streamingUrl("https://ignored.example"))
+            assertTrue(adapter.authenticationHeaders("unused").isEmpty())
+            assertTrue(AiFallbackPolicy(true,listOf("openai")).candidates(provider).isEmpty())
+            assertFalse(provider.acceptsLocalModel("qwen3:cloud"))
+        }
+        assertTrue(AiProvider.QWEN_LOCAL.acceptsLocalModel("qwen2.5-coder:1.5b"))
+        assertTrue(AiProvider.DEEPSEEK_LOCAL.acceptsLocalModel("deepseek-r1:1.5b"))
+        assertFalse(AiProvider.DEEPSEEK_LOCAL.acceptsLocalModel("qwen3"))
+        assertFailsWith<IllegalArgumentException> { AiProviderAdapters.forProvider(AiProvider.QWEN).authenticationHeaders("") }
+    }
     @Test fun additionalProvidersUseTheChatProtocol() {
         mapOf(
             AiProvider.DEEPSEEK to "https://api.deepseek.com",

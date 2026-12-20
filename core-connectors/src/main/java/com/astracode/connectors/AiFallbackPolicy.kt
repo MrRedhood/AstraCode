@@ -9,7 +9,7 @@ data class AiFallbackPolicy(
     val allowedProviderIds: List<String> = emptyList(),
 ) {
     fun candidates(primary: AiProvider): List<AiProvider> {
-        if (!enabled) return emptyList()
+        if (!enabled || primary.onDevice) return emptyList()
         return allowedProviderIds
             .mapNotNull { id -> AiProvider.entries.firstOrNull { it.id == id } }
             .filter { it != primary }

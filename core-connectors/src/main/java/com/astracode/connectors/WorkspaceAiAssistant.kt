@@ -36,6 +36,9 @@ enum class AiProvider(
     GOOGLE_GEMINI("google", "Google Gemini", "Google AI Studio API key"),
     ANTHROPIC("anthropic", "Anthropic Claude", "Anthropic API key"),
     OPENROUTER("openrouter", "OpenRouter", "OpenRouter API key"),
+    QWEN("qwen", "Qwen API", "Model Studio API key", customEndpoint = true),
+    QWEN_LOCAL("qwen-local", "Qwen · on device", ""),
+    DEEPSEEK_LOCAL("deepseek-local", "DeepSeek · on device", ""),
     DEEPSEEK("deepseek", "DeepSeek", "DeepSeek API key"),
     GROQ("groq", "Groq", "Groq API key"),
     MISTRAL("mistral", "Mistral", "Mistral API key"),
@@ -43,6 +46,16 @@ enum class AiProvider(
     CEREBRAS("cerebras", "Cerebras", "Cerebras API key"),
     NVIDIA("nvidia", "NVIDIA", "NVIDIA API key"),
     OPENAI_COMPATIBLE("custom", "Custom API", "Provider API key", customEndpoint = true);
+
+    val onDevice get() = this == QWEN_LOCAL || this == DEEPSEEK_LOCAL
+
+    fun acceptsLocalModel(model: String): Boolean {
+        if (!onDevice) return false
+        val family = if (this == QWEN_LOCAL) "qwen" else "deepseek"
+        return model.lowercase().let {
+            it.startsWith(family) && "cloud" !in it && it.matches(Regex("[a-z0-9_.-]+(:[a-z0-9_.-]+)?"))
+        }
+    }
 
     companion object {
         fun fromId(id: String?): AiProvider = entries.firstOrNull { it.id == id } ?: OPENAI
@@ -125,10 +138,13 @@ class WorkspaceAiAssistant(context: Context) {
     )
     private val modelCatalogCache = mutableMapOf<String, ModelCatalogCacheEntry>()
 
+    fun isConfigured(provider: AiProvider): Boolean = provider.onDevice || hasApiKey(provider)
+
     fun hasApiKey(provider: AiProvider): Boolean =
         !vaults.getValue(provider).read().isNullOrBlank()
 
     fun saveApiKey(provider: AiProvider, value: String) {
+        require(!provider.onDevice) { "Local inference does not accept credentials" }
         vaults.getValue(provider).save(value)
         invalidateModelCatalog(provider)
     }
@@ -182,6 +198,7 @@ class WorkspaceAiAssistant(context: Context) {
             val modelId = item.optString("id").takeIf { it.isNotBlank() && it != "null" }
                 ?: item.optString("name").takeIf { it.isNotBlank() && it != "null" }
                 ?: continue
+            if (provider.onDevice && !provider.acceptsLocalModel(modelId)) continue
             catalog += parseModelCapability(provider, modelId.removePrefix("models/"), item)
             if (catalog.size >= MAX_MODELS) break
         }
@@ -812,6 +829,7 @@ class WorkspaceAiAssistant(context: Context) {
                 AiProviderAdapters.forProvider(provider).streamingUrl(),
                 key, model, system, userContext, registry, enableTools, maxToolRounds, provider, onEvent,
             )
+            AiProvider.QWEN_LOCAL, AiProvider.DEEPSEEK_LOCAL, AiProvider.QWEN,
             AiProvider.DEEPSEEK, AiProvider.GROQ, AiProvider.MISTRAL, AiProvider.XAI,
             AiProvider.CEREBRAS, AiProvider.NVIDIA,
             AiProvider.OPENAI_COMPATIBLE -> chatToolLoop(
@@ -1130,6 +1148,7 @@ class WorkspaceAiAssistant(context: Context) {
                     AiProviderAdapters.forProvider(provider).streamingUrl(), key, provider, body, onEvent,
                 )
             }
+            AiProvider.QWEN_LOCAL, AiProvider.DEEPSEEK_LOCAL, AiProvider.QWEN,
             AiProvider.DEEPSEEK, AiProvider.GROQ, AiProvider.MISTRAL, AiProvider.XAI,
             AiProvider.CEREBRAS, AiProvider.NVIDIA,
             AiProvider.OPENAI_COMPATIBLE -> {
@@ -1679,6 +1698,7 @@ class WorkspaceAiAssistant(context: Context) {
         AiProviderAdapters.forProvider(AiProvider.OPENAI_COMPATIBLE).validateBaseUrl(value)
 
     private fun readKey(provider: AiProvider): String {
+        if (provider.onDevice) return ""
         val key = try {
             vaults.getValue(provider).read()
         } catch (error: Exception) {

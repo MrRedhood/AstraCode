@@ -252,6 +252,8 @@ internal fun AiChatScreen(
         onDispose { assistant.cancelActiveRequests() }
     }
 
+    val webBridge = remember(activeWorkspaceId) { WebBridge() }
+    WebChatWindow(webBridge)
     var route by remember(activeWorkspaceId) { mutableStateOf(ChatRoute.read(preferences)) }
     val latestAccess by rememberUpdatedState(access)
     val gate = remember(activeWorkspaceId) { ToolGate() }
@@ -539,8 +541,8 @@ internal fun AiChatScreen(
         val local = selected.cli
         val team = if (compare) workers else emptyList()
         val baseUrl = preferences.getString("base_url_" + provider.id, "").orEmpty()
-        if (team.isEmpty() && local == null) {
-            if (!runCatching { assistant.hasApiKey(provider) }.getOrDefault(false)) {
+        if (team.isEmpty() && local == null && selected.web == null) {
+            if (!runCatching { assistant.isConfigured(provider) }.getOrDefault(false)) {
                 showKeyDialog = true
                 return
             }
@@ -550,7 +552,7 @@ internal fun AiChatScreen(
             }
         }
         if (team.any { agent -> agent.route.cli == null &&
-                !runCatching { assistant.hasApiKey(agent.route.provider) }.getOrDefault(false) }) {
+                !runCatching { assistant.isConfigured(agent.route.provider) }.getOrDefault(false) }) {
             chatError = "Connect every selected provider or update your team."
             return
         }
@@ -579,7 +581,7 @@ internal fun AiChatScreen(
 
         try {
             assistant.beginOperation()
-            val limited = if (team.isEmpty()) local != null else team.any { it.route.cli != null }
+            val limited = if (team.isEmpty()) local != null || selected.web != null else team.any { it.route.cli != null }
             val cap = excerptLimit(attached, limited)
             val budget = TextUploadBudget()
             val excerpts = StringBuilder()
@@ -670,7 +672,10 @@ internal fun AiChatScreen(
                         (history.toByteArray().size + prompt.toByteArray().size + 3L) / 4L
                     }
                     val cli = destination.cli
-                    if (cli != null) {
+                    if (destination.web != null) {
+                        activityStatus = "Waiting for " + destination.label
+                        webBridge.ask(destination.web,history + "\n" + prompt)
+                    } else if (cli != null) {
                         activityStatus = "Waiting for " + cli.title
                         PhoneRuntime.ask(context, cli, linux, destination.model, cliPrompt(history, prompt))
                     } else if (!stream) withContext(Dispatchers.IO) {
@@ -823,7 +828,7 @@ internal fun AiChatScreen(
                     search = { lookup = false },
                     inbox = { seen = messages.lastOrNull { it.activity.isNotEmpty() }?.id; lookup = true },
                     connection = { showKeyDialog = true }, settings = onOpenWorkspacePlanner, close = onClose,
-                    providers = { showProviders = true }, models = { showModelSheet = true },
+                    providers = { showProviders = true }, models = { if (route.web != null) webBridge.browse = route.web else showModelSheet = true },
                     newChat = ::createNewConversation,
                 )
             }
@@ -1051,6 +1056,7 @@ internal fun AiChatScreen(
             onSelect = { chosen ->
                 showProviders = false
                 route = chosen
+                webBridge.browse = chosen.web
                 route.persist(preferences, currentThread?.id)
                 showKeyDialog = false
                 showModelSheet = false

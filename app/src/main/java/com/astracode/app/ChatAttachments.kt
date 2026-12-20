@@ -75,7 +75,7 @@ internal fun fileProblem(files: List<ChatFile>, route: ChatRoute, comparing: Boo
     val media = files.filter { it.kind != "text" }
     if (media.isEmpty()) return null
     if (media.any { it.kind == "binary" }) return "Remove unsupported binary files before sending."
-    if (comparing || route.cli != null) return "Choose a single API model for media."
+    if (comparing || route.cli != null || route.web != null || route.provider.onDevice) return "Choose a single API model for media."
     if (route.provider == AiProvider.GOOGLE_GEMINI) return null
     if (media.any { it.kind != "image" }) return "Choose a compatible Gemini model for audio, video or PDF."
     if (media.any { it.mime !in listOf("image/png","image/jpeg","image/webp") ||

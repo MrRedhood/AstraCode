@@ -62,6 +62,7 @@ internal class DevelopmentRun(
     val app = context.applicationContext
     val records = ProjectRecords(app,workspace)
     val gate = ToolGate()
+    val webBridge = WebBridge()
     val ai = WorkspaceAiAssistant(app)
     var job by mutableStateOf<Job?>(null)
     var status by mutableStateOf("Ready")
@@ -171,7 +172,10 @@ internal class DevelopmentRun(
         check(++calls <= 24) { "Reached the 24 request budget" }
         val model = route
         val input = cleaned(shelf.withSkills(prompt))
-        val reply = if (model.cli != null) {
+        val reply = if (model.web != null) {
+            require(media.isEmpty()) { "Use a vision API for automatic screenshot comparison" }
+            webBridge.ask(model.web,input)
+        } else if (model.cli != null) {
             require(media.isEmpty()) { "Choose an image-capable API model" }
             PhoneRuntime.ask(app,model.cli,prefs.getBoolean("cli_debian",false),model.model,input)
         } else withContext(Dispatchers.IO) {

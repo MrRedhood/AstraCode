@@ -1229,7 +1229,7 @@ private fun FileManagementScreen(
     var aiApiKeyInput by remember { mutableStateOf("") }
     var aiKeyRefresh by remember { mutableStateOf(0) }
     val aiHasApiKey = remember(workspaceAiAssistant, aiProvider, aiKeyRefresh) {
-        runCatching { workspaceAiAssistant.hasApiKey(aiProvider) }.getOrDefault(false)
+        runCatching { workspaceAiAssistant.isConfigured(aiProvider) }.getOrDefault(false)
     }
     var aiModel by remember(aiProvider) {
         mutableStateOf(aiPreferences.getString("model_" + aiProvider.id, "").orEmpty())
@@ -4891,6 +4891,7 @@ private fun FileManagementScreen(
             },
         )
     }
+    WebChatWindow(development.webBridge)
     development.gate.pending?.let { key(it) { ReviewTool(it) } }
     val display = androidx.compose.ui.platform.LocalConfiguration.current
     val hasEditorRail = openedFile != null && selectedDocument == null &&
@@ -6812,7 +6813,7 @@ private fun FileManagementScreen(
                                 }
                             }
                             Text(
-                                if (aiHasApiKey) "Connected" else "Not connected",
+                                if (aiProvider.onDevice) "Local" else if (aiHasApiKey) "Connected" else "Not connected",
                                 color = if (aiHasApiKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelSmall,
                             )
@@ -7062,6 +7063,7 @@ private fun FileManagementScreen(
                                 }
                             }
                         }
+                        if (!aiProvider.onDevice) {
                         OutlinedTextField(
                             value = aiApiKeyInput,
                             onValueChange = { aiApiKeyInput = it },
@@ -7104,6 +7106,7 @@ private fun FileManagementScreen(
                                 enabled = !aiBusy && aiHasApiKey,
                             ) { Text("Remove key") }
                         }
+                        } else Note("Local Ollama · no API key. Start the model on this device before testing.")
                     } else if (plannerPage == "Team") {
                         Note("Assign models in Tools → Agents. Workers can read assigned files and propose changes.")
                         Row(verticalAlignment = Alignment.CenterVertically) {

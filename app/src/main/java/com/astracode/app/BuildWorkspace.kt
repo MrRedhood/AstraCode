@@ -27,6 +27,9 @@ df -h "${'$'}HOME" """.trim(),
     "Node.js and npm" to "pkg install -y nodejs-lts && node --version && npm --version",
     "Python virtual environment" to "pkg install -y python && python -m venv .venv && .venv/bin/python --version",
     "Git and OpenSSH" to "pkg install -y git openssh && git --version && ssh -V",
+    "Install Ollama" to "pkg install -y ollama && ollama --version",
+    "Download Qwen Coder · 1.5B" to "ollama pull qwen2.5-coder:1.5b",
+    "Download DeepSeek R1 · 1.5B" to "ollama pull deepseek-r1:1.5b",
     "Check Gradle wrapper" to "sh gradlew --version && sh gradlew --build-cache --max-workers=2 tasks"
 )
 
@@ -51,6 +54,7 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
         Note("Android " + Build.VERSION.RELEASE + " · " + Build.SUPPORTED_ABIS.joinToString() +
             "\nInstallations use the in-app package repository. Some SDKs and native binaries depend on your CPU and available packages.")
         Note("Gradle reuses the private cache. Python projects can use .venv/bin/python. SDK archive downloads resume on retry.")
+        Note("For local AI, install Ollama if available for your CPU. Run OLLAMA_NO_CLOUD=1 ollama serve in Terminal before downloading and using models. Allow about 1 GB per model plus working memory.")
         environments.keys.forEach { name ->
             TextButton({ confirm = name },enabled = idle && (name == "Check environment" || run.latest?.invoke()?.developer == true)) { Text(name) }
         }

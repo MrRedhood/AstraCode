@@ -173,6 +173,7 @@ internal fun StudioPanel(
                             StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)
                             StudioPage.BUILD -> {
                                 BuiltAppPreview(storage,artifact)
+                                ReleasePanel(run,owner,access)
                                 BuildWorkspace(run,owner,false)
                                 val binary = artifact
                                 if (binary != null) {

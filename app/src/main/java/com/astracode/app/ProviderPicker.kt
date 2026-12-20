@@ -36,6 +36,7 @@ internal fun rememberConnections(assistant: WorkspaceAiAssistant, refresh: Any):
 @Composable
 internal fun ColumnScope.ProviderPicker(
     prefs: SharedPreferences, current: AiProvider, local: LocalAgent?, connected: Set<AiProvider>,
+    selectedWeb: WebChat?, onWeb: (WebChat) -> Unit,
     onBack: () -> Unit, onPick: (AiProvider, LocalAgent?) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -62,10 +63,20 @@ internal fun ColumnScope.ProviderPicker(
         } })
     key(term) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-            if (apis.isEmpty() && agents.isEmpty()) Note("No matching providers")
-            if (apis.isNotEmpty()) SectionHeading("API")
-            apis.forEach { api ->
-                ProviderRow(api.id, api.displayName, recent[api.id].orEmpty(), local == null && current == api,
+            val sites = WebChat.entries.filter { it.title.contains(term,true) }
+            if (sites.isNotEmpty()) SectionHeading("Web chat · no API key")
+            sites.forEach { site ->
+                ProviderRow(site.id,site.title,"Sign in · transfer prompts and tool replies",site == selectedWeb,false) { onWeb(site) }
+            }
+            if (sites.isEmpty() && apis.isEmpty() && agents.isEmpty()) Note("No matching providers")
+            if (apis.any { it.onDevice }) SectionHeading("On device · no API key")
+            apis.filter { it.onDevice }.forEach { api ->
+                ProviderRow(api.id,api.displayName,recent[api.id].orEmpty().ifBlank { "Local Ollama server" },
+                    selectedWeb == null && local == null && current == api,false) { onPick(api,null) }
+            }
+            if (apis.any { !it.onDevice }) SectionHeading("API")
+            apis.filterNot { it.onDevice }.forEach { api ->
+                ProviderRow(api.id, api.displayName, recent[api.id].orEmpty(), selectedWeb == null && local == null && current == api,
                     api in connected) { onPick(api, null) }
             }
             if (agents.isNotEmpty()) SectionHeading("Command line")
