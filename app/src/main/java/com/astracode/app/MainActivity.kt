@@ -163,6 +163,7 @@ import com.astracode.connectors.AiAgentProfile
 import com.astracode.connectors.AiToolRegistry
 import com.astracode.connectors.AiStreamEvent
 import com.astracode.connectors.ActivityKind
+import com.astracode.connectors.AI_UPLOAD_BYTES
 import com.astracode.connectors.ActivityRecorder
 import com.astracode.connectors.MessageActivity
 import com.astracode.connectors.AiAgentTaskStatus
@@ -1268,7 +1269,7 @@ private fun FileManagementScreen(
         mutableStateOf(aiPreferences.getString("agent_max_tool_rounds", "4").orEmpty())
     }
     var aiAgentContextKiBText by remember(aiPreferences) {
-        mutableStateOf(aiPreferences.getString("agent_context_kib", "600").orEmpty())
+        mutableStateOf(aiPreferences.getString("agent_context_kib", "25600").orEmpty())
     }
     var aiAgentAllowListFiles by remember(aiPreferences) {
         mutableStateOf(aiPreferences.getBoolean("agent_tool_list_files", true))
@@ -1503,6 +1504,179 @@ private fun FileManagementScreen(
         }
     }
 
+    fun applyAiWorkspacePlan(approved: Boolean = false) {
+        val sourceTurn = proposalTurn
+        val proposal = aiProposal ?: return
+        if (aiBusy) return
+        if (
+            proposal.changes.any { it.operation == AiChangeOperation.DELETE } &&
+            !approved && !aiDeleteAcknowledged
+        ) {
+            aiMessage = "Confirm moving files to Trash before applying this plan."
+            return
+        }
+
+        val requestedStorage = storage
+        val baselineSnapshot = aiBaselineFiles
+        val affected = proposal.changes.map { it.path }.toSet()
+        if (editorTabs.any { it.path in affected && (it.isLoading || it.text != it.savedText) } ||
+            savingEditorPath?.let { it in affected } == true) {
+            aiMessage = "Save open edits and check the proposal again before applying."
+            return
+        }
+        aiBusy = true
+        aiMessage = "Checking the workspace for conflicts…"
+
+        scope.launch {
+            val result = runCatchingCancellable {
+                withContext(Dispatchers.IO) {
+                    val before = linkedMapOf<String, String?>()
+                    val createdDirectories = mutableListOf<String>()
+                    val movedToTrash = mutableListOf<WorkspaceTrashRecord>()
+
+                    // Validate every target before the first write.
+                    for (change in proposal.changes) {
+                        val exists = requestedStorage.exists(change.path)
+                        when (change.operation) {
+                            AiChangeOperation.CREATE -> {
+                                check(!exists) {
+                                    "Cannot create " + change.path + ": that path already exists."
+                                }
+                                before[change.path] = null
+                            }
+                            AiChangeOperation.MODIFY,
+                            AiChangeOperation.DELETE -> {
+                                check(exists) {
+                                    "Cannot change " + change.path + ": the file no longer exists."
+                                }
+                                val original = requestedStorage.readText(change.path).text
+                                val expected = baselineSnapshot[change.path]
+                                check(expected != null && original == expected) {
+                                    "The file changed after the AI read it: " + change.path +
+                                        ". Generate a new plan so your latest work is not overwritten."
+                                }
+                                before[change.path] = original
+                            }
+                        }
+                    }
+
+                    fun ensureParentDirectories(path: String) {
+                        val segments = path.split('/').dropLast(1)
+                        var current = ""
+                        for (segment in segments) {
+                            current = if (current.isEmpty()) segment else current + "/" + segment
+                            if (!requestedStorage.exists(current)) {
+                                requestedStorage.createDirectory(current)
+                                createdDirectories += current
+                            } else {
+                                check(
+                                    runCatching {
+                                        requestedStorage.listDirectory(parentPath(current))
+                                            .any { it.path == current && it.type == FileEntryType.DIRECTORY }
+                                    }.getOrDefault(false),
+                                ) { "A required parent path is not a folder: " + current }
+                            }
+                        }
+                    }
+
+                    try {
+                        for (change in proposal.changes) {
+                            when (change.operation) {
+                                AiChangeOperation.CREATE -> {
+                                    ensureParentDirectories(change.path)
+                                    requestedStorage.writeText(change.path, change.content)
+                                }
+                                AiChangeOperation.MODIFY -> {
+                                    requestedStorage.writeText(change.path, change.content)
+                                }
+                                AiChangeOperation.DELETE -> {
+                                    movedToTrash += WorkspaceSafety.moveToTrash(requestedStorage, change.path)
+                                }
+                            }
+                        }
+                    } catch (failure: Throwable) {
+                        val movedPaths = movedToTrash.map { it.originalPath }.toSet()
+                        for ((path, oldText) in before.entries.toList().asReversed()) {
+                            if (path in movedPaths) continue
+                            runCatching {
+                                if (oldText == null) {
+                                    if (requestedStorage.exists(path)) {
+                                        requestedStorage.delete(path, recursive = false)
+                                    }
+                                } else {
+                                    requestedStorage.writeText(path, oldText)
+                                }
+                            }
+                        }
+                        movedToTrash.asReversed().forEach { record ->
+                            runCatching { WorkspaceSafety.restoreFromTrash(requestedStorage, record.id) }
+                        }
+                        createdDirectories.asReversed().forEach { directory ->
+                            runCatching { requestedStorage.delete(directory, recursive = false) }
+                        }
+                        throw failure
+                    }
+
+                    sourceTurn?.let { turn ->
+                        // A history write must never roll back a successful workspace transaction.
+                        runCatching {
+                            aiConversationStore.addActivity(turn.threadId, turn.id,
+                                proposal.changes.map { MessageActivity.applied(it) }, applied = true)
+                        }
+                    }
+                    proposal
+                }
+            }
+
+            if (storage === requestedStorage) {
+                result.onSuccess { applied ->
+                    val changesByPath = applied.changes.associateBy { it.path }
+                    for (change in applied.changes) {
+                        clearEditorAutosaveSchedule(change.path)
+                        if (
+                            change.operation == AiChangeOperation.MODIFY ||
+                            change.operation == AiChangeOperation.DELETE
+                        ) {
+                            editorBuffers.remove(change.path)
+                        }
+                    }
+                    editorTabs = editorTabs.mapNotNull { tab ->
+                        val change = changesByPath[tab.path] ?: return@mapNotNull tab
+                        when (change.operation) {
+                            AiChangeOperation.DELETE -> null
+                            AiChangeOperation.MODIFY -> tab.copy(
+                                text = change.content,
+                                savedText = change.content,
+                                isLoading = false,
+                                imported = null,
+                            )
+                            AiChangeOperation.CREATE -> tab
+                        }
+                    }
+                    if (openedFile != null && changesByPath[openedFile]?.operation == AiChangeOperation.DELETE) {
+                        openedFile = editorTabs.firstOrNull()?.path
+                    }
+                    refreshKey++
+                    aiProposal = null
+                    aiBaselineFiles = emptyMap()
+                    aiDeleteAcknowledged = false
+                    aiExpandedPreviewPaths = emptySet()
+                    forgetRun(activeRunMessage)
+                    aiMessage = "Applied " + applied.changes.size +
+                        " file change(s). Requested deletions were moved to workspace Trash."
+                    notify(aiMessage.orEmpty())
+                }.onFailure { error ->
+                    aiMessage = error.message ?: "The AI changes could not be applied."
+                }
+                aiBusy = false
+                if (showAiChat) {
+                    planFeedback = if (result.isFailure) aiMessage else null
+                    planRevision++
+                }
+            }
+        }
+    }
+
     fun requestAiWorkspacePlan(resume: SavedAgentRun? = null) {
         if (aiBusy) return
         val task = resume?.prompt ?: aiPrompt.trim()
@@ -1585,10 +1759,10 @@ private fun FileManagementScreen(
             maxAgentTasks = (aiAgentMaxTasksText.toIntOrNull() ?: 4).coerceIn(1, 4),
             maxToolRounds = (aiAgentMaxRoundsText.toIntOrNull() ?: 4).coerceIn(0, 8),
             maxParallelAgents = (aiAgentMaxParallelText.toIntOrNull() ?: 3).coerceIn(1, 3),
-            maxContextBytes = (aiAgentContextKiBText.toLongOrNull() ?: 600L)
-                .coerceIn(1L, 4_096L) * 1024L,
-            maxDependencyContextBytes = (aiAgentContextKiBText.toLongOrNull() ?: 600L)
-                .coerceIn(1L, 4_096L) * 1024L,
+            maxContextBytes = (aiAgentContextKiBText.toLongOrNull() ?: 25_600L)
+                .coerceIn(1L, 25_600L) * 1024L,
+            maxDependencyContextBytes = (aiAgentContextKiBText.toLongOrNull() ?: 25_600L)
+                .coerceIn(1L, 25_600L) * 1024L,
         )
         val requestedIncludeBuildContext = aiIncludeBuildContext
         val requestedIncludeTerminalContext = aiIncludeTerminalContext
@@ -1706,7 +1880,7 @@ private fun FileManagementScreen(
                                         if (ignoreEntries.size < 50) ignoreEntries += entry
                                     } else if (
                                         entry.readable &&
-                                        entry.sizeBytes <= 96L * 1024L &&
+                                        entry.sizeBytes in 0L..AI_UPLOAD_BYTES.toLong() &&
                                         isAiWorkspaceTextFile(entry.path) &&
                                         candidates.size < 500
                                     ) {
@@ -1732,18 +1906,19 @@ private fun FileManagementScreen(
                         .filterNot { gitIgnoreMatcher.isIgnored(it.path, isDirectory = false) }
                         .take(60)
 
+                    val contextBudget = if (requestedAgentWorkflow) requestedAgentProfile.maxContextBytes else AI_UPLOAD_BYTES.toLong()
                     for (entry in selectedCandidates) {
+                        if (entry.sizeBytes > contextBudget - totalContextBytes) continue
                         val diskText = requestedStorage.readText(entry.path).text
                         val diskBytes = diskText.toByteArray(Charsets.UTF_8).size
-                        if (diskBytes > 96 * 1024) continue
+                        if (diskBytes > AI_UPLOAD_BYTES) continue
                         val contextText = unsavedEditorText[entry.path] ?: diskText
                         val redacted = AiSecretRedactor.redactWorkspaceSnapshot(
                             diskContent = diskText,
                             draftContent = contextText,
                         )
                         val contextBytes = redacted.content.toByteArray(Charsets.UTF_8).size
-                        if (contextBytes > 96 * 1024) continue
-                        if (totalContextBytes + contextBytes > 600L * 1024L) break
+                        if (totalContextBytes + contextBytes > contextBudget) continue
                         baselines[entry.path] = diskText
                         snapshots += WorkspaceFileSnapshot(
                             path = entry.path,
@@ -1986,176 +2161,12 @@ private fun FileManagementScreen(
                     if (aiProposal != null) chatDrafts.planning = false
                     if (aiProposal?.changes?.isEmpty() == true) aiProposal = null
                     planRevision++
+                    val changes = aiProposal?.changes.orEmpty().map { it.operation }
+                    if (result.isSuccess && ChatPermissions.read(aiPreferences, requestedWorkspaceId).canApply(changes)) {
+                        applyAiWorkspacePlan(approved = true)
+                        if (!aiBusy && aiProposal != null) planFeedback = aiMessage
+                    }
                 }
-            }
-        }
-    }
-
-    fun applyAiWorkspacePlan() {
-        val sourceTurn = proposalTurn
-        val proposal = aiProposal ?: return
-        if (aiBusy) return
-        if (
-            proposal.changes.any { it.operation == AiChangeOperation.DELETE } &&
-            !aiDeleteAcknowledged
-        ) {
-            aiMessage = "Confirm permanent file deletion before applying this plan."
-            return
-        }
-
-        val requestedStorage = storage
-        val baselineSnapshot = aiBaselineFiles
-        val affected = proposal.changes.map { it.path }.toSet()
-        if (editorTabs.any { it.path in affected && (it.isLoading || it.text != it.savedText) } ||
-            savingEditorPath?.let { it in affected } == true) {
-            aiMessage = "Save open edits and check the proposal again before applying."
-            return
-        }
-        aiBusy = true
-        aiMessage = "Checking the workspace for conflicts…"
-
-        scope.launch {
-            val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) {
-                    val before = linkedMapOf<String, String?>()
-                    val createdDirectories = mutableListOf<String>()
-                    val movedToTrash = mutableListOf<WorkspaceTrashRecord>()
-
-                    // Validate every target before the first write.
-                    for (change in proposal.changes) {
-                        val exists = requestedStorage.exists(change.path)
-                        when (change.operation) {
-                            AiChangeOperation.CREATE -> {
-                                check(!exists) {
-                                    "Cannot create " + change.path + ": that path already exists."
-                                }
-                                before[change.path] = null
-                            }
-                            AiChangeOperation.MODIFY,
-                            AiChangeOperation.DELETE -> {
-                                check(exists) {
-                                    "Cannot change " + change.path + ": the file no longer exists."
-                                }
-                                val original = requestedStorage.readText(change.path).text
-                                val expected = baselineSnapshot[change.path]
-                                check(expected != null && original == expected) {
-                                    "The file changed after the AI read it: " + change.path +
-                                        ". Generate a new plan so your latest work is not overwritten."
-                                }
-                                before[change.path] = original
-                            }
-                        }
-                    }
-
-                    fun ensureParentDirectories(path: String) {
-                        val segments = path.split('/').dropLast(1)
-                        var current = ""
-                        for (segment in segments) {
-                            current = if (current.isEmpty()) segment else current + "/" + segment
-                            if (!requestedStorage.exists(current)) {
-                                requestedStorage.createDirectory(current)
-                                createdDirectories += current
-                            } else {
-                                check(
-                                    runCatching {
-                                        requestedStorage.listDirectory(parentPath(current))
-                                            .any { it.path == current && it.type == FileEntryType.DIRECTORY }
-                                    }.getOrDefault(false),
-                                ) { "A required parent path is not a folder: " + current }
-                            }
-                        }
-                    }
-
-                    try {
-                        for (change in proposal.changes) {
-                            when (change.operation) {
-                                AiChangeOperation.CREATE -> {
-                                    ensureParentDirectories(change.path)
-                                    requestedStorage.writeText(change.path, change.content)
-                                }
-                                AiChangeOperation.MODIFY -> {
-                                    requestedStorage.writeText(change.path, change.content)
-                                }
-                                AiChangeOperation.DELETE -> {
-                                    movedToTrash += WorkspaceSafety.moveToTrash(requestedStorage, change.path)
-                                }
-                            }
-                        }
-                    } catch (failure: Throwable) {
-                        val movedPaths = movedToTrash.map { it.originalPath }.toSet()
-                        for ((path, oldText) in before.entries.toList().asReversed()) {
-                            if (path in movedPaths) continue
-                            runCatching {
-                                if (oldText == null) {
-                                    if (requestedStorage.exists(path)) {
-                                        requestedStorage.delete(path, recursive = false)
-                                    }
-                                } else {
-                                    requestedStorage.writeText(path, oldText)
-                                }
-                            }
-                        }
-                        movedToTrash.asReversed().forEach { record ->
-                            runCatching { WorkspaceSafety.restoreFromTrash(requestedStorage, record.id) }
-                        }
-                        createdDirectories.asReversed().forEach { directory ->
-                            runCatching { requestedStorage.delete(directory, recursive = false) }
-                        }
-                        throw failure
-                    }
-
-                    sourceTurn?.let { turn ->
-                        // A history write must never roll back a successful workspace transaction.
-                        runCatching {
-                            aiConversationStore.addActivity(turn.threadId, turn.id,
-                                proposal.changes.map { MessageActivity.applied(it) }, applied = true)
-                        }
-                    }
-                    proposal
-                }
-            }
-
-            if (storage === requestedStorage) {
-                result.onSuccess { applied ->
-                    val changesByPath = applied.changes.associateBy { it.path }
-                    for (change in applied.changes) {
-                        clearEditorAutosaveSchedule(change.path)
-                        if (
-                            change.operation == AiChangeOperation.MODIFY ||
-                            change.operation == AiChangeOperation.DELETE
-                        ) {
-                            editorBuffers.remove(change.path)
-                        }
-                    }
-                    editorTabs = editorTabs.mapNotNull { tab ->
-                        val change = changesByPath[tab.path] ?: return@mapNotNull tab
-                        when (change.operation) {
-                            AiChangeOperation.DELETE -> null
-                            AiChangeOperation.MODIFY -> tab.copy(
-                                text = change.content,
-                                savedText = change.content,
-                                isLoading = false,
-                                imported = null,
-                            )
-                            AiChangeOperation.CREATE -> tab
-                        }
-                    }
-                    if (openedFile != null && changesByPath[openedFile]?.operation == AiChangeOperation.DELETE) {
-                        openedFile = editorTabs.firstOrNull()?.path
-                    }
-                    refreshKey++
-                    aiProposal = null
-                    aiBaselineFiles = emptyMap()
-                    aiDeleteAcknowledged = false
-                    aiExpandedPreviewPaths = emptySet()
-                    forgetRun(activeRunMessage)
-                    aiMessage = "Applied " + applied.changes.size +
-                        " file change(s). Requested deletions were moved to workspace Trash."
-                    notify(aiMessage.orEmpty())
-                }.onFailure { error ->
-                    aiMessage = error.message ?: "The AI changes could not be applied."
-                }
-                aiBusy = false
             }
         }
     }
@@ -2195,7 +2206,7 @@ private fun FileManagementScreen(
             .filter { it.isUsable }.maxByOrNull { it.version } else null
         if (runtime == null) {
             buildMessage = if (dev) "Install OpenJDK in Toolchains or run pkg install openjdk-17 in Terminal."
-                else "No compatible JDK found. Use the Developer APK for on-device package installation."
+                else "No compatible JDK found. Online installation requires the direct release in the primary Android profile."
             return
         }
 
@@ -3779,7 +3790,7 @@ private fun FileManagementScreen(
         }
     }
 
-    LaunchedEffect(storage, openedFile) {
+    LaunchedEffect(storage, openedFile, activeEditorTab?.isLoading) {
         val path = openedFile ?: return@LaunchedEffect
         val tab = editorTabs.firstOrNull { it.path == path } ?: return@LaunchedEffect
         if (!tab.isLoading) return@LaunchedEffect
@@ -4718,6 +4729,44 @@ private fun FileManagementScreen(
         )
     }
 
+    fun refreshChatFiles(changes: Map<String, ActivityKind>) {
+        refreshKey++
+        if (changes.isEmpty()) return
+        editorTabs = editorTabs.mapNotNull { tab ->
+            val change = changes[tab.path] ?: return@mapNotNull tab
+            if (tab.text != tab.savedText || tab.path == savingEditorPath) return@mapNotNull tab
+            clearEditorAutosaveSchedule(tab.path)
+            editorBuffers.remove(tab.path)
+            if (change == ActivityKind.DELETED) null else EditorTab(path = tab.path, isLoading = true)
+        }
+        if (editorTabs.none { it.path == openedFile }) openedFile = null
+    }
+
+    suspend fun runChatCommand(script: String, record: (MessageActivity) -> Unit): String = commandQueue.withLock {
+        check(!terminalBusy && !aiBusy) { "Workspace is busy" }
+        val runner = terminalRunner.getOrThrow()
+        val directory = File(terminalWorkingDirectory)
+        terminalBusy = true
+        try {
+            val before = if (storage is FileManagementSystem) withContext(Dispatchers.IO) { chatSnapshot(storage) } else null
+            try {
+                val result = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                    runner.execute(script, directory, timeoutMillis = 900_000L)
+                }
+                val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
+                val log = status + "\n" + result.standardOutput + "\n" + result.standardError
+                terminalOutput = (terminalOutput + "\n$ " + script + "\n" + log).takeLast(96 * 1024)
+                log
+            } finally {
+                if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {
+                    val changes = withContext(Dispatchers.IO) { chatChanges(before, chatSnapshot(storage)) }
+                    refreshChatFiles(changes.filter { it.succeeded }.associate { it.detail to it.kind })
+                    changes.forEach { record(it.safe()) }
+                }
+            }
+        } finally { terminalBusy = false }
+    }
+
     AnimatedVisibility(
         visible = showAiChat,
         modifier = Modifier.fillMaxSize().zIndex(10f),
@@ -4747,6 +4796,15 @@ private fun FileManagementScreen(
                 access = ChatAccess(
                     editor = selectedDocument?.name ?: openedFile,
                     directory = terminalWorkingDirectory,
+                    command = ::runChatCommand,
+                    openFile = { path ->
+                        showAiChat = false
+                        returnToChat = false
+                        studioPage = null
+                        activeMainScreen = Screen.Editor
+                        showWorkspaceTree = false
+                        if (selectedDocument?.name != path) openWorkspaceEditorPath(path)
+                    },
                     developer = runCatching { TermuxShell.get(context).developer }.getOrDefault(false),
                     openTerminal = {
                         showAiChat = false
@@ -4790,20 +4848,15 @@ private fun FileManagementScreen(
                                     "Updated editor buffer for $active"
                                 }
                             }
-                            ChatTool.TERMINAL -> commandQueue.withLock {
-                                check(!terminalBusy) { "Terminal is busy" }
-                                val runner = terminalRunner.getOrThrow()
-                                val directory = File(terminalWorkingDirectory)
-                                terminalBusy = true
-                                try {
-                                    val result = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-                                        runner.execute(path, directory, timeoutMillis = 900_000L)
-                                    }
-                                    val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
-                                    val log = status + "\n" + result.standardOutput + "\n" + result.standardError
-                                    terminalOutput = (terminalOutput + "\n$ " + path + "\n" + log).takeLast(96 * 1024)
-                                    log
-                                } finally { terminalBusy = false }
+                            ChatTool.CREATE, ChatTool.WRITE, ChatTool.MOVE, ChatTool.DELETE -> commandQueue.withLock {
+                                check(!terminalBusy && !aiBusy) { "Workspace is busy" }
+                                val paths = if (call.tool == ChatTool.MOVE) setOf(path, call.replacement) else setOf(path)
+                                check(editorTabs.none { it.path in paths && (it.isLoading || it.text != it.savedText) } &&
+                                    savingEditorPath?.let { it in paths } != true) { "Save the open draft before changing this file." }
+                                val response = withContext(Dispatchers.IO) { changeChatFile(storage, call) }
+                                val removed = call.tool == ChatTool.MOVE || call.tool == ChatTool.DELETE
+                                refreshChatFiles(mapOf(path to if (removed) ActivityKind.DELETED else call.tool.kind))
+                                response
                             }
                             else -> error("Unsupported workspace operation")
                         }
@@ -6537,6 +6590,13 @@ private fun FileManagementScreen(
             try {
                 savedRun = withContext(Dispatchers.IO) { recovery.load(activeWorkspaceId) }
                 checked = true
+                if (ChatPermissions.read(aiPreferences, activeWorkspaceId).automatic(Grant.READ) &&
+                    !(savedRun != null && saveProgress && aiUseAgentWorkflow)) {
+                    confirmPlan = false
+                    planFeedback = null
+                    requestAiWorkspacePlan()
+                    if (!aiBusy) planFeedback = aiMessage
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 planFeedback = "Could not check saved plan progress."
@@ -6548,7 +6608,7 @@ private fun FileManagementScreen(
             text = {
                 Column {
                     Text(aiProvider.displayName + " · " + aiModel)
-                    Text("Share up to 60 source files (600 KiB), open drafts and recent messages. Review changes before applying.")
+                    Text("Share up to 60 source files (25 MiB), open drafts and recent messages. Your project permissions control which changes apply automatically.")
                     if (aiUseAgentWorkflow) Text("Uses the configured agent team.")
                     if (aiIncludeTerminalContext) Text("Includes terminal context.")
                     if (aiIncludeBuildContext) Text("Includes build context.")
@@ -7145,13 +7205,13 @@ private fun FileManagementScreen(
                                 OutlinedTextField(
                                     value = aiAgentContextKiBText,
                                     onValueChange = {
-                                        if (it.length <= 4 && it.all(Char::isDigit)) {
+                                        if (it.length <= 5 && it.all(Char::isDigit)) {
                                             aiAgentContextKiBText = it
                                             aiPreferences.edit().putString("agent_context_kib", it).apply()
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth().testTag("ai-agent-context-limit"),
-                                    label = { Text("Maximum agent context (KiB, 1–4096)") },
+                                    label = { Text("Maximum agent context (KiB, 1–25600)") },
                                     singleLine = true,
                                     enabled = !aiBusy,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -7269,7 +7329,7 @@ private fun FileManagementScreen(
                         if (!aiBusy && aiProposal == null) TextButton({ returnToConversation(); chatDrafts.planning = true }) {
                             Text("Edit in chat")
                         }
-                        Note("Shares up to 60 source files (600 KiB), including open drafts and recent messages. Review changes before applying.")
+                        Note("Shares up to 60 source files (25 MiB), including open drafts and recent messages. Your project permissions control which changes apply automatically.")
                         val skills = shelf.skills
                         if (skills.isNotEmpty()) Note("Skills · " + skills.joinToString { it.name })
                         if (aiUseAgentWorkflow) {
@@ -8775,7 +8835,7 @@ private fun isAiWorkspaceGitIgnoreFile(path: String): Boolean {
     }
 }
 
-private fun isAiWorkspaceTextFile(path: String): Boolean {
+internal fun isAiWorkspaceTextFile(path: String): Boolean {
     val segments = path.split('/')
     if (segments.any { segment ->
         segment in setOf(".git", ".gradle", "build", "node_modules", ".astracode") ||
@@ -8836,7 +8896,7 @@ private fun isSafeWorkspaceRelativePath(value: String, allowEmpty: Boolean): Boo
 private fun isSameOrChildPath(path: String, root: String): Boolean =
     path == root || path.startsWith(root + "/")
 
-private fun findWorkspaceEntry(storage: WorkspaceStorage, path: String): FileEntry? {
+internal fun findWorkspaceEntry(storage: WorkspaceStorage, path: String): FileEntry? {
     if (!isSafeWorkspaceRelativePath(path, allowEmpty = false)) {
         throw IllegalArgumentException("Invalid workspace-relative path.")
     }

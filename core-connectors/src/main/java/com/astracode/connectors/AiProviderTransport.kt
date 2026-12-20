@@ -95,9 +95,10 @@ internal class AiProviderTransport {
         val connection = openConnection(url, "POST", apiKey, provider, true)
         try {
             connection.setRequestProperty("Accept", "text/event-stream")
-            connection.outputStream.use { output ->
-                output.write(body.toString().toByteArray(StandardCharsets.UTF_8))
-            }
+            // Avoid buffering a second complete copy of a large request in HttpURLConnection.
+            val payload = body.toString().toByteArray(StandardCharsets.UTF_8)
+            connection.setFixedLengthStreamingMode(payload.size)
+            connection.outputStream.use { it.write(payload) }
             val status = connection.responseCode
             if (status !in 200..299) {
                 val response = readResponse(connection, status)

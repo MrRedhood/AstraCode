@@ -6,7 +6,7 @@ import org.json.JSONObject
 enum class ActivityKind(val label: String) {
     SUMMARY("Reasoning summary"), TASK("Agent task"), READ("Read file"), SEARCH("Searched files"),
     LIST("Listed files"), DEPENDENCIES("Checked dependencies"), OUTLINE("Outlined file"),
-    PROPOSED("Proposed change"), CREATED("Created file"), EDITED("Edited file"), REMOVED("Moved to recovery"),
+    PROPOSED("Proposed change"), CREATED("Created file"), EDITED("Edited file"), REMOVED("Moved to recovery"), MOVED("Moved file"), DELETED("Deleted file"),
     COMMAND("Ran command"), OTHER("Tool call")
 }
 

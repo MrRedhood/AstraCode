@@ -57,7 +57,7 @@ dependencies { implementation("androidx.annotation:annotation:1.9.1") }
 
 val bundleScript = file("bootstrap.py")
 val shellCache = File(gradle.gradleUserHomeDir, "astracode/shell")
-val withPackages = providers.gradleProperty("astraDeveloper").orNull == "true"
+val withPackages = providers.gradleProperty("astraOnlinePackages").orElse(providers.gradleProperty("astraDeveloper")).orNull == "true"
 val bundleHash = MessageDigest.getInstance("SHA-256")
     .digest(bundleScript.readBytes() + file("install.bash").readBytes() + withPackages.toString().toByteArray()).joinToString("") { "%02x".format(it) }
 val bundleRoot = File(shellCache, bundleHash)

@@ -256,17 +256,28 @@ internal fun AiChatScreen(
     val latestAccess by rememberUpdatedState(access)
     val gate = remember(activeWorkspaceId) { ToolGate() }
     var showPermissions by remember { mutableStateOf(false) }
-    val policy = remember(preferences) { CommandAccess(preferences) }
+    var permissions by remember(activeWorkspaceId) {
+        mutableStateOf(ChatPermissions.read(preferences, activeWorkspaceId))
+    }
     var commandReport by remember { mutableStateOf<String?>(null) }
     var showTools by remember { mutableStateOf(false) }
     var lookup by remember { mutableStateOf<Boolean?>(null) }
     var seen by remember { mutableStateOf<Long?>(null) }
     var showProviders by remember { mutableStateOf(false) }
-    val options = ChatTool.entries.filter { access != null || it in setOf(ChatTool.SEARCH,ChatTool.WEB) }
+    val options = ChatTool.entries.filter {
+        when (it) {
+            ChatTool.INSTALL -> access?.developer == true
+            ChatTool.WEB, ChatTool.SEARCH -> true
+            else -> access != null
+        }
+    }
     val toolKey = "chat-tools-$activeWorkspaceId"
     var enabledTools by remember(activeWorkspaceId) {
         val saved = preferences.getStringSet(toolKey, null)
-        mutableStateOf(options.filter { saved == null || it.name in saved }.toSet())
+        mutableStateOf(options.filter { tool ->
+            (saved == null || tool.name in saved) && (tool.grant != Grant.COMMAND ||
+                preferences.contains("access-level-$activeWorkspaceId") || !preferences.getBoolean("chat-shell-disabled", false))
+        }.toSet())
     }
     var showKeyDialog by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
@@ -558,11 +569,15 @@ internal fun AiChatScreen(
         activityEvents = emptyList()
         usage = null
         updateDraft("")
+        val completed = mutableListOf<MessageActivity>()
+        var recordingThread: String? = null
         val startedAt = System.currentTimeMillis()
 
         try {
             assistant.beginOperation()
-            val cap = excerptLimit(attached,local != null || team.isNotEmpty())
+            val limited = if (team.isEmpty()) local != null else team.any { it.route.cli != null }
+            val cap = excerptLimit(attached, limited)
+            val budget = TextUploadBudget()
             val excerpts = StringBuilder()
             for (file in attached) {
                 activityStatus = "Preparing " + file.name
@@ -570,12 +585,16 @@ internal fun AiChatScreen(
                     fun stream() = requireNotNull(context.contentResolver.openInputStream(file.uri)) { "Reattach this file." }
                     if (file.kind == "text") {
                         excerpts.append("\nReference file ").append(file.name).append("\n")
-                            .append(stream().use { readExcerpt(it,cap) })
+                            .append(stream().use { if (limited) readExcerpt(it,cap) else budget.read(it) })
                     } else prepared += assistant.prepareMedia(provider,file.kind,file.mime,file.size,::stream)
                 }
             }
-            val taskText = safePrompt + excerpts
-            val question = shelf?.withSkills(taskText) ?: taskText
+            val question = withContext(Dispatchers.Default) {
+                val taskText = safePrompt + excerpts
+                shelf?.withSkills(taskText) ?: taskText
+            }
+            excerpts.clear()
+            excerpts.trimToSize()
             val thread = currentThread ?: withContext(Dispatchers.IO) {
                 conversationStore.createThread(workspaceId, safePrompt.take(80))
             }
@@ -605,18 +624,28 @@ internal fun AiChatScreen(
             }
             if (retry == null) messages = messages + userMessage
 
+            recordingThread = thread.id
             val trace = ActivityRecorder()
             var estimatedIn = 0L
-            val completed = mutableListOf<MessageActivity>()
             val linux = preferences.getBoolean("cli_debian", false)
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean): String {
                 val label = destination.label + " · " + destination.modelLabel
-                val tools = if (policy.blocked) enabledTools - ChatTool.TERMINAL else enabledTools
-                val host = latestAccess?.let { original -> original.copy(execute = { call ->
-                    val current = requireNotNull(latestAccess)
-                    check(current.directory == original.directory && current.editor == original.editor) { "Active workspace changed. Start a new request." }
-                    current.execute(call)
-                }) }
+                val tools = enabledTools
+                val host = latestAccess?.let { original ->
+                    fun current(): ChatAccess {
+                        val active = requireNotNull(latestAccess)
+                        check(active.directory == original.directory) { "Workspace changed. Start a new request." }
+                        return active
+                    }
+                    original.copy(execute = { call ->
+                        val active = current()
+                        if (call.tool == ChatTool.EDITOR || call.tool == ChatTool.REPLACE)
+                            check(original.editor == active.editor) { "Active file changed. Read it again." }
+                        active.execute(call)
+                    }, command = original.command?.let {
+                        { script, record -> requireNotNull(current().command).invoke(script, record) }
+                    })
+                }
                 return toolTurn(task, tools, label, host, { title, body, action ->
                     typing.reset(); streamedText = ""
                     activityStatus = title
@@ -624,19 +653,15 @@ internal fun AiChatScreen(
                 }, { item ->
                     completed += item
                     activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
-                }, command = { code, body ->
-                    typing.reset(); streamedText = ""
-                    activityStatus = "Command request"
-                    val signature = policy.signature(workspaceId, destination.id, destination.model,
-                        endpoint, host?.directory.orEmpty(), code)
-                    gate.command(policy, signature, body)
-                }, progress = { status ->
+                }, permissions = permissions, progress = { status ->
                     typing.reset()
                     streamedText = ""
                     activityStatus = status
                 }) { prompt ->
-                    val history = AiSecretRedactor.redact(historyContext).content.takeLast((219800 - prompt.length).coerceAtLeast(0))
-                    estimatedIn += (history.toByteArray().size + prompt.toByteArray().size + 3L) / 4L
+                    val history = AiSecretRedactor.redact(historyContext).content
+                    estimatedIn += withContext(Dispatchers.Default) {
+                        (history.toByteArray().size + prompt.toByteArray().size + 3L) / 4L
+                    }
                     val cli = destination.cli
                     if (cli != null) {
                         activityStatus = "Waiting for " + cli.title
@@ -698,6 +723,7 @@ internal fun AiChatScreen(
                     estimatedInputTokens = estimatedIn,
                 )
             }
+            recordingThread = null
             drafts.attachments.remove(thread.id)
             messages = messages + assistantMessage
             typing.raw = assistantMessage.content
@@ -722,6 +748,19 @@ internal fun AiChatScreen(
             chatError = error.message ?: "The AI request did not complete."
             if (streamedText.isBlank()) activityStatus = "Request failed"
         } finally {
+            // Keep completed actions visible even when the next model response fails or is stopped.
+            recordingThread?.takeIf { completed.isNotEmpty() }?.let { id ->
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching {
+                        val partial = withContext(Dispatchers.IO) {
+                            conversationStore.appendMessage(id, AiConversationRole.ASSISTANT,
+                                "Response interrupted. Review the actions already taken.", activity = completed,
+                                providerId = actualId, modelId = actualModel)
+                        }
+                        if (currentThread?.id == id) messages = messages + partial
+                    }.onFailure { chatError = "Could not save the completed actions. Check the project files." }
+                }
+            }
             sendingMessage = false
             if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                 assistant.releaseMedia(prepared)
@@ -799,6 +838,7 @@ internal fun AiChatScreen(
                 items(messages, key = { it.id }) { message ->
                     ChatMessageItem(
                         message = message,
+                        openFile = access?.openFile?.takeUnless { isSending || opening },
                         typing = typing.takeIf { it.finalId == message.id },
                         providerName = message.providerId?.let {
                             if (it == "team") "Team" else ChatRoute.cli(it)?.title ?: AiProvider.fromId(it).displayName
@@ -813,24 +853,25 @@ internal fun AiChatScreen(
                                 val host = latestAccess
                                 when {
                                     host == null -> open(message, code)
-                                    policy.blocked || ChatTool.TERMINAL !in enabledTools -> chatError = "Enable terminal requests in Tools first."
+                                    ChatTool.TERMINAL !in enabledTools -> chatError = "Enable terminal requests in Tools first."
                                     else -> sendJob = scope.launch {
                                         sendingMessage = true
                                         activityStatus = "Review command"
                                         try {
-                                            // Explicit review of a code block is always a one-time action.
-                                            if (gate.review("Run in terminal",
+                                            if (permissions.automatic(Grant.COMMAND) || gate.review("Run in terminal",
                                                 "Folder: " + host.directory + "\nCommands may change files or use the network.\n\n" + code,
-                                                "Allow once") && !policy.blocked) {
-                                                val output = host.execute(ToolCall(ChatTool.TERMINAL, code))
+                                                "Allow once")) {
+                                                val changes = mutableListOf<MessageActivity>()
+                                                val output = host.command?.invoke(code) { changes += it }
+                                                    ?: host.execute(ToolCall(ChatTool.TERMINAL, code))
                                                 commandReport = output.take(12000)
                                                 val event = MessageActivity(ActivityKind.COMMAND,
                                                     code.substringBefore(' ').substringBefore('\n').take(32),
                                                     succeeded = output.startsWith("Exit 0\n")).safe()
                                                 withContext(Dispatchers.IO) {
-                                                    conversationStore.addActivity(message.threadId, message.id, listOf(event))
+                                                    conversationStore.addActivity(message.threadId, message.id, listOf(event) + changes)
                                                 }
-                                                messages = messages.map { if (it.id == message.id) it.copy(activity = it.activity + event) else it }
+                                                messages = messages.map { if (it.id == message.id) it.copy(activity = it.activity + event + changes) else it }
                                             }
                                         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                         catch (e: Exception) { chatError = e.message ?: "Command failed" }
@@ -948,6 +989,8 @@ internal fun AiChatScreen(
                 onVoice = ::dictate,
                 onTerminal = access?.openTerminal,
                 onActions = { showTools = true },
+                permissionLabel = permissions.level.label,
+                onPermissions = { showPermissions = true },
                 toolsEnabled = enabledTools.isNotEmpty(),
                 onSkills = shelf?.let { { showSkills = true } },
                 onAgents = { showTeam = true },
@@ -966,7 +1009,15 @@ internal fun AiChatScreen(
     }
 
     gate.pending?.let { androidx.compose.runtime.key(it) { ReviewTool(it) } }
-    if (showPermissions) CommandSettings(preferences) { showPermissions = false }
+    if (showPermissions) PermissionDialog(permissions, { showPermissions = false }) { selected ->
+        permissions = selected
+        selected.save(preferences, activeWorkspaceId)
+        if (selected.level != AccessLevel.MODERATE) {
+            enabledTools = enabledTools + options.filter { selected.automatic(it.grant) }
+            preferences.edit().putStringSet(toolKey, enabledTools.map { it.name }.toSet()).apply()
+        }
+        showPermissions = false
+    }
     commandReport?.let { result ->
         AlertDialog(onDismissRequest = { commandReport = null }, title = { Text("Command result") },
             text = { SelectionContainer { Text(result,Modifier.verticalScroll(rememberScrollState()),fontFamily = FontFamily.Monospace) } },
@@ -980,9 +1031,10 @@ internal fun AiChatScreen(
     }
     if (showTools) ToolSettings(options, enabledTools, { selected ->
         enabledTools = selected
+        permissions.save(preferences, activeWorkspaceId)
         preferences.edit().putStringSet(toolKey, selected.map { it.name }.toSet()).apply()
         showTools = false
-    }, { showTools = false }, { showPermissions = true })
+    }, { showTools = false })
     if (showModelSheet || showKeyDialog || showProviders) {
         ChatModels(route, preferences, assistant, showKeyDialog,
             onSelect = { chosen ->
@@ -1209,6 +1261,7 @@ private fun HistoryDrawer(
 @Composable
 private fun ChatMessageItem(
     message: AiConversationMessage,
+    openFile: ((String) -> Unit)?,
     typing: ReplyTyping?,
     providerName: String,
     onCopy: () -> Unit,
@@ -1263,7 +1316,7 @@ private fun ChatMessageItem(
             }
             ChatTrace(message.activity)
             if (typing != null) TypedBody(typing,review) else MessageBody(message.content,review)
-            ChatTrace(message.activity, files = true)
+            ChatTrace(message.activity, files = true, openFile = openFile)
             val input = message.inputTokens?.toString() ?: message.estimatedInputTokens?.let { "~$it" } ?: "—"
             val output = message.outputTokens?.toString() ?: ("~" + (message.content.toByteArray().size + 3) / 4)
             Text("Input $input  ·  Output $output tokens", color = Lilac, style = MaterialTheme.typography.labelSmall)
@@ -1388,6 +1441,8 @@ private fun ChatComposer(
     onDocument: () -> Unit,
     hasFiles: Boolean,
     onActions: () -> Unit,
+    permissionLabel: String,
+    onPermissions: () -> Unit,
     toolsEnabled: Boolean,
     onVoice: () -> Unit,
     onTerminal: (() -> Unit)?,
@@ -1426,9 +1481,10 @@ private fun ChatComposer(
                     Text(label,Modifier.padding(start = 4.dp),fontSize = 11.sp, lineHeight = 14.sp)
                 }
             }
+            chip(permissionLabel, Icons.Filled.Tune, onPermissions)
+            chip("Tools",Icons.Outlined.ViewInAr,onActions)
             chip("Files", Icons.Outlined.AlternateEmail,onDocument)
             if (onTerminal != null) chip("Terminal",Icons.Outlined.Terminal,onTerminal)
-            chip("Tools",Icons.Outlined.ViewInAr,onActions)
             if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
             chip("Agents",Icons.Outlined.Group,onAgents)
         }

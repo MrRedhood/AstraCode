@@ -2,7 +2,7 @@ name: Android APKs
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   developer:
-    name: Developer APK and on-device Java compilation
+    name: Direct release and on-device Java compilation
     runs-on: ubuntu-24.04
     if: github.event_name != 'pull_request'
     timeout-minutes: 35
@@ -31,8 +31,8 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6
-      - name: Build developer runtime
-        run: ./gradlew -PastraDeveloper=true :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process
+      - name: Build online package runtime
+        run: ./gradlew -PastraOnlinePackages=true :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process
       - name: Enable KVM
         run: sudo chmod 666 /dev/kvm
       - name: Install OpenJDK and compile Java on Android
@@ -46,11 +46,11 @@ jobs:
           disk-size: 4096M
           script: bash tools/ci/test_jdk.sh
 
-      - name: Assemble developer release
-        run: ./gradlew -PastraDeveloper=true :app:assembleRelease --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process
+      - name: Assemble direct release
+        run: ./gradlew -PastraOnlinePackages=true :app:assembleRelease --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx5g -Pkotlin.compiler.execution.strategy=in-process
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: developer-signing-input
+          name: direct-release-signing-input
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 7

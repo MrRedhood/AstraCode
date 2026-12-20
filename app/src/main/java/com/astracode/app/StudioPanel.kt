@@ -447,7 +447,7 @@ private fun BundledTools() {
         Note(runtime.exceptionOrNull()?.message ?: "Bundled tools unavailable")
         return
     }
-    if (shell.developer) DeveloperPackages(shell) else Note("For OpenJDK and online packages, use AstraCode Developer in the main Android profile.")
+    if (shell.developer) DeveloperPackages(shell) else Note("For OpenJDK and online packages, use the direct release in the primary Android profile.")
     val catalog = remember(shell) { shell.catalog().filter { it.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9._+-]*")) } }
     var selected by remember { mutableStateOf(catalog.filter(shell::installed).toSet()) }
     var search by remember { mutableStateOf("") }

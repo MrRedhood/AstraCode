@@ -285,7 +285,7 @@ class WorkspaceAiAssistant(context: Context) {
         require(model.isNotBlank() && model.length <= MAX_MODEL_CHARS) {
             "Choose a valid model ID before sending a message"
         }
-        require(userMessage.isNotBlank() && userMessage.length <= 220000) {
+        require(userMessage.isNotBlank() && userMessage.length <= AI_UPLOAD_BYTES + 220_000) {
             "Enter a message before sending"
         }
         if (provider.customEndpoint) validateCustomBaseUrl(customBaseUrl)
@@ -299,7 +299,7 @@ class WorkspaceAiAssistant(context: Context) {
             appendLine("Latest user message:")
             append(userMessage.trim())
         }
-        require(requestText.length <= 220000) {
+        require(requestText.length <= AI_UPLOAD_BYTES + 220_000) {
             "The recent conversation context is too large for one request. Start a new conversation or shorten the attached text."
         }
         onEvent(AiStreamEvent.Status("Connecting to " + provider.displayName + "…"))
@@ -1719,8 +1719,8 @@ class WorkspaceAiAssistant(context: Context) {
         const val MAX_MODEL_CHARS = 256
         const val MAX_ENDPOINT_CHARS = 2_048
         const val MAX_FILES = 60
-        const val MAX_FILE_BYTES = 96 * 1024
-        const val MAX_CONTEXT_BYTES = 600L * 1024L
+        const val MAX_FILE_BYTES = AI_UPLOAD_BYTES
+        const val MAX_CONTEXT_BYTES = AI_UPLOAD_BYTES.toLong()
         const val MAX_CHANGES = 40
         const val MAX_PROPOSED_FILE_BYTES = 1_000_000
         const val MAX_PROPOSED_TOTAL_BYTES = 4L * 1024L * 1024L
@@ -1741,3 +1741,6 @@ class WorkspaceAiAssistant(context: Context) {
         )
     }
 }
+
+/** Shared UTF-8 budget for workspace context and API text attachments. */
+const val AI_UPLOAD_BYTES = 25 * 1024 * 1024

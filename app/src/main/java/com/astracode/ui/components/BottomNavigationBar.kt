@@ -31,8 +31,7 @@ internal fun AstraCodeBottomNav(
             Triple("Chat",Icons.Outlined.ChatBubbleOutline,Destination.CHAT),
             Triple("Agents",Icons.Outlined.Hub,Destination.AGENTS),
             Triple("Projects",Icons.Outlined.FolderOpen,Destination.PROJECTS),
-            Triple("Build",Icons.Outlined.PlayArrow,Destination.BUILD),
-            Triple("More",Icons.Outlined.GridView,Destination.MORE))
+            Triple("Build",Icons.Outlined.PlayArrow,Destination.BUILD))
         tabs.forEach { (title,icon,target) ->
             val active = (target == Destination.HOME && currentScreen == Screen.Editor) ||
                 (target == Destination.PROJECTS && currentScreen == Screen.Files)

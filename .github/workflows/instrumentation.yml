@@ -2,7 +2,7 @@ name: Instrumentation Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
   workflow_dispatch:
 

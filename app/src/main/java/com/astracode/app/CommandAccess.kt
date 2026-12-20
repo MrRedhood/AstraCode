@@ -1,68 +1,96 @@
 package com.astracode.app
 
 import android.content.SharedPreferences
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import java.security.MessageDigest
+import com.astracode.connectors.AiChangeOperation
 
-/** No command text is kept in preferences. Include the endpoint and directory in every grant. */
-internal class CommandAccess(private val prefs: SharedPreferences) {
-    val blocked get() = prefs.getBoolean("chat-shell-disabled",false)
-    private val grants get() = prefs.getStringSet("chat-shell-allowed",emptySet()).orEmpty()
-    val size get() = grants.size
+internal enum class AccessLevel(val label: String) {
+    MODERATE("Moderate"), FULL("Full Access"), CUSTOM("Custom")
+}
 
-    fun disable(value: Boolean) {
-        val edit = prefs.edit().putBoolean("chat-shell-disabled",value)
-        if (value) edit.remove("chat-shell-allowed")
-        edit.apply()
-    }
-    fun clear() { prefs.edit().remove("chat-shell-allowed").apply() }
+internal enum class Grant(val label: String) {
+    READ("Read files, drafts and logs"), WRITE("Create and edit files"),
+    MOVE("Move and rename files"), DELETE("Delete files"), WEB("Search and browse the web"),
+    COMMAND("Run commands and install packages")
+}
 
-    fun signature(workspace: String, route: String, model: String, endpoint: String, directory: String, script: String): String {
-        val text = listOf(workspace,route,model,endpoint,directory,script).joinToString("") { it.length.toString() + ":" + it }
-        return android.util.Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()),android.util.Base64.NO_WRAP)
+internal val ChatTool.grant get() = when (this) {
+    ChatTool.SEARCH, ChatTool.WEB -> Grant.WEB
+    ChatTool.LIST, ChatTool.READ, ChatTool.EDITOR, ChatTool.BUILD -> Grant.READ
+    ChatTool.CREATE, ChatTool.WRITE, ChatTool.REPLACE -> Grant.WRITE
+    ChatTool.MOVE -> Grant.MOVE
+    ChatTool.DELETE -> Grant.DELETE
+    ChatTool.TERMINAL, ChatTool.INSTALL -> Grant.COMMAND
+}
+
+internal data class ChatPermissions(
+    val level: AccessLevel = AccessLevel.MODERATE,
+    val grants: Set<Grant> = emptySet(),
+) {
+    fun automatic(grant: Grant) = level == AccessLevel.FULL || level == AccessLevel.CUSTOM && grant in grants
+
+    fun canApply(changes: List<AiChangeOperation>) = changes.isNotEmpty() && changes.all {
+        automatic(if (it == AiChangeOperation.DELETE) Grant.DELETE else Grant.WRITE)
     }
-    fun allowed(signature: String) = !blocked && signature in grants
-    fun remember(signature: String) {
-        if (!blocked) prefs.edit().putStringSet("chat-shell-allowed",(grants + signature).takeLastSet()).apply()
+
+    fun save(prefs: SharedPreferences, workspace: String) {
+        prefs.edit().putString("access-level-$workspace", level.name)
+            .putStringSet("access-grants-$workspace", grants.map { it.name }.toSet()).apply()
     }
-    private fun Set<String>.takeLastSet() = toList().takeLast(100).toSet()
+
+    companion object {
+        fun read(prefs: SharedPreferences, workspace: String): ChatPermissions {
+            val level = prefs.getString("access-level-$workspace", null)
+            val names = prefs.getStringSet("access-grants-$workspace", null).orEmpty()
+            return ChatPermissions(AccessLevel.entries.find { it.name == level } ?: AccessLevel.MODERATE,
+                Grant.entries.filter { it.name in names }.toSet())
+        }
+    }
 }
 
 @Composable
-internal fun CommandSettings(prefs: SharedPreferences, close: () -> Unit) {
-    val policy = remember(prefs) { CommandAccess(prefs) }
-    var blocked by remember { mutableStateOf(policy.blocked) }
-    var count by remember { mutableIntStateOf(policy.size) }
-    AlertDialog(onDismissRequest = close,title = { Text("Command permissions") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Note("These settings apply to AI requests in AstraCode chat across all models. Your own terminal input is separate.")
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("Allow command requests",Modifier.weight(1f))
-                    Switch(!blocked,{ enabled ->
-                        policy.disable(!enabled)
-                        blocked = policy.blocked
-                        count = policy.size
-                    },Modifier.testTag("chat-command-switch"))
-                }
-                if (!blocked) {
-                    Text("Ask before running",style = MaterialTheme.typography.titleSmall)
-                    Note("Allow once runs a command one time. Always allow remembers the exact command for that workspace, folder, provider and model. Commands run with app permissions and can access files and the network. Scripts may change between runs.")
-                    TextButton({ policy.clear(); count = 0 },enabled = count > 0) { Text("Forget saved commands ($count)") }
+internal fun PermissionDialog(current: ChatPermissions, close: () -> Unit, save: (ChatPermissions) -> Unit) {
+    var pending by remember { mutableStateOf(current) }
+    AlertDialog(onDismissRequest = close, title = { Text("AI permissions") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Note("Applies to all models in this project until you change it. Tool results go back to the active model automatically.")
+            AccessLevel.entries.forEach { level ->
+                Row(Modifier.fillMaxWidth().clickable { pending = pending.copy(level = level) }
+                    .testTag("access-${level.name}"), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(level == pending.level, null, Modifier.padding(12.dp))
+                    Text(level.label)
                 }
             }
-        },confirmButton = { TextButton(close) { Text("Done") } })
-}
-
-internal suspend fun ToolGate.command(policy: CommandAccess, signature: String, body: String): Boolean {
-    if (policy.blocked) return false
-    if (policy.allowed(signature)) return true
-    return review("Run in terminal",body,"Allow once", { policy.remember(signature) }) && !policy.blocked
+            when (pending.level) {
+                AccessLevel.MODERATE -> Note("Ask before each tool action and before applying a file plan.")
+                AccessLevel.FULL -> Note("Allow all tools and apply plans automatically, including file deletion.")
+                AccessLevel.CUSTOM -> {
+                    Note("Turn on automatic approval for each tool group. Other enabled tools ask first.")
+                    Grant.entries.forEach { grant ->
+                        val selected = grant in pending.grants
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(grant.label, Modifier.weight(1f))
+                            Switch(selected, { checked ->
+                                pending = pending.copy(grants = if (checked) pending.grants + grant else pending.grants - grant)
+                            }, Modifier.testTag("grant-${grant.name}"))
+                        }
+                    }
+                }
+            }
+            if (pending.automatic(Grant.COMMAND)) {
+                Text("Commands can read, change or delete any file the app can access and use the network, even when other switches are off.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }, confirmButton = { TextButton({ save(pending) }) { Text("Save") } },
+        dismissButton = { TextButton(close) { Text("Cancel") } })
 }

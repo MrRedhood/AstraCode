@@ -41,18 +41,18 @@ data class AiAgentProfile(
     val maxAgentTasks: Int = 4,
     val maxToolRounds: Int = 4,
     val maxParallelAgents: Int = 3,
-    val maxContextBytes: Long = 600L * 1024L,
+    val maxContextBytes: Long = AI_UPLOAD_BYTES.toLong(),
     val maxDependencyFileBytes: Int = 96 * 1024,
-    val maxDependencyContextBytes: Long = 600L * 1024L,
+    val maxDependencyContextBytes: Long = AI_UPLOAD_BYTES.toLong(),
 ) {
     init {
         require(workers.size <= 4)
         require(maxAgentTasks in 1..4)
         require(maxToolRounds in 0..8)
         require(maxParallelAgents in 1..3)
-        require(maxContextBytes in 1L..(4L * 1024L * 1024L))
+        require(maxContextBytes in 1L..AI_UPLOAD_BYTES.toLong())
         require(maxDependencyFileBytes in 1..(1024 * 1024))
-        require(maxDependencyContextBytes in 1L..(4L * 1024L * 1024L))
+        require(maxDependencyContextBytes in 1L..AI_UPLOAD_BYTES.toLong())
         require(allowedToolNames.all { it in AiToolRegistry.DEFAULT_TOOL_NAMES }) {
             "Agent profiles may only enable declared read-only workspace tools"
         }

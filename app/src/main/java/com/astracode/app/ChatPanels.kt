@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,7 +75,7 @@ internal fun ChatBar(
 @Composable
 private fun Foldout(title: String, icon: ImageVector, tag: String, caption: String = "", initial: Boolean = true,
     body: @Composable () -> Unit) {
-    var expanded by remember { mutableStateOf(initial) }
+    var expanded by rememberSaveable { mutableStateOf(initial) }
     Column(Modifier.fillMaxWidth().chatPane(8)) {
         Row(Modifier.fillMaxWidth().testTag(tag).clickable { expanded = !expanded }
             .background(Color(0xFF201F2B))
@@ -91,12 +92,24 @@ private fun Foldout(title: String, icon: ImageVector, tag: String, caption: Stri
 }
 
 @Composable
-internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false) {
-    val changes = events.filter { it.succeeded && it.kind in setOf(ActivityKind.CREATED,ActivityKind.EDITED,ActivityKind.REMOVED) }
-        .distinctBy { it.detail }
+internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, openFile: ((String) -> Unit)? = null) {
     if (files) {
-        if (changes.isNotEmpty()) Foldout("Files Changed (${changes.size})",Icons.Outlined.Layers,"chat-changes",initial = false) {
-            changes.forEach { Text(it.detail, Modifier.padding(horizontal = 12.dp,vertical = 5.dp),fontSize = 12.sp) }
+        val changes = events.filter { it.succeeded && it.kind in setOf(ActivityKind.CREATED,
+            ActivityKind.EDITED, ActivityKind.REMOVED, ActivityKind.MOVED, ActivityKind.DELETED) }
+            .associateBy { it.detail }.values
+        if (changes.isNotEmpty()) Foldout("Files changed (${changes.size})",Icons.Outlined.Layers,"chat-changes",initial = false) {
+            changes.forEach { item ->
+                val available = item.kind != ActivityKind.REMOVED && item.kind != ActivityKind.DELETED
+                Row(Modifier.fillMaxWidth().clickable(enabled = available && openFile != null) { openFile?.invoke(item.detail) }
+                    .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.detail, fontSize = 13.sp)
+                        Text(item.kind.label, color = Lilac, fontSize = 11.sp)
+                    }
+                    if (available) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
+                }
+            }
         }
         return
     }
@@ -170,12 +183,11 @@ internal fun ChatLookup(messages: List<AiConversationMessage>, activity: Boolean
 }
 
 @Composable
-internal fun ToolSettings(options: List<ChatTool>, selected: Set<ChatTool>, save: (Set<ChatTool>) -> Unit, close: () -> Unit, permissions: () -> Unit) {
+internal fun ToolSettings(options: List<ChatTool>, selected: Set<ChatTool>, save: (Set<ChatTool>) -> Unit, close: () -> Unit) {
     var pending by remember { mutableStateOf(selected) }
     AlertDialog(onDismissRequest = close, title = { Text("Chat tools") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Note("Agents can use up to $MAX_AGENT_STEPS tools per turn. Review commands and choose what output to share.")
-            TextButton(permissions) { Text("Command permissions") }
+            Note("Agents can use up to $MAX_AGENT_STEPS tools per turn. Disabled tools cannot be requested. Results are shared automatically.")
             options.forEach { tool ->
                 Row(Modifier.fillMaxWidth().clickable { pending = if (tool in pending) pending - tool else pending + tool }
                     .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

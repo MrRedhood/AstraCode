@@ -23,6 +23,9 @@ import com.astracode.buildengine.BuildDiagnosticSeverity
 import com.astracode.connectors.AiRecovery
 import com.astracode.connectors.ActivityRecorder
 import com.astracode.connectors.ActivityKind
+import com.astracode.connectors.AiChangeOperation
+import com.astracode.connectors.AI_UPLOAD_BYTES
+import com.astracode.filesystem.FileManagementSystem
 import com.astracode.connectors.AiStreamEvent
 import com.astracode.connectors.AiConversationRole
 import com.astracode.connectors.MessageActivity
@@ -67,6 +70,11 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithText("Close AI chat").assertIsDisplayed()
             composeRule.onNodeWithText("Provider connection").performClick()
             composeRule.onNodeWithText("Cancel").performClick()
+            composeRule.onNodeWithText("Moderate").performClick()
+            composeRule.onNodeWithTag("access-CUSTOM").performClick()
+            composeRule.onNodeWithTag("grant-WRITE").performScrollTo().performClick()
+            composeRule.onNodeWithText("Save").performClick()
+            assertTrue(ChatPermissions.read(preferences, "ui-test-workspace").automatic(Grant.WRITE))
             composeRule.onNodeWithText("Tools").performClick()
             composeRule.onNodeWithText("Web search").assertExists()
             composeRule.onNodeWithText("Turn off all").performScrollTo().performClick()
@@ -322,6 +330,7 @@ class AiChatScreenUiTest {
         val thread = store.createThread(workspace, "Sample conversation")
         try {
             prefs.edit().clear().putString("active_ai_thread_" + workspace,thread.id).commit()
+            var opened = ""
             store.appendMessage(thread.id,AiConversationRole.USER,"Add a dark theme to the project.")
             store.appendMessage(thread.id,AiConversationRole.ASSISTANT,
                 "## Theme updated\n\nThe **dark theme** now follows the *system setting*.\n\n- Updated \u0060style.css\u0060\n- Kept the existing layout\n\n```css\nbody { color: #ffffff; }\n```",
@@ -330,11 +339,13 @@ class AiChatScreenUiTest {
                     MessageActivity(ActivityKind.SUMMARY,"Check the page and update the theme while preserving the layout."),
                     MessageActivity(ActivityKind.READ,"index.html",5L),
                     MessageActivity(ActivityKind.EDITED,"style.css"),
+                    MessageActivity(ActivityKind.CREATED,"src/theme.kt"),
                 ))
             composeRule.setContent {
                 AstraCodeTheme {
                     AiChatScreen(workspace,assistant = assistant,conversationStore = store,
-                        preferences = prefs,onOpenWorkspacePlanner = {})
+                        preferences = prefs,onOpenWorkspacePlanner = {},
+                        access = ChatAccess(null,"project",{ "" },{},openFile = { opened = it }))
                 }
             }
             composeRule.waitUntil(10_000) {
@@ -346,7 +357,9 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithText("AI Thoughts").assertExists()
             composeRule.onNodeWithText("Input 218  ·  Output 94 tokens").assertExists()
             composeRule.onNodeWithTag("chat-changes").performClick()
-            composeRule.onNodeWithTag("chat-changes").performClick()
+            composeRule.onNodeWithText("src/theme.kt").performScrollTo().performClick()
+            composeRule.runOnIdle { assertEquals("src/theme.kt", opened) }
+            composeRule.onNodeWithTag("chat-changes").performScrollTo().performClick()
             composeRule.onNodeWithContentDescription("Expand code").performClick()
             composeRule.onNodeWithContentDescription("Close code").performClick()
             if (InstrumentationRegistry.getArguments().getString("captureSample") == "true") {
@@ -404,7 +417,7 @@ class AiChatScreenUiTest {
         },{})
         val answer = kotlinx.coroutines.runBlocking {
             toolTurn("verify result", setOf(ChatTool.TERMINAL), "Test",access,
-                { title,_,_ -> title == "Share result?" }, { steps += it },
+                { _,_,_ -> error("No second approval for output") }, { steps += it },
                 command = { line,_ -> approved += line; true }) { prompt ->
                 if (steps.size == 1) assertTrue("Exit 7" in prompt)
                 if (steps.size == commands.size) {
@@ -432,7 +445,7 @@ class AiChatScreenUiTest {
         val dir = java.io.File(context.cacheDir,"dev-check").apply { mkdirs() }
         java.io.File(dir,"Hello.java").writeText("""public class Hello { public static void main(String[] a) { System.out.println("Hello from AstraCode"); } }""")
         val runner = runtime.runner(dir)
-        val install = runner.execute("pkg install -y openjdk-17 make",timeoutMillis=750000)
+        val install = runner.execute(packageCommand("openjdk-17 make"),timeoutMillis=750000)
         assertTrue(("Install: " + install.standardOutput.takeLast(1500) + install.standardError.takeLast(2600)), install.succeeded)
         val run = runner.execute("make --version && javac Hello.java && java -cp . Hello",timeoutMillis=90000)
         assertTrue(run.standardError + run.standardOutput, run.succeeded && run.standardOutput.contains("Hello from AstraCode"))
@@ -481,18 +494,70 @@ class AiChatScreenUiTest {
     }
 
     @Test
-    fun rememberedCommandsAreScopedAndRevocable() {
+    fun permissionsAreScopedAndRevocable() {
         val prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("command-test",0)
         prefs.edit().clear().commit()
-        val policy = CommandAccess(prefs)
-        val key = policy.signature("w","p","m","url","cwd","pwd")
-        policy.remember(key)
-        assertTrue(CommandAccess(prefs).allowed(key))
-        assertTrue(!policy.allowed(policy.signature("w","p","m","url","cwd","pwd && ls")))
-        assertTrue(!policy.allowed(policy.signature("w","p","other","url","cwd","pwd")))
-        policy.disable(true)
-        policy.disable(false)
-        assertTrue(!policy.allowed(key))
+        val custom = ChatPermissions(AccessLevel.CUSTOM, setOf(Grant.WRITE))
+        custom.save(prefs, "w")
+        assertEquals(custom, ChatPermissions.read(prefs, "w"))
+        assertTrue(!ChatPermissions.read(prefs, "other").automatic(Grant.WRITE))
+        assertTrue(custom.canApply(listOf(AiChangeOperation.CREATE, AiChangeOperation.MODIFY)))
+        assertTrue(!custom.canApply(listOf(AiChangeOperation.CREATE, AiChangeOperation.DELETE)))
+        assertTrue(!custom.automatic(Grant.COMMAND))
+        ChatPermissions(AccessLevel.FULL).save(prefs, "w")
+        assertTrue(ChatTool.entries.all { ChatPermissions.read(prefs, "w").automatic(it.grant) })
+        ChatPermissions().save(prefs,"w")
+        assertTrue(Grant.entries.none { ChatPermissions.read(prefs, "w").automatic(it) })
+    }
+
+    @Test
+    fun workspaceToolsCreateMoveEditAndRecoverWithoutSharingPrompts() {
+        val root = java.nio.file.Files.createTempDirectory(ApplicationProvider.getApplicationContext<Context>()
+            .cacheDir.toPath(), "chat-test")
+        try {
+            FileManagementSystem(root).use { files ->
+                val access = ChatAccess(null, root.toString(), { changeChatFile(files, it) }, {})
+                val calls = listOf(
+                    """ASTRA_TOOL {"name":"CREATE","input":"src/a.txt","replacement":"hello"}""",
+                    """ASTRA_TOOL {"name":"MOVE","input":"src/a.txt","replacement":"out/b.txt"}""",
+                    """ASTRA_TOOL {"name":"WRITE","input":"out/b.txt","replacement":"edited"}""",
+                    """ASTRA_TOOL {"name":"DELETE","input":"out/b.txt"}"""
+                )
+                val actions = mutableListOf<MessageActivity>()
+                var prompts = 0
+                kotlinx.coroutines.runBlocking {
+                    toolTurn("change",ChatTool.entries.toSet(),"test",access,
+                        { title,_,_ -> prompts++; assertEquals(ChatTool.DELETE.label,title); true },
+                        { actions += it }, permissions = ChatPermissions(AccessLevel.CUSTOM, setOf(Grant.WRITE, Grant.MOVE))) {
+                        if (actions.size == 1) assertTrue("Created src/a.txt" in it)
+                        calls.getOrNull(actions.size) ?: "Done"
+                    }
+                }
+                assertEquals(1, prompts)
+                assertEquals(listOf(ActivityKind.CREATED, ActivityKind.MOVED, ActivityKind.EDITED, ActivityKind.REMOVED),
+                    actions.map { it.kind })
+                assertTrue(actions.all { it.succeeded })
+                assertTrue(!files.exists("out/b.txt"))
+                assertTrue(runCatching { changeChatFile(files, ToolCall(ChatTool.CREATE, "../oops", "bad")) }.isFailure)
+                assertTrue(runCatching { packageCommand("git; touch invalid") }.isFailure)
+                val before = chatSnapshot(files)
+                java.io.File(root.toFile(),"out/result.txt").writeText("OK")
+                val created = chatChanges(before, chatSnapshot(files)).single()
+                assertEquals("out/result.txt", created.detail)
+                assertEquals(ActivityKind.CREATED, created.kind)
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test
+    fun uploadBudgetChecksExactBoundaryAndUnknownLengths() {
+        val route = ChatRoute(com.astracode.connectors.AiProvider.OPENAI, "model")
+        val exact = ChatFile(android.net.Uri.parse("content://test/example"), "example.txt", "text/plain", 25L*1024*1024)
+        assertEquals(null, fileProblem(listOf(exact), route, false))
+        assertTrue(fileProblem(listOf(exact, exact.copy(size = 1L)), route, false) != null)
+        assertEquals(AI_UPLOAD_BYTES, excerptLimit(listOf(exact), false))
+        val text = "abc ".repeat(160000)
+        assertEquals(text, TextUploadBudget().read(text.byteInputStream()))
     }
 
     @Test

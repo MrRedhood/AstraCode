@@ -32,7 +32,7 @@ _astra_offline() {
            [[ $action == help ]] ;;
     esac
 }
-# Developer edition only. Keep the core shell usable if the network is offline.
+# Direct distribution only. Keep the core shell usable if the network is offline.
 _astra_activate() {
     export PREFIX=/data/data/com.astracode/tx/usr
     export PATH="$PREFIX/bin:$ASTRA_CORE/bin:/system/bin:/system/xbin"
@@ -56,7 +56,7 @@ _astra_bootstrap() (
     set -eo pipefail
     root=/data/data/com.astracode/tx
     if [[ -x $root/usr/bin/apt-get ]]; then exit 0; fi
-    [[ -n $ASTRA_APK ]] || { echo 'Online packages require the AstraCode Developer APK.' >&2; exit 1; }
+    [[ -n $ASTRA_APK ]] || { echo 'Online packages require the direct release in the primary Android profile.' >&2; exit 1; }
     echo 'Preparing the signed package tools…'
     /system/bin/mkdir -p "$root"
     temp=$(/system/bin/mktemp -d "$root/install.XXXXXXXX")

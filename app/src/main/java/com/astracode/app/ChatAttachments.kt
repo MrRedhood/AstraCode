@@ -29,7 +29,8 @@ internal data class ChatFile(val uri: Uri, val name: String, val mime: String, v
     }
     fun label(context: Context) = "$name · " + (size?.let { Formatter.formatFileSize(context,it) } ?: "unknown size")
     fun warning(context: Context, textLimit: Int) = label(context) + "\n" + when (kind) {
-        "text" -> "Text or code uses input tokens. Up to $textLimit UTF-8 bytes will be shared. Larger files use the beginning only."
+        "text" -> if (textLimit == AI_UPLOAD_BYTES) "Text and code share a 25 MiB budget. Model context limits apply."
+            else "CLI requests include up to $textLimit UTF-8 bytes from the start of this file."
         "image" -> "Image usage depends on resolution and model."
         "video" -> "Video consumes quota for frames, duration and audio. A large clip can exhaust your quota."
         "audio" -> "Longer audio uses more model quota."
@@ -68,6 +69,9 @@ internal fun readExcerpt(input: InputStream, limit: Int): String {
 }
 
 internal fun fileProblem(files: List<ChatFile>, route: ChatRoute, comparing: Boolean): String? {
+    val text = files.filter { it.kind == "text" }
+    if (text.any { (it.size ?: 0L) > AI_UPLOAD_BYTES } || text.sumOf { it.size ?: 0L } > AI_UPLOAD_BYTES)
+        return "Choose text files totaling 25 MiB or less."
     val media = files.filter { it.kind != "text" }
     if (media.isEmpty()) return null
     if (media.any { it.kind == "binary" }) return "Remove unsupported binary files before sending."
@@ -82,7 +86,26 @@ internal fun fileProblem(files: List<ChatFile>, route: ChatRoute, comparing: Boo
 }
 
 internal fun excerptLimit(files: List<ChatFile>, limited: Boolean): Int =
-    (if (limited) 26000 else 128 * 1024) / files.count { it.kind == "text" }.coerceAtLeast(1)
+    if (limited) 26000 / files.count { it.kind == "text" }.coerceAtLeast(1) else AI_UPLOAD_BYTES
+
+/** Bound actual bytes too. A document provider can omit or misreport its size. */
+internal class TextUploadBudget {
+    private var remaining = AI_UPLOAD_BYTES
+    fun read(input: InputStream): String {
+        val bytes = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(32 * 1024)
+        while (true) {
+            val count = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
+            if (count < 0) break
+            require(count in 1..remaining) { "Choose text files totaling 25 MiB or less." }
+            bytes.write(buffer, 0, count)
+            remaining -= count
+        }
+        val text = bytes.toString("UTF-8")
+        require('\u0000' !in text && text.isNotBlank()) { "Choose a nonempty UTF-8 file." }
+        return AiSecretRedactor.redact(text).content
+    }
+}
 
 @Composable
 internal fun AttachmentStrip(files: List<ChatFile>, enabled: Boolean, remove: (ChatFile) -> Unit) {
@@ -102,7 +125,7 @@ internal fun AttachmentConsent(files: List<ChatFile>, route: ChatRoute, team: Li
     close: () -> Unit, send: () -> Unit) {
     val context = LocalContext.current
     val problem = fileProblem(files, route, team.isNotEmpty())
-    val limit = excerptLimit(files,route.cli != null || team.isNotEmpty())
+    val limit = excerptLimit(files,if (team.isEmpty()) route.cli != null else team.any { it.route.cli != null })
     AlertDialog(onDismissRequest = close,title = { Text("Review model quota") },text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Sending to " + if (team.isEmpty()) route.label + " · " + route.modelLabel else team.joinToString { it.label })
