@@ -34,6 +34,12 @@ while IFS= read -r deb; do
         (cd "$dir" && find . -type f ! -path './DEBIAN/*' -printf '%P\0' | xargs -0 -r md5sum) > "$stage/sums"
         mv "$stage/sums" "$dir/DEBIAN/md5sums"
     fi
+    # Some Termux archives store maintainer scripts as 0644. dpkg-deb
+    # requires executable scripts on rebuild. Never follow links here.
+    chmod 0755 "$dir/DEBIAN"
+    for script in "$dir"/DEBIAN/{preinst,postinst,prerm,postrm,config}; do
+        if [[ -f $script && ! -L $script ]]; then chmod 0755 "$script"; fi
+    done
     dpkg-deb --root-owner-group -Zgzip -z1 -b "$dir" "$stage/out.deb" </dev/null >/dev/null
     mv -f "$stage/out.deb" "$deb"
     rm -rf "$dir"
