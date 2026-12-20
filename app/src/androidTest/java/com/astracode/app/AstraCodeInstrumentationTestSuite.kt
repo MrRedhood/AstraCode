@@ -13,5 +13,6 @@ import org.junit.runners.Suite
     StudioDeviceTest::class,
     LocalAgentsUiTest::class,
     DevelopmentUiTest::class,
+    BuiltAppPreviewUiTest::class,
 )
 class AstraCodeInstrumentationTestSuite

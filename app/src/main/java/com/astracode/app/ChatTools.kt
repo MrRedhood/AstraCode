@@ -110,7 +110,7 @@ internal data class ChatAccess(
     val privateProject: Boolean = true,
     val shelf: ExtensionShelf? = null,
     val develop: ((String) -> Unit)? = null,
-    val checkpoint: (suspend () -> Unit)? = null,
+    val checkpoint: (suspend (Set<String>, String) -> Unit)? = null,
     val jump: ((String,Int) -> Unit)? = null,
     val command: (suspend (String, (MessageActivity) -> Unit) -> String)? = null,
 )
@@ -175,6 +175,7 @@ internal class ToolSession(
     val permissions: ChatPermissions, val progress: (String) -> Unit,
     val command: (suspend (String, String) -> Boolean)? = null
 ) {
+    private val checkpointId = java.util.UUID.randomUUID().toString()
     // A fresh stack for every invocation. No job or prior exit code is reused.
     suspend fun run(call: ToolCall, step: Int = 0): ToolOutcome? {
         currentCoroutineContext().ensureActive()
@@ -237,7 +238,12 @@ internal class ToolSession(
         val start = android.os.SystemClock.elapsedRealtime()
         val result = try {
             if (tool in setOf(ChatTool.CREATE,ChatTool.WRITE,ChatTool.MOVE,ChatTool.DELETE,ChatTool.REPLACE)) {
-                access?.checkpoint?.invoke()
+                val paths = when (tool) {
+                    ChatTool.MOVE -> setOf(call.input, call.replacement)
+                    ChatTool.REPLACE -> setOfNotNull(access?.editor)
+                    else -> setOf(call.input)
+                }
+                access?.checkpoint?.invoke(paths, checkpointId)
             }
             when (tool) {
                 ChatTool.CATALOG -> requireNotNull(access?.shelf).catalog(call.input)

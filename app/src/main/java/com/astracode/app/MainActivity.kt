@@ -1550,7 +1550,7 @@ private fun FileManagementScreen(
 
         scope.launch {
             val result = runCatchingCancellable {
-                development.saveAutomaticCheckpoint()
+                development.saveAutomaticCheckpoint(affected, java.util.UUID.randomUUID().toString())
                 withContext(Dispatchers.IO) {
                     val before = linkedMapOf<String, String?>()
                     val createdDirectories = mutableListOf<String>()

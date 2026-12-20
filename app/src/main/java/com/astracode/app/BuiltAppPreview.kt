@@ -42,7 +42,7 @@ internal fun previewOutputs(root: File): List<File> {
     }.distinct().sortedByDescending { it.lastModified() }.take(20)
 }
 
-private suspend fun digestStream(input: InputStream, output: java.io.OutputStream? = null): String {
+internal suspend fun digestStream(input: InputStream, output: java.io.OutputStream? = null): String {
     val digest = MessageDigest.getInstance("SHA-256")
     val block = ByteArray(65536)
     var size = 0L
@@ -147,7 +147,10 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
         results = withContext(Dispatchers.IO) {
             val root = (storage as? FileManagementSystem)?.rootDirectory?.toFile()
             val cache = artifact?.takeIf { it.isFile && it.extension == "apk" }
-            (listOfNotNull(cache) + root?.let { previewOutputs(it) }.orEmpty()).distinct()
+            val outputs = try { root?.let { previewOutputs(it) }.orEmpty() }
+                catch (_: java.io.IOException) { emptyList() }
+                catch (_: SecurityException) { emptyList() }
+            (listOfNotNull(cache) + outputs).distinct()
         }
     }
     Note("Runs the real app through Android. A new installation or update stays on this device. Only install builds you trust.")
@@ -162,8 +165,10 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
             (if (file == artifact || root == null) file.name else file.relativeToOrNull(root)?.path ?: file.name) +
                 " · " + (file.length()/1024) + " KiB",{
                 choose {
-                    require(file.canonicalFile == file.absoluteFile) { "Build path changed. Rescan first." }
-                    file.inputStream()
+                    // Android 8 can alias /data/user/0 to /data/data. Resolve only the trusted cache root.
+                    val expected = if (file == artifact) File(context.cacheDir.canonicalFile,file.name) else file.absoluteFile
+                    require(file.canonicalFile == expected) { "Build path changed. Rescan first." }
+                    Files.newInputStream(expected.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)
                 }
             })
     }

@@ -81,6 +81,18 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
     @Composable fun button(label: String, action: () -> Unit) {
         OutlinedButton(action,enabled = idle) { Text(label) }
     }
+    @Composable fun page(rows: List<Revision>): List<Revision> {
+        val count = 30
+        if (rows.size <= count) return rows
+        var offset by remember(rows) { mutableIntStateOf(0) }
+        val end = minOf(offset + count,rows.size)
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            TextButton({ offset -= count },enabled = offset > 0) { Text("Previous") }
+            Text("${offset+1}–$end of ${rows.size}")
+            TextButton({ offset += count },enabled = end < rows.size) { Text("Next") }
+        }
+        return rows.subList(offset,end)
+    }
     SectionHeading(if (editor) "Source tools" else "Autonomous project")
     Text(run.status,style = MaterialTheme.typography.titleMedium)
     if (run.active) {
@@ -122,7 +134,7 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
             button("Workers · " + run.parallel) { run.parallel = run.parallel%3+1 }
             button("Minutes · " + run.minutes) { run.minutes = when(run.minutes) { 15 -> 30; 30 -> 5; else -> 15 } }
         }
-        Row { Checkbox(run.lowPower,{ run.lowPower = it },enabled = idle); Text("Pause new work below 15% battery",Modifier.padding(top=12.dp)) }
+        Row { Checkbox(run.lowPower,{ run.lowPower = it },enabled = idle); Text("Stop before the next step below 15% battery",Modifier.padding(top=12.dp)) }
         Note("Up to 24 model calls per run. API usage may cost money.")
         Button({ start("Development") { develop() } },Modifier.fillMaxWidth().testTag("develop-project"),enabled = idle && !run.pending) {
             Text("Plan, build and test")
@@ -145,10 +157,14 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
                 require(query.isNotEmpty())
                 reviewMode = null
                 preview = withContext(Dispatchers.IO) {
+                    var bytes = 0L
                     projectSources(storage).filterValues { query in it }.map { (path,text) ->
                         val count = Regex(Regex.escape(query)).findAll(text).count()
                         require(text.length.toLong() + count.toLong() * (replacement.length - query.length) <= 524288)
-                        Revision(path,text,text.replace(query,replacement))
+                        val next = text.replace(query,replacement)
+                        bytes += next.toByteArray().size
+                        require(bytes <= 4194304) { "Split replacements into smaller batches" }
+                        Revision(path,text,next)
                     }
                 }
                 event("Matched " + preview.size + " files")
@@ -178,7 +194,7 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
     }
     if (run.preview.isNotEmpty()) {
         SectionHeading("Review · " + run.preview.size + " files")
-        run.preview.forEach { row ->
+        page(run.preview).forEach { row ->
             ActionRow(row.path,"Show changed lines",{ expanded = if (expanded == row.path) null else row.path })
             if (expanded == row.path) SelectionContainer { Text(row.diff(),fontFamily = FontFamily.Monospace) }
         }
@@ -200,12 +216,12 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
         button("Discard preview") { run.preview = emptyList(); run.reviewMode = null }
     }
     SectionHeading("Source history")
-    Note("One encrypted checkpoint per project. Covers supported text files up to 512 KiB each and 4 MiB total. Binary, credential and generated files are excluded.")
+    Note("One encrypted checkpoint per project. Chat saves affected paths only. Project checkpoints cover supported text files up to 512 KiB each and 4 MiB total. Binary, credential and generated files are excluded.")
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         button("New checkpoint") { start("Checkpoint") { checkpoint() } }
         button("Compare with checkpoint") { start("Compare") { inspect() } }
     }
-    run.changes.take(100).forEach { row ->
+    page(run.changes).forEach { row ->
         ActionRow(row.path,"Review changes",{ expanded = if (expanded == row.path) null else row.path })
         if (expanded == row.path) {
             SelectionContainer { Text(row.diff(),fontFamily = FontFamily.Monospace) }

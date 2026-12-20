@@ -179,11 +179,28 @@ internal class DevelopmentRun(
         }
         return cleaned(reply)
     }
-    suspend fun saveAutomaticCheckpoint() {
+    // Keep the first version of each affected path for this turn, including absent files.
+    // A project-wide scan would block ordinary chat edits in large workspaces.
+    suspend fun saveAutomaticCheckpoint(paths: Set<String>, id: String) = queue.withLock {
         check(!pending && !active) { "Review project recovery or finish the active task first" }
         withContext(Dispatchers.IO) {
-            val files = projectSources(storage)
-            records.save("checkpoint",files + ("@time" to System.currentTimeMillis().toString()))
+            check(records.read("pending").isEmpty()) { "Recover the interrupted transaction first" }
+            val snapshot = records.read("checkpoint").takeIf { it["@turn"] == id }.orEmpty().toMutableMap()
+            val seen = snapshot["@paths"]?.lines()?.toMutableSet() ?: linkedSetOf()
+            for (path in paths) {
+                if (!isAiWorkspaceTextFile(path) || path in seen || path.any(Char::isISOControl)) continue
+                val old = try { projectText(storage,path) } catch (_: IllegalArgumentException) { continue }
+                seen += path
+                if (old != null) snapshot[path] = old
+            }
+            if (seen.isEmpty()) return@withContext
+            require(seen.size <= 2000 && snapshot.values.sumOf { it.toByteArray().size } <= 4194304) {
+                "Split these edits into smaller requests"
+            }
+            snapshot["@paths"] = seen.joinToString("\n")
+            snapshot["@turn"] = id
+            snapshot["@time"] = System.currentTimeMillis().toString()
+            records.save("checkpoint", snapshot)
         }
         changes = emptyList()
     }
@@ -200,7 +217,12 @@ internal class DevelopmentRun(
         changes = withContext(Dispatchers.IO) {
             val old = records.read("checkpoint")
             require("@time" in old) { "No saved checkpoint" }
-            sourceChanges(old - "@time",projectSources(storage))
+            val paths = old["@paths"]?.lines()
+            if (paths == null) sourceChanges(old - "@time",projectSources(storage))
+            else paths.mapNotNull { path ->
+                val current = projectText(storage,path)
+                if (current == old[path]) null else Revision(path,old[path],current)
+            }
         }
     }
     suspend fun applyBatch(batch: List<Revision>, aiEdit: Boolean) {

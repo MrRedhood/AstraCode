@@ -103,6 +103,33 @@ class DevelopmentUiTest {
         } finally { root.toFile().deleteRecursively() }
     }
 
+    @Test fun chatCheckpointTracksOnlyTouchedFilesAndKeepsOriginal() {
+        val root = Files.createTempDirectory(context.cacheDir.toPath(),"checkpoint")
+        val id = UUID.randomUUID().toString()
+        try {
+            FileManagementSystem(root).use { storage ->
+                val prefs = context.getSharedPreferences("development-test",Context.MODE_PRIVATE)
+                val run = DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex())
+                storage.writeText("a.kt","original")
+                runBlocking {
+                    run.load()
+                    run.saveAutomaticCheckpoint(setOf("a.kt"),"one")
+                    storage.writeText("a.kt","intermediate")
+                    storage.writeText("unrelated.kt","unrelated")
+                    run.saveAutomaticCheckpoint(setOf("a.kt","new.kt"),"one")
+                    storage.writeText("new.kt","created")
+                    storage.writeText("a.kt","final")
+                    run.inspect()
+                    assertEquals(setOf(Revision("a.kt","original","final"),Revision("new.kt",null,"created")),run.changes.toSet())
+                    run.applyBatch(run.changes.map { it.reverse() },false)
+                    assertEquals("original",storage.readText("a.kt").text)
+                    assertEquals("unrelated",storage.readText("unrelated.kt").text)
+                    assertFalse(storage.exists("new.kt"))
+                }
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     @Test fun previewFindsArtifactsAndRestrictsSharedFiles() {
         val root = Files.createTempDirectory(context.cacheDir.toPath(),"outputs").toFile()
         try {
@@ -111,7 +138,7 @@ class DevelopmentUiTest {
             apk.writeText("invalid")
             root.resolve("app/build/outputs/apk/androidTest").mkdir()
             root.resolve("app/build/outputs/apk/androidTest/test.apk").writeText("ignore")
-            assertEquals(listOf(apk),previewOutputs(root))
+            assertEquals(listOf(apk.canonicalFile),previewOutputs(root))
             val authority = context.packageName + ".previewfiles"
             assertTrue(runCatching { FileProvider.getUriForFile(context,authority,apk) }.isFailure)
             runBlocking {
@@ -124,6 +151,12 @@ class DevelopmentUiTest {
                     assertEquals("content",uri.scheme)
                     assertEquals(64,item.digest.length)
                     assertNull(matchingLaunch(context,item.copy(digest = "wrong")))
+                    val installed = File(context.applicationInfo.sourceDir)
+                    val digest = installed.inputStream().use { digestStream(it) }
+                    val own = item.copy(packageName = context.packageName, digest = digest)
+                    assertEquals(context.packageName,matchingLaunch(context,own)?.component?.packageName)
+                    assertNull(matchingLaunch(context,own.copy(digest = "wrong")))
+                    assertTrue(runCatching { stagePreview(context) { installed.inputStream() } }.isFailure)
                 } finally { item.file.delete() }
             }
         } finally { root.deleteRecursively() }

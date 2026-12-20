@@ -44,7 +44,7 @@ internal fun layoutModel(path: String, source: String): VisualNode {
     } else {
         require(path.endsWith(".kt")) { "Select a Kotlin or layout XML file" }
         val stack = mutableListOf(0 to root)
-        val pattern = Regex("""\b(Column|LazyColumn|Row|LazyRow|Box|Card|Surface|Button|TextButton|OutlinedButton|Text|TextField|OutlinedTextField|Image|Switch|Checkbox|Spacer)\s*\(|[{}]""")
+        val pattern = Regex("""\b(Column|LazyColumn|Row|LazyRow|Box|Card|Surface|Button|TextButton|OutlinedButton|Text|TextField|OutlinedTextField|Image|Switch|Checkbox|Spacer)\s*(?:\(|(?=\{))|[{}]""")
         var depth = 0
         var waiting: VisualNode? = null
         val filtered = source.replace(Regex("""//[^\n]*|/\*[\s\S]*?\*/"""),"")
@@ -68,7 +68,7 @@ internal fun layoutModel(path: String, source: String): VisualNode {
                 else -> {
                     require(++count <= 120) { "Preview up to 120 components" }
                     val start = match.range.last+1
-                    val args = filtered.substring(start,minOf(start+480,filtered.length)).substringBefore(')')
+                    val args = if (!match.value.endsWith('(')) "" else filtered.substring(start,minOf(start+480,filtered.length)).substringBefore(')')
                     val label = Regex("\"([^\"]*)\"").find(args)?.groupValues?.get(1).orEmpty()
                     val node = VisualNode(tag,label,args,tag.endsWith("Row"))
                     stack.last().second.children += node
@@ -92,7 +92,7 @@ private fun VisualElement(node: VisualNode, select: (VisualNode) -> Unit) {
         node.tag.equals("Checkbox",true) -> Checkbox(false,{ select(node) },style)
         node.tag == "Spacer" -> Spacer(Modifier.height(12.dp))
         node.children.isEmpty() -> Text(caption,style.padding(6.dp))
-        node.horizontal -> Row(style.horizontalScroll(rememberScrollState())) { node.children.forEach { VisualElement(it,select) } }
+        node.horizontal -> Row(style.widthIn(max = 1000.dp).horizontalScroll(rememberScrollState())) { node.children.forEach { VisualElement(it,select) } }
         else -> Column(style.border(1.dp,Color.Gray.copy(alpha=.25f)).padding(6.dp)) {
             node.children.forEach { VisualElement(it,select) }
         }
