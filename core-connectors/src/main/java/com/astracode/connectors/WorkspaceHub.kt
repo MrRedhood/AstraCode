@@ -25,7 +25,7 @@ class WorkspaceHub(context: Context) {
         return user
     }
 
-    private fun request(path: String, token: String?): String {
+    private fun request(path: String, token: String?, payload: JSONObject? = null): String {
         val connection = URL("https://api.github.com/$path").openConnection() as HttpsURLConnection
         return try {
             connection.instanceFollowRedirects = false
@@ -35,6 +35,12 @@ class WorkspaceHub(context: Context) {
             connection.setRequestProperty("X-GitHub-Api-Version", "2026-03-10")
             connection.setRequestProperty("User-Agent", "AstraCode-Android")
             if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
+            if (payload != null) {
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type","application/json")
+                connection.outputStream.use { it.write(payload.toString().toByteArray()) }
+            }
             when (val code = connection.responseCode) {
                 200 -> Unit
                 401 -> error("GitHub token invalid or expired")
@@ -54,6 +60,27 @@ class WorkspaceHub(context: Context) {
                 out.toString("UTF-8")
             }
         } finally { connection.disconnect() }
+    }
+
+    private fun slug(repo: String) = requireNotNull(ProjectClone.githubUrl(repo)) { "Enter owner/repository" }
+        .removePrefix("https://github.com/").removeSuffix(".git")
+
+    fun dispatch(repo: String, workflow: String, ref: String): Long {
+        require(workflow.matches(Regex("[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,100}[.]ya?ml"))) { "Enter a workflow filename" }
+        require(ref.matches(Regex("[a-zA-Z0-9_./-]{1,150}")) && ".." !in ref)
+        val response = request("repos/" + slug(repo) + "/actions/workflows/$workflow/dispatches",
+            requireNotNull(vault.read()) { "Connect a GitHub token with Actions write access" },JSONObject().put("ref",ref))
+        return JSONObject(response).getLong("workflow_run_id")
+    }
+    fun runStatus(repo: String, id: Long): String {
+        require(id > 0)
+        val response = JSONObject(request("repos/" + slug(repo) + "/actions/runs/$id",vault.read()))
+        return if (response.isNull("conclusion")) response.getString("status") else response.getString("conclusion")
+    }
+    fun catalogFile(repo: String): String {
+        val item = JSONObject(request("repos/" + slug(repo) + "/contents/astracode.json",vault.read()))
+        require(item.optString("type") == "file" && item.getInt("size") in 1..262144)
+        return java.util.Base64.getMimeDecoder().decode(item.getString("content")).decodeToString(throwOnInvalidSequence = true)
     }
 
     fun installSkills(repo: String, selection: String, save: (SkillDocument) -> Boolean): String {

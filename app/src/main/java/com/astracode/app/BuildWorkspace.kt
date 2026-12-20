@@ -1,0 +1,121 @@
+package com.astracode.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.astracode.connectors.*
+import kotlinx.coroutines.*
+
+internal val environments = linkedMapOf(
+    "Check environment" to """uname -m
+for tool in java javac gradle aapt2 flutter dart python node npm git; do command -v "${'$'}tool" || echo "Missing ${'$'}tool"; done
+echo "SDK ${'$'}ANDROID_HOME"
+ls "${'$'}ANDROID_HOME/platforms" "${'$'}ANDROID_HOME/build-tools" 2>/dev/null || echo "No SDK installed"
+du -sh "${'$'}GRADLE_USER_HOME" 2>/dev/null || true
+df -h "${'$'}HOME" """.trim(),
+    "Select JDK 17" to """pkg install -y openjdk-17 && echo 17 > "${'$'}HOME/.astra-jdk" && _astra_project_env && javac -version""",
+    "Select JDK 21" to """pkg install -y openjdk-21 && echo 21 > "${'$'}HOME/.astra-jdk" && _astra_project_env && javac -version""",
+    "Gradle" to "pkg install -y gradle && gradle --version",
+    "Android SDK 36" to "pkg install -y openjdk-17 curl unzip coreutils aapt2 apksigner && astra_sdk",
+    "Flutter SDK" to "pkg install -y flutter && flutter doctor -v",
+    "Node.js and npm" to "pkg install -y nodejs-lts && node --version && npm --version",
+    "Python virtual environment" to "pkg install -y python && python -m venv .venv && .venv/bin/python --version",
+    "Git and OpenSSH" to "pkg install -y git openssh && git --version && ssh -V",
+    "Check Gradle wrapper" to "sh gradlew --version && sh gradlew --build-cache --max-workers=2 tasks"
+)
+
+@Composable
+internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: Boolean) {
+    val context = LocalContext.current
+    val hub = remember { WorkspaceHub(context) }
+    val key = "workflow_" + run.workspace
+    val prefs = run.prefs
+    var repo by remember { mutableStateOf(prefs.getString(key,"").orEmpty()) }
+    var workflow by remember { mutableStateOf(prefs.getString(key+"_file","build.yml").orEmpty()) }
+    var ref by remember { mutableStateOf(prefs.getString(key+"_ref","main").orEmpty()) }
+    var last by remember { mutableLongStateOf(prefs.getLong(key+"_id",0)) }
+    var expanded by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<String?>(null) }
+    var cache by remember { mutableStateOf(true) }
+    val label = if (tools) "Local environments" else "GitHub Actions fallback"
+    OutlinedButton({ expanded = !expanded },Modifier.fillMaxWidth()) { Text(label) }
+    if (!expanded) return
+    val idle = !run.active && run.loaded
+    if (tools) {
+        Note("Android " + Build.VERSION.RELEASE + " · " + Build.SUPPORTED_ABIS.joinToString() +
+            "\nInstallations use the in-app package repository. Some SDKs and native binaries depend on your CPU and available packages.")
+        Note("Gradle reuses the private cache. Python projects can use .venv/bin/python. SDK archive downloads resume on retry.")
+        environments.keys.forEach { name ->
+            TextButton({ confirm = name },enabled = idle && (name == "Check environment" || run.latest?.invoke()?.developer == true)) { Text(name) }
+        }
+        Row {
+            Checkbox(cache,{ cache = it },enabled = idle)
+            Text("Gradle build cache",Modifier.padding(top = 12.dp))
+        }
+        TextButton({
+            val flags = (if (cache) "--build-cache" else "--no-build-cache") + " --max-workers=2" +
+                " -Pandroid.aapt2FromMavenOverride=\"\$PREFIX/bin/aapt2\""
+            run.build = "sh gradlew $flags assembleDebug"
+            run.tests = "sh gradlew $flags test"
+            run.launch(owner,"Android preset") { persist() }
+        },enabled = idle) { Text("Use Android build preset in Develop") }
+    } else {
+        Note("Runs a dispatchable workflow on a GitHub ref. Local edits stay on this device. Push changes before building them remotely. The connected token needs Actions write access.")
+        OutlinedTextField(repo,{ repo = it.trim(); last = 0 },label = { Text("owner/repository") },singleLine = true,enabled = idle)
+        OutlinedTextField(workflow,{ workflow = it.trim() },label = { Text("Workflow file") },singleLine = true,enabled = idle)
+        OutlinedTextField(ref,{ ref = it.trim() },label = { Text("Branch or tag") },singleLine = true,enabled = idle)
+        Button({ confirm = "Start remote build" },enabled = idle && ProjectClone.githubUrl(repo) != null) { Text("Start remote build") }
+        if (last > 0) {
+            val link = ProjectClone.githubUrl(repo)?.removeSuffix(".git") + "/actions/runs/$last"
+            TextButton({ context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link))) }) { Text("Run $last · logs and artifacts") }
+            TextButton({
+                run.launch(owner,"Check run") { event(withContext(Dispatchers.IO) { hub.runStatus(repo,last) }) }
+            },enabled = idle) { Text("Refresh result") }
+        }
+    }
+    if (run.active) TextButton(run::cancel) { Text(if (tools) "Stop" else "Stop monitoring") }
+    Note(run.status)
+    run.events.lastOrNull()?.let { Text(it,style = MaterialTheme.typography.bodySmall) }
+    confirm?.let { choice ->
+        val script = environments[choice]
+        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(choice) },
+            text = {
+                Column {
+                    if (choice == "Android SDK 36") {
+                        Note("Only install if you accept Google’s Android SDK license. Downloads the platform and Linux build tools. Native utilities may require Android packages.")
+                        TextButton({ context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://developer.android.com/studio#downloads"))) }) { Text("Review SDK license") }
+                    }
+                    Text(script ?: "$repo · $workflow · $ref\nThis may consume Actions minutes. Stopping monitoring does not cancel the GitHub run.")
+                }
+            },confirmButton = {
+                TextButton({
+                    confirm = null
+                    run.launch(owner,choice) {
+                        if (script != null) {
+                            check(command(script).ok) { "Check the command output or use the remote build option" }
+                        } else {
+                            last = withContext(Dispatchers.IO) { hub.dispatch(repo,workflow,ref) }
+                            prefs.edit().putString(key,repo).putString(key+"_file",workflow).putString(key+"_ref",ref)
+                                .putLong(key+"_id",last).apply()
+                            while (true) {
+                                delay(12000)
+                                val state = withContext(Dispatchers.IO) { hub.runStatus(repo,last) }
+                                status = "GitHub · $state"
+                                if (state !in setOf("queued","waiting","pending","requested","in_progress")) {
+                                    event("GitHub run $last · $state")
+                                    check(state == "success") { "GitHub returned $state" }
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }) { Text(if (choice == "Android SDK 36") "Accept and install" else "Run") }
+            },dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } })
+    }
+}

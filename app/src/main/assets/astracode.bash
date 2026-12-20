@@ -133,3 +133,46 @@ if [[ $- == *i* ]]; then
     else echo 'AstraCode • pkg list-all for bundled tools • project to return'; fi
     [[ ! -f "$HOME/.bashrc" ]] || source "$HOME/.bashrc"
 fi
+
+# AstraCode's direct build environment is kept outside projects and their Git history.
+_astra_project_env() {
+    export ANDROID_HOME="$HOME/android-sdk" ANDROID_SDK_ROOT="$HOME/android-sdk"
+    if [[ -d "$PREFIX/opt/android-sdk/platforms" && ! -d "$HOME/android-sdk/platforms" ]]; then
+        export ANDROID_HOME="$PREFIX/opt/android-sdk" ANDROID_SDK_ROOT="$PREFIX/opt/android-sdk"
+    fi
+    export GRADLE_USER_HOME="$HOME/.gradle"
+    if [[ -f "$HOME/.astra-jdk" ]]; then
+        local selected
+        read -r selected < "$HOME/.astra-jdk"
+        if [[ $selected =~ ^(17|21)$ && -x "$PREFIX/lib/jvm/java-$selected-openjdk/bin/javac" ]]; then
+            export JAVA_HOME="$PREFIX/lib/jvm/java-$selected-openjdk"
+            export PATH="$JAVA_HOME/bin:$PATH"
+        fi
+    fi
+    export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+}
+_astra_project_env
+astra_sdk() (
+    set -e
+    local cache="$HOME/.cache/astra-sdk" sdk="$HOME/android-sdk" staging
+    mkdir -p "$cache" "$sdk/platforms" "$sdk/build-tools"
+    staging=$(mktemp -d "$sdk/install.XXXXXXXX")
+    trap 'rm -rf "$staging"' EXIT
+    fetch_component() {
+        local archive="$cache/$1.zip"
+        if [[ ! -f "$archive" ]] || ! echo "$2  $archive" | sha256sum -c - >/dev/null 2>&1; then
+            curl --proto '=https' --proto-redir '=https' -fSL --retry 3 -C - -o "$archive" "https://dl.google.com/android/repository/$1.zip" ||
+                curl --proto '=https' --proto-redir '=https' -fSL --retry 2 -o "$archive" "https://dl.google.com/android/repository/$1.zip"
+        fi
+        echo "$2  $archive" | sha256sum -c - || { rm -f "$archive"; exit 1; }
+        if [[ ! -e "$sdk/$4" ]]; then
+            unzip -q "$archive" -d "$staging"
+            mv "$staging/$3" "$sdk/$4"
+        fi
+    }
+    fetch_component platform-36_r02 37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e android-36 platforms/android-36
+    fetch_component build-tools_r36_linux 5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b android-16 build-tools/36.0.0
+    test -f "$sdk/platforms/android-36/android.jar"
+    test -f "$sdk/build-tools/36.0.0/lib/d8.jar"
+    aapt2 version
+)

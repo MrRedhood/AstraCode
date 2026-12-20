@@ -249,12 +249,12 @@ $task"""))
                 val edits = coroutineScope {
                     group.map { part -> async {
                         status = "Implementing · " + part.paths.joinToString()
-                        val source = part.paths.joinToString("\n") { path ->
+                        val source = part.paths.map { path ->
                             val content = sources[path]
                             if (content == null) check(withContext(Dispatchers.IO) { !storage.exists(path) }) { "Cannot overwrite protected source $path" }
                             require((content?.length ?: 0) <= 30000) { "Use inline edits for large files" }
                             path + "\n" + (content ?: "(new)")
-                        }
+                        }.joinToString("\n")
                         require(source.length <= 44000) { "Split this assignment into smaller files" }
                         val reply = jsonReply(ask("Implement only your assigned files. Return JSON {\"files\":{\"relative path\":\"full new text\"},\"report\":\"...\"}. No shell commands. Omit unchanged files.\nGoal\n$goal\nPlan\n$strategy\nAssigned\n" +
                             part.task + "\nOther agents' changes\n$shared\nError\n$failure\nCurrent files\n$source"))

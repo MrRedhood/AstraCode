@@ -163,6 +163,7 @@ internal fun StudioPanel(
                         if (job == null) when (page) {
                             StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)
                             StudioPage.BUILD -> {
+                                BuildWorkspace(run,owner,false)
                                 val binary = artifact
                                 if (binary != null) {
                                     Button({ save.launch("app-debug." + binary.extension) }, Modifier.fillMaxWidth()) {
@@ -194,6 +195,7 @@ internal fun StudioPanel(
                                 TextButton(onAdvanced) { Text("App runtime & custom Gradle tasks") }
                             }
                             StudioPage.TOOLS -> {
+                                BuildWorkspace(run,owner,true)
                                 BundledTools()
                                 if (granted) {
                                     SectionHeading("Optional external toolchains")
