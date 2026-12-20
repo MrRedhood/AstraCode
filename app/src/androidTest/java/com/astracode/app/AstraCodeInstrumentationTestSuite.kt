@@ -11,5 +11,6 @@ import org.junit.runners.Suite
     TerminalCommandRunnerAndroidTest::class,
     AiChatScreenUiTest::class,
     StudioDeviceTest::class,
+    LocalAgentsUiTest::class,
 )
 class AstraCodeInstrumentationTestSuite

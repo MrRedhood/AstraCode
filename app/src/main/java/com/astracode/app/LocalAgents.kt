@@ -8,7 +8,7 @@ import java.util.zip.ZipInputStream
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-internal data class LocalAgent(val name: String, val purpose: String, val recipe: String) {
+internal data class AgentRecipe(val name: String, val purpose: String, val recipe: String) {
     fun calls(argument: String): List<ToolCall> {
         val lines = recipe.lines().filter { it.isNotBlank() }
         require(lines.size in 1..6) { "Use one to six steps" }
@@ -29,24 +29,24 @@ internal val recipeTools get() = ChatTool.entries - setOf(ChatTool.AGENT, ChatTo
     ChatTool.SAVE_SKILL, ChatTool.IMPORT_SKILLS, ChatTool.CATALOG)
 
 internal val specialists = listOf(
-    LocalAgent("Planner","Goal → project-specific plan and checks","LIST"),
-    LocalAgent("Navigator","Folder path or blank for project root","LIST {input}"),
-    LocalAgent("Reader","Relative path to a text file","READ {input}"),
-    LocalAgent("Code search","Literal to find in project sources","FIND {input}"),
-    LocalAgent("Debugger","Diagnose the latest build log","BUILD"),
-    LocalAgent("Dependencies","Find dependency files in the project","MANIFESTS"),
-    LocalAgent("Tester","Run Gradle unit tests in the terminal folder","TERMINAL sh gradlew test"),
-    LocalAgent("Android builder","Assemble the debug APK in the terminal folder","TERMINAL sh gradlew assembleDebug"),
-    LocalAgent("Terminal","Bash command in the terminal folder","TERMINAL {input}"),
-    LocalAgent("Git reviewer","Inspect working tree and diff summary","TERMINAL git status --short && git diff --stat"),
-    LocalAgent("Archive analyst","Inspect an APK, ZIP or JAR path without executing it","INSPECT {input}"),
-    LocalAgent("Web search","Search terms · online","SEARCH {input}"),
-    LocalAgent("Web scraper","Public HTTPS URL → page text · online","WEB {input}"),
-    LocalAgent("Code reviewer","Source path → flagged lines and complexity hints","READ {input}"),
-    LocalAgent("Toolchain","Package names · online terminal profile","INSTALL {input}")
+    AgentRecipe("Planner","Goal → project-specific plan and checks","LIST"),
+    AgentRecipe("Navigator","Folder path or blank for project root","LIST {input}"),
+    AgentRecipe("Reader","Relative path to a text file","READ {input}"),
+    AgentRecipe("Code search","Literal to find in project sources","FIND {input}"),
+    AgentRecipe("Debugger","Diagnose the latest build log","BUILD"),
+    AgentRecipe("Dependencies","Find dependency files in the project","MANIFESTS"),
+    AgentRecipe("Tester","Run Gradle unit tests in the terminal folder","TERMINAL sh gradlew test"),
+    AgentRecipe("Android builder","Assemble the debug APK in the terminal folder","TERMINAL sh gradlew assembleDebug"),
+    AgentRecipe("Terminal","Bash command in the terminal folder","TERMINAL {input}"),
+    AgentRecipe("Git reviewer","Inspect working tree and diff summary","TERMINAL git status --short && git diff --stat"),
+    AgentRecipe("Archive analyst","Inspect an APK, ZIP or JAR path without executing it","INSPECT {input}"),
+    AgentRecipe("Web search","Search terms · online","SEARCH {input}"),
+    AgentRecipe("Web scraper","Public HTTPS URL → page text · online","WEB {input}"),
+    AgentRecipe("Code reviewer","Source path → flagged lines and complexity hints","READ {input}"),
+    AgentRecipe("Toolchain","Package names · online terminal profile","INSTALL {input}")
 )
 
-internal fun LocalAgent.analyze(input: String, data: String): String = when (name) {
+internal fun AgentRecipe.analyze(input: String, data: String): String = when (name) {
     "Planner" -> {
         val check = when {
             "gradlew" in data -> "sh gradlew test"

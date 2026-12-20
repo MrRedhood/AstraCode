@@ -97,3 +97,16 @@ internal fun PermissionDialog(current: ChatPermissions, close: () -> Unit, save:
     }, confirmButton = { TextButton({ save(pending) }) { Text("Save") } },
         dismissButton = { TextButton(close) { Text("Cancel") } })
 }
+
+// Retain hand-picked allowlists. Projects that enabled every 0.5 tool inherit the expanded menu.
+internal fun availableTools(prefs: SharedPreferences, workspace: String, options: List<ChatTool>): Set<ChatTool> {
+    val key = "chat-tools-$workspace"
+    val saved = prefs.getStringSet(key,null)
+    val legacy = ChatTool.entries.dropWhile { it != ChatTool.SEARCH }.filter { it != ChatTool.INSTALL }
+    val allPrevious = saved != null && !prefs.getBoolean("$key-v2",false) && legacy.all { it.name in saved }
+    return options.filter { tool ->
+        (saved == null || tool.name in saved || (allPrevious && tool.ordinal < ChatTool.SEARCH.ordinal)) &&
+            (tool.grant != Grant.COMMAND || prefs.contains("access-level-$workspace") ||
+                !prefs.getBoolean("chat-shell-disabled",false))
+    }.toSet()
+}

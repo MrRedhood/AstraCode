@@ -11,13 +11,13 @@ internal class AgentLibrary(context: Context) {
     }.sortedBy { it.name })
         private set
 
-    private fun decode(name: String, text: String): LocalAgent {
+    private fun decode(name: String, text: String): AgentRecipe {
         require(name.matches(Regex("[\\p{L}\\p{N}][\\p{L}\\p{N} _.-]{0,47}"))) { "Use a short agent name" }
         val description = text.substringBefore('\n').trim()
         val body = text.substringAfter('\n',"").trim()
         require(description.length in 1..160 && body.length in 1..4000) { "Enter a description and steps" }
         require(!AiSecretRedactor.redact(name + "\n" + text).wasRedacted) { "Remove credentials before saving" }
-        return LocalAgent(name, description, body).also { it.calls("example") }
+        return AgentRecipe(name, description, body).also { it.calls("example") }
     }
 
     fun save(name: String, text: String): String {
@@ -29,7 +29,7 @@ internal class AgentLibrary(context: Context) {
         return "Saved " + agent.name + " in Agents"
     }
 
-    fun remove(agent: LocalAgent) {
+    fun remove(agent: AgentRecipe) {
         require(agent !in specialists)
         prefs.edit().remove(agent.name).apply()
         agents = agents - agent

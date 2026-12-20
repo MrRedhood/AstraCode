@@ -19,7 +19,7 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
     val scope = rememberCoroutineScope()
     val gate = remember { ToolGate() }
     var query by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf<LocalAgent?>(null) }
+    var selected by remember { mutableStateOf<AgentRecipe?>(null) }
     var create by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
@@ -71,12 +71,9 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
         },confirmButton = {
             if (job != null) TextButton({ job?.cancel() }) { Text("Stop") }
             else TextButton({
-                val saved = prefs.getStringSet("chat-tools-$workspace",null)
-                val enabled = ChatTool.entries.filter {
-                    (saved == null || it.name in saved) && (it != ChatTool.INSTALL || access.developer) &&
-                        (it.grant != Grant.COMMAND || prefs.contains("access-level-$workspace") ||
-                            !prefs.getBoolean("chat-shell-disabled",false))
-                }.toSet()
+                val enabled = availableTools(prefs,workspace,ChatTool.entries.filter {
+                    it != ChatTool.INSTALL || access.developer
+                })
                 val session = ToolSession(enabled,agent.name,access,gate::review,{},ChatPermissions.read(prefs,workspace),{ status = it })
                 val task = scope.launch(start = CoroutineStart.LAZY) {
                     output = ""

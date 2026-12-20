@@ -19,7 +19,7 @@ class LocalAgentsUiTest {
         assertEquals(15, specialists.size)
         assertEquals(15, specialists.map { it.name }.distinct().size)
         specialists.forEach { assertTrue(it.calls("example").isNotEmpty()) }
-        assertTrue(runCatching { LocalAgent("Loop","test","AGENT Loop").calls("") }.isFailure)
+        assertTrue(runCatching { AgentRecipe("Loop","test","AGENT Loop").calls("") }.isFailure)
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "local-run").toFile()
         try {
             val runner = TermuxShell.get(context).runner(root)

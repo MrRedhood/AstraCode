@@ -273,11 +273,7 @@ internal fun AiChatScreen(
     }
     val toolKey = "chat-tools-$activeWorkspaceId"
     var enabledTools by remember(activeWorkspaceId) {
-        val saved = preferences.getStringSet(toolKey, null)
-        mutableStateOf(options.filter { tool ->
-            (saved == null || tool.name in saved) && (tool.grant != Grant.COMMAND ||
-                preferences.contains("access-level-$activeWorkspaceId") || !preferences.getBoolean("chat-shell-disabled", false))
-        }.toSet())
+        mutableStateOf(availableTools(preferences,activeWorkspaceId,options))
     }
     var showKeyDialog by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
@@ -1020,7 +1016,7 @@ internal fun AiChatScreen(
         selected.save(preferences, activeWorkspaceId)
         if (selected.level != AccessLevel.MODERATE) {
             enabledTools = enabledTools + options.filter { selected.automatic(it.grant) }
-            preferences.edit().putStringSet(toolKey, enabledTools.map { it.name }.toSet()).apply()
+            preferences.edit().putBoolean("$toolKey-v2",true).putStringSet(toolKey, enabledTools.map { it.name }.toSet()).apply()
         }
         showPermissions = false
     }
@@ -1038,7 +1034,7 @@ internal fun AiChatScreen(
     if (showTools) ToolSettings(options, enabledTools, { selected ->
         enabledTools = selected
         permissions.save(preferences, activeWorkspaceId)
-        preferences.edit().putStringSet(toolKey, selected.map { it.name }.toSet()).apply()
+        preferences.edit().putBoolean("$toolKey-v2",true).putStringSet(toolKey, selected.map { it.name }.toSet()).apply()
         showTools = false
     }, { showTools = false })
     if (showModelSheet || showKeyDialog || showProviders) {
