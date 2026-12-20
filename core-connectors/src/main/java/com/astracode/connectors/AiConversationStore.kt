@@ -102,10 +102,43 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         )
         db.execSQL("CREATE INDEX messages_thread_created ON messages(thread_id, created_at, id)")
         AiRecovery.create(db)
+        createActivityPages(db)
+    }
+
+    // Keep each SQLite cursor row small even when one command generates hundreds of files.
+    private fun createActivityPages(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS activity_pages (
+            message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+            page INTEGER NOT NULL, events TEXT NOT NULL, PRIMARY KEY(message_id, page)
+        )""")
+    }
+
+    private fun writeActivity(db: SQLiteDatabase, id: Long, events: List<MessageActivity>) {
+        db.delete("activity_pages", "message_id=?", arrayOf(id.toString()))
+        val first = if (events.size <= PAGE_SIZE) MessageActivity.encode(events) else {
+            events.chunked(PAGE_SIZE).forEachIndexed { page, chunk ->
+                db.insertOrThrow("activity_pages", null, ContentValues().apply {
+                    put("message_id", id)
+                    put("page", page)
+                    put("events", MessageActivity.encode(chunk))
+                })
+            }
+            PAGED
+        }
+        db.update("messages", ContentValues().apply { put("activity", first) }, "id=?", arrayOf(id.toString()))
+    }
+
+    private fun readActivity(db: SQLiteDatabase, id: Long, value: String?): List<MessageActivity> {
+        if (value != PAGED) return MessageActivity.decode(value)
+        return db.query("activity_pages", arrayOf("events"), "message_id=?", arrayOf(id.toString()),
+            null, null, "page").use { cursor ->
+            buildList { while (cursor.moveToNext()) addAll(MessageActivity.decode(cursor.getString(0))) }
+        }
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..3 && newVersion == 4)
+        require(oldVersion in 1..4 && newVersion == 5)
+        createActivityPages(db)
         if (oldVersion == 1) AiRecovery.create(db)
         val missing = db.rawQuery("SELECT * FROM messages LIMIT 0", null).use { it.getColumnIndex("activity") == -1 }
         for (column in listOf("input_tokens","output_tokens")) {
@@ -303,9 +336,10 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 putNullable("estimated_input_tokens", estimatedInputTokens)
                 putNullable("input_tokens", usage?.inputTokens)
                 putNullable("output_tokens", usage?.outputTokens)
-                if (activity.isNotEmpty()) put("activity", MessageActivity.encode(activity))
+                if (activity.isNotEmpty() && activity.size <= PAGE_SIZE) put("activity", MessageActivity.encode(activity))
             }
             id = db.insertOrThrow("messages", null, values)
+            if (activity.size > PAGE_SIZE) writeActivity(db, id, activity)
             val title = if (
                 role == AiConversationRole.USER &&
                 threadBeforeInsert.messageCount == 0 &&
@@ -350,7 +384,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             estimatedInputTokens = estimatedInputTokens,
             inputTokens = usage?.inputTokens,
             outputTokens = usage?.outputTokens,
-            activity = activity.takeLast(80).map { it.safe() },
+            activity = activity.map { it.safe() },
         )
     }
 
@@ -363,10 +397,10 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         try {
             val previous = db.query("messages",arrayOf("activity"),where,args,null,null,null).use {
                 if (!it.moveToFirst()) return
-                MessageActivity.decode(it.getString(0))
+                readActivity(db, id, it.getString(0))
             }
             val keep = if (applied) previous.filterNot { it.kind == ActivityKind.PROPOSED } else previous
-            db.update("messages",ContentValues().apply { put("activity",MessageActivity.encode(keep + entries)) }, where, args)
+            writeActivity(db, id, keep + entries)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -508,13 +542,15 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             inputTokens = nullableLong("input_tokens"),
             outputTokens = nullableLong("output_tokens"),
             estimatedInputTokens = nullableLong("estimated_input_tokens"),
-            activity = MessageActivity.decode(nullableString("activity")),
+            activity = readActivity(readableDatabase, getLong(getColumnIndexOrThrow("id")), nullableString("activity")),
         )
     }
 
     private companion object {
         const val DATABASE_NAME = "astracode_ai_conversations.db"
-        const val DATABASE_VERSION = 4
+        const val DATABASE_VERSION = 5
+        const val PAGED = "pages"
+        const val PAGE_SIZE = 80
         const val DEFAULT_TITLE = "New conversation"
         const val MAX_WORKSPACE_ID_CHARS = 256
         const val MAX_TITLE_CHARS = 80

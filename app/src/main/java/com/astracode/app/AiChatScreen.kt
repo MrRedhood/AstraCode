@@ -328,6 +328,7 @@ internal fun AiChatScreen(
     AnimateReply(typing)
     var streamedText by remember { mutableStateOf("") }
     var activityStatus by remember { mutableStateOf("") }
+    val liveActions = remember(activeWorkspaceId) { androidx.compose.runtime.mutableStateListOf<MessageActivity>() }
     var activityEvents by remember { mutableStateOf(emptyList<String>()) }
     var usage by remember { mutableStateOf<AiTokenUsage?>(null) }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -569,7 +570,8 @@ internal fun AiChatScreen(
         activityEvents = emptyList()
         usage = null
         updateDraft("")
-        val completed = mutableListOf<MessageActivity>()
+        liveActions.clear()
+        val completed = liveActions
         var recordingThread: String? = null
         val startedAt = System.currentTimeMillis()
 
@@ -761,6 +763,7 @@ internal fun AiChatScreen(
                     }.onFailure { chatError = "Could not save the completed actions. Check the project files." }
                 }
             }
+            liveActions.clear()
             sendingMessage = false
             if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                 assistant.releaseMedia(prepared)
@@ -911,6 +914,9 @@ internal fun AiChatScreen(
                     item(key = "streaming-response") {
                         StreamingMessage(providerName = route.label, modelName = route.modelLabel, typing = typing)
                     }
+                }
+                if (isSending && liveActions.isNotEmpty()) {
+                    item(key = "live-files") { ChatTrace(liveActions.toList(), files = true) }
                 }
                 if (isSending && (activityEvents.isNotEmpty() || usage != null)) {
                     item(key = "activity-metrics") { ActivityTray("", activityEvents, usage) }

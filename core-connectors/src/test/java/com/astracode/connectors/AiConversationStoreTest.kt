@@ -247,13 +247,38 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(4, store.readableDatabase.version)
+        assertEquals(5, store.readableDatabase.version)
         assertEquals(original,store.loadMessages(thread.id).single())
         val usage = AiTokenUsage(inputTokens = 41L,outputTokens = 23L)
         store.writableDatabase.execSQL("UPDATE messages SET input_tokens=41, output_tokens=23")
         val updated = store.loadMessages(thread.id).single()
         assertEquals(usage.inputTokens,updated.inputTokens)
         assertEquals(usage.outputTokens,updated.outputTokens)
+    }
+
+    @Test
+    fun migrationAndPagingKeepEveryGeneratedPathAndCascadeDeletes() {
+        val thread = store.createThread("multi-file")
+        val first = store.appendMessage(thread.id, AiConversationRole.ASSISTANT, "Changed files",
+            activity = listOf(MessageActivity(ActivityKind.CREATED, "first.txt")))
+        store.writableDatabase.apply {
+            execSQL("DROP TABLE activity_pages")
+            version = 4
+        }
+        store.close()
+        store = AiConversationStore(context)
+        val batch = List(235) { MessageActivity(ActivityKind.CREATED, "dir/file-$it.txt") }
+        store.addActivity(thread.id, first.id, batch)
+        val next = store.appendMessage(thread.id, AiConversationRole.ASSISTANT, "Another batch", activity = batch)
+        val loaded = store.loadMessages(thread.id)
+        assertEquals(first.activity + batch, loaded.first().activity)
+        assertEquals(batch, next.activity)
+        assertEquals(next, loaded.last())
+        store.deleteThread(thread.id)
+        store.readableDatabase.rawQuery("SELECT COUNT(*) FROM activity_pages", null).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0, it.getInt(0))
+        }
     }
 
     @Test
@@ -266,7 +291,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(4, store.readableDatabase.version)
+        assertEquals(5, store.readableDatabase.version)
         assertEquals(original, store.loadMessages(thread.id).single())
         assertEquals("old", store.getThread(thread.id)?.workspaceId)
         assertNull(AiRecovery(store).load("old"))

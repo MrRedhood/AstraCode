@@ -94,11 +94,22 @@ private fun Foldout(title: String, icon: ImageVector, tag: String, caption: Stri
 @Composable
 internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, openFile: ((String) -> Unit)? = null) {
     if (files) {
-        val changes = events.filter { it.succeeded && it.kind in setOf(ActivityKind.CREATED,
-            ActivityKind.EDITED, ActivityKind.REMOVED, ActivityKind.MOVED, ActivityKind.DELETED) }
-            .associateBy { it.detail }.values
+        val changes = remember(events) {
+            val latest = linkedMapOf<String, MessageActivity>()
+            for (event in events) {
+                if (!event.succeeded) continue
+                if (event.kind == ActivityKind.MOVED) event.previousPath?.let { latest.remove(it) }
+                when (event.kind) {
+                    ActivityKind.CREATED, ActivityKind.EDITED, ActivityKind.REMOVED, ActivityKind.MOVED,
+                    ActivityKind.DELETED -> latest[event.detail] = event
+                    else -> Unit
+                }
+            }
+            latest.values.toList()
+        }
         if (changes.isNotEmpty()) Foldout("Files changed (${changes.size})",Icons.Outlined.Layers,"chat-changes",initial = false) {
-            changes.forEach { item ->
+            var limit by rememberSaveable { mutableIntStateOf(30) }
+            changes.take(limit).forEach { item ->
                 val available = item.kind != ActivityKind.REMOVED && item.kind != ActivityKind.DELETED
                 Row(Modifier.fillMaxWidth().clickable(enabled = available && openFile != null) { openFile?.invoke(item.detail) }
                     .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -107,14 +118,15 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                         Text(item.detail, fontSize = 13.sp)
                         Text(item.kind.label, color = Lilac, fontSize = 11.sp)
                     }
-                    if (available) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
+                    if (available && openFile != null) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
                 }
             }
+            if (changes.size > limit) TextButton({ limit += 30 }) { Text("Show more files") }
         }
         return
     }
     val summaries = events.filter { it.kind == ActivityKind.SUMMARY }
-    val actions = events.filter { it.kind != ActivityKind.SUMMARY }
+    val actions = remember(events) { events.filter { it.kind != ActivityKind.SUMMARY } }
     if (summaries.isNotEmpty()) Foldout("AI Thoughts",Icons.Outlined.Psychology,"chat-thoughts","Summary ") {
         summaries.forEach { item ->
             Text(item.detail, Modifier.padding(horizontal = 13.dp, vertical = 6.dp), fontSize = 12.sp, lineHeight = 17.sp)
@@ -122,7 +134,8 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
     }
     if (actions.isNotEmpty()) Foldout("Actions",Icons.Outlined.Bolt,"work-timeline",
         if (actions.size == 1) "1 action " else "${actions.size} actions ") {
-        actions.forEachIndexed { index, item ->
+        var limit by rememberSaveable { mutableIntStateOf(30) }
+        actions.take(limit).forEachIndexed { index, item ->
             val icon = when (item.kind) {
                 ActivityKind.COMMAND -> Icons.Outlined.Terminal
                 ActivityKind.SEARCH, ActivityKind.READ -> Icons.Outlined.Search
@@ -156,6 +169,7 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
             }
             if (index != actions.lastIndex) HorizontalDivider(Modifier.padding(start = 34.dp,end = 10.dp),0.5.dp,Color(0xFF353148))
         }
+        if (actions.size > limit) TextButton({ limit += 30 }) { Text("Show more actions") }
     }
 }
 

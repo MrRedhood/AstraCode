@@ -2162,7 +2162,8 @@ private fun FileManagementScreen(
                     if (aiProposal?.changes?.isEmpty() == true) aiProposal = null
                     planRevision++
                     val changes = aiProposal?.changes.orEmpty().map { it.operation }
-                    if (result.isSuccess && ChatPermissions.read(aiPreferences, requestedWorkspaceId).canApply(changes)) {
+                    if (activeWorkspaceId == requestedWorkspaceId && result.isSuccess &&
+                        ChatPermissions.read(aiPreferences, requestedWorkspaceId).canApply(changes)) {
                         applyAiWorkspacePlan(approved = true)
                         if (!aiBusy && aiProposal != null) planFeedback = aiMessage
                     }
@@ -4759,9 +4760,11 @@ private fun FileManagementScreen(
                 log
             } finally {
                 if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {
-                    val changes = withContext(Dispatchers.IO) { chatChanges(before, chatSnapshot(storage)) }
+                    val changes = withContext(Dispatchers.IO) {
+                        chatChanges(before, chatSnapshot(storage)).map { it.safe() }
+                    }
                     refreshChatFiles(changes.filter { it.succeeded }.associate { it.detail to it.kind })
-                    changes.forEach { record(it.safe()) }
+                    changes.forEach(record)
                 }
             }
         } finally { terminalBusy = false }
@@ -4796,6 +4799,7 @@ private fun FileManagementScreen(
                 access = ChatAccess(
                     editor = selectedDocument?.name ?: openedFile,
                     directory = terminalWorkingDirectory,
+                    privateProject = storage is FileManagementSystem,
                     command = ::runChatCommand,
                     openFile = { path ->
                         showAiChat = false
@@ -4853,7 +4857,9 @@ private fun FileManagementScreen(
                                 val paths = if (call.tool == ChatTool.MOVE) setOf(path, call.replacement) else setOf(path)
                                 check(editorTabs.none { it.path in paths && (it.isLoading || it.text != it.savedText) } &&
                                     savingEditorPath?.let { it in paths } != true) { "Save the open draft before changing this file." }
-                                val response = withContext(Dispatchers.IO) { changeChatFile(storage, call) }
+                                val response = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                                    changeChatFile(storage, call)
+                                }
                                 val removed = call.tool == ChatTool.MOVE || call.tool == ChatTool.DELETE
                                 refreshChatFiles(mapOf(path to if (removed) ActivityKind.DELETED else call.tool.kind))
                                 response

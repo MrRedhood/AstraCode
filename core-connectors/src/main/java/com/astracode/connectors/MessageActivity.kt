@@ -13,11 +13,15 @@ enum class ActivityKind(val label: String) {
 /** Presentation metadata only. It is never included in a later provider request. */
 data class MessageActivity(
     val kind: ActivityKind, val detail: String, val elapsedMs: Long? = null, val succeeded: Boolean = true,
+    val previousPath: String? = null,
 ) {
     fun safe(): MessageActivity = copy(
         detail = AiSecretRedactor.redact(detail.take(4096)).content
             .filterNot { it.isISOControl() && it != '\n' }.take(if (kind == ActivityKind.SUMMARY) 1800 else 240),
         elapsedMs = elapsedMs?.coerceAtLeast(0),
+        previousPath = previousPath?.takeIf { kind == ActivityKind.MOVED }?.let {
+            AiSecretRedactor.redact(it.take(240)).content.filterNot(Char::isISOControl)
+        },
     )
 
     companion object {
@@ -26,7 +30,7 @@ data class MessageActivity(
             events.takeLast(80).forEach { event ->
                 val clean = event.safe()
                 result.put(JSONObject().put("kind",clean.kind.name).put("detail",clean.detail)
-                    .put("ms",clean.elapsedMs ?: -1L).put("ok",clean.succeeded))
+                    .put("ms",clean.elapsedMs ?: -1L).put("ok",clean.succeeded).put("from", clean.previousPath))
             }
             return result.toString()
         }
@@ -38,7 +42,7 @@ data class MessageActivity(
                 val row = items.optJSONObject(it) ?: return@mapNotNull null
                 val kind = ActivityKind.entries.find { item -> item.name == row.optString("kind") } ?: return@mapNotNull null
                 MessageActivity(kind, row.optString("detail"),row.optLong("ms",-1).takeIf { ms -> ms >= 0 },
-                    row.optBoolean("ok",false))
+                    row.optBoolean("ok",false), row.optString("from", "").takeIf { path -> path.isNotEmpty() })
             }
         }
 

@@ -96,6 +96,7 @@ internal data class ChatAccess(
     val openTerminal: () -> Unit,
     val developer: Boolean = false,
     val openFile: ((String) -> Unit)? = null,
+    val privateProject: Boolean = true,
     val command: (suspend (String, (MessageActivity) -> Unit) -> String)? = null,
 )
 
@@ -135,7 +136,7 @@ internal fun toolGuide(enabled: Set<ChatTool>, developer: Boolean = false) = bui
     enabled.forEach { appendLine(it.name + " — " + it.argument) }
     if (ChatTool.INSTALL in enabled) appendLine("Use INSTALL for missing build dependencies, including openjdk-17 for Java. Check the result, then retry the build.")
     if (ChatTool.TERMINAL in enabled) {
-        appendLine("For requested work, use TERMINAL to run noninteractive Bash commands, for builds, testing and tasks without a dedicated tool. Each starts in the selected folder. Use relative paths. Read the exit status, fix errors and verify before reporting success. The app handles approvals.")
+        appendLine("For requested work, use TERMINAL to run noninteractive Bash commands for builds, testing and tasks without a dedicated tool. Each starts in the selected folder. Use relative paths. Read the exit status, fix errors and verify before reporting success. The app handles approvals.")
         if (developer) appendLine("Install dependencies with pkg install -y NAME (examples: openjdk-17, git, python, make). Verify installed tools. No root.")
         else appendLine("Offline tools only. pkg list-all shows bundled commands. Online packages are unavailable in this profile.")
     }
@@ -156,7 +157,8 @@ internal suspend fun toolTurn(
     val results = ArrayDeque<String>()
     for (step in 0..MAX_AGENT_STEPS) {
         val allowed = if (step < MAX_AGENT_STEPS) enabled else emptySet()
-        val prompt = toolGuide(allowed, access?.developer == true) + "\nUser request\n" + question +
+        val prompt = toolGuide(allowed, access?.developer == true) +
+            (if (access?.privateProject == false) "The terminal uses separate temporary storage. Use file tools for all project changes.\n" else "") + "\nUser request\n" + question +
             results.joinToString("\n", prefix = "\n") + if (step == MAX_AGENT_STEPS) "\nAnswer now without tools." else ""
         val reply = ask(prompt)
         val call = ToolCall.parse(reply) ?: return reply
@@ -211,9 +213,10 @@ internal suspend fun toolTurn(
             else -> tool.label
         }
         record(MessageActivity(tool.kind, detail, android.os.SystemClock.elapsedRealtime() - start,
-            !result.startsWith("Tool error: ") && (tool.grant != Grant.COMMAND || result.startsWith("Exit 0\n"))).safe())
+            !result.startsWith("Tool error: ") && (tool.grant != Grant.COMMAND || result.startsWith("Exit 0\n")),
+            previousPath = call.input.takeIf { tool == ChatTool.MOVE }).safe())
         // Redact before clipping so an excerpt cannot cut off a credential prefix.
-        val clean = AiSecretRedactor.redact(result).content
+        val clean = withContext(Dispatchers.Default) { AiSecretRedactor.redact(result).content }
         val excerpt = if (clean.length <= 5200) clean.ifBlank { "(empty)" }
             else clean.take(2100) + "\n[…excerpt…]\n" + clean.takeLast(3000)
         progress("$destination · Reading result")
