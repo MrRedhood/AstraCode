@@ -83,7 +83,7 @@ internal fun chatSnapshot(storage: WorkspaceStorage): Map<String, FileEntry>? {
             if (WorkspaceSafety.isReservedPath(entry.path)) continue
             when (entry.type) {
                 FileEntryType.DIRECTORY -> if (entry.name !in setOf(".git", ".gradle", ".idea", ".dart_tool",
-                        "node_modules", "build", ".venv", "__pycache__")) queue.add(entry.path)
+                        "node_modules", "build", "dist", ".next", ".venv", "__pycache__")) queue.add(entry.path)
                 FileEntryType.FILE -> entries[entry.path] = entry
                 else -> Unit
             }

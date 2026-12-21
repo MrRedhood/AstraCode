@@ -127,6 +127,8 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
     if (!editor) {
         Note(run.route.label + " · " + run.route.modelLabel + " · " + run.permissions.level.label)
         field("What should the agents build?",run.goal) { run.goal = it }
+        MissionPanel(run,owner,access)
+        SectionHeading("Development settings")
         field("Build command",run.build,1000) { run.build = it }
         field("Test command",run.tests,1000) { run.tests = it }
         Note("Commands start in " + access.directory + ". Project files can be edited directly. A source checkpoint is saved before development.")

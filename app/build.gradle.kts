@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.astracode"
-version = "0.9.0"
+version = "0.10.0"
 
 android {
     namespace = "com.astracode.app"
@@ -22,8 +22,8 @@ android {
         minSdk = 26
         // Direct-distribution runtime for native Termux packages.
         targetSdk = if (providers.gradleProperty("astraOnlinePackages").orElse(providers.gradleProperty("astraDeveloper")).orNull == "true") 28 else 36
-        versionCode = 11
-        versionName = "0.9.0"
+        versionCode = 12
+        versionName = "0.10.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -50,7 +50,7 @@ android {
         }
         create("preview") {
             initWith(getByName("debug"))
-            applicationIdSuffix = if (providers.gradleProperty("astraSideBySide").orNull == "true") ".preview09" else ".preview"
+            applicationIdSuffix = if (providers.gradleProperty("astraSideBySide").orNull == "true") ".preview10" else ".preview"
             versionNameSuffix = "-preview"
             matchingFallbacks += listOf("debug")
         }

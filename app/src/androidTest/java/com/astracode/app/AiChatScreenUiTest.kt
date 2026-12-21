@@ -206,7 +206,7 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/help")
             composeRule.onNodeWithContentDescription("Send message").performClick()
             composeRule.onNodeWithText(
-                "Commands: /help, /auto, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests",
+                "Commands: /help, /mission, /auto, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests",
             ).assertIsDisplayed()
 
             composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/models")

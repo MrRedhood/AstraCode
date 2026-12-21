@@ -16,10 +16,10 @@ internal fun assignmentWaves(tasks: List<Assignment>, parallel: Int): List<List<
     return waves
 }
 
-internal class TaskBudget {
-    var commands = 0
+internal class TaskBudget(previousCommands: Int = 0, previousTokens: Long = 0L) {
+    var commands = previousCommands
         private set
-    var estimatedTokens = 0L
+    var estimatedTokens = previousTokens
         private set
     fun command(limit: Int) {
         check(commands < limit) { "Command budget exhausted" }

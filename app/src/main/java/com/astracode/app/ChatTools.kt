@@ -175,7 +175,7 @@ internal class ToolSession(
 ) {
     private val checkpointId = java.util.UUID.randomUUID().toString()
     // A fresh stack for every invocation. No job or prior exit code is reused.
-    suspend fun run(call: ToolCall, step: Int = 0): ToolOutcome? {
+    suspend fun run(call: ToolCall, step: Int = 0, privateOutput: Boolean = false): ToolOutcome? {
         currentCoroutineContext().ensureActive()
         val tool = call.tool
         if (tool !in enabled) return ToolOutcome("Disabled tool · " + tool.label, false)
@@ -273,7 +273,7 @@ internal class ToolSession(
             previousPath = call.input.takeIf { tool == ChatTool.MOVE }).safe())
         // Redact before clipping so an excerpt cannot cut off a credential prefix.
         val clean = withContext(Dispatchers.Default) { AiSecretRedactor.redact(result).content }
-        val excerpt = if (tool == ChatTool.SKILL) clean else if (clean.length <= 5200) clean.ifBlank { "(empty)" }
+        val excerpt = if (privateOutput && tool == ChatTool.TERMINAL) clean else if (tool == ChatTool.SKILL) clean else if (clean.length <= 5200) clean.ifBlank { "(empty)" }
             else clean.take(2100) + "\n[…excerpt…]\n" + clean.takeLast(3000)
         return ToolOutcome(excerpt,ok)
     }

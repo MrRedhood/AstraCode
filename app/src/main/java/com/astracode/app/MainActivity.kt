@@ -1143,7 +1143,7 @@ private fun FileManagementScreen(
         }
     }
     val shelf = remember(context, activeWorkspaceId) { ExtensionShelf(context, activeWorkspaceId) }
-    LaunchedEffect(shelf) { shelf.reload() }
+
     var studioPage by remember(storage) { mutableStateOf<StudioPage?>(null) }
     val aiConversationStore = remember(context) { AiConversationStore(context) }
     val recovery = remember(aiConversationStore) { AiRecovery(aiConversationStore) }
@@ -1163,13 +1163,21 @@ private fun FileManagementScreen(
     val development = remember(storage) { DevelopmentRun(context,activeWorkspaceId,storage,aiPreferences,shelf,commandQueue) }
     LaunchedEffect(development) {
         try {
+            shelf.reload()
             development.load()
-            if (development.pending || development.status.startsWith("Interrupted")) {
+            val savedMission = development.mission
+            if (!development.pending && savedMission?.canResumeAutomatically == true) {
+                studioPage = StudioPage.AUTO
+                if (development.permissions.level == AccessLevel.FULL && !aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false) &&
+                    development.drafts.isEmpty() && savedMission.identity == development.missionIdentity()) {
+                    development.launch(scope,"Mission") { startMission(true) }
+                }
+            } else if (development.pending || development.status.startsWith("Interrupted")) {
                 studioPage = StudioPage.SOURCE
             }
         } catch (failure: Exception) { development.status = "Cannot read recovery data" }
     }
-    DisposableEffect(development) { onDispose { development.cancel() } }
+    DisposableEffect(development) { onDispose { development.detach() } }
     val terminalRunner = remember(terminalWorkspaceRoot) {
         runCatching { TermuxShell.get(context).runner(terminalWorkspaceRoot) }
     }
@@ -4714,7 +4722,8 @@ private fun FileManagementScreen(
                 }
                 val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
                 val log = status + "\n" + result.standardOutput + "\n" + result.standardError
-                terminalOutput = (terminalOutput + "\n$ " + (if ("| adb pair " in script) "adb pair" else cleaned(script)) + "\n" + cleaned(log)).takeLast(96 * 1024)
+                if (result.outputTruncated && "exec-out uiautomator dump" in script) error("Screen hierarchy truncated")
+                terminalOutput = (terminalOutput + "\n$ " + (if ("| adb pair " in script) "adb pair" else cleaned(script)) + "\n" + (if ("exec-out uiautomator dump" in script) status else cleaned(log))).takeLast(96 * 1024)
                 log
             } finally {
                 if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {

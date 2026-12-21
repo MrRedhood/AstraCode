@@ -1,0 +1,139 @@
+package com.astracode.app
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: ChatAccess) {
+    val state = run.mission
+    val spec = run.missionSpec
+    val context = LocalContext.current
+    val idle = run.loaded && !run.active && !run.pending
+    val pending = state != null && state.phase != MissionPhase.DONE
+    var expanded by remember { mutableStateOf(false) }
+    var forget by remember { mutableStateOf(false) }
+    @Composable fun option(text: String,value: Boolean,change: (Boolean) -> Unit) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(value,change,enabled = idle)
+            Text(text,style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    SectionHeading("Mission")
+    if (state != null) {
+        val completed = state.phase == MissionPhase.DONE
+        val label = when {
+            completed -> "Verified"
+            run.missionRunning -> state.phase.title
+            else -> "Paused · " + state.phase.title
+        }
+        Surface(shape = MaterialTheme.shapes.medium,color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Column(Modifier.padding(14.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("$label · ${state.spec.target.title}",style = MaterialTheme.typography.titleMedium)
+                Text(state.request.take(300),maxLines = 4)
+                LinearProgressIndicator(progress = { state.phase.ordinal.toFloat()/MissionPhase.DONE.ordinal },modifier = Modifier.fillMaxWidth())
+                Note("Pass ${state.pass+1} · ${state.calls} model calls · ${state.commands} commands · ≈${state.tokens} text tokens")
+                SelectionContainer {
+                    Text(state.evidence.takeLast(if (expanded) 48 else 2).joinToString("\n\n"),style = MaterialTheme.typography.bodySmall)
+                }
+                if (state.evidence.size > 2) TextButton({ expanded = !expanded }) { Text(if (expanded) "Collapse" else "Show evidence") }
+                if (completed && state.spec.android) {
+                    Note("Open Preview → Built app to install the debug APK. Release signing is separate.")
+                    state.artifacts.forEach { (path,sha) -> key(path,sha) {
+                        ArtifactExport(run,owner,path,sha,idle)
+                    } }
+                }
+                if (pending && !run.active) {
+                    Note("Resume uses the saved goal, target, tool settings and remaining call budget. Review interrupted commands first.")
+                    Row {
+                        Button({ run.launch(owner,"Mission") { startMission(true) } },enabled = idle,
+                            modifier = Modifier.testTag("mission-resume")) { Text("Resume") }
+                        TextButton({ forget = true },enabled = idle) { Text("Discard session") }
+                    }
+                }
+            }
+        }
+    }
+    if (forget) AlertDialog(onDismissRequest = { forget = false },title = { Text("Discard mission?") },
+        text = { Text("This clears the saved queue and staged proposals. Files already written stay in your project.") },
+        confirmButton = { TextButton({
+            forget = false
+            run.launch(owner,"Clear mission") {
+                withContext(Dispatchers.IO) { records.save("mission",emptyMap()) }
+                mission = null
+            }
+        }) { Text("Discard") } },dismissButton = { TextButton({ forget = false }) { Text("Keep") } })
+    if (pending || run.active) return
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        GoalTarget.entries.forEach { target -> FilterChip(spec.target == target,{
+            run.missionSpec = spec.copy(target = target,device = false,setup = false,journey = "",suggestChecks = false)
+        },{ Text(target.title) },enabled = idle) }
+    }
+    if (spec.android) {
+        OutlinedTextField(spec.module,{ run.missionSpec = spec.copy(module = it.take(64)) },
+            label = { Text("Android module") },singleLine = true,enabled = idle)
+        Note("An empty project gets a Kotlin starter. Checks require a fresh debug APK and passing JVM tests. Bundle also builds a debug AAB.")
+    } else if (spec.target == GoalTarget.CUSTOM) Note("Uses the build and test commands below. Only run trusted scripts.")
+    OutlinedTextField(spec.criteria,{ run.missionSpec = spec.copy(criteria = it.take(2000)) },modifier = Modifier.fillMaxWidth(),
+        label = { Text("Acceptance criteria · optional") },maxLines = 5,enabled = idle)
+    if (access.developer && spec.target != GoalTarget.CUSTOM) {
+        option(if (spec.android) "Install missing tools and accept the Android SDK license" else "Install missing tools",spec.setup) {
+            run.missionSpec = spec.copy(setup = it)
+        }
+        if (spec.android) TextButton({ context.openBrowser("https://developer.android.com/studio#downloads") }) { Text("Review SDK license") }
+    } else if (!access.developer) Note("Use the direct build for automatic package setup.")
+    if (spec.android) {
+        option("Test on one authorized ADB device",spec.device) { run.missionSpec = spec.copy(device = it,suggestChecks = false) }
+        if (spec.device) {
+            Note("AstraCode asks before installing or tapping. Use a test account and allow enough commands for each step.")
+            option("Ask the reviewer to propose screen checks",spec.suggestChecks) {
+                run.missionSpec = spec.copy(suggestChecks = it,journey = "")
+            }
+            if (!spec.suggestChecks) Note("Leave blank for a launch check or add one step per line and end with Expect.")
+            if (!spec.suggestChecks) OutlinedTextField(spec.journey,{ run.missionSpec = spec.copy(journey = it.take(1000)) },
+                label = { Text("Screen checks") },placeholder = { Text("Tap Settings\nExpect Preferences") },minLines = 2,enabled = idle)
+        }
+    }
+    if (run.permissions.level == AccessLevel.FULL) option("Resume safe stages when reopening this trusted project",spec.resume) {
+        run.missionSpec = spec.copy(resume = it)
+    }
+    Note("Each run uses the limits below. Model calls may cost money. Source excerpts and diagnostics go to ${run.route.label}.")
+    Button({ run.launch(owner,"Mission") { startMission() } },Modifier.fillMaxWidth().testTag("mission-start"),
+        enabled = idle && run.goal.isNotBlank() && access.privateProject && run.route.web == null) { Text("Start mission") }
+    if (!access.privateProject) Note("Open a private project to run a mission.")
+    if (run.route.web != null) Note("Choose an API model or configured CLI in Chat to run a mission.")
+}
+
+@Composable
+private fun ArtifactExport(run: DevelopmentRun, owner: CoroutineScope, path: String, sha: String, idle: Boolean) {
+    val resolver = LocalContext.current.contentResolver
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) run.launch(owner,"Export " + path.substringAfterLast('/')) {
+            check(mission?.artifacts?.get(path) == sha) { "Mission changed. Select the output again." }
+            withContext(Dispatchers.IO) {
+                val file = verifiedArtifact(projectRoot(),path,sha)
+                requireNotNull(resolver.openOutputStream(uri,"wt")).use { output ->
+                    file.inputStream().use { input ->
+                        check(digestStream(input,output) == sha) { "File changed during export. Discard this copy." }
+                    }
+                }
+            }
+        }
+    }
+    OutlinedButton({ save.launch(path.substringAfterLast('/')) },enabled = idle) {
+        Text("Save " + path.substringAfterLast('/'))
+    }
+}

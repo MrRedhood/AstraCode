@@ -155,6 +155,7 @@ import java.util.Calendar
 private data class ChatSlashCommand(val name: String, val description: String)
 
 private val CHAT_SLASH_COMMANDS = listOf(
+    ChatSlashCommand("/mission", "Open an autonomous development mission"),
     ChatSlashCommand("/help", "Show available commands"),
     ChatSlashCommand("/new", "Start a new conversation"),
     ChatSlashCommand("/models", "Choose an AI provider and model"),
@@ -475,7 +476,7 @@ internal fun AiChatScreen(
         val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
         if (raw.startsWith("/")) {
             when (commandName) {
-                "/auto" -> {
+                "/mission", "/auto" -> {
                     if (planning) { chatError = "Leave Plan mode to open autonomous development."; return }
                     val start = access?.develop
                     if (start == null || attached.isNotEmpty()) chatError = "Open a project and remove attachments to start development."
@@ -484,7 +485,7 @@ internal fun AiChatScreen(
                 }
                 "/help" -> {
                     updateDraft("")
-                    chatError = "Commands: /help, /auto, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
+                    chatError = "Commands: /help, /mission, /auto, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
                     return
                 }
                 "/new" -> {
@@ -1018,6 +1019,12 @@ internal fun AiChatScreen(
                 }
             }
             ChatComposer(
+                onMission = access?.develop?.takeUnless { planning }?.let { start ->
+                    {
+                        if (files.isNotEmpty()) chatError = "Remove attachments before opening a mission."
+                        else { route.persist(preferences,currentThread?.id); start(draft) }
+                    }
+                },
                 planning = planning,
                 togglePlan = { setPlanMode(!planning) },
                 value = draft,
@@ -1462,6 +1469,7 @@ private fun QuickChip(
 
 @Composable
 private fun ChatComposer(
+    onMission: (() -> Unit)?,
     planning: Boolean,
     togglePlan: () -> Unit,
     value: String,
@@ -1514,6 +1522,7 @@ private fun ChatComposer(
             chip(permissionLabel, Icons.Filled.Tune, onPermissions)
             chip(if (planning) "Plan ✓" else "Plan",Icons.Filled.List,togglePlan)
             if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
+            if (onMission != null) chip("Mission",Icons.Filled.AutoAwesome,onMission)
             chip("Tools",Icons.Outlined.ViewInAr,onActions)
             chip("Files", Icons.Outlined.AlternateEmail,onDocument)
             if (onTerminal != null) chip("Terminal",Icons.Outlined.Terminal,onTerminal)

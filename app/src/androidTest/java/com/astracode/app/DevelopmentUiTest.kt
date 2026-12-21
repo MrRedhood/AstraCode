@@ -77,6 +77,69 @@ class DevelopmentUiTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun missionResumesAtDependentWorkerAfterInterruption() {
+        val root = Files.createTempDirectory(context.cacheDir.toPath(),"resume").toFile()
+        val id = UUID.randomUUID().toString()
+        try {
+            FileManagementSystem(root.toPath()).use { storage ->
+                val prefs = context.getSharedPreferences("mission-test",Context.MODE_PRIVATE)
+                ChatPermissions(AccessLevel.FULL).save(prefs,id)
+                val shell = TermuxShell.get(context).runner(root)
+                val commands = mutableListOf<String>()
+                fun session() = DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex()).apply {
+                    latest = {
+                        ChatAccess(null,root.path,{ error("unexpected tool") },{},command = { script,_ ->
+                            commands += script
+                            val result = shell.execute(script)
+                            "Exit " + result.exitCode + "\n" + result.standardOutput + result.standardError
+                        })
+                    }
+                }
+                runBlocking {
+                    val first = session()
+                    first.load()
+                    first.goal = "Add a demo and a check"
+                    first.lowPower = false
+                    first.build = "grep -q ready Demo.kt"
+                    first.tests = "test -f Check.kt"
+                    first.missionSpec = MissionSpec(GoalTarget.CUSTOM,resume = true)
+                    val interrupted = runCatching {
+                        first.startMission { prompt ->
+                            when {
+                                prompt.startsWith("Plan this") ->
+                                    """{"summary":"demo","tasks":[{"task":"implement","files":["Demo.kt"]},{"task":"verify","files":["Check.kt"],"after":[1]}]}"""
+                                "\nAssigned\nimplement" in prompt -> """{"files":{"Demo.kt":"// ready"}}"""
+                                else -> throw CancellationException("Simulated interruption")
+                            }
+                        }
+                    }
+                    assertTrue(interrupted.exceptionOrNull() is CancellationException)
+                    assertFalse(storage.exists("Demo.kt"))
+                    assertTrue(commands.isEmpty())
+                    val second = session()
+                    second.load()
+                    assertEquals(first.goal,second.goal)
+                    assertTrue(second.mission!!.canResumeAutomatically)
+                    assertEquals(1,second.mission!!.wave)
+                    second.startMission(true) { prompt ->
+                        when {
+                            "\nAssigned\nverify" in prompt -> {
+                                assertTrue("ready" in prompt)
+                                """{"files":{"Check.kt":"// tested"}}"""
+                            }
+                            prompt.startsWith("Review the actual") -> """{"passed":true,"evidence":"Both files were checked"}"""
+                            else -> error("Unexpected replay: " + prompt.take(80))
+                        }
+                    }
+                    assertEquals(listOf(first.build,first.tests),commands)
+                    assertEquals("// ready",storage.readText("Demo.kt").text)
+                    assertEquals(MissionPhase.DONE,second.mission!!.phase)
+                    assertFalse(second.mission!!.running)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun recoveryRespectsStaleEditsAndProjectIsolation() {
         val root = Files.createTempDirectory(context.cacheDir.toPath(),"journal")
         try {
