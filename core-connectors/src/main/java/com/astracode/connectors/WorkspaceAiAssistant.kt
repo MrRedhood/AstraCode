@@ -320,6 +320,10 @@ class WorkspaceAiAssistant(context: Context) {
             "The recent conversation context is too large for one request. Start a new conversation or shorten the attached text."
         }
         onEvent(AiStreamEvent.Status("Connecting to " + provider.displayName + "…"))
+        val pricing = if (provider.onDevice) AiModelPricing(0.0,0.0,0.0) else synchronized(modelCatalogCache) {
+            modelCatalogCache[provider.id + "|" + AiProviderAdapters.forProvider(provider).modelCatalogUrl(customBaseUrl)]
+                ?.models?.firstOrNull { it.modelId == model }?.pricing
+        }
         val response = runSimpleStreaming(
             provider = provider,
             model = model,
@@ -333,7 +337,7 @@ class WorkspaceAiAssistant(context: Context) {
             user = requestText,
             media = media,
             schema = null,
-            onEvent = onEvent,
+            onEvent = withUsagePricing(onEvent, pricing),
             maxOutputTokens = MAX_OUTPUT_TOKENS,
         )
         if (response.isBlank()) {

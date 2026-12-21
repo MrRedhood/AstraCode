@@ -8,3 +8,10 @@ Thumbs.db
 
 __pycache__/
 *.pyc
+
+.kotlin/
+.cxx/
+*.base64.txt
+*.p12
+*.jks
+*.keystore

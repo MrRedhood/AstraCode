@@ -219,9 +219,7 @@ internal fun ChatModels(
                         IconButton({ refresh++ }, enabled = approved && !loading) { Icon(Icons.Filled.Refresh, "Refresh models") }
                     }
                     if (provider.onDevice) {
-                        val example = if (provider == AiProvider.QWEN_LOCAL) "qwen2.5-coder:1.5b" else "deepseek-r1:1.5b"
-                        Note("Start a trusted Ollama server on this phone at 127.0.0.1:11434. Under Toolchains → Local environments install the model, then refresh. Local apps can listen on this port. Only use a server you control.")
-                        ActionRow(example,"Select after download", { onSelect(ChatRoute(provider,example)) })
+                        key(provider) { LocalSetup(provider) { refresh++ } }
                     }
                     if (manual) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

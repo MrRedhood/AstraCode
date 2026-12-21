@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.astracode"
-version = "0.7.0"
+version = "0.8.0"
 
 android {
     namespace = "com.astracode.app"
@@ -22,8 +22,8 @@ android {
         minSdk = 26
         // Direct-distribution runtime for native Termux packages.
         targetSdk = if (providers.gradleProperty("astraOnlinePackages").orElse(providers.gradleProperty("astraDeveloper")).orNull == "true") 28 else 36
-        versionCode = 8
-        versionName = "0.7.0"
+        versionCode = 9
+        versionName = "0.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -111,6 +111,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("androidx.javascriptengine:javascriptengine:1.0.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.18.3")
     implementation("org.smali:dexlib2:2.5.2")
@@ -139,6 +140,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20260814")
 
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:core:1.7.0")

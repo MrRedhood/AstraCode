@@ -20,7 +20,9 @@ public class ReleaseSignerTest {
             }
             try (ReleaseSigner signer = new ReleaseSigner(temp,jdk,null,Collections.emptyMap(),"upload")) {
                 assertThrows(IOException.class, () -> signer.load(store,"incorrect"));
-                byte[] der = signer.load(Base64.getDecoder().decode(Base64.getEncoder().encode(store)),password);
+                assertThrows(IOException.class, () -> ReleaseSigner.decodeBackup(new byte[]{-1,0,1}));
+                assertArrayEquals(store,ReleaseSigner.decodeBackup(store));
+                byte[] der = signer.load(ReleaseSigner.decodeBackup(Base64.getMimeEncoder().encode(store)),password);
                 assertTrue(ReleaseSigner.identity(der).contains("Base64 key hash"));
                 try (JarOutputStream output = new JarOutputStream(new FileOutputStream(input))) {
                     for (String path : new String[]{"BundleConfig.pb","base/manifest/AndroidManifest.xml"}) {

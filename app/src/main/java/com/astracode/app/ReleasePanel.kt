@@ -88,10 +88,10 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                     while (true) {
                         val n = stream.read(buf)
                         if (n < 0) break
-                        require(data.size()+n <= 1048576) { "Select a keystore under 1 MiB" }
+                        require(data.size()+n <= 1500000) { "Select a keystore under 1 MiB" }
                         data.write(buf,0,n)
                     }
-                    data.toByteArray()
+                    ReleaseSigner.decodeBackup(data.toByteArray())
                 }
             }
             cert = withContext(Dispatchers.IO) { signer(app,alias).use { it.load(bytes,password) } }
@@ -99,7 +99,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
             saved = true
         }
     }
-    DisposableEffect(Unit) { onDispose { output?.delete() } }
+    DisposableEffect(Unit) { onDispose { store?.fill(0); output?.delete() } }
     Note("Install the JDK and SDK first. Build trusted projects only. Reuse your upload key for updates. Save the encrypted keystore and password separately before leaving this page.")
     Note(run.status)
     if (!idle) TextButton(run::cancel) { Text("Stop") }
@@ -127,7 +127,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         OutlinedTextField(alias,{ alias = it.take(64) },label = { Text("Key alias") },enabled = idle,singleLine = true)
         OutlinedTextField(password,{ password = it.take(256) },label = { Text("Keystore and key password") },
             visualTransformation = PasswordVisualTransformation(),enabled = idle,singleLine = true)
-        TextButton({ choose.launch(arrayOf("*/*")) },enabled = idle && password.length >= 6) { Text("Open existing keystore") }
+        TextButton({ choose.launch(arrayOf("*/*")) },enabled = idle && password.length >= 6) { Text("Open keystore or Base64 backup") }
         OutlinedTextField(confirm,{ confirm = it.take(256) },label = { Text("Repeat new password · 12+ characters") },
             visualTransformation = PasswordVisualTransformation(),enabled = idle,singleLine = true)
         Button({

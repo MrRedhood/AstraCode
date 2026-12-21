@@ -91,6 +91,20 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("ai-provider-openai").assertIsDisplayed()
             composeRule.onNodeWithTag("ai-manual-model-toggle").performClick()
             composeRule.onNodeWithText("Model ID").assertExists()
+            composeRule.onNodeWithTag("ai-manual-model-toggle").performClick()
+            composeRule.onNodeWithTag("ai-provider-openai").performClick()
+            for (provider in listOf("qwen", "deepseek")) {
+                composeRule.onNodeWithTag("provider-option-web-$provider").assertExists()
+                composeRule.onNodeWithTag("provider-option-$provider-local").assertExists()
+                composeRule.onNodeWithTag("provider-option-$provider").assertExists()
+            }
+            composeRule.onNodeWithTag("provider-option-qwen-local").performScrollTo().performClick()
+            composeRule.onNodeWithText("Get 0.5B").assertExists()
+            composeRule.onNodeWithTag("connect-key").assertDoesNotExist()
+            composeRule.onNodeWithTag("ai-provider-qwen-local").performClick()
+            composeRule.onNodeWithTag("provider-option-deepseek-local").performScrollTo().performClick()
+            composeRule.onNodeWithText("Get 1.5B").assertExists()
+            composeRule.onNodeWithTag("connect-key").assertDoesNotExist()
 
             composeRule.onNodeWithContentDescription("Close model selector").assertExists()
             composeRule.onNodeWithContentDescription("Close model selector").performClick()

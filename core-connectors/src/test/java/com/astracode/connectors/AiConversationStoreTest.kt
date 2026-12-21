@@ -58,6 +58,18 @@ class AiConversationStoreTest {
         assertEquals("workspace-one", saved.workspaceId)
     }
 
+    @Test fun compactHistoryKeepsRecentDecisionsAndUsageIsScoped() {
+        val id = store.createThread("project").id
+        repeat(11) { store.appendMessage(id,AiConversationRole.USER,"older text ".repeat(520)) }
+        store.appendMessage(id,AiConversationRole.ASSISTANT,"latest text ".repeat(500) + "ship this decision",
+            providerId="qwen-local",modelId="qwen2.5-coder:1.5b",usage=AiTokenUsage(42,10,52,0,0.0))
+        val context = store.buildHistoryContext(id)
+        assertTrue(context.length <= 16000)
+        assertTrue(context.contains("ship this decision"))
+        assertTrue(store.usageReport("project").contains("42 in · 10 out"))
+        assertFalse(store.usageReport("another").contains("qwen-local"))
+    }
+
     @Test
     fun retryExcludesOnlyThePendingPromptFromHistory() {
         val id = store.createThread("retry").id
@@ -247,7 +259,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(5, store.readableDatabase.version)
+        assertEquals(6, store.readableDatabase.version)
         assertEquals(original,store.loadMessages(thread.id).single())
         val usage = AiTokenUsage(inputTokens = 41L,outputTokens = 23L)
         store.writableDatabase.execSQL("UPDATE messages SET input_tokens=41, output_tokens=23")
@@ -291,7 +303,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(5, store.readableDatabase.version)
+        assertEquals(6, store.readableDatabase.version)
         assertEquals(original, store.loadMessages(thread.id).single())
         assertEquals("old", store.getThread(thread.id)?.workspaceId)
         assertNull(AiRecovery(store).load("old"))

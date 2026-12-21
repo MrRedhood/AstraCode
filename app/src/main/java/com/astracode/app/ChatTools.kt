@@ -44,6 +44,7 @@ internal enum class ChatTool(val label: String, val argument: String, val kind: 
     REPLACE("Edit active file", "unique literal to find", ActivityKind.EDITED),
     INSTALL("Install packages", "space-separated Termux package names, e.g. openjdk-17 make", ActivityKind.COMMAND),
     TERMINAL("Run in terminal", "Termux Bash command", ActivityKind.COMMAND),
+    SANDBOX("Isolated JavaScript", "self-contained JavaScript. End with a string expression. No shell, files, network or DOM. Five seconds.", ActivityKind.COMMAND),
     BUILD("Read build log", "empty", ActivityKind.OTHER)
 }
 
@@ -72,7 +73,7 @@ internal data class ToolCall(val tool: ChatTool, val input: String, val replacem
                 if (name == ChatTool.MOVE) require(replace.isNotBlank() && replace.none { it.isISOControl() })
                 require(input.isNotBlank() || name in setOf(ChatTool.LIST, ChatTool.EDITOR, ChatTool.BUILD, ChatTool.MANIFESTS))
                 require(name == ChatTool.REPLACE || input.none { it.isISOControl() &&
-                    !(name == ChatTool.TERMINAL && it in "\n\t") })
+                    !(name in setOf(ChatTool.TERMINAL, ChatTool.SANDBOX) && it in "\n\t") })
                 require((input + replace).none { it == '\u0000' || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' })
                 ToolCall(name, input, replace)
             }.getOrNull()
@@ -184,7 +185,7 @@ internal class ToolSession(
         if (tool == ChatTool.AGENT) {
             val agent = access.agent(call.input) ?: return ToolOutcome("Unknown agent. Use CATALOG to list agents.", false)
             progress("Running " + agent.name)
-            val start = android.os.SystemClock.elapsedRealtime()
+            val start = (System.nanoTime() / 1000000L)
             var success = false
             try {
                 val steps = agent.calls(call.replacement)
@@ -203,7 +204,7 @@ internal class ToolSession(
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { return ToolOutcome("Agent error · " + AiSecretRedactor.redact(e.message.orEmpty()).content,false) }
             finally {
-                record(MessageActivity(ActivityKind.TASK,agent.name,android.os.SystemClock.elapsedRealtime()-start,success).safe())
+                record(MessageActivity(ActivityKind.TASK,agent.name,(System.nanoTime() / 1000000L)-start,success).safe())
             }
         }
         val review = buildString {
@@ -235,7 +236,7 @@ internal class ToolSession(
         val operation = if (tool == ChatTool.TERMINAL) call.input.substringBefore(' ').substringBefore('\n')
             .takeIf { it.matches(Regex("[a-zA-Z0-9_./-]{1,32}")) } ?: "command" else tool.label
         progress("$destination · Step ${step + 1} · $operation")
-        val start = android.os.SystemClock.elapsedRealtime()
+        val start = (System.nanoTime() / 1000000L)
         val result = try {
             if (tool in setOf(ChatTool.CREATE,ChatTool.WRITE,ChatTool.MOVE,ChatTool.DELETE,ChatTool.REPLACE)) {
                 val paths = when (tool) {
@@ -270,7 +271,7 @@ internal class ToolSession(
             else -> tool.label
         }
         val ok = !result.startsWith("Tool error: ") && (tool.grant != Grant.COMMAND || result.startsWith("Exit 0\n"))
-        record(MessageActivity(tool.kind, detail, android.os.SystemClock.elapsedRealtime() - start, ok,
+        record(MessageActivity(tool.kind, detail, (System.nanoTime() / 1000000L) - start, ok,
             previousPath = call.input.takeIf { tool == ChatTool.MOVE }).safe())
         // Redact before clipping so an excerpt cannot cut off a credential prefix.
         val clean = withContext(Dispatchers.Default) { AiSecretRedactor.redact(result).content }
@@ -287,6 +288,7 @@ internal suspend fun toolTurn(
     progress: (String) -> Unit = {},
     permissions: ChatPermissions = ChatPermissions(),
     maxSteps: Int = MAX_AGENT_STEPS,
+    directives: Boolean = false,
     ask: suspend (String) -> String,
 ): String {
     val results = ArrayDeque<String>()
@@ -295,10 +297,12 @@ internal suspend fun toolTurn(
     for (step in 0..maxSteps) {
         val allowed = if (step < maxSteps) enabled else emptySet()
         val prompt = toolGuide(allowed, access?.developer == true) +
+            (if (directives) AgentIntents.guide(allowed) else "") +
             (if (access?.privateProject == false) "The terminal uses separate temporary storage. Use file tools for all project changes.\n" else "") + "\nUser request\n" + question +
             results.joinToString("\n", prefix = "\n") + if (step == maxSteps) "\nAnswer now without tools." else ""
         val reply = ask(prompt)
-        val call = ToolCall.parse(reply) ?: return reply
+        currentCoroutineContext().ensureActive()
+        val call = ToolCall.parse(reply) ?: (if (directives) AgentIntents.parse(reply) else null) ?: return reply
         val tool = call.tool
         if (tool !in allowed) return "No action taken. The requested tool is disabled or the step limit was reached."
         val outcome = if (tool == ChatTool.DELEGATE) {
@@ -306,7 +310,7 @@ internal suspend fun toolTurn(
             val agent = access.agent(call.input)
             if (agent == null) ToolOutcome("Unknown specialist. Use CATALOG.",false)
             else {
-                val start = android.os.SystemClock.elapsedRealtime()
+                val start = (System.nanoTime() / 1000000L)
                 var done = false
                 try {
                     val trusted = access?.shelf?.library?.automatic(agent) != false
@@ -318,12 +322,12 @@ internal suspend fun toolTurn(
                         call.replacement
                     val answer = toolTurn(access?.shelf?.withSkills(role) ?: role, enabled.intersect(recipeTools),
                         "$destination · " + agent.name, access, approve, record, command, progress, if (trusted) permissions else ChatPermissions(),
-                        maxSteps = 4, ask = ask)
+                        maxSteps = 4, directives = directives, ask = ask)
                     done = !answer.startsWith("Request declined.") && !answer.startsWith("No action taken.")
                     if (!done) return answer
                     ToolOutcome(AiSecretRedactor.redact(answer).content.take(5200))
                 } finally {
-                    record(MessageActivity(ActivityKind.TASK,agent.name,android.os.SystemClock.elapsedRealtime()-start,done).safe())
+                    record(MessageActivity(ActivityKind.TASK,agent.name,(System.nanoTime() / 1000000L)-start,done).safe())
                 }
             }
         } else session.run(call,step) ?: return "Request declined. I stopped before using " + tool.label + "."

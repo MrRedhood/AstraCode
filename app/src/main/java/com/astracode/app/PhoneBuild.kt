@@ -31,7 +31,7 @@ internal enum class PhoneBuild(val label: String, val output: String? = null) {
 }
 
 private const val MAX_BYTES = 256 * 1024 * 1024
-private val ignored = setOf(".git", ".idea", ".gradle", ".dart_tool", ".cxx", "build", "node_modules", "local.properties", "key.properties", ".ssh")
+private val ignored = setOf(".git", ".idea", ".gradle", ".dart_tool", ".cxx", "build", "node_modules", "local.properties", "key.properties", "keystore.properties", ".ssh")
 
 internal suspend fun snapshotForBuild(storage: WorkspaceStorage, destination: File, index: EditorCopyIndex? = null) {
     var remaining = MAX_BYTES.toLong()
@@ -46,9 +46,9 @@ internal suspend fun snapshotForBuild(storage: WorkspaceStorage, destination: Fi
                 require(++visited <= 20_000) { "Too many files in this project" }
                 require(name.isNotBlank() && name !in setOf(".", "..") && '/' !in name && '\\' !in name &&
                     path == (if (directory.isEmpty()) name else "$directory/$name")) { "Invalid project entry" }
-                if (WorkspaceSafety.isReservedPath(path) || name in ignored ||
-                    name.startsWith(".env") || name.startsWith(".astracode-") ||
-                    name.substringAfterLast('.').lowercase() in setOf("jks", "keystore", "pem", "p12", "apk", "aab")) continue
+                if (WorkspaceSafety.isReservedPath(path) || name.lowercase() in ignored ||
+                    isSigningMaterial(name) || name.startsWith(".env", ignoreCase = true) || name.startsWith(".astracode-") ||
+                    name.substringAfterLast('.').lowercase() in setOf("pem", "key", "apk", "aab")) continue
                 when (entry.type) {
                     FileEntryType.DIRECTORY -> visit(path, depth + 1)
                     FileEntryType.FILE -> {

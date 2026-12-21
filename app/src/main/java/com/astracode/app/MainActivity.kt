@@ -308,6 +308,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val inferenceContext = applicationContext
+        com.astracode.connectors.LocalModelRuntime.start = { LocalInference.start(inferenceContext) }
         val preferences = getSharedPreferences("astracode_workspace", MODE_PRIVATE)
         val savedUris = loadSavedWorkspaceUris(preferences)
         val legacyActiveUri = preferences.getString("tree_uri", null)
@@ -4218,7 +4220,7 @@ private fun FileManagementScreen(
         aiModels = emptyList()
         studioPage = null
         if (submit && aiProposal == null) {
-            if (route.cli != null) {
+            if (route.cli != null || route.web != null) {
                 planFeedback = "Select an API model to generate a file plan."
                 return
             }
@@ -4765,6 +4767,7 @@ private fun FileManagementScreen(
                 ChatTool.FIND, ChatTool.MANIFESTS, ChatTool.INSPECT -> withContext(Dispatchers.IO) {
                     agentWorkspaceTool(storage, call)
                 }
+                ChatTool.SANDBOX -> SnippetSandbox.evaluate(context, call.input)
                 ChatTool.BUILD -> buildOutput.takeLast(5200).ifEmpty { "No build output yet" }
                 ChatTool.LIST, ChatTool.READ -> withContext(Dispatchers.IO) {
                     require(isSafeWorkspaceRelativePath(path, allowEmpty = call.tool == ChatTool.LIST))
@@ -8928,8 +8931,7 @@ internal fun isAiWorkspaceTextFile(path: String): Boolean {
     val lowered = name.lowercase()
     if (
         lowered.endsWith(".pem") || lowered.endsWith(".key") ||
-        lowered.endsWith(".p12") || lowered.endsWith(".pfx") ||
-        lowered.endsWith(".jks") || lowered.endsWith(".keystore") ||
+        isSigningMaterial(name) ||
         lowered.contains("id_rsa") || lowered.contains("id_ed25519")
     ) return false
 

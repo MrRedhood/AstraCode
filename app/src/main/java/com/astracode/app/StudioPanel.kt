@@ -168,7 +168,7 @@ internal fun StudioPanel(
                             }
                         }
                         if (job == null) when (page) {
-                            StudioPage.INSPECT -> PackageInspector(run,access)
+                            StudioPage.INSPECT -> { DeviceInspection(run,owner); PackageInspector(run,access) }
                             StudioPage.VISUAL -> VisualStudio(run,owner,access)
                             StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)
                             StudioPage.BUILD -> {

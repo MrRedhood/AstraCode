@@ -35,7 +35,7 @@ class WorkspaceGit(directory: File) {
         Git.init().setDirectory(root).setInitialBranch("main").call().use { git ->
             val excludes = File(git.repository.directory, "info/exclude")
             excludes.parentFile.mkdirs()
-            excludes.appendText("\n.astracode-*\n.gradle/\nbuild/\nlocal.properties\n.env*\n*.jks\n*.keystore\n")
+            excludes.appendText("\n.astracode-*\n.gradle/\nbuild/\nlocal.properties\n.env*\n*.jks\n*.keystore\n*.p12\n*.pfx\n*.base64.txt\nkey.properties\nkeystore.properties\n")
         }
     }
 
@@ -125,6 +125,22 @@ class WorkspaceGit(directory: File) {
             val current = summary()
             check(current.head == reviewed.head && current.branch == reviewed.branch && current.staged == reviewed.staged && current.indexHash == reviewed.indexHash) {
                 "The index or branch changed. Review again."
+            }
+            for (path in reviewed.staged) {
+                val entry = index.getEntry(path) ?: continue // deletions contain no new bytes
+                val lower = path.lowercase()
+                require(listOf(".p12",".jks",".keystore",".pfx",".base64.txt","key.properties","keystore.properties").none(lower::endsWith)) {
+                    "Remove the signing material from staging before committing $path"
+                }
+                val blob = repo.open(entry.objectId)
+                if (blob.size <= 1024 * 1024) {
+                    val bytes = blob.getBytes(1024 * 1024)
+                    if (0.toByte() !in bytes) {
+                        require(!AiSecretRedactor.redact(bytes.decodeToString()).wasRedacted) {
+                            "Potential credential detected in staged file $path. Remove it before committing."
+                        }
+                    }
+                }
             }
             val parent = repo.resolve(Constants.HEAD)
             val identity = PersonIdent(name.trim(), email.trim())

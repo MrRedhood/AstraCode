@@ -21,7 +21,7 @@ final class ReleaseSigner implements AutoCloseable {
         this.jdk = jdk;
         this.apkTool = apkTool;
         this.environment = env;
-        work = Files.createTempDirectory(parent.toPath(), "release-").toFile();
+        work = Files.createTempDirectory(parent.toPath().toAbsolutePath(), "release-").toFile();
         store = new File(work,"upload.p12");
     }
 
@@ -54,6 +54,17 @@ final class ReleaseSigner implements AutoCloseable {
             "-storepass:env","ASTRA_PASS","-keyalg","RSA","-keysize","3072","-validity","10950",
             "-dname","CN=Android Upload, OU=Release");
         return Files.readAllBytes(store.toPath());
+    }
+    static byte[] decodeBackup(byte[] input) throws IOException {
+        if (input.length == 0 || input.length > 1500000) throw new IOException("Select a keystore or Base64 backup");
+        // ASN.1 SEQUENCE header (PKCS12) and JKS magic. A Base64 export is ASCII.
+        if (input[0] == 0x30 || input[0] == (byte)0xfe) return input;
+        try {
+            String encoded = new String(input, java.nio.charset.StandardCharsets.US_ASCII);
+            return Base64.getDecoder().decode(encoded.replace("\n","").replace("\r","").trim());
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("Select a PKCS12, JKS or Base64 keystore backup");
+        }
     }
     byte[] load(byte[] key, String pass) throws Exception {
         if (key.length == 0 || key.length > 1048576) throw new IOException("Select a keystore under 1 MiB");
@@ -91,14 +102,14 @@ final class ReleaseSigner implements AutoCloseable {
         }
         if (bundle) {
             run(pass,"jarsigner","-keystore",store.getPath(),"-storepass:env","ASTRA_PASS",
-                "-signedjar",result.getPath(),input.getPath(),alias);
+                "-signedjar",result.getAbsolutePath(),input.getAbsolutePath(),alias);
             run(pass,"jarsigner","-verify","-strict","-keystore",store.getPath(),"-storepass:env",
-                "ASTRA_PASS",result.getPath(),alias);
+                "ASTRA_PASS",result.getAbsolutePath(),alias);
         } else {
             if (!apkTool.isFile()) throw new IOException("Install Android SDK build tools first");
-            run(pass,"java","-jar",apkTool.getPath(),"sign","--ks",store.getPath(),"--ks-key-alias",alias,
-                "--ks-pass","env:ASTRA_PASS","--out",result.getPath(),input.getPath());
-            run(pass,"java","-jar",apkTool.getPath(),"verify",result.getPath());
+            run(pass,"java","-jar",apkTool.getAbsolutePath(),"sign","--ks",store.getPath(),"--ks-key-alias",alias,
+                "--ks-pass","env:ASTRA_PASS","--out",result.getAbsolutePath(),input.getAbsolutePath());
+            run(pass,"java","-jar",apkTool.getAbsolutePath(),"verify",result.getAbsolutePath());
         }
     }
     @Override public void close() {

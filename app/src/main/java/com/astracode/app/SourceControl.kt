@@ -142,8 +142,24 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean) {
     }
     review?.let {
         AlertDialog(onDismissRequest = { review = null }, title = { Text("Changes") },
-            text = { SelectionContainer { Text(it.ifBlank { "No changes" }, Modifier.verticalScroll(rememberScrollState()),
-                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } },
+            text = {
+                val patch = it
+                var split by remember { mutableStateOf(false) }
+                Column {
+                    if ("@@" in patch) TextButton({ split = !split }) { Text(if (split) "Unified" else "Side by side") }
+                    SelectionContainer {
+                        Column(Modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
+                            if (split) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                val lines = remember(patch) { splitDiff(patch) }
+                                Text(lines.first,fontFamily = FontFamily.Monospace,style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error)
+                                Text(lines.second,fontFamily = FontFamily.Monospace,style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary)
+                            } else Text(patch.ifBlank { "No changes" },fontFamily = FontFamily.Monospace,style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
             confirmButton = { TextButton({ review = null }) { Text("Close") } })
     }
 }
@@ -261,4 +277,22 @@ private fun SshProfiles() {
             message = ""
         } else message = "Check the user, hostname and port"
     }) { Text("Save profile") }
+}
+
+internal fun splitDiff(patch: String): Pair<String,String> {
+    val left = mutableListOf("Before")
+    val right = mutableListOf("After")
+    fun balance() {
+        while (left.size < right.size) left += ""
+        while (right.size < left.size) right += ""
+    }
+    for (line in patch.lineSequence().dropWhile { !it.startsWith("@@") }) {
+        when {
+            line.startsWith("-") -> left += line
+            line.startsWith("+") -> right += line
+            else -> { balance(); left += line; right += line }
+        }
+    }
+    balance()
+    return left.joinToString("\n") to right.joinToString("\n")
 }

@@ -25,6 +25,17 @@ class AiRequestCancelledException(
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
+/** The app owns the local process. Never hand project data to an arbitrary listener on the default port. */
+object LocalModelRuntime {
+    @Volatile var start: (() -> Int)? = null
+    internal fun resolve(url: String): String {
+        require(url.startsWith("http://127.0.0.1:11434/v1/"))
+        val port = requireNotNull(start) { "Local runtime unavailable" }.invoke()
+        require(port in 1024..65535)
+        return url.replaceFirst(":11434/",":$port/")
+    }
+}
+
 /** Small HTTP transport shared by all provider adapters. */
 internal class AiProviderTransport {
     private val cancellationRequested = AtomicBoolean(false)
@@ -171,7 +182,7 @@ internal class AiProviderTransport {
         val connection = if (provider.onDevice) {
             val adapter = AiProviderAdapters.forProvider(provider)
             require(url == if (hasBody) adapter.streamingUrl() else adapter.modelCatalogUrl())
-            URL(url).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection
+            URL(LocalModelRuntime.resolve(url)).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection
         } else URL(url).openConnection() as HttpURLConnection
         activeConnections.add(connection)
         try {

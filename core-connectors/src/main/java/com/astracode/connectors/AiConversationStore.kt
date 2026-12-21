@@ -95,6 +95,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 estimated_input_tokens INTEGER,
                 input_tokens INTEGER,
                 output_tokens INTEGER,
+                cost_usd REAL,
                 activity TEXT,
                 FOREIGN KEY(thread_id) REFERENCES conversations(id) ON DELETE CASCADE
             )
@@ -137,7 +138,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..4 && newVersion == 5)
+        require(oldVersion in 1..5 && newVersion == 6)
         createActivityPages(db)
         if (oldVersion == 1) AiRecovery.create(db)
         val missing = db.rawQuery("SELECT * FROM messages LIMIT 0", null).use { it.getColumnIndex("activity") == -1 }
@@ -146,6 +147,8 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 db.execSQL("ALTER TABLE messages ADD COLUMN $column INTEGER")
             }
         }
+        if (db.rawQuery("SELECT * FROM messages LIMIT 0",null).use { it.getColumnIndex("cost_usd") < 0 })
+            db.execSQL("ALTER TABLE messages ADD COLUMN cost_usd REAL")
         if (missing) db.execSQL("ALTER TABLE messages ADD COLUMN activity TEXT")
     }
 
@@ -336,6 +339,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 putNullable("estimated_input_tokens", estimatedInputTokens)
                 putNullable("input_tokens", usage?.inputTokens)
                 putNullable("output_tokens", usage?.outputTokens)
+                usage?.estimatedCostUsd?.takeIf { it.isFinite() && it >= 0 }?.let { put("cost_usd",it) }
                 if (activity.isNotEmpty() && activity.size <= PAGE_SIZE) put("activity", MessageActivity.encode(activity))
             }
             id = db.insertOrThrow("messages", null, values)
@@ -405,6 +409,29 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         } finally { db.endTransaction() }
     }
 
+    fun usageReport(workspaceId: String): String = buildString {
+        validateWorkspaceId(workspaceId)
+        appendLine("Saved chat replies · ~ marks token estimates. Costs include priced replies only.")
+        readableDatabase.rawQuery("""
+            SELECT provider_id,model_id,COUNT(*),SUM(COALESCE(input_tokens,estimated_input_tokens,0)),
+                SUM(COALESCE(output_tokens,(length(content)+3)/4)),COUNT(input_tokens),COUNT(output_tokens),
+                SUM(cost_usd),COUNT(cost_usd)
+            FROM messages m JOIN conversations c ON c.id=m.thread_id
+            WHERE c.workspace_id=? AND m.role='assistant'
+            GROUP BY provider_id,model_id ORDER BY COUNT(*) DESC LIMIT 50
+        """.trimIndent(),arrayOf(workspaceId)).use { rows ->
+            while (rows.moveToNext()) {
+                val count = rows.getLong(2)
+                appendLine((rows.getString(0) ?: "Unknown") + " / " + rows.getString(1) + " · $count replies")
+                append(if (rows.getLong(5) < count) "~" else "").append(rows.getLong(3)).append(" in · ")
+                append(if (rows.getLong(6) < count) "~" else "").append(rows.getLong(4)).append(" out")
+                if (rows.isNull(7)) appendLine(" · no price data")
+                else appendLine(" · USD " + String.format(java.util.Locale.US,"%.5f",rows.getDouble(7)) +
+                    " for " + rows.getLong(8) + " replies")
+            }
+        }
+    }
+
     fun loadMessages(threadId: String, limit: Int = MAX_MESSAGES_PER_THREAD): List<AiConversationMessage> {
         require(limit in 1..MAX_MESSAGES_PER_THREAD)
         val results = mutableListOf<AiConversationMessage>()
@@ -438,16 +465,20 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         if (messages.isEmpty()) return ""
         val output = StringBuilder()
         output.appendLine("Earlier conversation messages (reference only; the current task has priority):")
-        messages.forEach { message ->
+        // Keep recent requests intact and compress older turns to their opening and conclusion.
+        messages.forEachIndexed { index,message ->
             val label = when (message.role) {
                 AiConversationRole.USER -> "User"
                 AiConversationRole.ASSISTANT -> "AstraCode assistant"
                 AiConversationRole.SYSTEM -> "System"
             }
-            val remaining = MAX_HISTORY_CONTEXT_CHARS - output.length
-            if (remaining <= 0) return@forEach
-            val safeContent = AiSecretRedactor.redact(message.content).content
-            val excerpt = safeContent.take(minOf(MAX_HISTORY_MESSAGE_CHARS, remaining))
+            val remaining = messages.size - index
+            val budget = minOf(MAX_HISTORY_MESSAGE_CHARS,
+                (MAX_HISTORY_CONTEXT_CHARS - output.length) / remaining - 28,
+                if (remaining > 4) 480 else MAX_HISTORY_MESSAGE_CHARS).coerceAtLeast(48)
+            val text = AiSecretRedactor.redact(message.content).content
+            val excerpt = if (text.length <= budget) text else text.take(budget / 2) +
+                "\n[…excerpt…]\n" + text.takeLast(budget / 2 - 16)
             output.append('[').append(label).appendLine(']')
             output.appendLine(excerpt)
         }
@@ -548,7 +579,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "astracode_ai_conversations.db"
-        const val DATABASE_VERSION = 5
+        const val DATABASE_VERSION = 6
         const val PAGED = "pages"
         const val PAGE_SIZE = 80
         const val DEFAULT_TITLE = "New conversation"

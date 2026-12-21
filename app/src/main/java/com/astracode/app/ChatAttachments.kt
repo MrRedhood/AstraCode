@@ -49,6 +49,7 @@ internal data class ChatFile(val uri: Uri, val name: String, val mime: String, v
                     if (!cursor.isNull(1)) bytes = cursor.getLong(1).takeIf { it >= 0 }
                 }
             }
+            require(!isSigningMaterial(label)) { "Keep signing keys and backups outside chat" }
             val mime = resolver.getType(uri)?.substringBefore(';')?.lowercase() ?: "application/octet-stream"
             return ChatFile(uri,label.filterNot { it.isISOControl() }.take(150),mime,bytes)
         }
@@ -125,7 +126,7 @@ internal fun AttachmentConsent(files: List<ChatFile>, route: ChatRoute, team: Li
     close: () -> Unit, send: () -> Unit) {
     val context = LocalContext.current
     val problem = fileProblem(files, route, team.isNotEmpty())
-    val limit = excerptLimit(files,if (team.isEmpty()) route.cli != null else team.any { it.route.cli != null })
+    val limit = excerptLimit(files,if (team.isEmpty()) route.cli != null || route.web != null || route.provider.onDevice else team.any { it.route.cli != null })
     AlertDialog(onDismissRequest = close,title = { Text("Review model quota") },text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Sending to " + if (team.isEmpty()) route.label + " · " + route.modelLabel else team.joinToString { it.label })

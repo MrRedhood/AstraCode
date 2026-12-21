@@ -126,7 +126,7 @@ internal fun WebChatWindow(bridge: WebBridge) {
                 preview = false
             }) { Text("Copy prompt") } })
         if (importing && request != null) {
-            val call = remember(answer) { ToolCall.parse(answer) }
+            val call = remember(answer) { ToolCall.parse(answer) ?: AgentIntents.parse(answer) }
             AlertDialog(onDismissRequest = { importing = false },title = { Text("Review web reply") },
                 text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(answer,{ answer = it.take(120000) },maxLines = 9,label = { Text("Paste full reply") })

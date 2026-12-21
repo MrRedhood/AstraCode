@@ -581,7 +581,7 @@ internal fun AiChatScreen(
 
         try {
             assistant.beginOperation()
-            val limited = if (team.isEmpty()) local != null || selected.web != null else team.any { it.route.cli != null }
+            val limited = if (team.isEmpty()) local != null || selected.web != null || selected.provider.onDevice else team.any { it.route.cli != null }
             val cap = excerptLimit(attached, limited)
             val budget = TextUploadBudget()
             val excerpts = StringBuilder()
@@ -662,7 +662,9 @@ internal fun AiChatScreen(
                 }, { item ->
                     completed += item
                     activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
-                }, permissions = permissions, progress = { status ->
+                }, directives = destination.web != null || destination.provider.onDevice ||
+                    (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),
+                    permissions = permissions, progress = { status ->
                     typing.reset()
                     streamedText = ""
                     activityStatus = status
@@ -854,7 +856,7 @@ internal fun AiChatScreen(
                         openFile = access?.openFile?.takeUnless { isSending || opening },
                         typing = typing.takeIf { it.finalId == message.id },
                         providerName = message.providerId?.let {
-                            if (it == "team") "Team" else ChatRoute.cli(it)?.title ?: AiProvider.fromId(it).displayName
+                            if (it == "team") "Team" else WebChat.entries.firstOrNull { site -> site.id == it }?.title ?: ChatRoute.cli(it)?.title ?: AiProvider.fromId(it).displayName
                         } ?: "AstraCode",
                         onCopy = {
                             clipboard.setText(AnnotatedString(message.content))

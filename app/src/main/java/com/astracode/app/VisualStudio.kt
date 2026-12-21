@@ -25,7 +25,7 @@ import org.jsoup.parser.Parser
 import kotlin.math.abs
 
 internal data class VisualNode(val tag: String, val label: String, val properties: String, val horizontal: Boolean = false,
-                              val children: MutableList<VisualNode> = mutableListOf())
+                              val children: MutableList<VisualNode> = mutableListOf(), val line: Int = 1)
 
 /** Only interpret a small layout vocabulary. No project code or custom view classes run in the IDE. */
 internal fun layoutModel(path: String, source: String): VisualNode {
@@ -33,10 +33,13 @@ internal fun layoutModel(path: String, source: String): VisualNode {
     val root = VisualNode("Preview","","")
     var count = 0
     if (path.endsWith(".xml")) {
+        var offset = 0
         fun parse(e: org.jsoup.nodes.Element, depth: Int): VisualNode {
             require(depth <= 12 && ++count <= 120) { "Preview up to 120 views and 12 levels" }
+            val index = source.indexOf("<" + e.tagName(),offset).coerceAtLeast(offset)
+            offset = index + 1
             val node = VisualNode(e.tagName().substringAfterLast('.'),e.attr("android:text").ifBlank { e.attr("android:hint") },
-                e.attributes().toString().take(600),e.attr("android:orientation") == "horizontal")
+                e.attributes().toString().take(600),e.attr("android:orientation") == "horizontal",line = source.take(index).count { it == '\n' } + 1)
             e.children().forEach { node.children.add(parse(it,depth+1)) }
             return node
         }
@@ -47,7 +50,7 @@ internal fun layoutModel(path: String, source: String): VisualNode {
         val pattern = Regex("""\b(Column|LazyColumn|Row|LazyRow|Box|Card|Surface|Button|TextButton|OutlinedButton|Text|TextField|OutlinedTextField|Image|Switch|Checkbox|Spacer)\s*(?:\(|(?=\{))|[{}]""")
         var depth = 0
         var waiting: VisualNode? = null
-        val filtered = source.replace(Regex("""//[^\n]*|/\*[\s\S]*?\*/"""),"")
+        val filtered = source.replace(Regex("""//[^\n]*|/\*[\s\S]*?\*/""")) { it.value.replace(Regex("[^\n]")," ") }
         val masked = filtered.replace(Regex(""""(?:\\.|[^"\\])*"""" )) { " ".repeat(it.value.length) }
         for (match in pattern.findAll(masked)) {
             val tag = match.groupValues[1]
@@ -70,7 +73,7 @@ internal fun layoutModel(path: String, source: String): VisualNode {
                     val start = match.range.last+1
                     val args = if (!match.value.endsWith('(')) "" else filtered.substring(start,minOf(start+480,filtered.length)).substringBefore(')')
                     val label = Regex("\"([^\"]*)\"").find(args)?.groupValues?.get(1).orEmpty()
-                    val node = VisualNode(tag,label,args,tag.endsWith("Row"))
+                    val node = VisualNode(tag,label,args,tag.endsWith("Row"),line = filtered.take(match.range.first).count { it == '\n' } + 1)
                     stack.last().second.children += node
                     waiting = node.takeUnless { tag in setOf("Text","Image","Spacer","Switch","Checkbox","TextField","OutlinedTextField") }
                 }
@@ -122,7 +125,7 @@ internal fun imageDifference(reference: Bitmap, actual: Bitmap): Int {
 internal suspend fun DevelopmentRun.visualLoop(reference: Bitmap, supplied: Bitmap?, path: String, script: String,
                                                 output: String, passes: Int, instruction: String, show: (Bitmap) -> Unit) {
     require(path.endsWith(".kt") || path.endsWith(".xml") || path.endsWith(".html"))
-    require(route.cli == null) { "Select an API model with image support" }
+    require(route.cli == null && route.web == null && !route.provider.onDevice) { "Select an API model with image support" }
     authorize(ChatTool.READ,"Use $path and the selected screenshots with " + route.label)
     checkpoint()
     var actual = supplied
@@ -211,7 +214,10 @@ internal fun VisualStudio(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         Surface(Modifier.fillMaxWidth(),color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             VisualElement(node) { focus = it }
         }
-        focus?.let { selected -> Note(selected.tag + " · " + selected.properties) }
+        focus?.let { selected ->
+            Note(selected.tag + " · " + selected.properties)
+            access.jump?.let { jump -> TextButton({ jump(path,selected.line) }) { Text("Open source · line " + selected.line) } }
+        }
     }
     SectionHeading("Screenshot iteration")
     Row {

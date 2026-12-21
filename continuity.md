@@ -1,6 +1,32 @@
 # AstraCode — Development Continuity
 
-Updated 2026-12-20
+Updated 2026-12-21
+
+## 0.8.0 · Android development and signing
+
+### Chat
+
+- In a direct install built with `-PastraOnlinePackages=true`, open Chat → Providers → On device. Choose Qwen or DeepSeek. Install the local runtime and download one of the offered models, then select it. This requires a supported 64-bit Android CPU, a working Termux package repository, enough RAM and free space. Local inference runs on the phone with cloud models disabled. Stop the local server from the model panel. The API entries still accept credentials.
+- Give a task in ordinary language. The app includes enabled tools, path and command guidance in the model prompt, then passes redacted excerpts of action results back for the next step. An assistant can return one complete ASTRA_TOOL request or a single supported file, command or skill directive. Chat records actions and stops at 12 steps. Accuracy depends on the model. Small models can lose context, write invalid directives or stop early.
+- The Isolated JavaScript tool runs a short self-contained calculation in its own AndroidX sandbox. It requires a compatible WebView with termination and heap limits. It never retries via the terminal.
+- Moderate asks per action. Use Custom to preapprove selected groups in a trusted project. Terminal permissions allow shell commands with all of AstraCode's filesystem and network access. Disable terminal and installation tools when working with untrusted projects. Redaction cannot catch every secret.
+- Web chat opens Qwen and DeepSeek directly. Use Prompt to review and transfer a request and Use reply to bring back a response. Every round needs interaction. The app does not scrape either site, automate sign-in or extract session cookies. Use the local or API route for automatic feedback.
+
+### Release
+
+- Open a private Gradle project. Install the JDK, SDK and Android tools, then use Build → Release signing · AAB & APK. Choose a module and release variant. Build the unsigned artifact, generate or open an upload keystore, save a backup, sign, verify and export. Use the same password for the store and key. Keep the backup outside source control and save its password separately.
+- Sign-in setup supports SHA-1 and SHA-256 fingerprints, the Base64 SHA-1 key hash and public certificate export. The separate Base64 private backup contains the encrypted keystore. Never paste it in chat or web settings. For Play-distributed apps, check the app signing certificate in Play Console. Upload the signed AAB to Play Console separately. The direct AstraCode runtime profile and the target SDK of projects it builds are independent.
+
+### Develop and inspect
+
+- Build and auto-fix checks the current build and tests before requesting edits. Team routing needs approval before sharing source with the configured workers. Parallel assignments must use separate files. Runs can retry temporary failures, review changes, record durations and optionally revert their own source writes on failure. A changed file stops automatic restoration. Review interrupted work before resuming. Shell side effects remain outside rollback.
+- Generate tests, Find and fix bugs and Migrate project seed an editable development goal. Review code works with selected excerpts. Project health runs configured checks, Android lint and a default release output check. Dependency tools detect literal Gradle coordinates and project edges. An optional OSV request shares up to 100 direct Maven versions. Version catalogs and transitive dependencies need separate review.
+- Three encrypted source snapshot slots support reviewed restore. Project checks show memory, disk, battery and usage totals. Cost estimates need provider pricing. Gradle cleanup targets old cached task outputs only. Source control checks staged signing material and offers a split diff. Visual layout jumps are approximate.
+- Device tools require one authorized ADB test device. Launch tests install the debug app and capture evidence. AI app test requests review before sharing a text excerpt. It cannot explore arbitrary user journeys. SQLite browsing uses a read-only copy of a selected database. Export a consistent snapshot first.
+
+### Verification and remaining work
+
+- A Linux host built the Android starter and used the release signer to verify its AAB and APK. Check package installation, inference quality, resource limits, device commands, web sign-in and a complete signing/export run on physical Android hardware before distribution. No provider accounts or Play Console credentials were used.
 
 ## Development, recovery and preview in 0.7.0
 

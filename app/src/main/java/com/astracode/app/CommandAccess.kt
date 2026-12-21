@@ -21,6 +21,7 @@ internal enum class Grant(val label: String) {
     READ("Read files, drafts and logs"), WRITE("Create and edit files"),
     MOVE("Move and rename files"), DELETE("Delete files"), WEB("Search and browse the web"),
     LIBRARY("Save agents and install skills"),
+    SANDBOX("Run isolated JavaScript"),
     COMMAND("Run commands and install packages")
 }
 
@@ -32,6 +33,7 @@ internal val ChatTool.grant get() = when (this) {
     ChatTool.CREATE, ChatTool.WRITE, ChatTool.REPLACE -> Grant.WRITE
     ChatTool.MOVE -> Grant.MOVE
     ChatTool.DELETE -> Grant.DELETE
+    ChatTool.SANDBOX -> Grant.SANDBOX
     ChatTool.TERMINAL, ChatTool.INSTALL -> Grant.COMMAND
 }
 
@@ -102,7 +104,7 @@ internal fun PermissionDialog(current: ChatPermissions, close: () -> Unit, save:
 internal fun availableTools(prefs: SharedPreferences, workspace: String, options: List<ChatTool>): Set<ChatTool> {
     val key = "chat-tools-$workspace"
     val saved = prefs.getStringSet(key,null)
-    val legacy = ChatTool.entries.dropWhile { it != ChatTool.SEARCH }.filter { it != ChatTool.INSTALL }
+    val legacy = ChatTool.entries.dropWhile { it != ChatTool.SEARCH }.filter { it != ChatTool.INSTALL && it != ChatTool.SANDBOX }
     val allPrevious = saved != null && !prefs.getBoolean("$key-v2",false) && legacy.all { it.name in saved }
     return options.filter { tool ->
         (saved == null || tool.name in saved || (allPrevious && tool.ordinal < ChatTool.SEARCH.ordinal)) &&

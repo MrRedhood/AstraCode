@@ -8,10 +8,17 @@ import com.astracode.filesystem.FileEntry
 import com.astracode.filesystem.FileEntryType
 import com.astracode.filesystem.WorkspaceStorage
 
+internal fun isSigningMaterial(path: String): Boolean {
+    val name = path.substringAfterLast('/').lowercase()
+    return name in setOf("key.properties","keystore.properties") ||
+        listOf(".p12",".jks",".keystore",".pfx",".base64.txt").any(name::endsWith)
+}
+
 /** Direct tools work with both private projects and Android's document tree. */
 internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall): String {
     fun checked(path: String): String {
         WorkspaceSafety.validatePath(path)
+        require(!isSigningMaterial(path)) { "Manage signing material in Release signing" }
         require(path.length <= 240 && !AiSecretRedactor.redact(path).wasRedacted &&
             path.split('/').none { it.equals(".git", true) || it.equals(".astracode", true) }) {
             "Choose a regular project path up to 240 characters."

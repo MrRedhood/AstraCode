@@ -135,6 +135,18 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
             button("Minutes · " + run.minutes) { run.minutes = when(run.minutes) { 15 -> 30; 30 -> 5; else -> 15 } }
         }
         Row { Checkbox(run.lowPower,{ run.lowPower = it },enabled = idle); Text("Stop before the next step below 15% battery",Modifier.padding(top=12.dp)) }
+        Row { Checkbox(run.rollbackOnFailure,{ run.rollbackOnFailure = it },enabled = idle)
+            Text("Restore this run’s source edits on failure or stop",Modifier.padding(top=12.dp)) }
+        if (run.rollbackOnFailure) Note("Build scripts and terminal side effects cannot be rolled back. External edits block automatic recovery.")
+        if (run.route.web == null && run.route.cli == null && !run.route.provider.onDevice && configuredWorkers(run.prefs).isNotEmpty()) {
+            Row { Checkbox(run.autoRoute,{ run.autoRoute = it },enabled = idle)
+                Text("Route planning, implementation, tests and review to matching team roles",Modifier.padding(top=12.dp)) }
+        }
+        if (run.interrupted) {
+            Note("An earlier task was interrupted. Review the source checkpoint below before resuming.")
+            button("Resume from current files") { start("Resume") { develop(resume = true) } }
+            button("Dismiss interruption") { run.interrupted = false; start("Save") { persist() } }
+        }
         Note("Up to 24 model calls per run. API usage may cost money.")
         Button({ start("Development") { develop() } },Modifier.fillMaxWidth().testTag("develop-project"),enabled = idle && !run.pending) {
             Text("Plan, build and test")
@@ -144,6 +156,25 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
             button("Test only") { start("Test") { check(command(tests).ok) { "Tests failed" } } }
             button("Permissions") { showPermission = true }
         }
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            button("Build and auto-fix") { start("Self-healing build") { repair() } }
+            button("Review code") { start("Code review") { audit() } }
+        }
+        SectionHeading("Task templates")
+        Note("Select a goal, then review your build and test commands before starting.")
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            mapOf(
+                "Generate tests" to "Generate and run meaningful regression tests for the following feature. Include error paths and boundary cases. Do not weaken assertions or production checks.",
+                "Find and fix bugs" to "Find a reproducible correctness bug. Add a failing regression test, fix the cause and verify with the project tests.",
+                "Migrate project" to "Migrate the following APIs or dependencies, preserve public behavior and add compatibility tests. Keep unrelated files unchanged."
+            ).forEach { (name,instruction) -> button(name) { run.goal = (instruction + "\n" + run.goal).take(5000) } }
+        }
+        if (run.metrics.isNotEmpty()) {
+            SectionHeading("Worker results")
+            run.metrics.forEach { item -> Note(item.name + " · " + item.ms + " ms · " +
+                (if (item.ok) "Replied" else "Failed") + (if (item.retry) " · retry" else "")) }
+        }
+        ProjectChecks(run,owner)
         field("Project memory",run.notes) { run.notes = it }
         button("Save memory and commands") { start("Save settings") { persist() } }
         if (showPermission) PermissionDialog(run.permissions,{ showPermission = false }) {
