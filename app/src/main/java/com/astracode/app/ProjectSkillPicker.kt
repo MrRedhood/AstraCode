@@ -21,25 +21,27 @@ internal fun ProjectSkillPicker(shelf: ExtensionShelf, close: () -> Unit) {
     var expanded by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Project skills · " + selected.size + "/3") },
+        title = { Text("Project skills · " + selected.size + "/" + options.size) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Note("Selected instructions go to chat and workspace agents in this project.")
+                Note("Chat and agents prioritize relevant instructions. Large selections include a directory for the Read skill tool.")
+                Row {
+                    TextButton({ selected = options.map { it.id }.toSet() },Modifier.testTag("select-all-skills")) { Text("Select all") }
+                    TextButton({ selected = emptySet() }) { Text("Clear all") }
+                }
                 SkillActions(shelf)
                 var query by remember { mutableStateOf("") }
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find a skill") })
                 options.filter { it.name.contains(query, true) }.forEach { item ->
                     val checked = item.id in selected
-                    val available = checked || selected.size < 3
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("skill-" + item.id)
-                            .toggleable(checked, enabled = available, role = Role.Checkbox) { add ->
+                            .toggleable(checked, role = Role.Checkbox) { add ->
                                 selected = if (add) selected + item.id else selected - item.id
                             }, verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked, null, enabled = available)
+                            Checkbox(checked, null)
                             Spacer(Modifier.width(10.dp))
-                            Text(item.name, style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (available) 1f else 0.5f))
+                            Text(item.name, style = MaterialTheme.typography.bodyMedium)
                         }
                         TextButton({ expanded = if (expanded == item.id) null else item.id }) {
                             Text(if (expanded == item.id) "Hide" else "Read")

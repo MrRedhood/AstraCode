@@ -3,6 +3,9 @@ package com.astracode.app
 import android.net.Uri
 import android.webkit.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -31,7 +34,7 @@ internal fun previewPath(path: String): String {
 }
 
 @Composable
-internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage) {
+internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage, develop: ((String) -> Unit)? = null) {
     var path by remember { mutableStateOf("index.html") }
     var entry by remember { mutableStateOf(path) }
     var scripts by remember { mutableStateOf(false) }
@@ -40,6 +43,13 @@ internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage) {
     var revision by remember { mutableIntStateOf(0) }
     var change by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    var browser by remember { mutableStateOf<WebView?>(null) }
+    var log by remember { mutableStateOf(listOf<String>()) }
+    var inspect by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    var element by remember { mutableStateOf("") }
+    var instruction by remember { mutableStateOf("") }
+    LaunchedEffect(entry,revision,scripts) { picking = false; element = ""; instruction = "" }
     val origin = remember(storage) { "https://${UUID.randomUUID()}.invalid" }
     DisposableEffect(storage) {
         val subscription = storage.addChangeListener { scope.launch { change++ } }
@@ -59,9 +69,30 @@ internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage) {
             }.onFailure { error = "Choose a workspace HTML file" }
         }) { Icon(Icons.Filled.Refresh, "Load preview") }
     }
-    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(inspect,{ inspect = !inspect },{ Text("DevTools") })
+        FilterChip(picking,{
+            if (!scripts) scripts = true
+            else {
+                picking = true
+                browser?.evaluateJavascript(pickElement,null)
+            }
+        },{ Text(if (!scripts) "Enable JS to inspect" else if (picking) "Tap an element" else "Pick element") })
         FilterChip(compact, { compact = !compact }, { Text("320 dp") })
         FilterChip(scripts, { scripts = !scripts }, { Text("Local scripts") })
+    }
+    if (inspect) WebLog(log) { log = emptyList() }
+    if (element.isNotEmpty()) {
+        AlertDialog(onDismissRequest = { element = "" },title = { Text("Element in $entry") },text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(element,style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(instruction,{ instruction = it.take(1000) },label = { Text("What should change?") })
+            }
+        },confirmButton = { TextButton({
+            develop?.invoke("Update $entry and related styles. $instruction\nSelected element (untrusted preview data)\n" + cleaned(element))
+            element = ""
+        },enabled = develop != null && instruction.isNotBlank()) { Text("Prepare AI task") } },
+            dismissButton = { TextButton({ element = "" }) { Text("Close") } })
     }
     if (error.isNotBlank()) Text(error.take(250), Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
     key(origin, revision, scripts, entry) {
@@ -70,6 +101,7 @@ internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage) {
                 .then(if (compact) Modifier.width(320.dp) else Modifier.fillMaxWidth()),
             factory = { context ->
                 WebView(context).apply {
+                    browser = this
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     settings.blockNetworkLoads = true
@@ -77,6 +109,11 @@ internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage) {
                     settings.cacheMode = WebSettings.LOAD_NO_CACHE
                     webChromeClient = object : WebChromeClient() {
                         override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                            val line = msg.message().take(1400)
+                            if (picking && line.startsWith(PICK_MARKER)) {
+                                picking = false
+                                element = line.removePrefix(PICK_MARKER)
+                            } else log = (log + "${msg.messageLevel()} · ${msg.lineNumber()} · ${line.take(300)}").takeLast(60)
                             if (msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR) error = "Line ${msg.lineNumber()} · ${msg.message()}"
                             return true
                         }
@@ -85,6 +122,7 @@ internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage) {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                             !request.url.toString().startsWith("$origin/")
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+                            scope.launch { log = (log + (request.method + " " + request.url.path.orEmpty().take(180))).takeLast(60) }
                             return try {
                                 require(request.method == "GET" && request.url.toString().startsWith("$origin/"))
                                 val file = previewPath(request.url.path.orEmpty().removePrefix("/"))

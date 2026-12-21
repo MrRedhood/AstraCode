@@ -123,11 +123,24 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         }
     } else Note("Open a private Android project for local Gradle builds.")
     SectionHeading("Upload key")
+    val vaultSlot = "signing-" + contentId(alias.toByteArray())
     if (store == null) {
         OutlinedTextField(alias,{ alias = it.take(64) },label = { Text("Key alias") },enabled = idle,singleLine = true)
         OutlinedTextField(password,{ password = it.take(256) },label = { Text("Keystore and key password") },
             visualTransformation = PasswordVisualTransformation(),enabled = idle,singleLine = true)
         TextButton({ choose.launch(arrayOf("*/*")) },enabled = idle && password.length >= 6) { Text("Open keystore or Base64 backup") }
+        TextButton({
+            run.launch(owner,"Open project vault") {
+                val loaded = withContext(Dispatchers.IO) {
+                    val backup = requireNotNull(records.read(vaultSlot)["p12"]) { "No key saved for this project and alias" }
+                    val bytes = Base64.getDecoder().decode(backup)
+                    bytes to signer(app,alias).use { it.load(bytes,password) }
+                }
+                cert = loaded.second
+                store = loaded.first
+                saved = true
+            }
+        },enabled = idle && password.length >= 6) { Text("Unlock project vault") }
         OutlinedTextField(confirm,{ confirm = it.take(256) },label = { Text("Repeat new password · 12+ characters") },
             visualTransformation = PasswordVisualTransformation(),enabled = idle,singleLine = true)
         Button({
@@ -147,6 +160,19 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     } else {
         Note("Alias · $alias")
         if (!saved) Note("Save upload.p12 before signing. Closing this screen discards the in-memory copy.")
+        Note("The encrypted project vault is device-local. Export a separate backup. Passwords are never stored.")
+        TextButton({
+            run.launch(owner,"Save key to project vault") {
+                val key = requireNotNull(store)
+                withContext(Dispatchers.IO) {
+                    val value = Base64.getEncoder().encodeToString(key)
+                    val existing = records.read(vaultSlot)["p12"]
+                    require(existing == null || existing == value) { "A different key already uses this alias. Choose another alias." }
+                    records.save(vaultSlot,mapOf("p12" to value))
+                    check(records.read(vaultSlot)["p12"] == value)
+                }
+            }
+        },enabled = idle) { Text("Save encrypted key to vault") }
         Button({ export("upload.p12") },enabled = idle) { Text("Save keystore") }
         TextButton({ base64Warning = true },enabled = idle) { Text("Export private keystore as Base64") }
         if (base64Warning) AlertDialog(onDismissRequest = { base64Warning = false },

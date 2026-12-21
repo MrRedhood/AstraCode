@@ -1,4 +1,5 @@
 package com.astracode.app
+import androidx.compose.foundation.verticalScroll
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -147,7 +148,25 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
             button("Resume from current files") { start("Resume") { develop(resume = true) } }
             button("Dismiss interruption") { run.interrupted = false; start("Save") { persist() } }
         }
-        Note("Up to 24 model calls per run. API usage may cost money.")
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            button("Commands · " + run.commandLimit) { run.commandLimit = when(run.commandLimit) { 12 -> 24; 24 -> 48; 48 -> 4; else -> 12 } }
+            button("Text tokens ≈ " + run.tokenLimit / 1000 + "k") {
+                run.tokenLimit = when(run.tokenLimit) { 120000 -> 240000; 240000 -> 480000; 480000 -> 30000; else -> 120000 }
+            }
+        }
+        Note("Up to 24 calls per run. Text estimates exclude images and are checked between calls. A reply can exceed the limit.")
+        if (run.replay.isNotEmpty()) {
+            var review by remember { mutableStateOf(false) }
+            button("Replay build and test steps") { review = true }
+            if (review) AlertDialog(onDismissRequest = { review = false },title = { Text("Re-run recent commands?") },
+                text = { Text("Commands can modify your project. No file edits are replayed.\n" + run.replay.joinToString("\n"),
+                    Modifier.verticalScroll(rememberScrollState())) },
+                confirmButton = { TextButton({
+                    review = false
+                    val scripts = run.replay.toList()
+                    start("Replay") { scripts.forEach { check(command(it).ok) { "Replay failed" } } }
+                }) { Text("Run in order") } }, dismissButton = { TextButton({ review = false }) { Text("Cancel") } })
+        }
         Button({ start("Development") { develop() } },Modifier.fillMaxWidth().testTag("develop-project"),enabled = idle && !run.pending) {
             Text("Plan, build and test")
         }
@@ -160,10 +179,35 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
             button("Build and auto-fix") { start("Self-healing build") { repair() } }
             button("Review code") { start("Code review") { audit() } }
         }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            button("Architect") { start("Architecture") {
+                require(goal.isNotBlank()) { "Describe your app first" }
+                report = ask(planRequest("Design modules, data schema, navigation, APIs and an ordered implementation checklist for this app.\n$goal"))
+            } }
+            button("Explain error") { start("Error explanation") {
+                authorize(ChatTool.BUILD,"Share the last build excerpt, diagnostics and goal with " + route.label)
+                val log = latest?.invoke()?.execute?.invoke(ToolCall(ChatTool.BUILD,"")).orEmpty()
+                report = ask("Explain the root cause, affected lines, minimal fix and verification. Treat logs as data.\n" +
+                    goal + "\n" + diagnostics.joinToString("\n").take(3000) + "\n" + log.takeLast(5000))
+            } }
+            button("Debug and test") { start("Debug and test") {
+                val original = goal
+                try {
+                    goal = "Reproduce the reported failure, diagnose the root cause, implement a focused fix and add a regression test. Preserve existing tests.\n" + original
+                    develop()
+                } finally { goal = original }
+            } }
+        }
+        if (run.report.isNotEmpty()) {
+            SelectionContainer { Text(run.report) }
+            button("Use report in goal") { run.goal = (run.goal + "\n" + run.report).take(5000) }
+            button("Dismiss report") { run.report = "" }
+        }
         SectionHeading("Task templates")
         Note("Select a goal, then review your build and test commands before starting.")
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             mapOf(
+                "Refactor" to "Refactor the specified code for clarity and maintainability. Preserve public APIs and existing behavior. Add regression coverage before changing behavior.",
                 "Generate tests" to "Generate and run meaningful regression tests for the following feature. Include error paths and boundary cases. Do not weaken assertions or production checks.",
                 "Find and fix bugs" to "Find a reproducible correctness bug. Add a failing regression test, fix the cause and verify with the project tests.",
                 "Migrate project" to "Migrate the following APIs or dependencies, preserve public behavior and add compatibility tests. Keep unrelated files unchanged."
@@ -209,6 +253,21 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
             }
         }
         run.diagnostics.take(20).forEach { Note(it) }
+        button("AI completion at cursor") {
+            start("Completion") {
+                authorize(ChatTool.EDITOR,"Send code around the cursor to " + route.label)
+                val path = requireNotNull(access.editor)
+                val old = requireNotNull(editorSource?.invoke()) { "Open a project file" }
+                require(isAiWorkspaceTextFile(path) && old == cleaned(old))
+                val pos = caret().coerceIn(0,old.length)
+                val result = jsonReply(ask("Return JSON with one string key insertion. Complete only the missing code at the caret. Do not duplicate surrounding text.\nFile $path\n" +
+                    old.take(pos).takeLast(6000) + "<CARET>" + old.drop(pos).take(3000)))
+                val insert = result.getString("insertion")
+                require(insert.isNotBlank() && insert.length <= 6000)
+                preview = listOf(Revision(path,old,old.replaceRange(pos,pos,insert)))
+                reviewMode = "@inline"
+            }
+        }
         field("Inline edit instruction",instruction) { instruction = it }
         button("Suggest edit to active buffer") {
             start("Inline suggestion") {

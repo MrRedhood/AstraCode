@@ -361,7 +361,7 @@ internal fun publicAddress(ip: InetAddress): Boolean {
 private fun InetAddress.isTeredoOrTunnel() = address[0].toInt() == 32 &&
     (address[1].toInt() == 2 || (address[1].toInt() == 1 && address[2].toInt() == 0 && address[3].toInt() == 0))
 
-private val webClient by lazy {
+internal val webClient by lazy {
     OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
         .dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> =

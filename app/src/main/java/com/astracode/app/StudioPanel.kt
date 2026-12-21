@@ -136,7 +136,7 @@ internal fun StudioPanel(
                     }
                     if (android) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
                         BuiltAppPreview(storage,artifact,true)
-                    } else WorkspacePreview(storage)
+                    } else WorkspacePreview(storage) { task -> run.goal = task; page = StudioPage.AUTO }
                 } else key(page) {
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -166,12 +166,13 @@ internal fun StudioPanel(
                             }
                         }
                         if (job == null) when (page) {
-                            StudioPage.INSPECT -> { DeviceInspection(run,owner); PackageInspector(run,access) }
+                            StudioPage.INSPECT -> { ApiTester(); DeviceInspection(run,owner); PackageInspector(run,access) }
                             StudioPage.VISUAL -> VisualStudio(run,owner,access)
                             StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)
                             StudioPage.BUILD -> {
                                 BuiltAppPreview(storage,artifact)
                                 ReleasePanel(run,owner,access)
+                                ReleaseDesk(run,owner)
                                 BuildWorkspace(run,owner,false)
                                 val binary = artifact
                                 if (binary != null) {

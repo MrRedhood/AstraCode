@@ -67,6 +67,12 @@ private class Page(val view: WebView) {
     var back by mutableStateOf(false)
     var forward by mutableStateOf(false)
     var loadingId by mutableIntStateOf(0)
+    @Volatile var capture = false
+    var log by mutableStateOf(listOf<String>())
+    fun line(value: String) {
+        if (!capture) return
+        view.post { if (!dead && capture) log = (log + value.take(300)).takeLast(60) }
+    }
     var dead = false
     fun history() {
         back = view.canGoBack()
@@ -144,6 +150,10 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(view,signInCookies)
         view.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(v: WebView,r: WebResourceRequest): WebResourceResponse? {
+                if (page.capture) page.line(r.method + " " + r.url.host + r.url.path.orEmpty().take(160))
+                return null
+            }
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 if (!r.isForMainFrame) return false
                 val next = BrowserAddress.parse(r.url.toString())
@@ -202,6 +212,10 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
             }
         }
         view.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                if (page.capture) page.line("${msg.messageLevel()} · ${msg.lineNumber()} · " + cleaned(msg.message().take(250)))
+                return true
+            }
             override fun onCreateWindow(v: WebView, dialog: Boolean, gesture: Boolean, msg: Message): Boolean {
                 if (page.dead || !gesture || popup != null) return false
                 val transport = msg.obj as? WebView.WebViewTransport ?: return false
@@ -237,6 +251,11 @@ internal fun BrowserPane(
         onDispose { session.close() }
     }
     val page = session.current
+    var dev by remember(page) { mutableStateOf(false) }
+    DisposableEffect(page,dev) {
+        page?.capture = dev
+        onDispose { page?.capture = false; page?.log = emptyList() }
+    }
     val address = page?.url.orEmpty()
     val origin = BrowserAddress.parse(address)?.rawAuthority
     val popup = session.popup != null
@@ -303,6 +322,7 @@ internal fun BrowserPane(
                 }
             }
             if (site == null && !popup && page != null) {
+                IconButton({ dev = !dev }) { Icon(Icons.Outlined.Code,"Developer tools") }
                 IconButton({ text = ""; editing = false; session.home() }) { Icon(Icons.Outlined.Home,"Browser home") }
             }
             if (page != null) IconButton(::reload) { Icon(Icons.Outlined.Refresh,"Reload") }
@@ -333,6 +353,7 @@ internal fun BrowserPane(
                 keyboardActions = KeyboardActions(onGo = { go() }),
                 trailingIcon = { IconButton(::go) { Icon(Icons.AutoMirrored.Outlined.ArrowForward,"Go") } })
         }
+        if (dev && page != null) WebLog(page.log) { page.log = emptyList() }
         if (page?.busy == true) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (site != null && address.isNotBlank() && !site.allowed(address)) {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer) {

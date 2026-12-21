@@ -17,6 +17,7 @@ import com.astracode.connectors.ActivityRecorder
 import com.astracode.connectors.MessageActivity
 import com.astracode.connectors.ActivityKind
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -247,6 +248,13 @@ internal fun AiChatScreen(
     var route by remember(activeWorkspaceId) { mutableStateOf(ChatRoute.read(preferences)) }
     val latestAccess by rememberUpdatedState(access)
     val gate = remember(activeWorkspaceId) { ToolGate() }
+    val planKey = "chat-plan-$activeWorkspaceId"
+    var plannedReply by remember(planKey) { mutableStateOf(preferences.getLong("$planKey-reply",-1L)) }
+    var planning by remember(planKey) { mutableStateOf(preferences.getBoolean(planKey,false)) }
+    fun setPlanMode(value: Boolean) {
+        planning = value
+        preferences.edit().putBoolean(planKey,value).apply()
+    }
     var showPermissions by remember { mutableStateOf(false) }
     var permissions by remember(activeWorkspaceId) {
         mutableStateOf(ChatPermissions.read(preferences, activeWorkspaceId))
@@ -468,6 +476,7 @@ internal fun AiChatScreen(
         if (raw.startsWith("/")) {
             when (commandName) {
                 "/auto" -> {
+                    if (planning) { chatError = "Leave Plan mode to open autonomous development."; return }
                     val start = access?.develop
                     if (start == null || attached.isNotEmpty()) chatError = "Open a project and remove attachments to start development."
                     else { start(raw.substringAfter(' ', "")); updateDraft("") }
@@ -528,7 +537,12 @@ internal fun AiChatScreen(
         val provider = selected.provider
         val model = selected.model
         val local = selected.cli
+        val readOnly = planning
         val team = if (compare) workers else emptyList()
+        if (readOnly && (if (team.isEmpty()) local != null else team.any { it.route.cli != null })) {
+            chatError = "Choose an API model for Plan mode. External CLI tools manage their own permissions."
+            return
+        }
         val baseUrl = preferences.getString("base_url_" + provider.id, "").orEmpty()
         if (team.isEmpty() && local == null && selected.web == null) {
             if (!runCatching { assistant.isConfigured(provider) }.getOrDefault(false)) {
@@ -586,7 +600,8 @@ internal fun AiChatScreen(
             }
             val question = withContext(Dispatchers.Default) {
                 val taskText = safePrompt + excerpts
-                shelf?.withSkills(taskText) ?: taskText
+                val material = shelf?.withSkills(taskText) ?: taskText
+                if (readOnly) planRequest(material) else material
             }
             excerpts.clear()
             excerpts.trimToSize()
@@ -626,7 +641,7 @@ internal fun AiChatScreen(
             val turnId = java.util.UUID.randomUUID().toString()
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean): String {
                 val label = destination.label + " · " + destination.modelLabel
-                val tools = enabledTools
+                val tools = toolsForTurn(enabledTools,readOnly)
                 val host = latestAccess?.let { original ->
                     fun current(): ChatAccess {
                         val active = requireNotNull(latestAccess)
@@ -725,6 +740,10 @@ internal fun AiChatScreen(
             }
             recordingThread = null
             drafts.attachments.remove(thread.id)
+            if (readOnly) {
+                plannedReply = assistantMessage.id
+                preferences.edit().putLong("$planKey-reply",plannedReply).apply()
+            }
             messages = messages + assistantMessage
             typing.raw = assistantMessage.content
             typing.finalId = assistantMessage.id
@@ -875,7 +894,7 @@ internal fun AiChatScreen(
                             chatError = "Message copied."
                         },
                         onShare = { shareText(context, message.displayText()) },
-                        review = onReviewCommand?.takeIf { !isSending && !opening }?.let { open ->
+                        review = onReviewCommand?.takeIf { !planning && !isSending && !opening }?.let { open ->
                             { code ->
                                 val host = latestAccess
                                 when {
@@ -988,7 +1007,19 @@ internal fun AiChatScreen(
                 confirmingFiles = false
                 sendJob = scope.launch { sendCurrentMessage() }
             }
+            if (planning) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),verticalAlignment = Alignment.CenterVertically) {
+                    Text("Plan mode · Read only",Modifier.weight(1f),color = Lilac,fontSize = 13.sp)
+                    if (draft.isBlank() && messages.lastOrNull()?.id == plannedReply && messages.lastOrNull()?.role == AiConversationRole.ASSISTANT)
+                        TextButton({
+                            updateDraft("Implement the plan from the previous reply. Verify each change and report the results.")
+                            setPlanMode(false)
+                        },enabled = !isSending && !opening) { Text("Draft implementation") }
+                }
+            }
             ChatComposer(
+                planning = planning,
+                togglePlan = { setPlanMode(!planning) },
                 value = draft,
                 enabled = !isSending && !opening,
                 onValueChange = ::updateDraft,
@@ -996,7 +1027,7 @@ internal fun AiChatScreen(
                 onDocument = ::pickFiles,
                 hasFiles = files.isNotEmpty(),
                 onVoice = ::dictate,
-                onTerminal = access?.openTerminal,
+                onTerminal = access?.openTerminal?.takeUnless { planning },
                 onActions = { showTools = true },
                 permissionLabel = permissions.level.label,
                 onPermissions = { showPermissions = true },
@@ -1431,6 +1462,8 @@ private fun QuickChip(
 
 @Composable
 private fun ChatComposer(
+    planning: Boolean,
+    togglePlan: () -> Unit,
     value: String,
     enabled: Boolean,
     onValueChange: (String) -> Unit,
@@ -1457,7 +1490,7 @@ private fun ChatComposer(
             }
             Row(Modifier.weight(1f).padding(start = 8.dp),verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).heightIn(min = 36.dp,max = 100.dp),contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) Text("Ask AstraCode anything…",color = Color(0xFFC5BCD6),fontSize = 13.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                    if (value.isEmpty()) Text(if (planning) "What should we plan?" else "Ask AstraCode anything…",color = Color(0xFFC5BCD6),fontSize = 13.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
                     BasicTextField(value,onValueChange,enabled = enabled,modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(Lilac),maxLines = 4)
@@ -1479,10 +1512,11 @@ private fun ChatComposer(
                 }
             }
             chip(permissionLabel, Icons.Filled.Tune, onPermissions)
+            chip(if (planning) "Plan ✓" else "Plan",Icons.Filled.List,togglePlan)
+            if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
             chip("Tools",Icons.Outlined.ViewInAr,onActions)
             chip("Files", Icons.Outlined.AlternateEmail,onDocument)
             if (onTerminal != null) chip("Terminal",Icons.Outlined.Terminal,onTerminal)
-            if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
             chip("Agents",Icons.Outlined.Group,onAgents)
         }
     }

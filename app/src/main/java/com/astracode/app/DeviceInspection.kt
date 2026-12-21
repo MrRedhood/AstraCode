@@ -89,6 +89,7 @@ private fun DatabaseBrowser() {
     }
     TextButton({ picker.launch(arrayOf("*/*")) }) { Text("Open SQLite snapshot") }
     if (uri == null) return
+    key(uri) { SqlCopy(requireNotNull(uri)) }
     Note("Read-only · 25 rows per page · excludes unmerged WAL data")
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         tables.forEach { name -> TextButton({ table = name; page = 0 }) { Text(name) } }
@@ -143,7 +144,8 @@ internal fun DeviceInspection(run: DevelopmentRun, owner: CoroutineScope) {
     OutlinedButton({ open = !open },Modifier.fillMaxWidth()) { Text("Device, Logcat & SQLite") }
     if (!open) return
     DatabaseBrowser()
-    Note("Install Android tools under Toolchains. Pair one test device using adb in Terminal. Use the project root and a test account. Device commands can show private screen contents.")
+    WirelessAdb(run,owner)
+    Note("Install Android tools under Toolchains. Connect one authorized test device. Use the project root and a test account. Device commands can show private screen contents.")
     OutlinedTextField(id,{ id = it.trim().take(200) },label = { Text("Installed application ID") },singleLine = true,enabled = !run.active)
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         listOf("Device","Logcat","UI hierarchy","Smoke test","UI tests","AI app test").forEach { action ->

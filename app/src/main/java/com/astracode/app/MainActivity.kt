@@ -4714,7 +4714,7 @@ private fun FileManagementScreen(
                 }
                 val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
                 val log = status + "\n" + result.standardOutput + "\n" + result.standardError
-                terminalOutput = (terminalOutput + "\n$ " + cleaned(script) + "\n" + cleaned(log)).takeLast(96 * 1024)
+                terminalOutput = (terminalOutput + "\n$ " + (if ("| adb pair " in script) "adb pair" else cleaned(script)) + "\n" + cleaned(log)).takeLast(96 * 1024)
                 log
             } finally {
                 if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {
@@ -4818,6 +4818,7 @@ private fun FileManagementScreen(
         development.latest = ::currentChatAccess
         development.dirty = { editorTabs.any { !it.isLoading && it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy }
         development.refresh = ::refreshChatFiles
+        development.caret = { editorCaretTextIndex }
         development.editorSource = { if (selectedDocument == null) editorTabs.find { it.path == openedFile && !it.isLoading }?.text else null }
         development.inline = { before, after ->
             val path = openedFile

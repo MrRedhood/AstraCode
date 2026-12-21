@@ -2,6 +2,34 @@
 
 Updated 2026-12-21
 
+## 0.9.0 · Plan mode and Android development tools
+
+### Chat
+
+- Choose an API model. Tap **Plan** beside the permission control. The selected project stays in read-only planning mode across restarts, including under Full Access. Only enabled file reads, source and dependency search, build-log reads, archive inspection and skill lookup are available. No terminal, write, external web, delegation or recipe actions run in this mode. External CLIs control their own tools and are excluded. Web chats still run on the provider page.
+- **Draft implementation** leaves Plan mode and puts a follow-up in the composer. Review permissions and send it to proceed. A plan alone never starts development.
+- **Skills → Select all → Use for project** selects every installed skill for this project. Clear all, select individually or return to shared settings. New imports can be selected after installation. A relevance ranking fills an 18,000-character instruction budget and lists additional selected skills by name and ID. Leave Read skill enabled to let chat request additional instructions. Large directories still consume model context. Review imported instructions before enabling them.
+
+### Development and debugging
+
+- **Develop** has an architect report, error explanations, refactoring goals and debug-and-test runs. Import text crashes under **Analyze** and jump to matched project frames. A repair goal goes to Develop for review. Commands, tests and app launches still require an accessible toolchain and suitable test device.
+- The coordinator schedules up to four file-disjoint assignments by dependency, hands diff excerpts to later groups, checks stale sources and commits reviewed revisions through the existing journal. Isolation covers assigned file outputs. External tools and shell commands share the project. Command limits and text token estimates complement time, memory, battery, parallelism and model call limits. Estimates count text bytes divided by four and can overshoot on the final reply.
+- Replay explicitly reviews the latest build and test commands in the current session. Replaying commands can change files. The app never replays arbitrary past writes or approvals.
+- **Source tools → AI completion at cursor** proposes an insertion with a diff and checks the active buffer before applying it. **Visual** already supports reference comparison and iterative layout repair.
+
+### Testing and inspection
+
+- **Analyze** includes wireless ADB pairing, connect, list and disconnect. Use an authorized IPv4 device and the appropriate pairing and connection ports. Install Android tools first. Existing smoke tests launch an app and capture an image. **Preview → Built app** handles APK installation and opening.
+- **Browser → Developer tools** captures recent request paths and console messages while open. Use **Preview → Web** for live reload and local element inspection. Enable local scripts only for a trusted project, then tap Pick element and the target. Prepare an AI task to review the selected layout details and requested change. The preview stays network-isolated.
+- The HTTPS tester supports public endpoints, JSON request bodies and optional bearer auth. SQLite browsing reads the original snapshot. SQL runs on a separate temporary copy. Export it to keep edits. Use closed, trusted database snapshots with no pending WAL writes.
+
+### Release
+
+- **Build → Version, manifest & Play preparation** checks a module against an editable target SDK minimum. Simple literal version declarations, manifest permissions, non-exported components and generated vector and adaptive icons are editable via preview and checkpoint. For computed Gradle values, flavors and complex manifests inspect the merged release output. Store drafts use Git subjects, activity and app description. Capture screenshots via the device tools and review the listing before publishing.
+- **Release signing** can store the password-protected keystore in the device-local encrypted project vault. Keep a separate exported backup and password. App removal or loss of device keys can make the vault inaccessible.
+- **Analyze → APK & AAB inspector** reports compressed sections, largest files, permissions and sampled DEX and native dependencies. Bundle permission data comes from the base manifest. Compare two builds in order. Optimization suggestions require verification against your own app. The checklist does not certify Play acceptance or publish anything.
+- The optional Gradle flag `-PastraSideBySide=true` gives the preview a separate `com.astracode.preview09` identity. Preview data is separate and online Termux package installation requires the regular package.
+
 ## 0.8.1 · Chat, web providers and browser
 
 - Open Chat → Qwen Web or DeepSeek Web. Sign in and type directly in the provider page inside Chat. No API key or clipboard transfer is required. Use the three-dot menu for sign-in help and optional third-party cookies. The website controls sign-in, limits and conversation history. Some sign-in methods may reject embedded browsers.

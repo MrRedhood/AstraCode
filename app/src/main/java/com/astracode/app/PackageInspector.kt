@@ -22,7 +22,7 @@ import org.jf.dexlib2.iface.reference.MethodReference
 
 internal data class ApkReport(
     val label: String, val bytes: Long, val permissions: Set<String>, val sizes: Map<String,Long>,
-    val types: Set<String>, val libraries: Set<String>, val calls: Set<String>, val partial: Boolean
+    val types: Set<String>, val libraries: Set<String>, val calls: Set<String>, val partial: Boolean, val large: List<String> = emptyList()
 ) {
     fun summary() = buildString {
         appendLine("$label · $bytes bytes")
@@ -31,6 +31,9 @@ internal data class ApkReport(
         permissions.sorted().forEach { appendLine(it) }
         appendLine("Largest compressed sections")
         sizes.entries.sortedByDescending { it.value }.take(10).forEach { appendLine(it.key + " · " + it.value) }
+        appendLine("Largest files by compressed size")
+        large.forEach { appendLine(it) }
+        appendLine("Review large media for compression, DEX for R8 shrinking and native libraries for ABI splits. Check unused resources with Android lint.")
         appendLine("Native libraries and referenced packages")
         appendLine(libraries.sorted().take(70).joinToString("\n"))
         appendLine("Indexed classes · " + types.size + " · call edges · " + calls.size)
@@ -53,9 +56,19 @@ internal data class ApkReport(
 
 @Suppress("DEPRECATION")
 internal suspend fun inspectApk(context: Context, file: File): ApkReport {
-    val info = requireNotNull(context.packageManager.getPackageArchiveInfo(file.absolutePath,PackageManager.GET_PERMISSIONS)) {
-        "Choose a valid Android APK"
+    val manifest = ZipFile(file).use { archive ->
+        archive.getEntry("base/manifest/AndroidManifest.xml")?.let { item ->
+            require(item.size in 1..2097152L)
+            val buffer = ByteArray(item.size.toInt())
+            java.io.DataInputStream(archive.getInputStream(item)).use { it.readFully(buffer) }
+            bundleManifest(buffer)
+        }
     }
+    val info = if (manifest != null) null else requireNotNull(context.packageManager.getPackageArchiveInfo(file.absolutePath,PackageManager.GET_PERMISSIONS)) {
+        "Choose a valid Android APK or AAB"
+    }
+    val packageName = info?.packageName ?: requireNotNull(manifest).first.substringBefore(" ")
+    val biggest = java.util.PriorityQueue<Pair<Long,String>>(compareBy { it.first })
     val sizes = linkedMapOf<String,Long>()
     val libs = linkedSetOf<String>()
     val classes = linkedSetOf<String>()
@@ -71,10 +84,12 @@ internal suspend fun inspectApk(context: Context, file: File): ApkReport {
             ctx.ensureActive()
             val item = entries.nextElement()
             require(++count <= 60000 && item.name.length <= 1024) { "Package inventory too large" }
+            biggest.add(item.compressedSize to item.name.take(180))
+            if (biggest.size > 8) biggest.remove()
             val group = item.name.substringBefore("/")
             sizes[group] = (sizes[group] ?: 0L) + item.compressedSize
             if (item.name.endsWith(".so") && libs.size < 1024) libs += item.name
-            if (!item.name.matches(Regex("""classes\d*\.dex"""))) continue
+            if (!item.name.matches(Regex("""(?:[^/]+/dex/)?classes\d*\.dex"""))) continue
             if (item.size !in 112L..minOf(budget,16L*1024*1024) || graph.size >= 16000) { partial = true; continue }
             budget -= item.size
             val buffer = ByteArray(item.size.toInt())
@@ -91,11 +106,11 @@ internal suspend fun inspectApk(context: Context, file: File): ApkReport {
                             if (++instructions > 1800000 || graph.size >= 16000) { partial = true; break@classesLoop }
                             val ref = (op as? ReferenceInstruction)?.reference as? MethodReference ?: continue
                             val target = ref.definingClass.removePrefix("L").removeSuffix(";").replace('/','.').take(250)
-                            if (!source.startsWith(info.packageName + ".") && info.packageName.isNotBlank() && graph.size > 8000) {
+                            if (!source.startsWith(packageName + ".") && packageName.isNotBlank() && graph.size > 8000) {
                                 partial = true
                                 break
                             }
-                            if (libs.size < 1024 && !target.startsWith(info.packageName + "."))
+                            if (libs.size < 1024 && !target.startsWith(packageName + "."))
                                 libs += target.split('.').take(3).joinToString(".")
                             graph += source + "." + method.name.take(120) + " → " + target + "." + ref.name.take(120)
                         }
@@ -105,8 +120,9 @@ internal suspend fun inspectApk(context: Context, file: File): ApkReport {
             catch (_: RuntimeException) { partial = true }
         }
     }
-    return ApkReport(info.packageName + " " + info.versionName,file.length(),info.requestedPermissions.orEmpty().toSet(),
-        sizes,classes,libs,graph,partial)
+    return ApkReport(manifest?.let { "AAB · base manifest · " + it.first } ?: ("APK · $packageName " + info?.versionName),
+        file.length(),manifest?.second ?: info?.requestedPermissions.orEmpty().toSet(),
+        sizes,classes,libs,graph,partial,biggest.sortedByDescending { it.first }.map { it.second + " · " + it.first + " B" })
 }
 
 internal fun crashLocations(log: String, paths: Set<String>): List<Pair<String,Int>> {
@@ -145,7 +161,7 @@ internal fun PackageInspector(run: DevelopmentRun, access: ChatAccess) {
                                     val n = src.read(block)
                                     if (n < 0) break
                                     total += n
-                                    require(total <= 256L*1024*1024) { "APK exceeds 256 MiB" }
+                                    require(total <= 256L*1024*1024) { "Package exceeds 256 MiB" }
                                     dst.write(block,0,n)
                                 }
                             }
@@ -160,9 +176,9 @@ internal fun PackageInspector(run: DevelopmentRun, access: ChatAccess) {
             finally { worker = null }
         }
     }
-    SectionHeading("APK inspector")
-    Note("Inspect authorized apps without installing or running them. Choose the older APK first to compare versions.")
-    if (worker == null) Button({ picker.launch(arrayOf("*/*")) }) { Text(if (current == null) "Analyze APK" else "Compare next APK") }
+    SectionHeading("APK & AAB inspector")
+    Note("Inspect authorized apps without installing or running them. Choose the older package first to compare versions.")
+    if (worker == null) Button({ picker.launch(arrayOf("*/*")) }) { Text(if (current == null) "Analyze APK or AAB" else "Compare next package") }
     else TextButton({ worker?.cancel() }) { Text("Stop inspection") }
     if (error.isNotEmpty()) Note(error)
     current?.let { report ->
@@ -173,7 +189,27 @@ internal fun PackageInspector(run: DevelopmentRun, access: ChatAccess) {
         SelectionContainer { Text(report.calls.asSequence().filter { it.contains(filter,true) }.take(60).joinToString("\n").take(12000),
             style = MaterialTheme.typography.bodySmall) }
     }
+    val logs = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                trace = withContext(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openInputStream(uri)).bufferedReader().use { input ->
+                        val chars = CharArray(30000)
+                        var n = 0
+                        while (n < chars.size) {
+                            val size = input.read(chars,n,chars.size-n)
+                            if (size < 0) break
+                            n += size
+                        }
+                        cleaned(String(chars,0,n))
+                    }
+                }
+                matches = emptyList()
+            } catch (_: Exception) { error = "Unable to open crash report" }
+        }
+    }
     SectionHeading("Crash localization")
+    TextButton({ logs.launch(arrayOf("text/*","application/json","application/octet-stream")) }) { Text("Import crash report · first 30,000 characters") }
     OutlinedTextField(trace,{ trace = it.take(30000); matches = emptyList() },label = { Text("Paste stack trace") },minLines = 3,maxLines = 8)
     Button({
         scope.launch {

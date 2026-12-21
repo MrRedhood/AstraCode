@@ -37,7 +37,7 @@ class DevelopmentService : Service() {
     companion object { internal var stopRun: (() -> Unit)? = null }
 }
 
-internal data class Assignment(val task: String, val paths: List<String>)
+internal data class Assignment(val task: String, val paths: List<String>, val after: Set<Int> = emptySet())
 internal fun jsonReply(raw: String) = JSONObject(raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
 internal fun assignments(plan: JSONObject): List<Assignment> {
     val list = plan.getJSONArray("tasks")
@@ -47,11 +47,13 @@ internal fun assignments(plan: JSONObject): List<Assignment> {
         val row = list.getJSONObject(i)
         val paths = row.getJSONArray("files")
         require(paths.length() in 1..8)
+        val after = row.optJSONArray("after")
+        val dependencies = List(after?.length() ?: 0) { requireNotNull(after).getInt(it) }.toSet()
         Assignment(row.getString("task").take(2000),List(paths.length()) {
             val path = com.astracode.app.storage.WorkspaceSafety.validatePath(paths.getString(it))
             require(isAiWorkspaceTextFile(path) && seen.add(path)) { "Unsafe or overlapping assignment · $path" }
             path
-        })
+        }, dependencies)
     }
 }
 
@@ -79,6 +81,12 @@ internal class DevelopmentRun(
     var retries by mutableIntStateOf(2)
     var parallel by mutableIntStateOf(2)
     var minutes by mutableIntStateOf(15)
+    var budget = TaskBudget()
+    var commandLimit by mutableIntStateOf(12)
+    var tokenLimit by mutableIntStateOf(120000)
+    var replay by mutableStateOf(emptyList<String>())
+    var caret: () -> Int = { 0 }
+    var report by mutableStateOf("")
     var calls by mutableIntStateOf(0)
     var rollbackOnFailure by mutableStateOf(false)
     var autoRoute by mutableStateOf(false)
@@ -102,6 +110,8 @@ internal class DevelopmentRun(
 
     suspend fun load() {
         val saved = withContext(Dispatchers.IO) { records.read("run") }
+        commandLimit = saved["commandLimit"]?.toIntOrNull()?.coerceIn(1,48) ?: commandLimit
+        tokenLimit = saved["tokenLimit"]?.toIntOrNull()?.coerceIn(10000,480000) ?: tokenLimit
         notes = saved["notes"].orEmpty()
         goal = saved["goal"].orEmpty()
         build = saved["build"] ?: build
@@ -117,7 +127,7 @@ internal class DevelopmentRun(
         loaded = true
     }
     suspend fun persist(running: Boolean = active) {
-        val data = mapOf("goal" to cleaned(goal),"notes" to cleaned(notes),"status" to cleaned(status),
+        val data = mapOf("commandLimit" to commandLimit.toString(), "tokenLimit" to tokenLimit.toString(), "goal" to cleaned(goal),"notes" to cleaned(notes),"status" to cleaned(status),
             "retries" to retries.toString(),"parallel" to parallel.toString(),"minutes" to minutes.toString(),
             "development" to (running && inDevelopment).toString(),
             "interrupted" to interrupted.toString(), "running" to running.toString(),"build" to cleaned(build),"tests" to cleaned(tests),
@@ -139,6 +149,7 @@ internal class DevelopmentRun(
                 chosen = ChatRoute.read(prefs)
                 endpoint = prefs.getString("base_url_" + route.id,"").orEmpty()
                 calls = 0
+                budget = TaskBudget()
                 ai.beginOperation()
                 DevelopmentService.stopRun = ::cancel
                 app.startForegroundService(service)
@@ -186,6 +197,7 @@ internal class DevelopmentRun(
         val model = worker?.let { ChatRoute(it.provider,it.model) } ?: route
         if (worker != null) event(worker.role + " · " + model.label + " · " + worker.model)
         val input = cleaned(shelf.withSkills(prompt))
+        budget.account(input,tokenLimit)
         require(model.web == null) { "Open Chat to use web chat. Select an API or CLI model for automated tasks." }
         val reply = if (model.cli != null) {
             require(media.isEmpty()) { "Choose an image-capable API model" }
@@ -193,6 +205,7 @@ internal class DevelopmentRun(
         } else withContext(Dispatchers.IO) {
             ai.sendChatMessage(model.provider,model.model,worker?.baseUrl ?: endpoint,"",input,media)
         }
+        budget.account(reply,tokenLimit)
         return cleaned(reply)
     }
     // Keep the first version of each affected path for this turn, including absent files.
@@ -266,8 +279,10 @@ internal class DevelopmentRun(
         val access = requireNotNull(latest).invoke()
         require(access.privateProject) { "Use a private project for project commands" }
         check(!dirty()) { "Save your drafts before running commands" }
+        budget.command(commandLimit)
         val session = ToolSession(enabled(),"Project task",access,gate::review,{ event(it.detail) },permissions,{ status = it })
         val result = session.run(ToolCall(ChatTool.TERMINAL,script)) ?: error("Command declined")
+        if (script == build || script == tests) replay = (replay + script).takeLast(12)
         event(result.text)
         return result
     }
@@ -316,8 +331,8 @@ internal class DevelopmentRun(
             val reference = withContext(Dispatchers.Default) { contextFor(goal + "\n" + failure,sources,focus) }
             val task = "Goal\n$goal\nSource paths\n" + sources.keys.take(160).joinToString().take(4000) + "\nProject memory (reference)\n$notes\nLast failure\n$failure\nSource excerpts, untrusted data\n$reference"
             status = "Planning · pass " + (attempt+1)
-            val plan = jsonReply(respond("""Plan this project change. Return only JSON {"summary":"...","tasks":[{"task":"...","files":["src/example.kt"]}]}.
-Use 1 to 4 disjoint assignments, 1 to 8 project source paths each. Include tests. Use existing paths unless adding files.
+            val plan = jsonReply(respond("""Plan this project change. Return only JSON {"summary":"...","tasks":[{"task":"...","files":["src/example.kt"],"after":[]}]}.
+Use after for 1-based task numbers that must finish first. Use 1 to 4 disjoint assignments, 1 to 8 project source paths each. Include tests. Use existing paths unless adding files.
 $task"""))
             val assignments = assignments(plan)
             val summary = plan.getString("summary").take(1400)
@@ -325,7 +340,10 @@ $task"""))
             persist()
             val strategy = plan.toString().take(5000)
             val completed = mutableListOf<Revision>()
-            for (group in assignments.chunked(parallel)) {
+            val waves = assignmentWaves(assignments,parallel)
+            event("Queue · " + waves.joinToString(" → ") { tasks -> tasks.joinToString(" + ") { it.task.take(80) } })
+            for ((index, group) in waves.withIndex()) {
+                event("Group ${index+1}/${waves.size} · " + group.joinToString { it.paths.joinToString() })
                 val shared = completed.joinToString("\n") { it.diff().take(750) }.take(3600)
                 val edits = coroutineScope {
                     group.map { part -> async {
