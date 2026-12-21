@@ -1,7 +1,5 @@
 package com.astracode.app
 
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -28,7 +26,6 @@ df -h "${'$'}HOME" """.trim(),
     "Python virtual environment" to "pkg install -y python && python -m venv .venv && .venv/bin/python --version",
     "Android tools" to "pkg install -y android-tools && adb version",
     "Git and OpenSSH" to "pkg install -y git openssh && git --version && ssh -V",
-    "Install Ollama" to "pkg install -y ollama && ollama --version",
     "Check Gradle wrapper" to "sh gradlew --version && sh gradlew --build-cache --max-workers=2 tasks"
 )
 
@@ -53,7 +50,6 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
         Note("Android " + Build.VERSION.RELEASE + " · " + Build.SUPPORTED_ABIS.joinToString() +
             "\nInstallations use the in-app package repository. Some SDKs and native binaries depend on your CPU and available packages.")
         Note("Gradle reuses the private cache. Python projects can use .venv/bin/python. SDK archive downloads resume on retry.")
-        Note("Chat → Providers → On device installs Ollama and downloads models. AstraCode starts the server automatically.")
         environments.keys.forEach { name ->
             TextButton({ confirm = name },enabled = idle && (name == "Check environment" || run.latest?.invoke()?.developer == true)) { Text(name) }
         }
@@ -76,7 +72,7 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
         Button({ confirm = "Start remote build" },enabled = idle && ProjectClone.githubUrl(repo) != null) { Text("Start remote build") }
         if (last > 0) {
             val link = ProjectClone.githubUrl(repo)?.removeSuffix(".git") + "/actions/runs/$last"
-            TextButton({ context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link))) }) { Text("Run $last · logs and artifacts") }
+            TextButton({ context.openBrowser(link) }) { Text("Run $last · logs and artifacts") }
             TextButton({
                 run.launch(owner,"Check run") { event(withContext(Dispatchers.IO) { hub.runStatus(repo,last) }) }
             },enabled = idle) { Text("Refresh result") }
@@ -92,7 +88,7 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
                 Column {
                     if (choice == "Android SDK 36") {
                         Note("Only install if you accept Google’s Android SDK license. Downloads the platform and Linux build tools. Native utilities may require Android packages.")
-                        TextButton({ context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://developer.android.com/studio#downloads"))) }) { Text("Review SDK license") }
+                        TextButton({ context.openBrowser("https://developer.android.com/studio#downloads") }) { Text("Review SDK license") }
                     }
                     Text(script ?: "$repo · $workflow · $ref\nThis may consume Actions minutes. Stopping monitoring does not cancel the GitHub run.")
                 }

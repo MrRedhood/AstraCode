@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.*
 import com.astracode.app.ui.drawer.WorkspaceUi
 import com.astracode.ui.theme.*
 
-internal enum class Destination { HOME, CHAT, AGENTS, PROJECTS, BUILD, TERMINAL, EXTENSIONS, SKILLS, MODELS, SETTINGS, SEARCH, MORE, TREE, TOOLS, GIT, GUIDE, PREVIEW, ACTIVITY }
+internal enum class Destination { HOME, CHAT, BROWSER, PLANNER, AGENTS, PROJECTS, BUILD, TERMINAL, EXTENSIONS, SKILLS, MODELS, SETTINGS, SEARCH, MORE, TREE, TOOLS, GIT, GUIDE, PREVIEW, ACTIVITY }
 
 private data class Tile(val title: String, val subtitle: String, val icon: ImageVector, val tint: Color, val target: Destination?)
 private val tiles = listOf(
@@ -40,7 +40,7 @@ private val tiles = listOf(
 
 @Composable
 internal fun EditorWelcomeScreen(
-    modifier: Modifier, displayName: String, model: String,
+    modifier: Modifier, displayName: String, model: String, webChat: Boolean,
     markPosition: (androidx.compose.ui.geometry.Rect) -> Unit,
     prompt: String, onPrompt: (String) -> Unit, onContinue: (String) -> Unit,
     navigate: (Destination) -> Unit, projects: List<WorkspaceUi>, onSelectProject: (WorkspaceUi) -> Unit,
@@ -75,53 +75,60 @@ internal fun EditorWelcomeScreen(
                 IconButton({ navigate(Destination.AGENTS) },Modifier.size(44.dp).glass()) { Icon(Icons.Outlined.Group,"Choose agents") }
             }
             Spacer(Modifier.height(10.dp))
-            Column(Modifier.fillMaxWidth().glass(radius = 17).padding(start = 10.dp, end = 9.dp, top = 11.dp, bottom = 6.dp)) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Outlined.AutoAwesome, null, Modifier.padding(2.dp).size(20.dp), tint = Lilac)
-                    BasicTextField(prompt,onPrompt, Modifier.padding(horizontal = 8.dp, vertical = 2.dp).fillMaxWidth().heightIn(min = 26.dp)
-                        .testTag("home-prompt"), maxLines = 4, cursorBrush = SolidColor(Lilac),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White, fontSize = 14.sp),
-                        decorationBox = { input ->
-                            Box {
-                                if (prompt.isEmpty()) Text(when (mode) {
-                                    "Debug" -> "What went wrong?"
-                                    "Generate" -> "What should I generate?"
-                                    else -> "What do you want to build today?"
-                                }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-                                input()
-                            }
-                        })
+            if (webChat) {
+                Button({ navigate(Destination.CHAT) }, Modifier.fillMaxWidth().testTag("home-continue")) {
+                    Text("Open $model")
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box {
-                        IconButton({ popup = true }, Modifier.size(40.dp)) { Icon(Icons.Outlined.Add,"Create or open", Modifier.size(21.dp)) }
-                        DropdownMenu(popup, { popup = false }) {
-                            DropdownMenuItem({ Text("New file") }, { popup = false; onNewFile() })
-                            DropdownMenuItem({ Text("Open file") }, { popup = false; onOpenExternalFile() })
-                            DropdownMenuItem({ Text("New project") }, { popup = false; onNewProject() })
-                        }
+                Spacer(Modifier.height(12.dp))
+            } else {
+                Column(Modifier.fillMaxWidth().glass(radius = 17).padding(start = 10.dp, end = 9.dp, top = 11.dp, bottom = 6.dp)) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(Icons.Outlined.AutoAwesome, null, Modifier.padding(2.dp).size(20.dp), tint = Lilac)
+                        BasicTextField(prompt,onPrompt, Modifier.padding(horizontal = 8.dp, vertical = 2.dp).fillMaxWidth().heightIn(min = 26.dp)
+                            .testTag("home-prompt"), maxLines = 4, cursorBrush = SolidColor(Lilac),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White, fontSize = 14.sp),
+                            decorationBox = { input ->
+                                Box {
+                                    if (prompt.isEmpty()) Text(when (mode) {
+                                        "Debug" -> "What went wrong?"
+                                        "Generate" -> "What should I generate?"
+                                        else -> "What do you want to build today?"
+                                    }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                                    input()
+                                }
+                            })
                     }
-                    IconButton({ navigate(Destination.TREE) }, Modifier.size(40.dp)) { Icon(Icons.Outlined.AlternateEmail,"Project files",Modifier.size(20.dp)) }
-                    IconButton(onAttach, Modifier.size(40.dp)) { Icon(Icons.Outlined.AttachFile,"Attach text",Modifier.size(20.dp)) }
-                    IconButton({
-                        runCatching { voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }
-                            .onFailure { voiceError = true }
-                    }, Modifier.size(40.dp)) { Icon(Icons.Outlined.MicNone,"Dictate",Modifier.size(20.dp)) }
-                    Spacer(Modifier.weight(1f))
-                    IconButton({ onContinue(mode) }, Modifier.size(width = 44.dp, height = 34.dp).background(Nova, RoundedCornerShape(12.dp))
-                        .testTag("home-continue")) { Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(21.dp)) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            IconButton({ popup = true }, Modifier.size(40.dp)) { Icon(Icons.Outlined.Add,"Create or open", Modifier.size(21.dp)) }
+                            DropdownMenu(popup, { popup = false }) {
+                                DropdownMenuItem({ Text("New file") }, { popup = false; onNewFile() })
+                                DropdownMenuItem({ Text("Open file") }, { popup = false; onOpenExternalFile() })
+                                DropdownMenuItem({ Text("New project") }, { popup = false; onNewProject() })
+                            }
+                        }
+                        IconButton({ navigate(Destination.TREE) }, Modifier.size(40.dp)) { Icon(Icons.Outlined.AlternateEmail,"Project files",Modifier.size(20.dp)) }
+                        IconButton(onAttach, Modifier.size(40.dp)) { Icon(Icons.Outlined.AttachFile,"Attach text",Modifier.size(20.dp)) }
+                        IconButton({
+                            runCatching { voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }
+                                .onFailure { voiceError = true }
+                        }, Modifier.size(40.dp)) { Icon(Icons.Outlined.MicNone,"Dictate",Modifier.size(20.dp)) }
+                        Spacer(Modifier.weight(1f))
+                        IconButton({ onContinue(mode) }, Modifier.size(width = 44.dp, height = 34.dp).background(Nova, RoundedCornerShape(12.dp))
+                            .testTag("home-continue")) { Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(21.dp)) }
+                    }
+                    if (voiceError) Text("Speech recognition unavailable", style = MaterialTheme.typography.bodySmall)
                 }
-                if (voiceError) Text("Speech recognition unavailable", style = MaterialTheme.typography.bodySmall)
-            }
-            Row(Modifier.fillMaxWidth().padding(vertical = 14.dp),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Build" to Icons.Outlined.Code,"Generate" to Icons.Outlined.AutoAwesome,
-                    "Debug" to Icons.Outlined.BugReport).forEach { (title,icon) ->
-                    Row(Modifier.weight(if (title == "Generate") 1.22f else 1f).height(36.dp)
-                        .glass(mode == title, radius = 22).clickable { mode = title },
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                        Icon(icon,null,Modifier.size(15.dp))
-                        Text(title, Modifier.padding(start = 4.dp),fontSize = if (narrow) 10.sp else 11.sp, maxLines = 1)
+                Row(Modifier.fillMaxWidth().padding(vertical = 14.dp),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Build" to Icons.Outlined.Code,"Generate" to Icons.Outlined.AutoAwesome,
+                        "Debug" to Icons.Outlined.BugReport).forEach { (title,icon) ->
+                        Row(Modifier.weight(if (title == "Generate") 1.22f else 1f).height(36.dp)
+                            .glass(mode == title, radius = 22).clickable { mode = title },
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                            Icon(icon,null,Modifier.size(15.dp))
+                            Text(title, Modifier.padding(start = 4.dp),fontSize = if (narrow) 10.sp else 11.sp, maxLines = 1)
+                        }
                     }
                 }
             }

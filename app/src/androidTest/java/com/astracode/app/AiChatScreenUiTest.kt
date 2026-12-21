@@ -62,7 +62,6 @@ class AiChatScreenUiTest {
                         assistant = assistant,
                         conversationStore = store,
                         preferences = preferences,
-                        onOpenWorkspacePlanner = {},
                     )
                 }
             }
@@ -95,29 +94,55 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("ai-provider-openai").performClick()
             for (provider in listOf("qwen", "deepseek")) {
                 composeRule.onNodeWithTag("provider-option-web-$provider").assertExists()
-                composeRule.onNodeWithTag("provider-option-$provider-local").assertExists()
+                composeRule.onNodeWithTag("provider-option-$provider-local").assertDoesNotExist()
                 composeRule.onNodeWithTag("provider-option-$provider").assertExists()
             }
-            composeRule.onNodeWithTag("provider-option-qwen-local").performScrollTo().performClick()
-            composeRule.onNodeWithText("Get 0.5B").assertExists()
-            composeRule.onNodeWithTag("connect-key").assertDoesNotExist()
-            composeRule.onNodeWithTag("ai-provider-qwen-local").performClick()
-            composeRule.onNodeWithTag("provider-option-deepseek-local").performScrollTo().performClick()
-            composeRule.onNodeWithText("Get 1.5B").assertExists()
-            composeRule.onNodeWithTag("connect-key").assertDoesNotExist()
-
+            composeRule.onNodeWithContentDescription("Back to models").performClick()
             composeRule.onNodeWithContentDescription("Close model selector").assertExists()
             composeRule.onNodeWithContentDescription("Close model selector").performClick()
 
             composeRule.onNodeWithContentDescription("History").performClick()
             composeRule.onNodeWithText("Conversations").assertIsDisplayed()
             composeRule.waitUntil(5_000) {
-                composeRule.onAllNodesWithText("No conversations in this workspace yet.")
+                composeRule.onAllNodesWithText("No conversations yet.")
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithText("No conversations in this workspace yet.").assertIsDisplayed()
+            composeRule.onNodeWithText("No conversations yet.").assertIsDisplayed()
         } finally {
             store.close()
+        }
+    }
+
+    @Test
+    fun chatOpensBothWebProvidersWithoutClipboardOrModelSetup() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("ui-web-routes",Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("chat_route","qwen-local").commit()
+        assertEquals(WebChat.QWEN,ChatRoute.read(prefs).web)
+        prefs.edit().clear().putString("chat_route","deepseek-local").commit()
+        assertEquals(WebChat.DEEPSEEK,ChatRoute.read(prefs).web)
+        prefs.edit().clear().commit()
+        val store = AiConversationStore(context)
+        val assistant = WorkspaceAiAssistant(context)
+        try {
+            composeRule.setContent {
+                AstraCodeTheme {
+                    AiChatScreen("web-chat-test", assistant = assistant, conversationStore = store, preferences = prefs)
+                }
+            }
+            composeRule.onNodeWithTag("open-web-qwen").performClick()
+            composeRule.onNodeWithTag("web-chat-web-qwen").assertIsDisplayed()
+            composeRule.onNodeWithTag("ai-chat-composer").assertDoesNotExist()
+            composeRule.onNodeWithTag("chat-active-provider").performClick()
+            composeRule.onNodeWithTag("provider-option-web-deepseek").performScrollTo().performClick()
+            composeRule.onNodeWithTag("web-chat-web-deepseek").assertIsDisplayed()
+            composeRule.onNodeWithText("Use reply").assertDoesNotExist()
+            composeRule.onNodeWithText("Workspace plan").assertDoesNotExist()
+            composeRule.onNodeWithContentDescription("Chat menu").performClick()
+            composeRule.onNodeWithText("Browser").assertExists()
+        } finally {
+            store.close()
+            prefs.edit().clear().commit()
         }
     }
 
@@ -135,7 +160,7 @@ class AiChatScreenUiTest {
             composeRule.setContent {
                 AstraCodeTheme {
                     AiChatScreen(activeWorkspaceId = workspace, assistant = assistant, conversationStore = store,
-                        preferences = prefs, onOpenWorkspacePlanner = {})
+                        preferences = prefs)
                 }
             }
             composeRule.waitUntil(10_000) {
@@ -170,7 +195,6 @@ class AiChatScreenUiTest {
                         assistant = assistant,
                         conversationStore = store,
                         preferences = preferences,
-                        onOpenWorkspacePlanner = {},
                     )
                 }
             }
@@ -215,7 +239,7 @@ class AiChatScreenUiTest {
             composeRule.setContent {
                 AstraCodeTheme {
                     AiChatScreen("switch-test", assistant = assistant, conversationStore = store,
-                        preferences = prefs, onOpenWorkspacePlanner = {})
+                        preferences = prefs)
                 }
             }
             composeRule.onNodeWithTag("ai-chat-composer").performTextInput("unsent")
@@ -362,7 +386,7 @@ class AiChatScreenUiTest {
             composeRule.setContent {
                 AstraCodeTheme {
                     AiChatScreen(workspace,assistant = assistant,conversationStore = store,
-                        preferences = prefs,onOpenWorkspacePlanner = {},
+                        preferences = prefs,
                         access = ChatAccess(null,"project",{ "" },{},openFile = { opened = it }))
                 }
             }

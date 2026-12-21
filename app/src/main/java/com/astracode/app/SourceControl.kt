@@ -1,8 +1,6 @@
 package com.astracode.app
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -230,7 +228,7 @@ private fun GitHubBrowser() {
     results.forEach { item ->
         ActionRow(item.title, item.detail, {
             if (section == HubSection.REPOS) { repo = item.title; load(HubSection.PULLS, 1) }
-            else runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.link))) }
+            else runCatching { context.openBrowser(item.link) }
                 .onFailure { message = "Could not open GitHub" }
         })
     }

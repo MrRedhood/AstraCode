@@ -34,7 +34,7 @@ internal fun Modifier.chatPane(radius: Int = 10, active: Boolean = false): Modif
 internal fun ChatBar(
     provider: String, model: String, enabled: Boolean, notices: Boolean,
     history: () -> Unit, search: () -> Unit, inbox: () -> Unit, connection: () -> Unit,
-    settings: () -> Unit, close: () -> Unit, providers: () -> Unit, models: () -> Unit,
+    settings: () -> Unit, browser: () -> Unit, close: () -> Unit, providers: () -> Unit, models: () -> Unit,
     newChat: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
@@ -66,6 +66,7 @@ internal fun ChatBar(
                 action(if (notices) "Chat activity •" else "Chat activity",inbox,true)
                 action("Provider connection",connection)
                 action("AI settings",settings)
+                action("Browser",browser)
                 action("Close AI chat",close,true)
             }
         }

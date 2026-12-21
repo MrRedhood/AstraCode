@@ -14,6 +14,22 @@ class WebChatTest {
                 assertFalse(chat.allowed(invalid))
         }
     }
+    @Test fun browserSeparatesLinksSearchAndUnsafeInputs() {
+        assertEquals("https://example.org/docs",BrowserAddress.input("example.org/docs"))
+        assertEquals("https://www.google.com/search?q=android+sdk",BrowserAddress.input("android sdk"))
+        assertEquals("http://127.0.0.1:8080",BrowserAddress.input("http://127.0.0.1:8080"))
+        for (invalid in listOf("javascript:alert(1)", "file:///data/example", "intent://other", "data:text/html,X",
+            "content://local", "http://127.0.0.1:8081", "https://trusted.example@attack.example", "http://example.org",
+            "https://evil.example:66000", "https://example.org/\u202esite", "https://example.org\\@evil.example"))
+            assertNull(invalid,BrowserAddress.input(invalid))
+    }
+    @Test fun chatDomainsAreDistinctFromOrdinaryWebNavigation() {
+        assertTrue(WebChat.QWEN.allowed("https://qwen.ai/"))
+        assertTrue(WebChat.DEEPSEEK.allowed("https://accounts.deepseek.com/"))
+        assertFalse(WebChat.QWEN.allowed(WebChat.DEEPSEEK.url))
+        assertFalse(WebChat.DEEPSEEK.allowed("https://accounts.deepseek.com.example.org"))
+        assertNotNull(BrowserAddress.parse("https://accounts.example.org/signin"))
+    }
     @Test fun selectsOnlyOneRelease() {
         val root = Files.createTempDirectory("bundle").toFile()
         try {

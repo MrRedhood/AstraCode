@@ -86,6 +86,8 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                             }
                             line("Home",Icons.Outlined.Home,Destination.HOME)
                             line("Chat",Icons.Outlined.ChatBubbleOutline,Destination.CHAT)
+                            line("Browser",Icons.Outlined.Language,Destination.BROWSER)
+                            line("Project planner",Icons.Outlined.Assignment,Destination.PLANNER)
                             line("Agents",Icons.Outlined.Hub,Destination.AGENTS)
                             line("Projects",Icons.Outlined.FolderOpen,Destination.PROJECTS)
                             line("Build & Run",Icons.Outlined.PlayArrow,Destination.BUILD)

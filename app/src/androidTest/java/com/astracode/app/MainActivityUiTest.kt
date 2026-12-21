@@ -688,11 +688,11 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("create-with-chat").performClick()
         composeRule.onNodeWithTag("workspace-create-confirm").performClick()
         composeRule.waitUntil(15000) {
-            runCatching { composeRule.onNodeWithText("Switch to chat").assertIsDisplayed() }.isSuccess
+            runCatching { composeRule.onNodeWithTag("ai-chat-composer").assertIsDisplayed() }.isSuccess
         }
-        composeRule.onNodeWithText("Switch to chat").assertIsDisplayed()
+        composeRule.onNodeWithTag("ai-chat-composer").assertIsDisplayed()
         composeRule.onNodeWithTag("ai-chat-composer").performTextInput("Shared draft")
-        composeRule.onNodeWithText("Switch to chat").performClick()
+        composeRule.onNodeWithText("Switch to chat").assertDoesNotExist()
         composeRule.onNodeWithText("Shared draft").assertIsDisplayed()
         composeRule.onNodeWithTag("ai-chat-composer").assertIsDisplayed()
     }

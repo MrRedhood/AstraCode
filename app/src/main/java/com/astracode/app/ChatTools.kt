@@ -50,16 +50,11 @@ internal enum class ChatTool(val label: String, val argument: String, val kind: 
 
 internal data class ToolCall(val tool: ChatTool, val input: String, val replacement: String = "") {
     companion object {
-        fun parse(text: String): ToolCall? {
-            val answer = text.trim()
-            val raw = if (answer.startsWith("```") && answer.endsWith("\n```")) {
-                val first = answer.substringBefore('\n')
-                if (first !in setOf("```", "```json", "```text")) return null
-                answer.substringAfter('\n').removeSuffix("\n```").trim()
-            } else answer
-            if (!raw.startsWith("ASTRA_TOOL ") || raw.length > 12500 || '\n' in raw || !raw.endsWith('}')) return null
+        fun parse(text: String): ToolCall? = ChatProtocol.parse(text)
+
+        internal fun decode(json: String): ToolCall? {
             return runCatching {
-                val tokener = org.json.JSONTokener(raw.removePrefix("ASTRA_TOOL "))
+                val tokener = org.json.JSONTokener(json)
                 val obj = tokener.nextValue() as JSONObject
                 require(tokener.nextClean() == '\u0000')
                 val name = ChatTool.valueOf(obj.get("name") as String)
@@ -68,7 +63,8 @@ internal data class ToolCall(val tool: ChatTool, val input: String, val replacem
                     ChatTool.SAVE_AGENT, ChatTool.SAVE_SKILL, ChatTool.IMPORT_SKILLS, ChatTool.AGENT, ChatTool.DELEGATE)
                 val replace = if (needsValue) obj.get("replacement") as String else ""
                 require(obj.length() == if (needsValue) 3 else 2)
-                require(input.length <= 6000 && replace.length <= 6000)
+                val limit = if (name == ChatTool.CREATE || name == ChatTool.WRITE) 128 * 1024 else 6000
+                require(input.length <= 6000 && replace.length <= limit)
                 if (name == ChatTool.INSTALL) packageCommand(input)
                 if (name == ChatTool.MOVE) require(replace.isNotBlank() && replace.none { it.isISOControl() })
                 require(input.isNotBlank() || name in setOf(ChatTool.LIST, ChatTool.EDITOR, ChatTool.BUILD, ChatTool.MANIFESTS))
@@ -145,7 +141,8 @@ internal fun ReviewTool(item: ToolReview) {
 internal const val MAX_AGENT_STEPS = 12
 
 internal fun toolGuide(enabled: Set<ChatTool>, developer: Boolean = false) = buildString {
-    appendLine("Chat naturally about any topic. Answer directly unless a tool is necessary for this request.")
+    appendLine("Answer naturally. For development tasks use enabled tools to do the work. Never print tool data in your final answer.")
+    appendLine("After acting, summarize the result with brief Markdown headings, bullets, file paths in backticks, checks and any remaining problems. Only claim changes confirmed by tool results.")
     if (enabled.isEmpty()) return@buildString
     appendLine("To request one app tool, reply ONLY with one line as follows, substituting a listed name and JSON string input:")
     appendLine("""ASTRA_TOOL {"name":"NAME","input":"value"}""")
@@ -271,7 +268,8 @@ internal class ToolSession(
             else -> tool.label
         }
         val ok = !result.startsWith("Tool error: ") && (tool.grant != Grant.COMMAND || result.startsWith("Exit 0\n"))
-        record(MessageActivity(tool.kind, detail, (System.nanoTime() / 1000000L) - start, ok,
+        val shown = if (!ok && result.startsWith("Tool error: ")) "$detail · " + result.removePrefix("Tool error: ").take(180) else detail
+        record(MessageActivity(tool.kind, shown, (System.nanoTime() / 1000000L) - start, ok,
             previousPath = call.input.takeIf { tool == ChatTool.MOVE }).safe())
         // Redact before clipping so an excerpt cannot cut off a credential prefix.
         val clean = withContext(Dispatchers.Default) { AiSecretRedactor.redact(result).content }
@@ -294,6 +292,7 @@ internal suspend fun toolTurn(
     val results = ArrayDeque<String>()
     val session = ToolSession(enabled,destination,access,approve,record,permissions,progress,command)
     var delegations = 0
+    var invalidRequests = 0
     for (step in 0..maxSteps) {
         val allowed = if (step < maxSteps) enabled else emptySet()
         val prompt = toolGuide(allowed, access?.developer == true) +
@@ -302,9 +301,19 @@ internal suspend fun toolTurn(
             results.joinToString("\n", prefix = "\n") + if (step == maxSteps) "\nAnswer now without tools." else ""
         val reply = ask(prompt)
         currentCoroutineContext().ensureActive()
-        val call = ToolCall.parse(reply) ?: (if (directives) AgentIntents.parse(reply) else null) ?: return reply
+        val call = ToolCall.parse(reply) ?: (if (directives) AgentIntents.parse(reply) else null)
+        if (call == null) {
+            if (!ChatProtocol.hasRequest(reply)) return reply
+            if (allowed.isEmpty() || ++invalidRequests > 2)
+                return "**Action not run**\n\nThe model sent an incomplete or ambiguous tool request. Review the activity above and retry."
+            progress("Requesting a corrected action")
+            results.addLast("No action executed for step ${step+1}. Send exactly ONE enabled ASTRA_TOOL JSON object with no explanation, fences or extra calls. Escape newlines in strings. For CREATE or WRITE include replacement. If no action is needed, give your final answer without tool syntax.")
+            continue
+        }
+        invalidRequests = 0
         val tool = call.tool
-        if (tool !in allowed) return "No action taken. The requested tool is disabled or the step limit was reached."
+        if (tool !in allowed) return if (step == maxSteps) "No action taken. Reached the $maxSteps step limit. Review completed actions before continuing."
+            else "No action taken. Enable **${tool.label}** in **Tools** to let the model use it."
         val outcome = if (tool == ChatTool.DELEGATE) {
             if (++delegations > 2) return "Reached the limit of two model assignments for this request."
             val agent = access.agent(call.input)

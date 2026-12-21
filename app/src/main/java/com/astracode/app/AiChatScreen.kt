@@ -159,7 +159,7 @@ private val CHAT_SLASH_COMMANDS = listOf(
     ChatSlashCommand("/models", "Choose an AI provider and model"),
     ChatSlashCommand("/provider", "Manage provider connection"),
     ChatSlashCommand("/history", "Open conversation history"),
-    ChatSlashCommand("/settings", "Open AI workspace settings"),
+    ChatSlashCommand("/settings", "Open chat permissions"),
     ChatSlashCommand("/explain", "Explain code or a concept"),
     ChatSlashCommand("/review", "Review code for issues"),
     ChatSlashCommand("/fix", "Diagnose a problem and suggest a fix"),
@@ -186,7 +186,6 @@ internal fun expandChatSlashCommand(raw: String): String? {
 internal class ChatDrafts(thread: String? = null, initial: String = "") {
     var current by mutableStateOf(thread)
         private set
-    var planning by mutableStateOf(false)
     val attachments = androidx.compose.runtime.mutableStateMapOf<String?, List<ChatFile>>()
     private val touched = mutableSetOf<String?>()
     fun edited() { touched.add(current) }
@@ -227,14 +226,7 @@ internal fun AiChatScreen(
     assistant: WorkspaceAiAssistant,
     conversationStore: AiConversationStore,
     preferences: android.content.SharedPreferences,
-    onOpenWorkspacePlanner: () -> Unit,
-    onSubmitPlan: () -> Unit = onOpenWorkspacePlanner,
     onExport: ((AiConversationThread) -> Unit)? = null,
-    planBusy: Boolean = false,
-    planStatus: String? = null,
-    planEvents: List<MessageActivity> = emptyList(),
-    reviewThread: String? = null,
-    onCancelPlan: () -> Unit = {},
     shelf: ExtensionShelf? = null,
     onManageAgents: (() -> Unit)? = null,
     draftStore: ChatDrafts? = null,
@@ -252,8 +244,6 @@ internal fun AiChatScreen(
         onDispose { assistant.cancelActiveRequests() }
     }
 
-    val webBridge = remember(activeWorkspaceId) { WebBridge() }
-    WebChatWindow(webBridge)
     var route by remember(activeWorkspaceId) { mutableStateOf(ChatRoute.read(preferences)) }
     val latestAccess by rememberUpdatedState(access)
     val gate = remember(activeWorkspaceId) { ToolGate() }
@@ -320,8 +310,7 @@ internal fun AiChatScreen(
         mutableStateOf(!preferences.getString("active_ai_thread_" + activeWorkspaceId, null).isNullOrBlank())
     }
     var chatError by remember { mutableStateOf<String?>(null) }
-    var sendingMessage by remember { mutableStateOf(false) }
-    val isSending by remember(planBusy) { androidx.compose.runtime.derivedStateOf { sendingMessage || planBusy } }
+    var isSending by remember { mutableStateOf(false) }
     val typing = remember(activeWorkspaceId) { ReplyTyping() }
     AnimateReply(typing)
     var streamedText by remember { mutableStateOf("") }
@@ -402,7 +391,6 @@ internal fun AiChatScreen(
             updateDraft("")
             drafts.attachments.remove(null)
         }
-        drafts.planning = false
         drafts.select(null)
         currentThread = null
         messages = emptyList()
@@ -466,15 +454,16 @@ internal fun AiChatScreen(
     }
 
 
-    LaunchedEffect(messages.size, streamedText.length / 128, isSending) {
-        val count = messages.size + if (planBusy) 2 else if (streamedText.isNotBlank() || isSending) 1 else 0
+    LaunchedEffect(messages.size, streamedText.length / 128, isSending, route.web) {
+        if (route.web != null) return@LaunchedEffect
+        val count = messages.size + if (streamedText.isNotBlank() || isSending) 1 else 0
         if (count > 0) listState.animateScrollToItem(count - 1)
     }
 
     suspend fun sendCurrentMessage() {
         val attached = drafts.attachments[drafts.current].orEmpty()
         val raw = draft.trim().ifBlank { if (attached.isEmpty()) "" else "Describe the attached files." }
-        if (raw.isBlank() || isSending || opening) return
+        if (route.web != null || raw.isBlank() || isSending || opening) return
         val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
         if (raw.startsWith("/")) {
             when (commandName) {
@@ -514,7 +503,7 @@ internal fun AiChatScreen(
                 }
                 "/settings" -> {
                     updateDraft("")
-                    onOpenWorkspacePlanner()
+                    showPermissions = true
                     return
                 }
             }
@@ -567,7 +556,7 @@ internal fun AiChatScreen(
         val actualId = if (team.isEmpty()) selected.id else "team"
         val actualModel = if (team.isEmpty()) selected.modelLabel else team.joinToString { it.role }.take(200)
         val workspaceId = activeWorkspaceId
-        sendingMessage = true
+        isSending = true
         chatError = null
         typing.reset(); streamedText = ""
         activityStatus = "Preparing request…"
@@ -581,7 +570,7 @@ internal fun AiChatScreen(
 
         try {
             assistant.beginOperation()
-            val limited = if (team.isEmpty()) local != null || selected.web != null || selected.provider.onDevice else team.any { it.route.cli != null }
+            val limited = if (team.isEmpty()) local != null || selected.web != null else team.any { it.route.cli != null }
             val cap = excerptLimit(attached, limited)
             val budget = TextUploadBudget()
             val excerpts = StringBuilder()
@@ -641,7 +630,7 @@ internal fun AiChatScreen(
                 val host = latestAccess?.let { original ->
                     fun current(): ChatAccess {
                         val active = requireNotNull(latestAccess)
-                        check(active.directory == original.directory) { "Workspace changed. Start a new request." }
+                        check(active.directory == original.directory) { "Project changed. Start a new request." }
                         return active
                     }
                     original.copy(checkpoint = { paths, _ ->
@@ -662,8 +651,7 @@ internal fun AiChatScreen(
                 }, { item ->
                     completed += item
                     activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
-                }, directives = destination.web != null || destination.provider.onDevice ||
-                    (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),
+                }, directives = (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),
                     permissions = permissions, progress = { status ->
                     typing.reset()
                     streamedText = ""
@@ -674,10 +662,8 @@ internal fun AiChatScreen(
                         (history.toByteArray().size + prompt.toByteArray().size + 3L) / 4L
                     }
                     val cli = destination.cli
-                    if (destination.web != null) {
-                        activityStatus = "Waiting for " + destination.label
-                        webBridge.ask(destination.web,history + "\n" + prompt)
-                    } else if (cli != null) {
+                    check(destination.web == null) { "Use the web conversation directly" }
+                    if (cli != null) {
                         activityStatus = "Waiting for " + cli.title
                         PhoneRuntime.ask(context, cli, linux, destination.model, cliPrompt(history, prompt))
                     } else if (!stream) withContext(Dispatchers.IO) {
@@ -776,16 +762,27 @@ internal fun AiChatScreen(
                 }
             }
             liveActions.clear()
-            sendingMessage = false
+            isSending = false
             if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                 assistant.releaseMedia(prepared)
             }
         }
     }
 
+    fun selectRoute(chosen: ChatRoute) {
+        if (isSending || opening) return
+        showProviders = false
+        route = chosen
+        route.persist(preferences, currentThread?.id)
+        showKeyDialog = false
+        showModelSheet = false
+        workers = emptyList()
+        chatError = null
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = !isSending,
+        gesturesEnabled = !isSending && route.web == null,
         drawerContent = {
             ModalDrawerSheet(
                 modifier = Modifier.fillMaxHeight().fillMaxWidth(0.88f),
@@ -808,7 +805,6 @@ internal fun AiChatScreen(
                         showRenameDialog = true
                     },
                     onDelete = { deleteTarget = it },
-                    onWorkspacePlan = { drafts.planning = true; scope.launch { drawerState.close() } },
                     onExport = onExport,
                     draftRecovery = disk.enabled,
                     recoveryError = disk.failed,
@@ -817,7 +813,16 @@ internal fun AiChatScreen(
             }
         },
     ) {
-        Column(
+        val site = route.web
+        if (site != null) {
+            Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                if (!opening) androidx.compose.runtime.key(site) {
+                    BrowserPane(site = site, close = onClose, providers = { showProviders = true },
+                        history = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
+                        backEnabled = drawerState.isClosed)
+                }
+            }
+        } else Column(
             modifier = Modifier.fillMaxSize().background(Color(0xFF101016)).statusBarsPadding().navigationBarsPadding().imePadding(),
         ) {
             Box {
@@ -829,8 +834,8 @@ internal fun AiChatScreen(
                     history = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
                     search = { lookup = false },
                     inbox = { seen = messages.lastOrNull { it.activity.isNotEmpty() }?.id; lookup = true },
-                    connection = { showKeyDialog = true }, settings = onOpenWorkspacePlanner, close = onClose,
-                    providers = { showProviders = true }, models = { if (route.web != null) webBridge.browse = route.web else showModelSheet = true },
+                    connection = { showKeyDialog = true }, settings = { showPermissions = true }, browser = { context.openBrowser() }, close = onClose,
+                    providers = { showProviders = true }, models = { showModelSheet = true },
                     newChat = ::createNewConversation,
                 )
             }
@@ -846,7 +851,14 @@ internal fun AiChatScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             AstraMark(Modifier.size(48.dp))
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
-                            if (!drafts.planning) TextButton(onClick = { drafts.planning = true }) { Text("Plan a workspace change") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WebChat.entries.forEach { site ->
+                                    androidx.compose.material3.OutlinedButton(
+                                        onClick = { selectRoute(ChatRoute(route.provider, "", web = site)) },
+                                        enabled = !opening, modifier = Modifier.testTag("open-" + site.id)
+                                    ) { Text(site.title) }
+                                }
+                            }
                         }
                     }
                 }
@@ -859,10 +871,10 @@ internal fun AiChatScreen(
                             if (it == "team") "Team" else WebChat.entries.firstOrNull { site -> site.id == it }?.title ?: ChatRoute.cli(it)?.title ?: AiProvider.fromId(it).displayName
                         } ?: "AstraCode",
                         onCopy = {
-                            clipboard.setText(AnnotatedString(message.content))
+                            clipboard.setText(AnnotatedString(message.displayText()))
                             chatError = "Message copied."
                         },
-                        onShare = { shareText(context, message.content) },
+                        onShare = { shareText(context, message.displayText()) },
                         review = onReviewCommand?.takeIf { !isSending && !opening }?.let { open ->
                             { code ->
                                 val host = latestAccess
@@ -870,7 +882,7 @@ internal fun AiChatScreen(
                                     host == null -> open(message, code)
                                     ChatTool.TERMINAL !in enabledTools -> chatError = "Enable terminal requests in Tools first."
                                     else -> sendJob = scope.launch {
-                                        sendingMessage = true
+                                        isSending = true
                                         activityStatus = "Review command"
                                         try {
                                             if (permissions.automatic(Grant.COMMAND) || gate.review("Run in terminal",
@@ -890,7 +902,7 @@ internal fun AiChatScreen(
                                             }
                                         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                         catch (e: Exception) { chatError = e.message ?: "Command failed" }
-                                        finally { sendingMessage = false; activityStatus = "" }
+                                        finally { isSending = false; activityStatus = "" }
                                     }
                                 }
                             }
@@ -906,20 +918,9 @@ internal fun AiChatScreen(
                         },
                     )
                 }
-                if (planBusy && draft.isNotBlank()) {
-                    item(key = "plan-request") {
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End) {
-                            Text(draft, Modifier.padding(start = 42.dp).chatPane(11, true).padding(12.dp),
-                                color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
-                        }
-                    }
-                }
                 if (isSending && streamedText.isBlank()) {
                     item(key = "thinking-indicator") {
-                        if (planBusy) {
-                            ThinkingRow(status = planStatus ?: "Planning…")
-                            if (planEvents.isNotEmpty()) ChatTrace(planEvents)
-                        } else ThinkingRow(status = activityStatus.ifBlank { "Thinking…" })
+                        ThinkingRow(status = activityStatus.ifBlank { "Thinking…" })
                     }
                 }
                 if (streamedText.isNotBlank()) {
@@ -980,16 +981,6 @@ internal fun AiChatScreen(
                     }
                 }
             }
-            if (!isSending && planStatus != null && drafts.planning) Text(planStatus,Modifier.padding(horizontal = 12.dp),maxLines = 3)
-            if (!isSending && reviewThread != null && currentThread?.id == reviewThread) {
-                androidx.compose.material3.OutlinedButton(onOpenWorkspacePlanner, Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    Text("Review proposed changes")
-                }
-            }
-            if (drafts.planning && !planBusy) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp),verticalAlignment = Alignment.CenterVertically) {
-                Text("Workspace plan",Modifier.weight(1f),color = Lilac)
-                TextButton({ drafts.planning = false }) { Text("Switch to chat") }
-            }
             if (files.isNotEmpty()) AttachmentStrip(files,!isSending && !opening) {
                 drafts.attachments[drafts.current] = files - it
             }
@@ -998,7 +989,7 @@ internal fun AiChatScreen(
                 sendJob = scope.launch { sendCurrentMessage() }
             }
             ChatComposer(
-                value = if (planBusy) "" else draft,
+                value = draft,
                 enabled = !isSending && !opening,
                 onValueChange = ::updateDraft,
                 onAttach = { showAttachmentTray = !showAttachmentTray },
@@ -1014,13 +1005,10 @@ internal fun AiChatScreen(
                 onAgents = { showTeam = true },
                 onSend = {
                     showAttachmentTray = false
-                    if (drafts.planning && files.isNotEmpty()) chatError = "Switch to chat to send attachments. Plans use selected workspace files."
-                    else if (drafts.planning && draft.isBlank()) chatError = "Describe your project first."
-                    else if (drafts.planning) { chatError = null; onSubmitPlan() }
-                    else if (files.isNotEmpty()) confirmingFiles = true
+                    if (files.isNotEmpty()) confirmingFiles = true
                     else sendJob = scope.launch { sendCurrentMessage() }
                 },
-                onStop = { if (planBusy) onCancelPlan() else { assistant.cancelActiveRequests(); sendJob?.cancel() } },
+                onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },
                 sending = isSending,
             )
         }
@@ -1055,16 +1043,7 @@ internal fun AiChatScreen(
     }, { showTools = false })
     if (showModelSheet || showKeyDialog || showProviders) {
         ChatModels(route, preferences, assistant, showKeyDialog,
-            onSelect = { chosen ->
-                showProviders = false
-                route = chosen
-                webBridge.browse = chosen.web
-                route.persist(preferences, currentThread?.id)
-                showKeyDialog = false
-                showModelSheet = false
-                workers = emptyList()
-                chatError = null
-            },
+            onSelect = ::selectRoute,
             onDismiss = { showKeyDialog = false; showModelSheet = false; showProviders = false }, startProviders = showProviders)
     }
     if (showSkills && shelf != null) ProjectSkillPicker(shelf) { showSkills = false }
@@ -1159,7 +1138,6 @@ private fun HistoryDrawer(
     onOpen: (AiConversationThread) -> Unit,
     onRename: (AiConversationThread) -> Unit,
     onDelete: (AiConversationThread) -> Unit,
-    onWorkspacePlan: () -> Unit,
     onExport: ((AiConversationThread) -> Unit)?,
     draftRecovery: Boolean,
     recoveryError: Boolean,
@@ -1204,7 +1182,7 @@ private fun HistoryDrawer(
             CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally).size(20.dp), color = MaterialTheme.colorScheme.onSurface, strokeWidth = 2.dp)
         }
         if (!loading && threads.isEmpty()) {
-            Text("No conversations in this workspace yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(18.dp))
+            Text("No conversations yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(18.dp))
         }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -1266,16 +1244,13 @@ private fun HistoryDrawer(
                 androidx.compose.material3.Switch(draftRecovery, onDraftRecovery,
                     modifier = Modifier.testTag("chat-draft-recovery"))
             }
-            Surface(onClick = onWorkspacePlan, color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Code, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(9.dp))
-                    Text("Workspace change plan", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium)
-                }
-            }
+
         }
     }
 }
+
+private fun AiConversationMessage.displayText() =
+    if (role == AiConversationRole.ASSISTANT) ChatProtocol.visible(content,streaming = false) else content
 
 @Composable
 private fun ChatMessageItem(
@@ -1320,7 +1295,9 @@ private fun ChatMessageItem(
                     Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 message.durationMillis?.let {
-                    Icon(Icons.Filled.Check, "Completed", Modifier.size(14.dp), tint = Mint)
+                    if (!ChatProtocol.hasRequest(message.content) && message.activity.none { action -> !action.succeeded })
+                        Icon(Icons.Filled.Check, "Completed", Modifier.size(14.dp), tint = Mint)
+                    else Text("Review", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
                     Text(String.format(Locale.getDefault(), "%.1fs",it / 1000.0),fontSize = 11.sp)
                 }
                 Box {
@@ -1334,7 +1311,8 @@ private fun ChatMessageItem(
                 }
             }
             ChatTrace(message.activity)
-            if (typing != null) TypedBody(typing,review) else MessageBody(message.content,review)
+            if (typing != null) TypedBody(typing,review)
+            else MessageBody(remember(message.content) { message.displayText() },review)
             ChatTrace(message.activity, files = true, openFile = openFile)
             val input = message.inputTokens?.toString() ?: message.estimatedInputTokens?.let { "~$it" } ?: "—"
             val output = message.outputTokens?.toString() ?: ("~" + (message.content.toByteArray().size + 3) / 4)

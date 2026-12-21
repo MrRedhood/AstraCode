@@ -3,9 +3,7 @@ package com.astracode.app
 import com.astracode.ui.theme.*
 
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -231,8 +229,7 @@ internal fun StudioPanel(
                                         }
                                     }
                                     ActionRow("Android & Flutter setup", "TermuxVoid package guide", {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
-                                            Uri.parse("https://github.com/termuxvoid/flutter-termux/blob/main/BUILDING_APPS.md"))) }
+                                        runCatching { context.openBrowser("https://github.com/termuxvoid/flutter-termux/blob/main/BUILDING_APPS.md") }
                                             .onFailure { status = it.message.orEmpty() }
                                     })
                                 }
@@ -440,7 +437,7 @@ internal fun CliAccounts(prefs: SharedPreferences, selected: LocalAgent? = null,
             }
             AntigravityInfo(linux, onModel)
             TextButton({
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://antigravity.google/docs/install/?tab=cli"))) }
+                runCatching { context.openBrowser("https://antigravity.google/docs/install/?tab=cli") }
                     .onFailure { message = it.message.orEmpty() }
             }) { Text("Antigravity setup") }
         }

@@ -11,9 +11,9 @@ import java.text.BreakIterator
 import java.util.Locale
 
 /** Close the incomplete inline span only for the preview. Preserve the provider's original text. */
-internal fun previewMarkdown(source: String): String {
-    val clean = source.trimStart()
-    if (clean.startsWith("ASTRA_TOOL ") || "ASTRA_TOOL ".startsWith(clean)) return ""
+internal fun previewMarkdown(input: String): String {
+    val source = ChatProtocol.visible(input,streaming = true)
+    if (source.isBlank()) return ""
     val line = source.substringAfterLast('\n')
     val before = source.dropLast(line.length)
     val fences = Regex("(?m)^ {0,3}(```|~~~)").findAll(before).count()

@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 internal data class ChatRoute(val provider: AiProvider, val model: String, val cli: LocalAgent? = null, val web: WebChat? = null) {
     val id get() = web?.id ?: cli?.let { "cli-" + it.name } ?: provider.id
     val label get() = web?.title ?: cli?.title ?: provider.displayName
-    val modelLabel get() = if (web != null) "Open web chat" else model.ifBlank { if (cli != null) "Default" else "Choose model" }
+    val modelLabel get() = if (web != null) "Web chat" else model.ifBlank { if (cli != null) "Default" else "Choose model" }
 
     fun persist(prefs: SharedPreferences, thread: String?) {
         val edit = prefs.edit().putString("chat_route", id).putString("model_$id", model)
@@ -49,7 +49,12 @@ internal data class ChatRoute(val provider: AiProvider, val model: String, val c
             val saved = if (thread == null) null else prefs.getString("chat_route_$thread", null)
             val id = saved ?: prefs.getString("chat_route", null) ?: prefs.getString("provider", "openai")
             val model = if (saved == null) null else prefs.getString("chat_model_$thread", null)
-            WebChat.entries.firstOrNull { it.id == id }?.let {
+            val webId = when (id) {
+                "qwen-local" -> WebChat.QWEN.id
+                "deepseek-local" -> WebChat.DEEPSEEK.id
+                else -> id
+            }
+            WebChat.entries.firstOrNull { it.id == webId }?.let {
                 return ChatRoute(AiProvider.fromId(prefs.getString("provider","openai")), "", web = it)
             }
             val local = cli(id)
@@ -84,7 +89,7 @@ internal fun ChatModels(
     val local = cli
     val id = local?.let { "cli-" + it.name } ?: provider.id
     var custom by remember(id) { mutableStateOf(if (current.id == id) current.model else prefs.getString("model_$id", "").orEmpty()) }
-    val approved = provider.onDevice || connected?.contains(provider) == true
+    val approved = connected?.contains(provider) == true
     val base = prefs.getString("base_url_" + provider.id, "").orEmpty()
     var starred by remember(id) { mutableStateOf(prefs.getStringSet("starred_$id", emptySet()).orEmpty().toSet()) }
     val filtered = remember(catalog, query, starred, current) {
@@ -92,8 +97,8 @@ internal fun ChatModels(
             .sortedBy { if (current.id == id && current.model == it.modelId) 0 else if (it.modelId in starred) 1 else 2 }
             .toList()
     }
-    LaunchedEffect(id, approved, connecting, refresh) {
-        if (!approved || local != null || (connecting && !provider.onDevice)) return@LaunchedEffect
+    LaunchedEffect(id, approved, connecting, refresh, providers) {
+        if (!approved || local != null || connecting || providers) return@LaunchedEffect
         loading = true
         val destination = provider
         try {
@@ -150,7 +155,7 @@ internal fun ChatModels(
                         Note("Sends this chat’s recent messages to the local CLI. Its provider and tools use your CLI settings.")
                         CliAccounts(prefs, local) { onSelect(ChatRoute(provider, it, local)) }
                     }
-                } else if (connecting && !provider.onDevice) {
+                } else if (connecting) {
                     key(provider) {
                         var key by remember { mutableStateOf("") }
                         var url by remember { mutableStateOf(base) }
@@ -214,18 +219,15 @@ internal fun ChatModels(
                     }
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (!provider.onDevice) TextButton({ connecting = true }, Modifier.weight(1f)) { Text(if (approved) "Manage key" else "Connect provider") }
+                        TextButton({ connecting = true }, Modifier.weight(1f)) { Text(if (approved) "Manage key" else "Connect provider") }
                         TextButton({ manual = !manual }, Modifier.testTag("ai-manual-model-toggle")) { Text("Custom ID") }
                         IconButton({ refresh++ }, enabled = approved && !loading) { Icon(Icons.Filled.Refresh, "Refresh models") }
-                    }
-                    if (provider.onDevice) {
-                        key(provider) { LocalSetup(provider) { refresh++ } }
                     }
                     if (manual) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(custom, { custom = it.take(256) }, Modifier.weight(1f).testTag("ai-manual-model-input"),
                                 label = { Text("Model ID") }, singleLine = true)
-                            Button({ onSelect(ChatRoute(provider, custom.trim())) }, enabled = custom.isNotBlank() && (!provider.onDevice || provider.acceptsLocalModel(custom.trim()))) { Text("Use") }
+                            Button({ onSelect(ChatRoute(provider, custom.trim())) }, enabled = custom.isNotBlank()) { Text("Use") }
                         }
                     }
                     val previous = prefs.getString("model_" + id, "").orEmpty()
@@ -247,7 +249,7 @@ internal fun ChatModels(
                             items(alternatives,key = { it.id }) { destination ->
                                 val last = prefs.getString("model_" + destination.id,"").orEmpty()
                                 ActionRow(destination.displayName, last.ifBlank {
-                                    if (destination.onDevice) "No API key" else if (destination in connected.orEmpty()) "Key saved" else "API"
+                                    if (destination in connected.orEmpty()) "Key saved" else "API"
                                 }, { provider = destination })
                             }
                         }

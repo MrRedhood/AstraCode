@@ -34,7 +34,6 @@ internal data class AiProviderAdapter(
             ?: throw IllegalStateException(provider.displayName + " has no streaming endpoint")
 
     fun authenticationHeaders(apiKey: String): Map<String, String> {
-        if (provider.onDevice) return emptyMap()
         require(apiKey.isNotBlank()) { "An API key is required for " + provider.displayName }
         return buildMap {
             put(apiKeyHeader, apiKeyPrefix + apiKey)
@@ -90,8 +89,6 @@ internal object AiProviderAdapters {
     )
 
     private val adapters = mapOf(
-        chatApi(AiProvider.QWEN_LOCAL, "http://127.0.0.1:11434/v1"),
-        chatApi(AiProvider.DEEPSEEK_LOCAL, "http://127.0.0.1:11434/v1"),
         AiProvider.QWEN to AiProviderAdapter(AiProvider.QWEN, null, null, "Authorization", "Bearer ", customEndpoint = true),
         chatApi(AiProvider.DEEPSEEK, "https://api.deepseek.com"),
         chatApi(AiProvider.GROQ, "https://api.groq.com/openai/v1"),

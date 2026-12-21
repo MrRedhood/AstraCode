@@ -308,8 +308,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val inferenceContext = applicationContext
-        com.astracode.connectors.LocalModelRuntime.start = { LocalInference.start(inferenceContext) }
         val preferences = getSharedPreferences("astracode_workspace", MODE_PRIVATE)
         val savedUris = loadSavedWorkspaceUris(preferences)
         val legacyActiveUri = preferences.getString("tree_uri", null)
@@ -762,6 +760,12 @@ class MainActivity : ComponentActivity() {
             }
 
             AstraCodeTheme {
+                val uriHandler = androidx.compose.runtime.remember {
+                    object : androidx.compose.ui.platform.UriHandler {
+                        override fun openUri(uri: String) { this@MainActivity.openBrowser(uri) }
+                    }
+                }
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides uriHandler) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
@@ -797,6 +801,7 @@ class MainActivity : ComponentActivity() {
                         onRenameWorkspaceEntry = { entry, name -> renameWorkspaceEntry(entry, name) },
                         onDeleteWorkspaceEntry = { entry -> deleteWorkspaceEntry(entry) },
                     )
+                }
                 }
             }
         }
@@ -1315,7 +1320,6 @@ private fun FileManagementScreen(
     LaunchedEffect(activeWorkspaceId, chatAfterCreate) {
         if (chatAfterCreate == workspaceDisplayName) {
             chatAfterCreate = null
-            chatDrafts.planning = true
             showAiChat = true
         }
     }
@@ -2134,7 +2138,7 @@ private fun FileManagementScreen(
                     result.onSuccess { request ->
                     aiConversationThread = request.conversationThread
                     aiConversationMessages = request.conversationMessages
-                    if (chatDrafts.text.value.trim() == task) {
+                    if (showAiChat && chatDrafts.text.value.trim() == task) {
                         chatDrafts.text.value = ""
                         DraftRecovery(context,aiPreferences,activeWorkspaceId).save(chatDrafts.current,"")
                     }
@@ -2182,7 +2186,6 @@ private fun FileManagementScreen(
                 aiBusy = false
                 if (showAiChat) {
                     planFeedback = if (aiProposal == null) aiMessage else null
-                    if (aiProposal != null) chatDrafts.planning = false
                     if (aiProposal?.changes?.isEmpty() == true) aiProposal = null
                     planRevision++
                     val changes = aiProposal?.changes.orEmpty().map { it.operation }
@@ -4197,7 +4200,7 @@ private fun FileManagementScreen(
         }
     }
 
-    fun openPlanner(submit: Boolean = false) {
+    fun openPlanner() {
         if (aiBusy) return
         val active = aiPreferences.getString("active_ai_thread_" + activeWorkspaceId,null)
         val route = ChatRoute.read(aiPreferences,active)
@@ -4210,7 +4213,7 @@ private fun FileManagementScreen(
             aiExpandedPreviewPaths = emptySet()
             proposalTurn = null
         }
-        if (aiProposal == null) aiPrompt = chatDrafts.text.value
+        if (aiProposal == null && aiPrompt.isBlank()) aiPrompt = homeText
         aiProvider = provider
         aiModel = if (route.cli == null) route.model else aiPreferences.getString("model_" + provider.id, "").orEmpty()
         aiCustomBaseUrl = aiPreferences.getString("base_url_" + provider.id, "").orEmpty()
@@ -4219,16 +4222,8 @@ private fun FileManagementScreen(
         aiModelCatalog = emptyList()
         aiModels = emptyList()
         studioPage = null
-        if (submit && aiProposal == null) {
-            if (route.cli != null || route.web != null) {
-                planFeedback = "Select an API model to generate a file plan."
-                return
-            }
-            confirmPlan = true
-        } else {
-            showAiChat = false
-            showAiWorkspacePlanner = true
-        }
+        showAiChat = false
+        showAiWorkspacePlanner = true
     }
     fun navigate(target: Destination) {
         homeOverlay = null
@@ -4246,6 +4241,8 @@ private fun FileManagementScreen(
                 openedFile = null
             }
             Destination.CHAT -> showAiChat = true
+            Destination.BROWSER -> context.openBrowser()
+            Destination.PLANNER -> openPlanner()
             Destination.AGENTS -> studioPage = StudioPage.AGENTS
             Destination.EXTENSIONS -> studioPage = StudioPage.EXTENSIONS
             Destination.BUILD -> studioPage = StudioPage.BUILD
@@ -4268,7 +4265,6 @@ private fun FileManagementScreen(
             DraftRecovery(context, aiPreferences, activeWorkspaceId).save(homeThread, chatDrafts.text.value)
             homeText = ""
         }
-        chatDrafts.planning = mode == "Build"
         studioPage = null
         navigate(Destination.CHAT)
     }
@@ -4502,7 +4498,7 @@ private fun FileManagementScreen(
                             showCreateWorkspaceDialog = true
                         },
                         modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
-                        displayName = displayName, model = if (homeRoute.model.isBlank()) homeRoute.label else homeRoute.model,
+                        displayName = displayName, webChat = homeRoute.web != null, model = if (homeRoute.model.isBlank()) homeRoute.label else homeRoute.model,
                         prompt = homeText, onPrompt = { homeText = it.take(96_000) },
                         onAttach = { homeAttachment.launch(arrayOf("*/*")) },
                         onContinue = ::continueInChat,
@@ -4894,7 +4890,6 @@ private fun FileManagementScreen(
             },
         )
     }
-    WebChatWindow(development.webBridge)
     development.gate.pending?.let { key(it) { ReviewTool(it) } }
     val display = androidx.compose.ui.platform.LocalConfiguration.current
     val hasEditorRail = openedFile != null && selectedDocument == null &&
@@ -4950,17 +4945,7 @@ private fun FileManagementScreen(
                 onClose = { if (!aiBusy) showAiChat = false },
                 shelf = shelf,
                 onManageAgents = { showAiChat = false; returnToChat = true; studioPage = StudioPage.AGENTS },
-                onOpenWorkspacePlanner = { openPlanner() },
-                onSubmitPlan = { openPlanner(true) },
                 onExport = ::exportAiConversation,
-                planBusy = aiBusy,
-                planStatus = if (aiBusy) aiProgressEvents.lastOrNull() ?: aiMessage else planFeedback,
-                planEvents = if (aiBusy) runningActivity else emptyList(),
-                reviewThread = if (aiProposal != null) aiConversationThread?.id else null,
-                onCancelPlan = {
-                    agentGate.setPaused(false)
-                    workspaceAiAssistant.cancelActiveRequests()
-                },
             ) }
         }
     }
@@ -4977,7 +4962,7 @@ private fun FileManagementScreen(
             homeRoute, workspaceDisplayName, ::navigate, { homeOverlay = null; showWorkspaceManager = true },
             { homeOverlay = null; recoveryOnly = true; showWorkspaceSafety = true }, { homeOverlay = null })
         Destination.MODELS -> ChatModels(homeRoute, aiPreferences, workspaceAiAssistant, false,
-            { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null }, { homeOverlay = null })
+            { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null; if (chosen.web != null) showAiChat = true }, { homeOverlay = null })
         Destination.SKILLS -> ProjectSkillPicker(shelf) { homeOverlay = null }
         Destination.GUIDE -> com.astracode.app.ui.drawer.WorkspaceGuide({ homeOverlay = null }) { action ->
             homeOverlay = null
@@ -6702,12 +6687,10 @@ private fun FileManagementScreen(
             dismissButton = { TextButton({ confirmPlan = false }) { Text("Cancel") } })
     }
 
-    if (showAiWorkspacePlanner) {
-        fun returnToConversation() {
+    if (showAiWorkspacePlanner && !confirmPlan) {
+        fun closePlanner() {
             if (aiBusy) return
-            chatDrafts.planning = false
             showAiWorkspacePlanner = false
-            showAiChat = true
         }
         val proposal = aiProposal
         val selectedCapabilityBase = aiModel.takeIf { it.isNotBlank() }?.let { modelId ->
@@ -6765,7 +6748,7 @@ private fun FileManagementScreen(
         } == true
         var plannerPage by remember { mutableStateOf("Task") }
         AgentWindow(
-            onDismissRequest = { returnToConversation() },
+            onDismissRequest = { closePlanner() },
             title = {
                 Column {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -6816,7 +6799,7 @@ private fun FileManagementScreen(
                                 }
                             }
                             Text(
-                                if (aiProvider.onDevice) "Local" else if (aiHasApiKey) "Connected" else "Not connected",
+                                if (aiHasApiKey) "Connected" else "Not connected",
                                 color = if (aiHasApiKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelSmall,
                             )
@@ -7066,7 +7049,6 @@ private fun FileManagementScreen(
                                 }
                             }
                         }
-                        if (!aiProvider.onDevice) {
                         OutlinedTextField(
                             value = aiApiKeyInput,
                             onValueChange = { aiApiKeyInput = it },
@@ -7109,7 +7091,6 @@ private fun FileManagementScreen(
                                 enabled = !aiBusy && aiHasApiKey,
                             ) { Text("Remove key") }
                         }
-                        } else Note("Local Ollama · no API key. Start the model on this device before testing.")
                     } else if (plannerPage == "Team") {
                         Note("Assign models in Tools → Agents. Workers can read assigned files and propose changes.")
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -7404,11 +7385,10 @@ private fun FileManagementScreen(
                                 onForget = { forgetRun(recoverable.messageId) })
                         }
                         recoveryWarning?.let { Note(it) }
-                        Text(aiPrompt.ifBlank { "Write a request in chat and select Plan." },
-                            Modifier.fillMaxWidth().testTag("ai-task-input"), maxLines = 6, overflow = TextOverflow.Ellipsis)
-                        if (!aiBusy && aiProposal == null) TextButton({ returnToConversation(); chatDrafts.planning = true }) {
-                            Text("Edit in chat")
-                        }
+                        OutlinedTextField(aiPrompt,{ aiPrompt = it.take(30000) },
+                            Modifier.fillMaxWidth().testTag("ai-task-input"),label = { Text("Project goal") },
+                            enabled = !aiBusy && aiProposal == null,maxLines = 6)
+                        planFeedback?.let { Note(it) }
                         Note("Shares up to 60 source files (25 MiB), including open drafts and recent messages. Your project permissions control which changes apply automatically.")
                         val skills = shelf.skills
                         if (skills.isNotEmpty()) Note("Skills · " + skills.joinToString { it.name })
@@ -7572,10 +7552,7 @@ private fun FileManagementScreen(
                         modifier = Modifier.testTag("ai-apply-proposal"),
                     ) { Text("Apply " + proposal.changes.size + " change(s)") }
                 } else {
-                    TextButton({
-                        returnToConversation()
-                        chatDrafts.planning = true
-                    }, enabled = !aiBusy) { Text("Continue in chat") }
+                    TextButton({ confirmPlan = true }, enabled = !aiBusy && aiPrompt.isNotBlank()) { Text("Plan changes") }
                 }
             },
             dismissButton = {
@@ -7608,7 +7585,7 @@ private fun FileManagementScreen(
                         ) { Text("Discard plan") }
                     }
                     TextButton(
-                        onClick = { returnToConversation() },
+                        onClick = { closePlanner() },
                         enabled = !aiBusy,
                     ) { Text("Close") }
                 }

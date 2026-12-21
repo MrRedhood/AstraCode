@@ -2,15 +2,16 @@
 
 Updated 2026-12-21
 
-## 0.8.0 · Android development and signing
+## 0.8.1 · Chat, web providers and browser
 
-### Chat
-
-- In a direct install built with `-PastraOnlinePackages=true`, open Chat → Providers → On device. Choose Qwen or DeepSeek. Install the local runtime and download one of the offered models, then select it. This requires a supported 64-bit Android CPU, a working Termux package repository, enough RAM and free space. Local inference runs on the phone with cloud models disabled. Stop the local server from the model panel. The API entries still accept credentials.
-- Give a task in ordinary language. The app includes enabled tools, path and command guidance in the model prompt, then passes redacted excerpts of action results back for the next step. An assistant can return one complete ASTRA_TOOL request or a single supported file, command or skill directive. Chat records actions and stops at 12 steps. Accuracy depends on the model. Small models can lose context, write invalid directives or stop early.
+- Open Chat → Qwen Web or DeepSeek Web. Sign in and type directly in the provider page inside Chat. No API key or clipboard transfer is required. Use the three-dot menu for sign-in help and optional third-party cookies. The website controls sign-in, limits and conversation history. Some sign-in methods may reject embedded browsers.
+- Web pages have no bridge to AstraCode files, commands, credentials or native conversation history. For project actions, select an API or configured CLI model in the provider picker. The on-device model picker and runtime integration have been removed. Previous downloads are left untouched.
+- Open Menu → Browser for search and HTTPS navigation. Project planner is now separate from Chat.
+- For an API or CLI model, check Tools and select the desired permission level. Full Access preapproves enabled actions. Moderate asks per action. Custom preapproves selected groups. Terminal commands can use AstraCode's filesystem and network access. Disable risky tools when working with untrusted projects. Tool feedback uses redacted excerpts. Redaction cannot catch every secret.
+- A short progress sentence can precede one structured file request. Commands and deletions require a standalone request. Incomplete or ambiguous tool requests can be retried twice. Chat records actions, groups changed files and asks for a Markdown summary. A turn stops at 12 steps. Previously displayed tool requests are never replayed. Resend the task to retry.
 - The Isolated JavaScript tool runs a short self-contained calculation in its own AndroidX sandbox. It requires a compatible WebView with termination and heap limits. It never retries via the terminal.
-- Moderate asks per action. Use Custom to preapprove selected groups in a trusted project. Terminal permissions allow shell commands with all of AstraCode's filesystem and network access. Disable terminal and installation tools when working with untrusted projects. Redaction cannot catch every secret.
-- Web chat opens Qwen and DeepSeek directly. Use Prompt to review and transfer a request and Use reply to bring back a response. Every round needs interaction. The app does not scrape either site, automate sign-in or extract session cookies. Use the local or API route for automatic feedback.
+
+## Android development and signing in 0.8.0
 
 ### Release
 
@@ -26,7 +27,7 @@ Updated 2026-12-21
 
 ### Verification and remaining work
 
-- A Linux host built the Android starter and used the release signer to verify its AAB and APK. Check package installation, inference quality, resource limits, device commands, web sign-in and a complete signing/export run on physical Android hardware before distribution. No provider accounts or Play Console credentials were used.
+- A Linux host built the Android starter and used the release signer to verify its AAB and APK. Check package installation, browser navigation, resource limits, device commands, web sign-in and a complete signing/export run on physical Android hardware before distribution. No provider accounts or Play Console credentials were used.
 
 ## Development, recovery and preview in 0.7.0
 

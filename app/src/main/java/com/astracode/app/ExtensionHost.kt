@@ -1,7 +1,5 @@
 package com.astracode.app
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,7 +32,7 @@ internal fun ExtensionHost(
         ReviewEditorCopy(project, storage, target, onApplyCopy)
         Note("Use the code-server password from Termux. Press Ctrl+C in that session to stop the server.")
         TextButton({
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:8080"))) }
+            runCatching { context.openBrowser("http://127.0.0.1:8080") }
                 .onFailure { message = it.message.orEmpty() }
         }) { Text("Open local editor") }
     }

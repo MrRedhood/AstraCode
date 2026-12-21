@@ -62,7 +62,6 @@ internal class DevelopmentRun(
     val app = context.applicationContext
     val records = ProjectRecords(app,workspace)
     val gate = ToolGate()
-    val webBridge = WebBridge()
     val ai = WorkspaceAiAssistant(app)
     var job by mutableStateOf<Job?>(null)
     var status by mutableStateOf("Ready")
@@ -182,15 +181,13 @@ internal class DevelopmentRun(
     suspend fun ask(prompt: String, media: List<ChatMedia> = emptyList()): String {
         checkResources()
         check(++calls <= 24) { "Reached the 24 request budget" }
-        val worker = if (autoRoute && route.web == null && route.cli == null && !route.provider.onDevice && media.isEmpty())
+        val worker = if (autoRoute && route.web == null && route.cli == null && media.isEmpty())
             chooseWorker(prompt,approvedWorkers) else null
         val model = worker?.let { ChatRoute(it.provider,it.model) } ?: route
         if (worker != null) event(worker.role + " · " + model.label + " · " + worker.model)
         val input = cleaned(shelf.withSkills(prompt))
-        val reply = if (model.web != null) {
-            require(media.isEmpty()) { "Use a vision API for automatic screenshot comparison" }
-            webBridge.ask(model.web,input)
-        } else if (model.cli != null) {
+        require(model.web == null) { "Open Chat to use web chat. Select an API or CLI model for automated tasks." }
+        val reply = if (model.cli != null) {
             require(media.isEmpty()) { "Choose an image-capable API model" }
             PhoneRuntime.ask(app,model.cli,prefs.getBoolean("cli_debian",false),model.model,input)
         } else withContext(Dispatchers.IO) {
@@ -279,7 +276,7 @@ internal class DevelopmentRun(
         require(latest?.invoke()?.privateProject == true) { "Open a private project first" }
         require(ChatTool.TERMINAL in enabled()) { "Enable terminal requests first" }
         authorize(ChatTool.READ,"Send relevant project sources and build diagnostics to " + route.label + " · " + route.modelLabel)
-        val workers = if (autoRoute && route.web == null && route.cli == null && !route.provider.onDevice) configuredWorkers(prefs) else emptyList()
+        val workers = if (autoRoute && route.web == null && route.cli == null) configuredWorkers(prefs) else emptyList()
         if (workers.isNotEmpty()) check(gate.review("Route project tasks", "Share relevant source, goals, memory and diagnostics with these workers. " +
             workers.joinToString { it.role + " · " + it.provider.displayName + " / " + it.model + " " + it.baseUrl }, "Allow for this run"))
         metrics = emptyList()

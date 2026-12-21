@@ -25,17 +25,6 @@ class AiRequestCancelledException(
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
-/** The app owns the local process. Never hand project data to an arbitrary listener on the default port. */
-object LocalModelRuntime {
-    @Volatile var start: (() -> Int)? = null
-    internal fun resolve(url: String): String {
-        require(url.startsWith("http://127.0.0.1:11434/v1/"))
-        val port = requireNotNull(start) { "Local runtime unavailable" }.invoke()
-        require(port in 1024..65535)
-        return url.replaceFirst(":11434/",":$port/")
-    }
-}
-
 /** Small HTTP transport shared by all provider adapters. */
 internal class AiProviderTransport {
     private val cancellationRequested = AtomicBoolean(false)
@@ -102,9 +91,6 @@ internal class AiProviderTransport {
         onEvent: (AiStreamEvent) -> Unit,
         pricing: AiModelPricing? = null,
     ): AiStreamResult {
-        if (provider.onDevice) require(provider.acceptsLocalModel(body.optString("model"))) {
-            "Choose an installed local model in this family"
-        }
         body.put("stream", true)
         val connection = openConnection(url, "POST", apiKey, provider, true)
         try {
@@ -179,18 +165,14 @@ internal class AiProviderTransport {
         hasBody: Boolean,
     ): HttpURLConnection {
         if (cancellationRequested.get()) throw AiRequestCancelledException()
-        val connection = if (provider.onDevice) {
-            val adapter = AiProviderAdapters.forProvider(provider)
-            require(url == if (hasBody) adapter.streamingUrl() else adapter.modelCatalogUrl())
-            URL(LocalModelRuntime.resolve(url)).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection
-        } else URL(url).openConnection() as HttpURLConnection
+        val connection = URL(url).openConnection() as HttpURLConnection
         activeConnections.add(connection)
         try {
             if (cancellationRequested.get()) throw AiRequestCancelledException()
             connection.requestMethod = method
             connection.instanceFollowRedirects = false
             connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = if (provider.onDevice) 300_000 else READ_TIMEOUT_MS
+            connection.readTimeout = READ_TIMEOUT_MS
             connection.setRequestProperty("Accept", "application/json")
             if (hasBody) {
                 connection.doOutput = true

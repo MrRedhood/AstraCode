@@ -30,7 +30,7 @@ internal data class ChatFile(val uri: Uri, val name: String, val mime: String, v
     fun label(context: Context) = "$name · " + (size?.let { Formatter.formatFileSize(context,it) } ?: "unknown size")
     fun warning(context: Context, textLimit: Int) = label(context) + "\n" + when (kind) {
         "text" -> if (textLimit == AI_UPLOAD_BYTES) "Text and code share a 25 MiB budget. Model context limits apply."
-            else "CLI requests include up to $textLimit UTF-8 bytes from the start of this file."
+            else "Requests include up to $textLimit UTF-8 bytes from the start of this file."
         "image" -> "Image usage depends on resolution and model."
         "video" -> "Video consumes quota for frames, duration and audio. A large clip can exhaust your quota."
         "audio" -> "Longer audio uses more model quota."
@@ -76,7 +76,7 @@ internal fun fileProblem(files: List<ChatFile>, route: ChatRoute, comparing: Boo
     val media = files.filter { it.kind != "text" }
     if (media.isEmpty()) return null
     if (media.any { it.kind == "binary" }) return "Remove unsupported binary files before sending."
-    if (comparing || route.cli != null || route.web != null || route.provider.onDevice) return "Choose a single API model for media."
+    if (comparing || route.cli != null || route.web != null) return "Choose a single API model for media."
     if (route.provider == AiProvider.GOOGLE_GEMINI) return null
     if (media.any { it.kind != "image" }) return "Choose a compatible Gemini model for audio, video or PDF."
     if (media.any { it.mime !in listOf("image/png","image/jpeg","image/webp") ||
@@ -126,7 +126,7 @@ internal fun AttachmentConsent(files: List<ChatFile>, route: ChatRoute, team: Li
     close: () -> Unit, send: () -> Unit) {
     val context = LocalContext.current
     val problem = fileProblem(files, route, team.isNotEmpty())
-    val limit = excerptLimit(files,if (team.isEmpty()) route.cli != null || route.web != null || route.provider.onDevice else team.any { it.route.cli != null })
+    val limit = excerptLimit(files,if (team.isEmpty()) route.cli != null || route.web != null else team.any { it.route.cli != null })
     AlertDialog(onDismissRequest = close,title = { Text("Review model quota") },text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Sending to " + if (team.isEmpty()) route.label + " · " + route.modelLabel else team.joinToString { it.label })
