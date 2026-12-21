@@ -501,6 +501,10 @@ class MainActivity : ComponentActivity() {
                             allocated = next
                             if (remote != null) {
                                 remote.cloneInto(this@MainActivity, target.toFile())
+                                val scan = try { importReport(projectSources(next)) }
+                                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                    catch (e: Exception) { "Scan incomplete · " + e.message.orEmpty() }
+                                check(reviewImport(scan)) { "Import cancelled" }
                                 return@also
                             }
                             starter.populate(next, assets)
@@ -4723,7 +4727,7 @@ private fun FileManagementScreen(
                 val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
                 val log = status + "\n" + result.standardOutput + "\n" + result.standardError
                 if (result.outputTruncated && "exec-out uiautomator dump" in script) error("Screen hierarchy truncated")
-                terminalOutput = (terminalOutput + "\n$ " + (if ("| adb pair " in script) "adb pair" else cleaned(script)) + "\n" + (if ("exec-out uiautomator dump" in script) status else cleaned(log))).takeLast(96 * 1024)
+                terminalOutput = (terminalOutput + "\n$ " + (if ("| adb pair " in script) "adb pair" else cleaned(script)) + "\n" + (if ("exec-out uiautomator dump" in script || "exec-out run-as " in script) status else cleaned(log))).takeLast(96 * 1024)
                 log
             } finally {
                 if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {
@@ -4751,6 +4755,10 @@ private fun FileManagementScreen(
         directory = terminalWorkingDirectory,
         privateProject = storage is FileManagementSystem,
         command = ::runChatCommand,
+        history = { entry ->
+            development.event(entry)
+            if (!development.active && development.loaded) scope.launch { development.persist(false) }
+        },
         openFile = { path ->
             showAiChat = false
             returnToChat = false

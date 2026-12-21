@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: astra-api
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT server:app
+    envVars:
+      - key: APP_DB
+        value: /var/data/service.db
+    disk:
+      name: storage
+      mountPath: /var/data
+      sizeGB: 1

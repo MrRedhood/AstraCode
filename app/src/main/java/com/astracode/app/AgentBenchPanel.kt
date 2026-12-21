@@ -1,0 +1,282 @@
+package com.astracode.app
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.astracode.filesystem.FileManagementSystem
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import org.json.JSONArray
+
+@Composable
+internal fun Bench.agentPage() {
+    val library = run.shelf.library
+    val context = run.app
+    var tab by remember { mutableStateOf("Workflow") }
+    choices(listOf("Workflow","Marketplace","Benchmarks","Memory","Timeline"),tab) { tab=it }
+    when (tab) {
+        "Marketplace" -> {
+            SectionHeading("Agent marketplace")
+            Note("Install curated recipes or share a JSON file. Imported recipes ask before running their tools until trusted in Agents. Skills must be installed separately.")
+            var incoming by remember { mutableStateOf<AgentRecipe?>(null) }
+            var outgoing by remember { mutableStateOf("") }
+            val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+                if (uri!=null) action("Export agent") {
+                    withContext(Dispatchers.IO) { requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use { it.write(outgoing.toByteArray()) } }
+                    "Agent exported"
+                }
+            }
+            val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri!=null) action("Read agent") {
+                    incoming = withContext(Dispatchers.IO) {
+                        val raw = requireNotNull(context.contentResolver.openInputStream(uri)).bufferedReader().use {
+                            val bytes = CharArray(12001)
+                            var n=0
+                            while (n<bytes.size) {
+                                val got=it.read(bytes,n,bytes.size-n)
+                                if (got<=0) break
+                                n+=got
+                            }
+                            String(bytes,0,n)
+                        }
+                        importedAgent(raw)
+                    }
+                    "Review agent before installing"
+                }
+            }
+            input("catalogUrl","Public HTTPS agent JSON URL")
+            task("Preview shared agent",get("catalogUrl").isNotBlank()) {
+                val uri = java.net.URI(get("catalogUrl"))
+                require(uri.scheme=="https" && uri.userInfo==null && uri.port in setOf(-1,443) && uri.rawQuery==null &&
+                    uri.host!=null && uri.fragment==null) { "Use a public HTTPS link without tokens" }
+                val (code,raw) = requestJson(uri.toASCIIString())
+                require(code==200) { "HTTP $code" }
+                incoming=importedAgent(raw)
+                "Review the actions and permissions below"
+            }
+            button("Import agent file") { load.launch(arrayOf("application/json","text/plain","application/octet-stream")) }
+            val custom = library.agents.filterNot { it in specialists }
+            if (custom.isNotEmpty()) {
+                choices(custom.map { it.name },get("share")) { set("share",it) }
+                custom.firstOrNull { it.name==get("share") }?.let { recipe ->
+                    button("Export ${recipe.name}") { outgoing=recipe.packageText(); save.launch("agent.json") }
+                }
+            }
+            incoming?.let { agent ->
+                SelectionContainer { Text(agent.packageText(),style=MaterialTheme.typography.bodySmall) }
+                task("Install ${agent.name}") {
+                    library.save(agent.name,agent.purpose+"\n"+agent.recipe).also { incoming=null }
+                }
+            }
+            agentCatalog.forEach { agent ->
+                SectionHeading(agent.name)
+                Note(agent.purpose+"\n"+agent.recipe)
+                val exists=library.agents.any { it.name==agent.name }
+                task(if (exists) "Installed" else "Install",!exists) { library.save(agent.name,agent.purpose+"\n"+agent.recipe) }
+            }
+        }
+        "Workflow" -> {
+            SectionHeading("Agent workflow")
+            val names=library.agents.map { it.name }
+            var nodes by remember { mutableStateOf(emptyList<FlowNode>()) }
+            var after by remember { mutableStateOf(setOf<Int>()) }
+            val saved = cfg.keys.filter { it.startsWith("flow.") }.map { it.removePrefix("flow.") }.sorted()
+            if (saved.isNotEmpty()) choices(saved,get("flowName")) { name ->
+                set("flowName",name)
+                nodes=parseFlow(cfg.getValue("flow."+name))
+                after=emptySet()
+            }
+            input("flowName","Workflow name",48)
+            nodes.forEachIndexed { i,n ->
+                Text("${i+1} · ${n.agent}"+(if (n.confirm) " · approval" else "")+(if (n.review) " · AI review" else ""))
+                Note(n.argument+" · after "+n.after.joinToString().ifEmpty { "start" })
+            }
+            if (nodes.isNotEmpty()) {
+                button("Remove last") { nodes=nodes.dropLast(1);after=emptySet() }
+                Note("Select prerequisites. Failed prerequisites skip dependent steps.")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    nodes.indices.forEach { i ->
+                        val index=i+1
+                        FilterChip(index in after,{after=if(index in after) after-index else after+index},{ Text("Step $index") },enabled=idle)
+                    }
+                }
+            }
+            choices(names,get("agent")) { set("agent",it) }
+            library.agents.firstOrNull { it.name==get("agent") }?.let { Note(it.purpose+"\n"+it.recipe) }
+            input("arg","Agent argument",1024)
+            flag("confirm","Require approval for this step")
+            flag("review","Ask the API model to review results and prerequisites")
+            button("Add step",nodes.size<16 && get("agent") in names) {
+                nodes=nodes+FlowNode(get("agent"),get("arg"),after,get("confirm")=="on",get("review")=="on")
+                after=setOf(nodes.size)
+                set("arg","")
+            }
+            task("Save workflow",nodes.isNotEmpty() && get("flowName").isNotBlank()) {
+                require(saved.size<24 || get("flowName") in saved)
+                configureBench(mapOf("flow."+get("flowName") to flowText(nodes)))
+                "Workflow saved"
+            }
+            task("Run workflow",nodes.isNotEmpty()) { executeFlow(nodes) }
+        }
+        "Benchmarks" -> {
+            SectionHeading("Model capability check")
+            Note("A synthetic, single-response check for the current API model and configured team. Scores tool formatting, file creation requests, a small debugging exercise and instruction following. Costs depend on your providers.")
+            task("Compare configured models") {
+                benchmark().also { configureBench(mapOf("benchmark" to it)) }
+            }
+            cfg["benchmark"]?.let { Text(it) }
+        }
+        "Memory" -> {
+            Note("Keep verified repairs and small source diffs here and send relevant excerpts with future mission prompts. Review before enabling on sensitive projects.")
+            LaunchedEffect(Unit) { set("learn",cfg["learn"].orEmpty()) }
+            flag("learn","Learn from verified repairs")
+            task("Save memory preference") { configureBench(mapOf("learn" to get("learn"))); "Saved" }
+            task("Forget repairs",run.repairLessons.isNotEmpty()) { repairLessons=emptyList(); persist(); "Repair memory cleared" }
+            run.repairLessons.forEach { Note(it) }
+        }
+        "Timeline" -> {
+            input("find","Filter actions, results and file paths")
+            val hits=run.timeline.asReversed().filter { it.contains(get("find"),true) }
+            Note("${hits.size} matches · last 500 events retained")
+            var limit by remember { mutableIntStateOf(30) }
+            hits.take(limit).forEach { Note(it); HorizontalDivider() }
+            if (limit<hits.size) button("Show more") { limit+=30 }
+            task("Clear history") {
+                if (gate.review("Clear project timeline?","This removes saved timeline entries for this project.","Clear")) {
+                    timeline=emptyList()
+                    persist()
+                    "Cleared timeline"
+                } else "Kept history"
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Bench.devicesPage() {
+    var devices by remember { mutableStateOf(emptyList<String>()) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var labels by remember { mutableStateOf(emptyList<String>()) }
+    var files by remember { mutableStateOf(emptyList<String>()) }
+    var tab by remember { mutableStateOf("Recorder") }
+    var samples by remember { mutableStateOf(emptyList<Map<String,String>>()) }
+    val pkg=get("pkg")
+    val serial=get("serial")
+    val ready=serial in devices && pkg.isNotBlank()
+    LaunchedEffect(Unit) { set("pkg",cfg["pkg"].orEmpty());set("journey",cfg["journey"].orEmpty()) }
+    LaunchedEffect(serial,pkg) { samples=emptyList();labels=emptyList();files=emptyList();report="" }
+    Note("Pair test devices in Analyze. Use installed debug apps and test accounts.")
+    task("Discover ADB devices") {
+        val result=command("adb devices")
+        require(result.ok) { "Install Android tools and pair a device" }
+        devices=pairedDevices(result.text)
+        selected=emptySet()
+        set("serial",devices.firstOrNull().orEmpty())
+        "${devices.size} authorized devices"
+    }
+    choices(devices,serial) { set("serial",it) }
+    input("pkg","Installed application ID")
+    choices(listOf("Recorder","Test matrix","Performance","Files"),tab) { tab=it;report="" }
+    when(tab) {
+        "Recorder" -> {
+            Note("Open the app on the selected device. Refresh, choose a unique visible label and tap or assert it. A tap performs the action and records it. End with Expect.")
+            task("Refresh labels",ready) {
+                labels=deviceStep(serial,pkg,"")
+                set("label","")
+                "${labels.size} unique labels"
+            }
+            choices(labels,get("label")) { set("label",it) }
+            for (verb in listOf("Tap","Expect")) task("Record $verb",ready && get("label") in labels && get("journey").lines().size<10) {
+                val step=verb+" "+get("label")
+                if (verb=="Tap") check(gate.review("Tap on $serial?","$pkg\n$step\nThis can change app data.","Tap"))
+                deviceStep(serial,pkg,step)
+                set("journey",(get("journey")+"\n"+step).trim())
+                if (verb=="Tap") labels=emptyList()
+                "Recorded · $step"
+            }
+        }
+        "Test matrix" -> {
+            Note("Select up to eight devices. Replay starts the installed app and checks each step in sequence. Increase the Develop command limit for longer test runs.")
+            devices.forEach { id ->
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(id in selected,{ selected=if(it) selected+id else selected-id },enabled=idle)
+                    Text(id)
+                }
+            }
+        }
+        "Performance" -> {
+            flag("restart","Restart this app to measure launch time")
+            task("Sample device",ready) {
+                if (get("restart")=="on") check(gate.review("Restart $pkg?","Unsaved state on $serial may be lost.","Restart"))
+                val result=command(profileCommand(serial,pkg,get("restart")=="on"))
+                require(result.ok) { "Launch the app and check device permissions" }
+                val sample=metrics(result.text)
+                require(sample.isNotEmpty()) { "No supported metrics returned" }
+                samples=(samples+sample).takeLast(10)
+                "Collected sample ${samples.size}"
+            }
+            if (samples.isNotEmpty()) {
+                SectionHeading("Latest sample")
+                samples.last().forEach { (name,value) ->
+                    Row { Text(name,Modifier.weight(1f)); Text(value) }
+                    if (name=="CPU") value.removeSuffix("%").toFloatOrNull()?.let { n ->
+                        LinearProgressIndicator(progress={ (n/100).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+                    }
+                }
+                Note("CPU can exceed 100% across cores. Crash counts cover recent log entries.")
+                task("Analyze samples with AI") {
+                    val stats = samples.joinToString("\n")
+                    check(gate.review("Send metrics to ${route.label}?",stats,"Analyze"))
+                    ask("Analyze these measured Android performance samples. Separate evidence from hypotheses and suggest specific profiling tests. Do not assume missing metrics.\n"+stats)
+                }
+            }
+        }
+        "Files" -> {
+            Note("Browse the debuggable app’s private files directory using run-as. Text previews are temporary. Use test data only.")
+            input("dir","Subfolder · blank for files/")
+            task("List files",ready) {
+                val result=command(appFileCommand(serial,pkg,get("dir"),false),privateOutput=true)
+                check(result.ok) { "Check that the app is debuggable and the folder exists" }
+                files=result.text.lines().drop(1).map { it.substringAfterLast(' ').trim() }
+                    .filter { it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}/?")) }.take(60)
+                "${files.size} entries"
+            }
+            button("Up",get("dir").isNotEmpty()) { set("dir",get("dir").substringBeforeLast('/',"")); files=emptyList() }
+            files.forEach { name ->
+                val path=(get("dir").trim('/')+"/"+name).trim('/')
+                if (name.endsWith("/")) button(name) { set("dir",path); files=emptyList() }
+                else task("Read $name") {
+                    val result=command(appFileCommand(serial,pkg,path,true),privateOutput=true)
+                    require(result.ok && '\u0000' !in result.text) { "Choose a readable text file" }
+                    result.text.take(12000)
+                }
+            }
+        }
+    }
+    if (tab=="Recorder" || tab=="Test matrix") {
+        input("journey","Recorded steps",1100,lines=10)
+        task("Save and use in Android missions",get("journey").isNotBlank()) {
+            val spec=MissionSpec(device=true,journey=get("journey"))
+            spec.validate()
+            checkedPackage(pkg)
+            configureBench(mapOf("journey" to spec.journey,"pkg" to pkg))
+            missionSpec=missionSpec.copy(target=if (missionSpec.android) missionSpec.target else GoalTarget.APK,
+                suggestChecks=false,device=true,journey=spec.journey)
+            "Saved steps · device installation still requires review"
+        }
+        if (tab=="Test matrix") task("Replay on selected devices",selected.size in 1..8) {
+            runMatrix(selected.toList(),pkg,get("journey"))
+        }
+    }
+}

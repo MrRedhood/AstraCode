@@ -19,6 +19,43 @@ import java.util.UUID
 class DevelopmentUiTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
 
+    @Test fun workflowSkipsBlockedChildrenAndKeepsIndependentChecks() {
+        val root = Files.createTempDirectory(context.cacheDir.toPath(),"workflow").toFile()
+        try {
+            val id = UUID.randomUUID().toString()
+            val prefs = context.getSharedPreferences("bench-test",Context.MODE_PRIVATE)
+            ChatPermissions(AccessLevel.FULL).save(prefs,id)
+            FileManagementSystem(root.toPath()).use { storage ->
+                val session = DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex())
+                val actions = mutableListOf<String>()
+                session.latest = {
+                    ChatAccess(null,root.path,{ error("unexpected tool") },{},shelf=session.shelf,command={ script,_ ->
+                        actions.add(script)
+                        if (script=="false") "Exit 1\n" else "Exit 0\n"
+                    })
+                }
+                runBlocking {
+                    session.load()
+                    session.configureBench(mapOf("profile" to DevProfile.WEB.name))
+                    val result = session.executeFlow(listOf(
+                        FlowNode("Terminal","false",emptySet(),false),
+                        FlowNode("Terminal","blocked",setOf(1),false),
+                        FlowNode("Terminal","independent",emptySet(),false)))
+                    assertTrue("Skipped" in result)
+                    assertEquals(listOf("false","independent"),actions)
+                    session.persist(false)
+                    val loaded = DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex())
+                    loaded.load()
+                    assertEquals(GoalTarget.NODE,loaded.missionSpec.target)
+                    assertTrue(loaded.timeline.any { "Passed" in it })
+                    val generated=loaded.backend("backend")
+                    loaded.makeFiles(generated)
+                    assertEquals(generated.getValue("backend/server.py"),storage.readText("backend/server.py").text)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun autonomousRepairChecksRealExitCodesAndCanRevert() {
         val root = Files.createTempDirectory(context.cacheDir.toPath(),"repair").toFile()
         val id = UUID.randomUUID().toString()

@@ -109,6 +109,7 @@ internal data class ChatAccess(
     val develop: ((String) -> Unit)? = null,
     val checkpoint: (suspend (Set<String>, String) -> Unit)? = null,
     val jump: ((String,Int) -> Unit)? = null,
+    val history: ((String) -> Unit)? = null,
     val command: (suspend (String, (MessageActivity) -> Unit) -> String)? = null,
 )
 

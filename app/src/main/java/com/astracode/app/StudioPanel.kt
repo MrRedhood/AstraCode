@@ -37,7 +37,7 @@ import java.io.File
 import kotlinx.coroutines.*
 
 internal enum class StudioPage(val title: String) {
-    BUILD("Build"), AUTO("Develop"), SOURCE("Source tools"), INSPECT("Analyze"), VISUAL("Visual"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
+    BUILD("Build"), WORKBENCH("Workbench"), AUTO("Develop"), SOURCE("Source tools"), INSPECT("Analyze"), VISUAL("Visual"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
 }
 
 @Composable
@@ -140,7 +140,7 @@ internal fun StudioPanel(
                 } else key(page) {
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (page !in setOf(StudioPage.EXTENSIONS, StudioPage.GIT) && job == null) {
+                        if (page !in setOf(StudioPage.WORKBENCH, StudioPage.EXTENSIONS, StudioPage.GIT) && job == null) {
                             ActionRow("Built-in Termux terminal", "Interactive shell inside AstraCode", openShell)
                             if (page == StudioPage.TOOLS && PhoneRuntime.installed(context)) {
                                 Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
@@ -166,6 +166,7 @@ internal fun StudioPanel(
                             }
                         }
                         if (job == null) when (page) {
+                            StudioPage.WORKBENCH -> Workbench(run,owner,access) { page=it }
                             StudioPage.INSPECT -> { ApiTester(); DeviceInspection(run,owner); PackageInspector(run,access) }
                             StudioPage.VISUAL -> VisualStudio(run,owner,access)
                             StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)

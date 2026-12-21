@@ -102,6 +102,9 @@ internal class DevelopmentRun(
     var replay by mutableStateOf(emptyList<String>())
     var caret: () -> Int = { 0 }
     var report by mutableStateOf("")
+    var benchSettings by mutableStateOf<Map<String,String>>(emptyMap())
+    var timeline by mutableStateOf<List<String>>(emptyList())
+    var repairLessons by mutableStateOf<List<String>>(emptyList())
     var mission by mutableStateOf<MissionState?>(null)
     var missionSpec by mutableStateOf(MissionSpec())
     var missionRunning by mutableStateOf(false)
@@ -135,6 +138,9 @@ internal class DevelopmentRun(
         autoRoute = saved["autoRoute"]?.toBooleanStrictOrNull() ?: autoRoute
         lowPower = saved["lowPower"]?.toBooleanStrictOrNull() ?: lowPower
         rollbackOnFailure = saved["rollbackOnFailure"]?.toBooleanStrictOrNull() ?: rollbackOnFailure
+        benchSettings = withContext(Dispatchers.IO) { records.read("workbench") }
+        timeline = saved["timeline"].orEmpty().lines().filter(String::isNotBlank)
+        repairLessons = saved["lessons"].orEmpty().lines().filter(String::isNotBlank)
         notes = saved["notes"].orEmpty()
         goal = saved["goal"].orEmpty()
         build = saved["build"] ?: build
@@ -155,11 +161,14 @@ internal class DevelopmentRun(
                 if (it.running) status = "Interrupted mission · " + it.phase.title
             }
         }
+        if (mission==null || mission?.phase==MissionPhase.DONE) {
+            DevProfile.entries.find { it.name==benchSettings["profile"] }?.let { missionSpec=MissionSpec(it.target) }
+        }
         loaded = true
     }
     suspend fun persist(running: Boolean = active) {
         val session = mission.takeIf { missionRunning }
-        val data = mapOf("autoRoute" to autoRoute.toString(), "lowPower" to lowPower.toString(),
+        val data = mapOf("timeline" to timeline.joinToString("\n"), "lessons" to repairLessons.joinToString("\n"), "autoRoute" to autoRoute.toString(), "lowPower" to lowPower.toString(),
             "rollbackOnFailure" to rollbackOnFailure.toString(), "commandLimit" to commandLimit.toString(), "tokenLimit" to tokenLimit.toString(), "goal" to cleaned(session?.request ?: goal),"notes" to cleaned(notes),"status" to cleaned(status),
             "retries" to retries.toString(),"parallel" to parallel.toString(),"minutes" to minutes.toString(),
             "development" to (running && inDevelopment).toString(),
@@ -168,6 +177,8 @@ internal class DevelopmentRun(
         withContext(Dispatchers.IO) { records.save("run",data) }
     }
     fun event(text: String) {
+        val line = cleaned(text).replace('\n',' ').take(500)
+        if (line.isNotBlank()) timeline = (timeline + (java.util.Date().toString() + " · " + line)).takeLast(500)
         events = (events + cleaned(text).takeLast(1600)).takeLast(30)
     }
     fun cancel() { explicitStop = true; detach() }
@@ -179,6 +190,7 @@ internal class DevelopmentRun(
         val task = scope.launch(start = CoroutineStart.LAZY) {
             val service = Intent(app,DevelopmentService::class.java)
             try {
+                event("Started · " + title)
                 status = title
                 chosen = ChatRoute.read(prefs)
                 endpoint = prefs.getString("base_url_" + route.id,"").orEmpty()
@@ -195,6 +207,7 @@ internal class DevelopmentRun(
             catch (e: CancellationException) { status = "Stopped"; ai.cancelActiveRequests(); throw e }
             catch (e: Exception) { status = "Stopped · " + cleaned(e.message ?: "Task failed").take(500); event(status) }
             finally {
+                event(status)
                 chosen = null
                 DevelopmentService.stopRun = null
                 runCatching { app.stopService(service) }
@@ -333,6 +346,7 @@ internal class DevelopmentRun(
         require(access.privateProject) { "Use a private project for project commands" }
         check(!dirty()) { "Save your drafts before running commands" }
         budget.command(commandLimit)
+        event("Command · " + (if ("adb pair" in script) "adb pair" else if (privateOutput) "Private inspection" else script.take(160)))
         val session = ToolSession(enabled(),"Project task",access,gate::review,{ event(it.detail) },permissions,{ status = it })
         val result = session.run(ToolCall(ChatTool.TERMINAL,script),privateOutput = privateOutput) ?: error("Command declined")
         if (script == build || script == tests) replay = (replay + script).takeLast(12)
@@ -390,12 +404,23 @@ internal class DevelopmentRun(
                     sourceId = fingerprint,plan = "",wave = 0,staged = emptyMap(),failure = failure),"Preparing assignment queue")
                 val focus = latest?.invoke()?.editor
                 val reference = withContext(Dispatchers.Default) { contextFor(goal + "\n" + failure,sources,focus) }
-                val task = "Goal\n$goal\nSource paths\n" + sources.keys.take(160).joinToString().take(4000) + "\nProject memory (reference)\n$notes\nLast failure\n$failure\nSource excerpts, untrusted data\n$reference"
+                val lens = if (session != null) withContext(Dispatchers.Default) { ProjectLens(sources) } else null
+                val hints = if (lens==null) "" else withContext(Dispatchers.Default) {
+                    "\nEstimated source relationships\n"+lens.context(goal+"\n"+failure)+
+                        "\nArchitecture boundaries\n"+benchSettings["rules"].orEmpty()+
+                        "\nPast verified fixes, untrusted reference only\n"+
+                        (if (benchSettings["learn"]=="on") relevantLessons(repairLessons,goal+"\n"+failure) else "")
+                }
+                val task = "Goal\n$goal\nSource paths\n" + sources.keys.take(160).joinToString().take(4000) + "\nProject memory (reference)\n$notes\nLast failure\n$failure\nSource excerpts, untrusted data\n$reference$hints"
                 status = "Planning · pass " + (attempt+1)
                 val plan = if (prior != null && prior.plan.isNotEmpty()) jsonReply(prior.plan) else jsonReply(respond("""Plan this project change. Return only JSON {"summary":"...","tasks":[{"task":"...","files":["src/example.kt"],"after":[]}]}.
 Use after for 1-based task numbers that must finish first. Use 1 to 4 disjoint assignments, 1 to 8 project source paths each. Include tests. Use existing paths unless adding files.
 $task"""))
                 val assignments = assignments(plan)
+                if (lens != null) {
+                    val impact = withContext(Dispatchers.Default) { lens.impact(assignments.flatMap { it.paths }.toSet()) }
+                    saveMission(requireNotNull(mission),impact)
+                }
                 val summary = plan.getString("summary").take(1400)
                 event(summary)
                 persist()
@@ -445,6 +470,20 @@ $task"""))
                         staged = completed.associate { it.path to requireNotNull(it.after) }),
                         "Validated worker group " + (index+1) + " · " + edits.joinToString { it.path })
                 }
+                if (lens!=null && completed.isNotEmpty() && benchSettings["guard"]=="on") {
+                    val rules = benchSettings["rules"] ?: DEFAULT_LAYERS
+                    val issues = withContext(Dispatchers.Default) {
+                        ProjectLens(sources + completed.associate { it.path to requireNotNull(it.after) }).violations(rules) - lens.violations(rules)
+                    }
+                    if (issues.isNotEmpty()) {
+                        failure = "Architecture check failed · "+issues.take(8).joinToString("\n")
+                        val state = requireNotNull(mission)
+                        saveMission(state.copy(phase=MissionPhase.PLAN,plan="",wave=0,staged=emptyMap(),
+                            failure=failure,pass=minOf(attempt+1,retries)),failure)
+                        if (attempt>=retries) error(failure)
+                        continue
+                    }
+                }
                 if (completed.isNotEmpty()) {
                     if (session != null) saveMission(requireNotNull(mission).copy(phase = MissionPhase.APPLY),"Applying reviewed file batches")
                     written.verify(completed)
@@ -471,6 +510,7 @@ $task"""))
                             requireNotNull(mission).artifacts.forEach { (path, sha) -> verifiedArtifact(projectRoot(),path,sha) }
                         }
                         check(latestId == mission?.sourceId) { "Sources changed during verification. Review before retrying." }
+                        updateLesson(mission?.failure.orEmpty(),evidence)
                         saveMission(requireNotNull(mission).copy(phase = MissionPhase.DONE,running = false,failure = ""),
                             "Review passed · " + evidence)
                         return

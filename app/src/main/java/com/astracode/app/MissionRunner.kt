@@ -6,7 +6,7 @@ import kotlinx.coroutines.*
 import java.io.File
 
 internal fun DevelopmentRun.missionIdentity() = contentId(listOf(
-    workspace,route.id,route.model,prefs.getString("base_url_" + route.id,""),permissions.level.name,permissions.grants.map { it.name }.sorted().joinToString(),
+    workspace,route.id,route.model,envScript(benchSettings),benchSettings["guard"],benchSettings["rules"],benchSettings["learn"],prefs.getString("base_url_" + route.id,""),permissions.level.name,permissions.grants.map { it.name }.sorted().joinToString(),
     enabled().map { it.name }.sorted().joinToString(),shelf.skills.map { it.id + contentId(it.skill.orEmpty().toByteArray()) }.sorted().joinToString(),
     retries,parallel,commandLimit,tokenLimit,minutes,autoRoute,rollbackOnFailure,lowPower,
     if (autoRoute) configuredWorkers(prefs).joinToString() else ""
@@ -43,7 +43,7 @@ internal suspend fun DevelopmentRun.missionSetup(root: File, spec: MissionSpec) 
         appendLine("echo probe-done")
     }
     suspend fun detect(): Set<String> {
-        val result = command(probe)
+        val result = command(envScript(benchSettings)+probe)
         check(result.ok && "probe-done" in result.text) { "Toolchain check failed · ${result.text.takeLast(350)}" }
         return result.text.lines().filter { it.startsWith("missing-") }.map { it.removePrefix("missing-").trim() }.toSet()
     }
@@ -129,12 +129,12 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
 }
 
 internal suspend fun DevelopmentRun.missionCommand(script: String): ToolOutcome {
-    val first = command(script)
+    val first = command(envScript(benchSettings)+script)
     val state = requireNotNull(mission)
     if (first.ok || state.recovery || state.spec.target == GoalTarget.CUSTOM) return first
     val retry = dependencyRetry(script,first.text) ?: return first
     saveMission(state.copy(recovery = true),"Dependency resolution failed. Retrying once with refreshed metadata.")
-    return command(retry)
+    return command(envScript(benchSettings)+retry)
 }
 
 internal suspend fun DevelopmentRun.verifyMission(respond: suspend (String) -> String): String {

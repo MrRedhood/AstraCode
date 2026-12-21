@@ -665,6 +665,7 @@ internal fun AiChatScreen(
                     activityStatus = title
                     gate.review(title, body, action)
                 }, { item ->
+                    latestAccess?.history?.invoke("Chat · "+item.kind.name+" · "+item.detail+" · "+if (item.succeeded) "done" else "failed")
                     completed += item
                     activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
                 }, directives = (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),

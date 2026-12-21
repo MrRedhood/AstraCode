@@ -2,6 +2,46 @@
 
 Updated 2026-12-21
 
+## 0.11.0 · Android Workbench
+
+Open a project, choose Build and tap **Workbench** in the top row. A saved local project is recommended. File writes use the project journal and existing tool permissions. Keep test accounts, keys and production data out of public recipes, command text and source files.
+
+### Project
+
+- **Project map** scans the saved text sources accepted by the existing checkpoint system. Search declarations, methods, database tables or routes. Tap Open for the source location or Impact for referenced files, estimated callers and downstream tests. Matching is lexical and can miss aliases or infer false links. The graph caps declarations and links to bound phone memory. Re-scan after changes.
+- Missions receive relevant relationship hints and record impact before committing edits. **Feature builder** prepares a coordinated goal with acceptance criteria for the existing mission planner. Start in Develop after reviewing the target, team and budget.
+- **Architecture guardian** accepts forbidden path pairs such as `domain/ -> ui/`. Save and scan, then opt into returning new violations to the planner before the batch is written. Existing violations remain visible.
+- GitHub imports now scan the unpublished clone before opening it. Cancelling removes only the new temporary workspace. Check the compatibility report for SDK levels, required hardware, screens, host-specific commands, native builds, installation hooks, missing or unpinned manifests and wrapper configuration. This static scan does not install dependencies or execute the imported project.
+
+### Builds
+
+- **Development profiles** cover Android Native, Flutter, React Native, Web Full Stack and Python Backend. Profile choices keep commands, expected output and per-project tool home overrides. Applying a profile adds matching installed skills and enables role routing for configured API workers. A mission still asks before sharing with a team. Android, Node and Python have dedicated mission checks. Use Custom for other commands. Flutter and React Native starters use the installed CLI or npm and may download packages. The Python starter needs its requirements installed.
+- **Recorded builds** store SHA-256 hashes of eligible sources, dependency manifests and a fresh artifact, plus commands and observed tool versions. Reproduce checks the baseline before running and reports differences. This is a comparison of recorded inputs and outputs, not a guarantee of deterministic builds. Gradle signing, timestamps, generated files and binaries outside the source scan can affect results.
+- **Workers** run in a temporary directory on a trusted SSH host or in a disposable Podman or Docker container where the runtime is available. For a remote container specify both host and image. Use a pinned image with sh, tar and project tools. SSH needs key-based access, a verified host key and a server with sh and tar. Review the transfer manifest. Only eligible text and Gradle wrappers travel. Other binary assets need separate staging. The result is written under build/astracode and hashed. Commands without a container have the worker account’s privileges. Use disposable hosts and test credentials.
+
+### Agents
+
+- **Marketplace** offers curated recipes plus JSON import, public HTTPS preview and export. There is no central publishing service. Actual tools and grants come from the validated recipe. Trust is local and separate. Review steps, install referenced skills and check permissions before enabling a recipe.
+- **Workflow** stores named sequences with earlier prerequisites, explicit approval gates and optional AI result review. A failed prerequisite skips its dependent steps. Independent steps remain eligible. Review can send redacted output and selected skills to the chosen API model after approval.
+- **Benchmarks** send one synthetic probe per configured API model. File creation and tool responses are scored without executing model output. **Memory** is opt-in and keeps up to 32 previous failures with verified repair excerpts. Relevant excerpts can be sent in later missions. **Timeline** searches up to 500 recent project events in encrypted records.
+
+### Devices
+
+- Pair authorized test devices in Analyze and discover them in Workbench. The **recorder** captures taps performed through its unique visible label picker and explicit Expect assertions. It does not listen to global touches. **Test matrix** launches the installed package and replays the checks on up to eight devices in order. Adjust command limits for larger runs.
+- **Performance** collects available CPU, memory, frame timing, crash-log counts and optional restart time. Samples can be sent for model analysis after review. **Files** lists folders and reads text under a debuggable app’s private files directory using ADB run-as. Device support depends on Android version and debugging permissions.
+
+### Services and quality
+
+- **Backend** creates a Flask and SQLite starter with account registration, expiring sessions, private CRUD records, tests and a deployment example. Read the generated README and review dependencies, rate limiting and hosting before going live. No infrastructure is provisioned.
+- **Firebase** supports an anonymous or email/password read of shallow Realtime Database keys. **Supabase** supports an anonymous or email/password table preview using a publishable key. The credentials are form inputs and are not saved to the profile. **API workflow** saves up to 12 ordered requests on one HTTPS origin, supports ID substitution such as `{{previous.id}}`, and stops on unexpected status. Use synthetic data. Earlier remote changes cannot be undone automatically.
+- **Translations** compares default and localized strings.xml files, extracts simple XML layout literals and checks format placeholders before writing. **Accessibility** flags likely image label, touch target, keyboard focus and contrast issues in supported XML and simple Compose patterns. Review these estimates with actual devices and assistive technology.
+
+### 0.11.0 verification
+
+The suite reports 406 JVM tests and 31 Python checks passing. The Workbench tests cover graph traversal and cycles, architecture and compatibility findings, profile selection, build input comparisons, agent sharing, dependency validation, learning, device parsers, API sequences, template protection, accessibility and localization. The generated Node starter passed an offline build and HTTP test. Flask tests passed with the original and renamed resources. The compiled worker script transferred a sample file to a temporary loopback SSH server, ran a command and returned identical bytes. Android instrumentation tests compiled, including workflow failure handling and project persistence.
+
+Live Android interaction, model scoring, signed-in Firebase and Supabase requests, non-local workers, container runtimes, and Flutter and React Native environments need integration testing. The direct development APK uses a different debug certificate from 0.10.0. Keep backups and use the preview package for side-by-side evaluation.
+
 ## 0.10.0 · Autonomous missions
 
 Open a trusted private project with Terminal at its root. Select an API model or configured CLI, leave Plan mode, type a goal in Chat and tap **Mission**. The commands `/mission` and `/auto` also open Develop. Review the target, criteria and resource limits, then tap **Start mission**. Website sessions remain interactive only.
