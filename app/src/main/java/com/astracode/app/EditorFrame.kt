@@ -36,15 +36,22 @@ internal fun EditorFrame(
     jump: (Int) -> Unit, sourceTools: () -> Unit, compactMinimap: Boolean = false,
     miniMascot: EditorMascotState? = null,
     localSyntaxChecks: Boolean = false,
+    comparisonTabs: List<EditorTab> = emptyList(),
+    comparisonWorkspace: String = "",
+    selectPrimary: (String) -> Unit = {},
     explorer: @Composable () -> Unit, editor: @Composable () -> Unit,
 ) {
     var showTree by rememberSaveable { mutableStateOf(true) }
     var panel by rememberSaveable { mutableIntStateOf(0) }
     var expanded by rememberSaveable { mutableStateOf(true) }
+    var referencePath by remember(comparisonWorkspace) { mutableStateOf<String?>(null) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 680.dp && !standalone
         val room = maxHeight >= 460.dp
-        val showMinimap = wide || (compactMinimap && maxWidth >= 320.dp)
+        val canSplit = !standalone && maxWidth >= 900.dp
+        val referenceOptions = if (canSplit) splitEditorTabs(comparisonTabs, path) else emptyList()
+        val reference = referenceOptions.firstOrNull { it.path == referencePath }
+        val showMinimap = reference == null && (wide || (compactMinimap && maxWidth >= 320.dp))
         val dockHeight = (maxHeight * .30f).coerceIn(132.dp,260.dp)
         val treeWidth = (maxWidth * .22f).coerceIn(170.dp,290.dp)
         Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 3.dp),
@@ -55,11 +62,28 @@ internal fun EditorFrame(
                 else go(it)
             }
             Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (canSplit && reference == null && referenceOptions.isNotEmpty()) {
+                    SplitEditorPicker(referenceOptions) { referencePath = it }
+                }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (wide && showTree) Box(Modifier.width(treeWidth).fillMaxHeight()) { explorer() }
                     Row(Modifier.weight(1f).fillMaxHeight().glass(radius = 11)) {
                         Box(Modifier.weight(1f)) { editor() }
                         if (showMinimap && text.length in 1..160_000) CodeMap(text,caret,jump)
+                    }
+                    if (reference != null) {
+                        key(reference.path) {
+                            SplitEditorReference(
+                                reference,
+                                edit = {
+                                    val old = path
+                                    selectPrimary(reference.path)
+                                    referencePath = old
+                                },
+                                close = { referencePath = null },
+                                modifier = Modifier.width((maxWidth * .30f).coerceIn(240.dp, 410.dp)).fillMaxHeight(),
+                            )
+                        }
                     }
                     if (wide && room) {
                         Column(Modifier.glass().padding(vertical = 3.dp)) {

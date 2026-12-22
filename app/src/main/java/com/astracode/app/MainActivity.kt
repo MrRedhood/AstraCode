@@ -243,7 +243,7 @@ private const val MAX_OPEN_EDITOR_TABS = 25
 // Count both each draft and its saved snapshot to keep retained editor text bounded.
 private const val MAX_OPEN_EDITOR_BUFFER_BYTES = 16L * 1024L * 1024L
 
-private data class EditorTab(
+internal data class EditorTab(
     val path: String,
     val text: String = "",
     val savedText: String = "",
@@ -4465,6 +4465,9 @@ private fun FileManagementScreen(
                             sourceTools = { studioPage = StudioPage.SOURCE },
                             compactMinimap = uiOptions.compactMinimap,
                             localSyntaxChecks = uiOptions.localSyntaxChecks,
+                            comparisonTabs = editorTabs,
+                            comparisonWorkspace = activeWorkspaceId,
+                            selectPrimary = { path -> openFile(path) },
                             miniMascot = if (uiOptions.miniEditorMascot && LocalAppearance.current.assistant) EditorMascotState(
                                 uiOptions, botEditorActivity to editorCaretTextIndex,
                                 workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy)

@@ -374,7 +374,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 31 | Project-wide symbol index | Partial | ProjectLens.kt indexes bounded sources and navigates exact saved Java/Kotlin/JS/TS token occurrences, distinguishing imports and known declarations; no scope-resolved indexing. |
 | 32 | Intelligent code completion | Partial | CodeCompletion.kt provides editor suggestions; no full language-server parity. |
 | 33 | Real-time error detection | Partial | Opt-in offline JSON/XML syntax diagnostics update while editing and navigate to the exact first issue. BuildProblems shows compiler output separately; no general LSP or real-time Kotlin compiler. |
-| 34 | Split editor | Partial | WorkWindows.kt and editor tools support multiple views; simultaneous responsive panes need verification. |
+| 34 | Split editor | Partial | Wide project editors can show an existing tab’s live unsaved buffer in a read-only side pane, then promote it into the real primary editor. Both panes do not edit simultaneously; narrow-window support remains out. |
 | 35 | Code minimap | Implemented | Interactive wide-editor minimap with an opt-in phone setting, tap/drag navigation, accessible line selection and tracking for bounded text files. |
 | 36 | Visual Git history | Implemented | Offline local commit graph shows bounded HEAD and existing branch topology, real parent edges and selected commit changes against each parent. Does not fetch or mutate refs. |
 | 37 | Dependency conflict resolver | Partial | BuildProblems.kt and Mission.kt selected dependency diagnosis/retry; no general resolver. |
@@ -464,3 +464,6 @@ Agent workflow editing can now load guarded read-only templates and reorder inde
 - In **Chat → AstraBot actions → Inspect chat context**, review memory prepared for the most recent completed turn by layer. This is not a saved provider transcript and avoids showing raw file and tool contents.
 - In **Visual Studio → New Android layout**, rotation keeps the editing state, and **Save draft** / **Restore draft** retain a private project-specific draft across navigation without touching XML. Restore asks before replacing a different open draft. **Save layout** still writes reviewed project XML.
 - Phone build results now require readable, nonempty APK/AAB manifests and verified ZIP payload sizes and CRCs before entering the artifact cache. Compressed network input remains bounded, with a separate 512 MiB uncompressed validation limit. This is an integrity check, not a signature or trust decision.
+- On a wide workspace editor (at least 900 dp), open two source tabs and choose **Open split reference**. The second source scrolls independently; use **Edit this file** to swap it into the real editor or **Close split** to leave both tabs unchanged.
+
+See [AstraCode 0.13 roadmap usage map](ROADMAP_013_USAGE.md) for the current entry point and limitation of each of the sixty features.
