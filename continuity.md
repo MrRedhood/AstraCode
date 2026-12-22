@@ -384,7 +384,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 41 | Agent supervisor | Partial | DevelopmentRun.kt and MissionRunner.kt coordinate tasks and limits; not isolated supervision. |
 | 42 | Agent resource manager | Partial | Mission.kt request/time caps; no per-worker CPU/memory allocation. |
 | 43 | Agent communication bus | Partial | AgentRuns.kt and MissionRunner.kt pass dependency outputs; no general bus. |
-| 44 | Agent capability registry | Partial | AgentLibrary.kt recipes and provider routing, no runtime capability negotiation. |
+| 44 | Agent capability registry | Partial | Local agents list enabled and approval-gated tools under consistent AstraCore requirements; provider runtime capability negotiation remains open. |
 | 45 | Agent recovery manager | Partial | AgentRecovery.kt and MissionRunner.kt resume checkpoints; no device lifecycle proof. |
 | 46 | Agent evaluation engine | Partial | AgentWorkbench.kt benchmarks and Mission.kt check evidence; no acceptance framework across tasks. |
 | 47 | Agent versioning | Implemented, verification pending | Local Agent editor keeps five prior revisions, compares steps, and restores through a new revision that does not inherit approval. Built-ins remain read-only. |
@@ -401,7 +401,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 58 | Smart build accelerator | Partial | Build history and input baselines exist; no verified reusable artifact cache for arbitrary projects. |
 | 59 | Autonomous release assistant | Partial | ReleaseDesk.kt and ReleaseProject.kt provide guarded signing/validation; no full automated handoff. |
 | 60 | AI project health monitor | Partial | ProjectChecks.kt and Workbench provide on-demand checks; no durable ongoing monitor. |
-| — | AstraCore | Partial | ChatTools.kt, ChatProtocol.kt and CommandAccess.kt provide guarded execution; no single shared protocol across all surfaces. |
+| — | AstraCore | Partial | Chat, local agent and development gates share tool grant requirements and availability; independent build/browser/worker transports still need adapters. |
 | — | AstraForge | Partial | MissionRunner.kt and ProjectStarter.kt scaffold and verify supported local targets; remote/phone end-to-end remains open. |
 | — | AstraLab | Partial | TestBench.kt, MissionDevice.kt and VisualStudio.kt provide test/report primitives; no unified end-to-end evidence on a physical device. |
 | — | Hierarchical AI memory | Partial | Chat history layers implemented in ThreadMemory.kt; standalone project knowledge and inspector still missing. |
@@ -419,3 +419,5 @@ AstraBot’s avatar, local animation, accent settings, quick actions, and saved 
 Project decisions are stored in the existing project-scoped encrypted records. Relevant excerpts are added to initial prompts only when the user opts in for that workspace. The chat context inspector lists those excerpts without exposing attachments or raw tool results.
 
 AstraBot now uses offline coarse UI events for browsing, editor activity, and composing. It returns to blinking after a brief local inactivity period; actual AI, build and terminal work have priority. No activity signal is sent to a provider.
+
+Agent capability cards use the same compound project grants as ToolSession; for example, unattended skill import still needs both web and library grants. No new tools or permission defaults are enabled.

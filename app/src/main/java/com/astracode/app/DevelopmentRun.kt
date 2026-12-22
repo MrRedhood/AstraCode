@@ -235,7 +235,7 @@ internal class DevelopmentRun(
     fun enabled() = availableTools(prefs,workspace,ChatTool.entries.filter { it != ChatTool.INSTALL || latest?.invoke()?.developer == true })
     suspend fun authorize(tool: ChatTool, details: String) {
         check(tool in enabled()) { "Enable " + tool.label + " in chat tools" }
-        if (!permissions.automatic(tool.grant)) {
+        if (!permissions.automatic(tool)) {
             check(gate.review(tool.label,details,"Allow once")) { "Declined" }
         }
     }

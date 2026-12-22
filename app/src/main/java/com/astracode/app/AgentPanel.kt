@@ -20,6 +20,7 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
     val gate = remember { ToolGate() }
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<AgentRecipe?>(null) }
+    var capabilityRevision by remember { mutableStateOf(0) }
     var create by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<AgentRecipe?>(null) }
     var versions by remember { mutableStateOf<AgentRecipe?>(null) }
@@ -50,6 +51,12 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
     editing?.let { edit -> AgentEditor(library, edit) { editing = null } }
     versions?.let { agent -> AgentVersions(library, agent) { versions = null } }
     selected?.let { agent ->
+        val enabledCapabilities = availableTools(prefs, workspace, ChatTool.entries.filter {
+            it != ChatTool.INSTALL || access.developer
+        })
+        val policy = ChatPermissions.read(prefs, workspace)
+        val trustedCaps = remember(agent, capabilityRevision) { library.automatic(agent) }
+        val templateTools = remember(agent) { runCatching { agent.calls("example") }.getOrDefault(emptyList()).map { it.tool }.distinct() }
         val close = { if (job == null) selected = null }
         AlertDialog(onDismissRequest = close,title = { Text(agent.name) },text = {
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -65,7 +72,7 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
                     Note("Only trust reviewed recipes. Otherwise every step asks for approval.")
                     Row {
                         Checkbox(trusted, { value ->
-                            runCatching { library.trust(agent, value) }.onSuccess { trusted = value }
+                            runCatching { library.trust(agent, value) }.onSuccess { trusted = value; capabilityRevision++ }
                                 .onFailure { status = it.message ?: "Could not change approval" }
                         })
                         Text("Use project permissions for this revision")
@@ -79,6 +86,14 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
                                 .onFailure { status = it.message ?: "Could not remove agent" }
                         } else confirming = true
                     }) { Text(if (confirming) "Confirm removal" else "Remove agent") }
+                }
+                if (templateTools.isNotEmpty()) {
+                    Text("Tool capabilities", style = MaterialTheme.typography.titleSmall)
+                    templateTools.forEach { tool ->
+                        val capability = toolAvailability(tool, enabledCapabilities, policy, trustedCaps)
+                        Text(tool.label + " · " + capability.label, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Note("Availability does not guarantee a command or external service will succeed.")
                 }
                 if (job != null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(status,style = MaterialTheme.typography.labelLarge)

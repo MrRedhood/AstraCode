@@ -37,11 +37,29 @@ internal val ChatTool.grant get() = when (this) {
     ChatTool.TERMINAL, ChatTool.INSTALL -> Grant.COMMAND
 }
 
+/** A capability can depend on more than one grant. This is shared by execution and inspection. */
+internal val ChatTool.requiredGrants: Set<Grant>
+    get() = if (this == ChatTool.IMPORT_SKILLS) setOf(grant, Grant.WEB) else setOf(grant)
+
+internal enum class ToolAvailability(val label: String) {
+    Disabled("Disabled"), Approval("Asks for permission"), Allowed("Allowed by project rules")
+}
+
+internal fun toolAvailability(
+    tool: ChatTool, enabled: Set<ChatTool>, permissions: ChatPermissions, trustedRecipe: Boolean = true,
+): ToolAvailability = when {
+    tool !in enabled -> ToolAvailability.Disabled
+    !trustedRecipe || !permissions.automatic(tool) -> ToolAvailability.Approval
+    else -> ToolAvailability.Allowed
+}
+
 internal data class ChatPermissions(
     val level: AccessLevel = AccessLevel.MODERATE,
     val grants: Set<Grant> = emptySet(),
 ) {
     fun automatic(grant: Grant) = level == AccessLevel.FULL || level == AccessLevel.CUSTOM && grant in grants
+
+    fun automatic(tool: ChatTool) = tool.requiredGrants.all { automatic(it) }
 
     fun canApply(changes: List<AiChangeOperation>) = changes.isNotEmpty() && changes.all {
         automatic(if (it == AiChangeOperation.DELETE) Grant.DELETE else Grant.WRITE)

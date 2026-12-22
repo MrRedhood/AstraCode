@@ -221,8 +221,7 @@ internal class ToolSession(
                 else -> appendLine(call.input.ifEmpty { tool.label })
             }
         }
-        val accepted = if (permissions.automatic(tool.grant) &&
-            (tool != ChatTool.IMPORT_SKILLS || permissions.automatic(Grant.WEB))) true
+        val accepted = if (toolAvailability(tool, enabled, permissions) == ToolAvailability.Allowed) true
             else if (tool == ChatTool.TERMINAL && command != null) command(call.input, review)
             else approve(tool.label, review, when(tool) {
                 ChatTool.REPLACE, ChatTool.WRITE -> "Apply edit"
