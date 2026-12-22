@@ -3,7 +3,8 @@ package com.astracode.app
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -24,16 +25,18 @@ class ProjectArchitectureUiTest {
         val memory = ProjectArchitectureMemory(context,key)
         val settings = AstraWorkspaceSettings(prefs,key)
         memory.save(indexProjectArchitecture(listOf("app/build.gradle.kts"),100L))
+        val show = mutableStateOf(true)
         try {
             assertFalse(settings.options.shareArchitectureMemory)
             val expected = "Directories with recognized build files: app."
             assertTrue(requireNotNull(memory.read()).facts.contains(expected))
             compose.setContent {
                 AstraCodeTheme {
-                    ProjectArchitectureDialog(memory,settings.options.shareArchitectureMemory,
+                    if (show.value) ProjectArchitectureDialog(memory,settings.options.shareArchitectureMemory,
                         change = { settings.save(settings.options.copy(shareArchitectureMemory = it)) }, close = {})
                 }
             }
+            compose.onNodeWithText("Project architecture memory").assertIsDisplayed()
             compose.waitUntil(15_000) {
                 listOf(expected,"Could not read the local architecture snapshot.").any { text ->
                     compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -47,6 +50,8 @@ class ProjectArchitectureUiTest {
             compose.waitUntil(10_000) { !settings.options.shareArchitectureMemory }
             assertNull(memory.read())
         } finally {
+            compose.runOnIdle { show.value = false }
+            compose.waitForIdle()
             memory.remove()
             prefs.edit().clear().commit()
         }
