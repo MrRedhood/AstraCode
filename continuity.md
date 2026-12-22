@@ -391,7 +391,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 48 | Agent workflow templates | Partial | Local draft templates for workspace inventory and TODO review are editable and require existing approvals when run; broader presets remain open. |
 | 49 | Agent execution isolation | Partial | Mission proposals stage in separate agent-owned directories with validated write scopes. Parallel chat comparisons are read-only even under full access. External Termux CLI and build execution are not OS-sandboxed per worker. |
 | 50 | Agent activity dashboard | Partial | AgentPanel.kt and AgentBenchPanel.kt provide scoped timelines; no unified live dashboard. |
-| 51 | AI app factory | Partial | ProjectStarter.kt and MissionRunner.kt can scaffold and run a bounded mission; no multi-app pipeline. |
+| 51 | AI app factory | Partial | New private workspaces can generate two reusable offline products (notes and checklist) with persistent native activities, distinct application IDs and wrapper. Existing missions can customize them; no bulk coordinated production pipeline. |
 | 52 | Screenshot-to-app engine | Partial | VisualStudio.kt and PreviewJourney.kt provide device/visual checks; screenshot-to-source fidelity unverified. |
 | 53 | Voice-to-app development | Implemented | Develop can take an Android recognition result, review/edit it, fill the mission draft only on approval and start through normal mission permissions. Physical microphone and installed voice-provider availability are device-dependent. |
 | 54 | Autonomous bug hunter | Partial | ProjectChecks.kt and ProjectAutomation.kt cover bounded defensive checks; no continuous verified proposed-fix service. |

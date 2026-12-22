@@ -12,6 +12,8 @@ version = "0.11.0"
 android {
     namespace = "com.astracode.app"
     compileSdk = 36
+    // Compile the exact shipped Kotlin product templates in the Android test variant.
+    sourceSets.getByName("androidTest").java.srcDir("src/main/assets/starter-products")
     packaging.jniLibs {
         useLegacyPackaging = true
         keepDebugSymbols += "**/libastra_*.so"

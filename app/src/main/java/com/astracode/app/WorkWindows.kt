@@ -40,6 +40,8 @@ private data class Stack(val icon: ImageVector, val type: String, val framework:
 private val stacks = mapOf(
     ProjectStarter.WEB to Stack(Icons.Outlined.Language, "Web", "HTML5", "HTML / CSS", Aurora),
     ProjectStarter.ANDROID to Stack(Icons.Outlined.PhoneAndroid, "Mobile", "Android", "Kotlin", Mint),
+    ProjectStarter.OFFLINE_NOTES to Stack(Icons.Outlined.Description, "App template", "Android", "Kotlin", Mint),
+    ProjectStarter.OFFLINE_TASKS to Stack(Icons.Outlined.CheckCircle, "App template", "Android", "Kotlin", Aurora),
     ProjectStarter.NODE to Stack(Icons.Outlined.Dns, "Server", "Node.js", "JavaScript", Color(0xFFFFCF52)),
     ProjectStarter.CPP to Stack(Icons.Outlined.Memory, "Native", "CMake", "C++", Color(0xFF83ADFF)),
     ProjectStarter.EMPTY to Stack(Icons.Outlined.Folder, "Empty", "None", "Other", Lilac),

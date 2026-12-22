@@ -23,5 +23,6 @@ import org.junit.runners.Suite
     LocalEditorSyntaxUiTest::class,
     GitCommitGraphUiTest::class,
     VoiceMissionDraftUiTest::class,
+    AndroidProductTemplateUiTest::class,
 )
 class AstraCodeInstrumentationTestSuite
