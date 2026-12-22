@@ -40,11 +40,14 @@ class DevelopmentUiTest {
                     val result = session.executeFlow(listOf(
                         FlowNode("Terminal","false",emptySet(),false),
                         FlowNode("Terminal","blocked",setOf(1),false),
-                        FlowNode("Terminal","independent",emptySet(),false)))
+                        FlowNode("Terminal","independent",emptySet(),false),
+                        FlowNode("Terminal","success-without-marker",emptySet(),false,expectedOutput = "must print marker"),
+                        FlowNode("Terminal","after-unmet-acceptance",setOf(4),false)))
                     assertTrue("Skipped" in result)
-                    assertEquals(listOf("false","independent"),actions)
-                    assertEquals(listOf(DashboardPhase.Failed, DashboardPhase.Blocked, DashboardPhase.Passed),
-                        session.agentLedger.workflow.map { it.phase })
+                    assertTrue("Acceptance phrase missing" in result)
+                    assertEquals(listOf("false","independent","success-without-marker"),actions)
+                    assertEquals(listOf(DashboardPhase.Failed, DashboardPhase.Blocked, DashboardPhase.Passed,
+                        DashboardPhase.Failed, DashboardPhase.Blocked), session.agentLedger.workflow.map { it.phase })
                     session.persist(false)
                     val loaded = DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex())
                     loaded.load()

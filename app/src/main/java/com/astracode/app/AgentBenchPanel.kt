@@ -93,7 +93,7 @@ internal fun Bench.agentPage() {
             var after by remember { mutableStateOf(setOf<Int>()) }
             var flowFeedback by remember { mutableStateOf("") }
             fun editGraph(change: () -> List<FlowNode>) {
-                runCatching(change).onSuccess {
+                runCatching { validateWorkflow(change()) }.onSuccess {
                     nodes = it
                     after = if (it.isEmpty()) emptySet() else setOf(it.size)
                     flowFeedback = ""
@@ -117,6 +117,7 @@ internal fun Bench.agentPage() {
                 Text("${i+1} · ${n.agent}"+(if (n.confirm) " · approval" else "")+(if (n.review) " · AI review" else ""))
                 val prerequisites = n.after.sorted().joinToString { id -> "$id · " + nodes[id-1].agent }.ifEmpty { "Start" }
                 Note(if (n.argument.isBlank()) "After: $prerequisites" else "Input: ${n.argument} · After: $prerequisites")
+                if (n.expectedOutput.isNotBlank()) Note("Expects exact text: " + n.expectedOutput)
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     button("Move step ${i+1} up", i > 0) { editGraph { moveWorkflowStep(nodes, i, i-1) } }
                     button("Move step ${i+1} down", i < nodes.lastIndex) { editGraph { moveWorkflowStep(nodes, i, i+1) } }
@@ -136,12 +137,14 @@ internal fun Bench.agentPage() {
             choices(names,get("agent")) { set("agent",it) }
             library.agents.firstOrNull { it.name==get("agent") }?.let { Note(it.purpose+"\n"+it.recipe) }
             input("arg","Agent argument",1024)
+            input("expected","Expected output phrase · optional",160)
+            Note("A step must succeed and match any expected phrase before dependent steps run.")
             flag("confirm","Require approval for this step")
             flag("review","Ask the API model to review results and prerequisites")
             button("Add step",nodes.size<16 && get("agent") in names) {
-                nodes=nodes+FlowNode(get("agent"),get("arg"),after,get("confirm")=="on",get("review")=="on")
-                after=setOf(nodes.size)
-                set("arg","")
+                val count = nodes.size
+                editGraph { nodes + FlowNode(get("agent"),get("arg"),after,get("confirm")=="on",get("review")=="on",get("expected").trim()) }
+                if (nodes.size > count) { set("arg",""); set("expected","") }
             }
             task("Save workflow",nodes.isNotEmpty() && get("flowName").isNotBlank()) {
                 require(saved.size<24 || get("flowName") in saved)
