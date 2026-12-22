@@ -47,6 +47,21 @@ class AiChatScreenUiTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun astraBotActivityAnnouncesEachExpressionAndModel() {
+        val index=androidx.compose.runtime.mutableIntStateOf(0)
+        composeRule.setContent {
+            AstraCodeTheme {
+                LiveAction(Expression.entries[index.intValue],Motion.entries[index.intValue],"Writing code…","Sample model",null)
+            }
+        }
+        Expression.entries.forEachIndexed { i,expression ->
+            composeRule.runOnIdle { index.intValue=i }
+            composeRule.onNodeWithContentDescription("AstraBot, "+expression.name).assertIsDisplayed()
+            composeRule.onNodeWithText("AstraBot · Sample model").assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun chatScreenShowsComposerModelPickerAndConversationDrawer() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preferences = context.getSharedPreferences("ai_chat_ui_test", Context.MODE_PRIVATE)

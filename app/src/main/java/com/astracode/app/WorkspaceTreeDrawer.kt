@@ -108,7 +108,7 @@ internal fun WorkspaceTreeDrawer(
         scope.launch {
             try {
                 val entries = withContext(Dispatchers.IO) {
-                    storage.listDirectory(directory).sortedWith(
+                    storage.listDirectory(directory).filterNot { com.astracode.app.storage.WorkspaceSafety.isReservedPath(it.path) }.sortedWith(
                         compareBy<FileEntry>(
                             { it.type != FileEntryType.DIRECTORY },
                             { it.name.lowercase() },
@@ -278,7 +278,7 @@ internal fun WorkspaceTreeDrawer(
                 item(key = "workspace-tree-root") {
                     WorkspaceTreeRow(
                         path = "",
-                        name = "Workspace",
+                        name = workspaceDisplayName.ifBlank { "Workspace" },
                         isDirectory = true,
                         depth = 0,
                         ancestorHasNext = emptyList(),
@@ -303,8 +303,7 @@ internal fun WorkspaceTreeDrawer(
                         selected = if (openedFile != null) entry.path == openedFile else entry.path == currentDirectory,
                         onToggleExpansion = { toggleDirectory(entry.path) },
                         onSelect = {
-                            if (isDirectory && embedded) toggleDirectory(entry.path)
-                            else if (isDirectory) onNavigateToDirectory(entry.path)
+                            if (isDirectory) toggleDirectory(entry.path)
                             else onSelectEntry(entry.path)
                         },
                         onLongPress = { onLongPressEntry(entry) },
@@ -365,7 +364,7 @@ private fun WorkspaceTreeRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .height(48.dp)
             .then(if (selected) Modifier.glass(true,radius = 9) else Modifier)
             .combinedClickable(onClick = onSelect, onLongClick = onLongPress)
             .testTag(
@@ -377,13 +376,13 @@ private fun WorkspaceTreeRow(
         if (depth > 0) {
             Canvas(
                 modifier = Modifier
-                    .width((depth * 16).dp)
-                    .height(42.dp),
+                    .width((depth.coerceAtMost(6) * 12).dp)
+                    .height(48.dp),
             ) {
-                val step = 16.dp.toPx()
+                val step = 12.dp.toPx()
                 val centerY = size.height / 2f
                 val stroke = 1.dp.toPx()
-                ancestorHasNext.forEachIndexed { index, hasNext ->
+                ancestorHasNext.takeLast(6).forEachIndexed { index, hasNext ->
                     drawLine(
                         color = connectorColor,
                         start = Offset((index + 0.5f) * step, 0f),
@@ -396,8 +395,8 @@ private fun WorkspaceTreeRow(
                 }
                 drawLine(
                     color = connectorColor,
-                    start = Offset((depth - 0.5f) * step, centerY),
-                    end = Offset(depth * step, centerY),
+                    start = Offset(size.width - step/2, centerY),
+                    end = Offset(size.width, centerY),
                     strokeWidth = stroke,
                 )
             }

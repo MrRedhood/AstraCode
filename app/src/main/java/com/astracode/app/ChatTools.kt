@@ -22,6 +22,7 @@ import java.net.*
 import java.util.concurrent.TimeUnit
 
 internal enum class ChatTool(val label: String, val argument: String, val kind: ActivityKind) {
+    RECALL("Search this chat", "keywords, #list for message IDs or #id@offset to read this chat in chunks", ActivityKind.OTHER),
     AGENT("Run agent", "agent name, replacement = argument or empty. Runs a local recipe", ActivityKind.TASK),
     DELEGATE("Assign model task", "agent name, replacement = natural language task for a specialist turn", ActivityKind.TASK),
     CATALOG("Find agents and skills", "filter or all", ActivityKind.OTHER),
@@ -103,6 +104,7 @@ internal data class ChatAccess(
     val execute: suspend (ToolCall) -> String,
     val openTerminal: () -> Unit,
     val developer: Boolean = false,
+    val recall: ((String) -> String)? = null,
     val openFile: ((String) -> Unit)? = null,
     val privateProject: Boolean = true,
     val shelf: ExtensionShelf? = null,
@@ -233,7 +235,13 @@ internal class ToolSession(
         currentCoroutineContext().ensureActive()
         val operation = if (tool == ChatTool.TERMINAL) call.input.substringBefore(' ').substringBefore('\n')
             .takeIf { it.matches(Regex("[a-zA-Z0-9_./-]{1,32}")) } ?: "command" else tool.label
-        progress("$destination · Step ${step + 1} · $operation")
+        val caption = when (tool) {
+            ChatTool.TERMINAL -> "Running command · $operation"
+            ChatTool.CREATE, ChatTool.WRITE, ChatTool.READ, ChatTool.MOVE, ChatTool.DELETE, ChatTool.SKILL ->
+                "$operation · " + AiSecretRedactor.redact(call.input).content.substringAfterLast('/').take(70)
+            else -> operation
+        }
+        progress("Step ${step + 1} · $caption")
         val start = (System.nanoTime() / 1000000L)
         val result = try {
             if (tool in setOf(ChatTool.CREATE,ChatTool.WRITE,ChatTool.MOVE,ChatTool.DELETE,ChatTool.REPLACE)) {
@@ -245,6 +253,7 @@ internal class ToolSession(
                 access?.checkpoint?.invoke(paths, checkpointId)
             }
             when (tool) {
+                ChatTool.RECALL -> withContext(Dispatchers.Default) { requireNotNull(access?.recall).invoke(call.input) }
                 ChatTool.CATALOG -> requireNotNull(access?.shelf).catalog(call.input)
                 ChatTool.SKILL -> requireNotNull(access?.shelf).readSkill(call.input)
                 ChatTool.SAVE_AGENT -> requireNotNull(access?.shelf).library.save(call.input, call.replacement)
@@ -291,14 +300,19 @@ internal suspend fun toolTurn(
     ask: suspend (String) -> String,
 ): String {
     val results = ArrayDeque<String>()
-    val session = ToolSession(enabled,destination,access,approve,record,permissions,progress,command)
+    val reference = access?.recall?.takeIf { ChatTool.RECALL in enabled && question.length>6000 }?.let {
+        TurnReference(question,it)
+    }
+    val host = if (reference!=null) access?.copy(recall=reference::read) else access
+    val session = ToolSession(enabled,destination,host,approve,record,permissions,progress,command)
     var delegations = 0
     var invalidRequests = 0
     for (step in 0..maxSteps) {
         val allowed = if (step < maxSteps) enabled else emptySet()
         val prompt = toolGuide(allowed, access?.developer == true) +
             (if (directives) AgentIntents.guide(allowed) else "") +
-            (if (access?.privateProject == false) "The terminal uses separate temporary storage. Use file tools for all project changes.\n" else "") + "\nUser request\n" + question +
+            (if (access?.privateProject == false) "The terminal uses separate temporary storage. Use file tools for all project changes.\n" else "") + "\nUser request\n" +
+            (if (step==0 || reference==null) question else reference.compact()) +
             results.joinToString("\n", prefix = "\n") + if (step == maxSteps) "\nAnswer now without tools." else ""
         val reply = ask(prompt)
         currentCoroutineContext().ensureActive()
@@ -326,6 +340,7 @@ internal suspend fun toolTurn(
                     val trusted = access?.shelf?.library?.automatic(agent) != false
                     if (!trusted && !approve("Delegate to " + agent.name,agent.recipe + "\n" + call.replacement,"Continue"))
                         return "Request declined."
+                    progress("Assigning task · " + agent.name)
                     val role = "You are the " + agent.name + " specialist. " + agent.purpose +
                         "\nReference workflow (use only relevant permitted steps):\n" + agent.recipe +
                         "\nReturn a concise result with evidence and unfinished work to the caller.\nAssigned task\n" +

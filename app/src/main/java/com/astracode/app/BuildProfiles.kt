@@ -157,3 +157,33 @@ internal suspend fun DevelopmentRun.runWorker(cfg:Map<String,String>):String {
     check(result.ok) { result.text.takeLast(450) }
     return result.text.take(2500)
 }
+
+internal fun probeScript(profile:DevProfile):String {
+    val required=when(profile) {
+        DevProfile.NATIVE -> "java javac"
+        DevProfile.FLUTTER -> "flutter"
+        DevProfile.REACT -> "node npm java"
+        DevProfile.WEB -> "node npm"
+        DevProfile.PYTHON -> "python"
+    }
+    return "for tool in $required; do command -v \"\$tool\" >/dev/null || echo MISSING-\$tool; done\n"+
+        (if (profile==DevProfile.NATIVE || profile==DevProfile.REACT)
+            "test -d \"\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-/missing}}/platforms\" || test -f local.properties || echo MISSING-sdk\n" else "")+
+        "echo ASTRA-PROBE-DONE"
+}
+
+internal suspend fun DevelopmentRun.hybridBuild(profile:DevProfile,settings:Map<String,String>):String {
+    projectRoot()
+    val probe=command(envScript(settings)+probeScript(profile))
+    check(probe.ok && "ASTRA-PROBE-DONE" in probe.text) { "Local tool detection failed" }
+    val missing=probe.text.lines().filter { it.startsWith("MISSING-") }.map { it.removePrefix("MISSING-") }
+    if (missing.isEmpty()) {
+        event("Hybrid build · local tools found")
+        return "Built locally\n"+recordedBuild(settings,false)
+    }
+    require(!settings["host"].isNullOrBlank() || !settings["image"].isNullOrBlank()) {
+        "Missing local tools · "+missing.joinToString()+". Install them or set a worker below."
+    }
+    event("Hybrid build · missing "+missing.joinToString())
+    return "Worker result\n"+runWorker(settings)
+}

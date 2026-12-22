@@ -25,7 +25,7 @@ internal data class AgentRecipe(val name: String, val purpose: String, val recip
     }
 }
 
-internal val recipeTools get() = ChatTool.entries - setOf(ChatTool.AGENT, ChatTool.DELEGATE, ChatTool.SAVE_AGENT,
+internal val recipeTools get() = ChatTool.entries - setOf(ChatTool.RECALL, ChatTool.AGENT, ChatTool.DELEGATE, ChatTool.SAVE_AGENT,
     ChatTool.SAVE_SKILL, ChatTool.IMPORT_SKILLS, ChatTool.CATALOG)
 
 internal val specialists = listOf(

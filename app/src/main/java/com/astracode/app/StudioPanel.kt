@@ -136,7 +136,7 @@ internal fun StudioPanel(
                     }
                     if (android) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
                         BuiltAppPreview(storage,artifact,true)
-                    } else WorkspacePreview(storage) { task -> run.goal = task; page = StudioPage.AUTO }
+                    } else WorkspacePreview(storage,run,owner) { task -> run.goal = task; page = StudioPage.AUTO }
                 } else key(page) {
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {

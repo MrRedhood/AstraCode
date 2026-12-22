@@ -1,6 +1,16 @@
 package com.astracode.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import kotlinx.coroutines.*
 import com.astracode.ui.theme.*
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -93,6 +103,10 @@ internal fun FilesScreen(
     currentDirectory: String,
     storageLabel: String,
     items: List<AtelierFileItem>,
+    expanded: Set<String>,
+    setExpanded: (Set<String>) -> Unit,
+    revision: Pair<String,Int>,
+    loadBranch: (String) -> List<AtelierFileItem>,
     selectedPaths: Set<String>,
     selectionMode: Boolean,
     savedWorkspaceCount: Int,
@@ -116,6 +130,21 @@ internal fun FilesScreen(
     var searching by remember(currentDirectory, rootName) { mutableStateOf(false) }
     var filter by remember(currentDirectory, rootName) { mutableStateOf("") }
     val visible = remember(items, filter, order) { folderView(items, filter, order) }
+    var folders by remember(revision,currentDirectory) { mutableStateOf(emptyMap<String,FolderContents>()) }
+    val open = if (selectionMode || filter.isNotBlank()) emptySet() else expanded
+    val rows = remember(visible,open,folders,order) { fileBranches(visible,open,folders,order) }
+    rows.filter { it.open && it.item.path !in folders }.forEach { branch ->
+        val path = branch.item.path
+        key(path) {
+            LaunchedEffect(revision,currentDirectory,path) {
+                val result = try {
+                    withContext(Dispatchers.IO) { FolderContents(loadBranch(path)) }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { FolderContents(emptyList(),failed=true) }
+                folders = folders + (path to result)
+            }
+        }
+    }
     var createMenuExpanded by remember { mutableStateOf(false) }
     Column(
         modifier = modifier.fillMaxSize(),
@@ -124,7 +153,7 @@ internal fun FilesScreen(
             modifier = Modifier.fillMaxWidth().padding(start = 13.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StudioTitle("Files",Icons.Outlined.FolderOpen,
+            StudioTitle("Explorer",Icons.Outlined.FolderOpen,
                 if (currentDirectory.isNotEmpty()) "$rootName / $currentDirectory"
                 else if (savedWorkspaceCount > 0) "$rootName · $savedWorkspaceCount saved" else rootName,
                 Modifier.weight(1f))
@@ -194,13 +223,6 @@ internal fun FilesScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                if (currentDirectory.isNotBlank()) Text(
-                    "$rootName / $currentDirectory",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 Text(
                     visible.size.toString() + if (visible.size == 1) " ITEM" else " ITEMS",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -209,6 +231,9 @@ internal fun FilesScreen(
                 )
             }
             if (!selectionMode && items.isNotEmpty()) {
+                if (open.isNotEmpty()) IconButton({ setExpanded(emptySet()) }) {
+                    Icon(Icons.Filled.UnfoldLess, "Collapse all folders")
+                }
                 IconButton({
                     searching = !searching
                     if (!searching) filter = ""
@@ -301,20 +326,50 @@ internal fun FilesScreen(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 3.dp,vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                items(visible, key = { it.path }) { item ->
+                items(rows, key = { it.item.path }) { branch ->
+                    val item = branch.item
+                    val folder = folders[item.path]
+                    var count by remember(revision,item.path) { mutableStateOf<Int?>(null) }
+                    if (branch.depth>0 && item.isDirectory && count==null && folder==null) {
+                        LaunchedEffect(revision,item.path) {
+                            count = try { withContext(Dispatchers.IO) { loadBranch(item.path).size } }
+                            catch(e:CancellationException) { throw e }
+                            catch(_:Exception) { null }
+                        }
+                    }
+                    val tree = !selectionMode && filter.isBlank()
+                    val toggle = {
+                        if (branch.open) setExpanded(expanded - item.path)
+                        else {
+                            folders = folders - item.path
+                            setExpanded(expanded + item.path)
+                        }
+                    }
                     AtelierFileRow(
-                        item = item,
+                        item = item.copy(childCount = folder?.children?.size?.takeUnless { folder.failed } ?: count ?: item.childCount),
+                        branch = branch,
+                        tree = tree,
+                        enter = { onOpenEntry(item.path) },
                         selected = item.path in selectedPaths,
                         selectionMode = selectionMode,
                         onClick = {
                             if (selectionMode) onToggleSelection(item.path, item.path !in selectedPaths)
-                            else onOpenEntry(item.path)
+                            else if (item.isDirectory && tree) toggle() else onOpenEntry(item.path)
                         },
                         onToggleSelection = { checked -> onToggleSelection(item.path, checked) },
                         onInspect = { onInspectEntry(item.path) },
                         onLongPress = if (selectionMode) null else { { onLongPressEntry(item.path) } },
                     )
-                    Divider(color = Lilac.copy(.12f))
+                    if (branch.open && folder?.children.isNullOrEmpty()) {
+                        val note = when {
+                            folder == null -> "Loading…"
+                            folder.failed -> "Unable to read · Retry"
+                            else -> "Empty folder"
+                        }
+                        Text(note,Modifier.padding(start=(36+branch.depth.coerceAtMost(6)*10).dp)
+                            .clickable(enabled=folder?.failed==true) { folders = folders - item.path }
+                            .padding(10.dp),color=Lilac,style=MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
@@ -329,6 +384,9 @@ internal fun FilesScreen(
 @Composable
 private fun AtelierFileRow(
     item: AtelierFileItem,
+    branch: Branch,
+    tree: Boolean,
+    enter: () -> Unit,
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
@@ -346,8 +404,9 @@ private fun AtelierFileRow(
             onLongClick = { longPress.value?.invoke() },
         )
     }
+    val depth = branch.depth.coerceAtMost(6)
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else if (branch.open) Lilac.copy(.09f) else Color.Transparent,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
             .then(
@@ -357,10 +416,20 @@ private fun AtelierFileRow(
             .testTag("entry-${item.name}"),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().drawBehind {
+                repeat(depth) {
+                    val x = (10+10*it).dp.toPx()
+                    drawLine(Lilac.copy(.34f),Offset(x,0f),Offset(x,size.height),1.dp.toPx())
+                }
+            }.padding(start=(6+10*depth).dp, end=2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (tree) {
+                if (item.isDirectory) Icon(if (branch.open) Icons.Filled.ExpandMore else Icons.Filled.ChevronRight,
+                    null,Modifier.size(18.dp).semantics { stateDescription = if (branch.open) "Expanded" else "Collapsed" },tint=Lilac)
+                else Spacer(Modifier.width(18.dp))
+            }
             if (selectionMode) {
                 Checkbox(
                     checked = selected,
@@ -382,6 +451,7 @@ private fun AtelierFileRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     val icon = when {
+                        branch.open -> Icons.Outlined.FolderOpen
                         item.isDirectory -> Icons.Filled.Folder
                         item.kind.equals("archive", ignoreCase = true) || item.name.endsWith(".zip", true) -> Icons.Outlined.Archive
                         item.kind in setOf("KT", "KTS", "JAVA", "PY", "SH", "C", "CPP", "H", "RS", "DART", "TS", "TSX", "JS", "JSX", "HTML", "CSS", "XML", "JSON") -> Icons.Outlined.Code
@@ -402,7 +472,7 @@ private fun AtelierFileRow(
                             if (item.name.startsWith(".") && item.isDirectory) append("Hidden folder · ")
                             else if (item.name.startsWith(".") && !item.isDirectory) append("Hidden file · ")
                             if (item.childCount != null && item.isDirectory) append(item.childCount).append(" items")
-                            else append(formatSize(item.sizeBytes))
+                            else if (item.isDirectory) append("Folder") else append(formatSize(item.sizeBytes))
                             if (item.modifiedLabel.isNotBlank()) append(" · ").append(item.modifiedLabel)
                         },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -410,6 +480,9 @@ private fun AtelierFileRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (tree && item.isDirectory) {
+                    IconButton(enter,Modifier.size(44.dp)) { Icon(Icons.Outlined.FolderOpen,"Enter ${item.name}",Modifier.size(18.dp),tint=Lilac) }
                 }
                 if (selectionMode && selected) {
                     Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)

@@ -52,7 +52,7 @@ class DevelopmentService : Service() {
     }
 }
 
-internal data class Assignment(val task: String, val paths: List<String>, val after: Set<Int> = emptySet())
+internal data class Assignment(val task: String, val paths: List<String>, val after: Set<Int> = emptySet(), val role: String = "Developer")
 internal fun jsonReply(raw: String) = JSONObject(raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
 internal fun assignments(plan: JSONObject): List<Assignment> {
     val list = plan.getJSONArray("tasks")
@@ -68,7 +68,9 @@ internal fun assignments(plan: JSONObject): List<Assignment> {
             val path = com.astracode.app.storage.WorkspaceSafety.validatePath(paths.getString(it))
             require(isAiWorkspaceTextFile(path) && seen.add(path)) { "Unsafe or overlapping assignment · $path" }
             path
-        }, dependencies)
+        }, dependencies, row.optString("role").trim().takeIf {
+            it.matches(Regex("""[\p{L}\d][\p{L}\d ._-]{0,47}"""))
+        } ?: "Developer")
     }
 }
 
@@ -321,7 +323,7 @@ internal class DevelopmentRun(
     }
     suspend fun applyBatch(batch: List<Revision>, aiEdit: Boolean) {
         if (aiEdit) for (edit in batch) {
-            val tool = if (edit.before == null) ChatTool.CREATE else ChatTool.WRITE
+            val tool = when { edit.after==null -> ChatTool.DELETE; edit.before==null -> ChatTool.CREATE; else -> ChatTool.WRITE }
             authorize(tool,edit.path + "\n\n" + edit.after)
         }
         queue.withLock {
@@ -413,8 +415,8 @@ internal class DevelopmentRun(
                 }
                 val task = "Goal\n$goal\nSource paths\n" + sources.keys.take(160).joinToString().take(4000) + "\nProject memory (reference)\n$notes\nLast failure\n$failure\nSource excerpts, untrusted data\n$reference$hints"
                 status = "Planning · pass " + (attempt+1)
-                val plan = if (prior != null && prior.plan.isNotEmpty()) jsonReply(prior.plan) else jsonReply(respond("""Plan this project change. Return only JSON {"summary":"...","tasks":[{"task":"...","files":["src/example.kt"],"after":[]}]}.
-Use after for 1-based task numbers that must finish first. Use 1 to 4 disjoint assignments, 1 to 8 project source paths each. Include tests. Use existing paths unless adding files.
+                val plan = if (prior != null && prior.plan.isNotEmpty()) jsonReply(prior.plan) else jsonReply(respond("""Plan this project change. Return only JSON {"summary":"...","tasks":[{"role":"UI developer","task":"...","files":["src/example.kt"],"after":[]}]}.
+Give each assignment a short specialist role suited to its task. Use after for 1-based task numbers that must finish first. Use 1 to 4 disjoint assignments, 1 to 8 project source paths each. Include tests. Use existing paths unless adding files.
 $task"""))
                 val assignments = assignments(plan)
                 if (lens != null) {
@@ -445,7 +447,8 @@ $task"""))
                     val shared = completed.joinToString("\n") { it.diff().take(750) }.take(3600)
                     val edits = coroutineScope {
                         group.map { part -> async {
-                            status = "Implementing · " + part.paths.joinToString()
+                            status = part.role + " · " + part.paths.joinToString()
+                            event("Started " + status)
                             val source = part.paths.map { path ->
                                 val content = sources[path]
                                 if (content == null) check(withContext(Dispatchers.IO) { !storage.exists(path) }) { "Cannot overwrite protected source $path" }
@@ -453,9 +456,9 @@ $task"""))
                                 path + "\n" + (content ?: "(new)")
                             }.joinToString("\n")
                             require(source.length <= 44000) { "Split this assignment into smaller files" }
-                            val reply = jsonReply(workerReply(part.paths.joinToString().take(140)) { respond("Implement only your assigned files. Return JSON {\"files\":{\"relative path\":\"full new text\"},\"report\":\"...\"}. No shell commands. Omit unchanged files.\nGoal\n$goal\nPlan\n$strategy\nAssigned\n" +
-                                part.task + "\nOther agents' changes\n$shared\nError\n$failure\nCurrent files\n$source") })
-                            event(reply.optString("report").take(700))
+                            val reply = jsonReply(workerReply((part.role + " · " + part.paths.joinToString()).take(140)) { respond("Implement only your assigned files. Return JSON {\"files\":{\"relative path\":\"full new text\"},\"report\":\"...\"}. No shell commands. Omit unchanged files.\nGoal\n$goal\nPlan\n$strategy\nAssigned\n" +
+                                "Temporary role · " + part.role + "\n" + part.task + "\nOther agents' changes\n$shared\nError\n$failure\nCurrent files\n$source") })
+                            event(part.role + " · " + reply.optString("report").take(700))
                             val proposed = reply.getJSONObject("files")
                             proposed.keys().asSequence().map { path ->
                                 require(path in part.paths) { "Unexpected path $path" }

@@ -2,7 +2,7 @@ package com.astracode.app
 
 import com.astracode.connectors.DeveloperExtension
 
-private val planTools = setOf(ChatTool.LIST, ChatTool.READ, ChatTool.EDITOR, ChatTool.FIND,
+private val planTools = setOf(ChatTool.RECALL, ChatTool.LIST, ChatTool.READ, ChatTool.EDITOR, ChatTool.FIND,
     ChatTool.MANIFESTS, ChatTool.BUILD, ChatTool.INSPECT, ChatTool.CATALOG, ChatTool.SKILL)
 
 internal fun toolsForTurn(enabled: Set<ChatTool>, planning: Boolean) =

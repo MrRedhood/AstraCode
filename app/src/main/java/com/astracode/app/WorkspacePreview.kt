@@ -34,7 +34,7 @@ internal fun previewPath(path: String): String {
 }
 
 @Composable
-internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage, develop: ((String) -> Unit)? = null) {
+internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage, run: DevelopmentRun, owner: kotlinx.coroutines.CoroutineScope, develop: ((String) -> Unit)? = null) {
     var path by remember { mutableStateOf("index.html") }
     var entry by remember { mutableStateOf(path) }
     var scripts by remember { mutableStateOf(false) }
@@ -45,6 +45,7 @@ internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage, develop: ((
     val scope = rememberCoroutineScope()
     var browser by remember { mutableStateOf<WebView?>(null) }
     var log by remember { mutableStateOf(listOf<String>()) }
+    var test by remember { mutableStateOf(false) }
     var inspect by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var element by remember { mutableStateOf("") }
@@ -70,6 +71,7 @@ internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage, develop: ((
         }) { Icon(Icons.Filled.Refresh, "Load preview") }
     }
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(test,{ test=true },{ Text("Test page") },enabled=scripts && browser!=null)
         FilterChip(inspect,{ inspect = !inspect },{ Text("DevTools") })
         FilterChip(picking,{
             if (!scripts) scripts = true
@@ -81,6 +83,7 @@ internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage, develop: ((
         FilterChip(compact, { compact = !compact }, { Text("320 dp") })
         FilterChip(scripts, { scripts = !scripts }, { Text("Local scripts") })
     }
+    if (test && scripts) browser?.let { view -> key(view) { PreviewJourney(view,origin,run,owner,{test=false},develop) } }
     if (inspect) WebLog(log) { log = emptyList() }
     if (element.isNotEmpty()) {
         AlertDialog(onDismissRequest = { element = "" },title = { Text("Element in $entry") },text = {
@@ -142,7 +145,7 @@ internal fun ColumnScope.WorkspacePreview(storage: WorkspaceStorage, develop: ((
                     loadUrl("$origin/" + Uri.encode(entry, "/"))
                 }
             },
-            onRelease = { it.stopLoading(); it.destroy() },
+            onRelease = { if (browser===it) browser=null; it.stopLoading(); it.destroy() },
             update = {},
         )
     }

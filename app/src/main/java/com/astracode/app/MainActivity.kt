@@ -1181,6 +1181,9 @@ private fun FileManagementScreen(
             }
         } catch (failure: Exception) { development.status = "Cannot read recovery data" }
     }
+    LaunchedEffect(development,development.benchSettings["watch"]) {
+        if (development.benchSettings["watch"]=="on") development.maintenanceWatch()
+    }
     DisposableEffect(development) { onDispose { development.detach() } }
     val terminalRunner = remember(terminalWorkspaceRoot) {
         runCatching { TermuxShell.get(context).runner(terminalWorkspaceRoot) }
@@ -1225,6 +1228,7 @@ private fun FileManagementScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val editorSaveMutex = remember(storage) { Mutex() }
 
+    var expandedFolders by remember(storage) { mutableStateOf(emptySet<String>()) }
     var currentDirectory by remember(storage) { mutableStateOf("") }
     var openedFile by remember(storage) { mutableStateOf<String?>(null) }
     var editorTabs by remember(storage) { mutableStateOf(emptyList<EditorTab>()) }
@@ -3678,30 +3682,51 @@ private fun FileManagementScreen(
         }
     }
 
-    fun openWorkspaceEntry(path: String) {
-        val selected = runCatching { findWorkspaceEntry(storage, path) }.getOrNull()
-        if (selected == null) {
-            notify("This item is no longer available.")
-            refreshKey++
-            return
+    fun inspectExplorerItem(path: String, useMenu: Boolean) {
+        val source = storage
+        val current = entries.firstOrNull { it.path == path }
+        scope.launch {
+            val selected = current ?: runCatchingCancellable {
+                withContext(Dispatchers.IO) { findWorkspaceEntry(source, path) }
+            }.getOrNull()
+            if (source !== storage || activeMainScreen != Screen.Files) return@launch
+            if (selected == null) notify("This item is no longer available.")
+            else if (useMenu) contextMenuEntry = selected else inspectorEntry = selected
         }
-        requestNavigation {
-            if (activeMainScreen != Screen.Files) screenBackStack.add(activeMainScreen)
-            activeMainScreen = Screen.Files
-            when (selected.type) {
-                FileEntryType.DIRECTORY -> {
-                    currentDirectory = selected.path
-                    refreshKey++
-                }
-                FileEntryType.FILE -> {
-                    if (selected.name.endsWith(".zip", ignoreCase = true)) {
-                        showOperationDialog(selected, "extract")
-                    } else {
-                        openFile(selected.path, selected.sizeBytes)
+    }
+
+    fun openWorkspaceEntry(path: String) {
+        val source = storage
+        val from = activeMainScreen
+        val folder = currentDirectory
+        scope.launch {
+            val selected = runCatchingCancellable {
+                withContext(Dispatchers.IO) { findWorkspaceEntry(source,path) }
+            }.getOrNull()
+            if (source !== storage || from != activeMainScreen || folder != currentDirectory) return@launch
+            if (selected == null) {
+                notify("This item is no longer available.")
+                refreshKey++
+                return@launch
+            }
+            requestNavigation {
+                if (activeMainScreen != Screen.Files) screenBackStack.add(activeMainScreen)
+                activeMainScreen = Screen.Files
+                when (selected.type) {
+                    FileEntryType.DIRECTORY -> {
+                        currentDirectory = selected.path
+                        refreshKey++
                     }
+                    FileEntryType.FILE -> {
+                        if (selected.name.endsWith(".zip", ignoreCase = true)) {
+                            showOperationDialog(selected, "extract")
+                        } else {
+                            openFile(selected.path, selected.sizeBytes)
+                        }
+                    }
+                    FileEntryType.SYMBOLIC_LINK -> notify("Symbolic links are not opened from the workspace.")
+                    FileEntryType.OTHER -> notify("This file type is not supported yet.")
                 }
-                FileEntryType.SYMBOLIC_LINK -> notify("Symbolic links are not opened from the workspace.")
-                FileEntryType.OTHER -> notify("This file type is not supported yet.")
             }
         }
     }
@@ -4541,6 +4566,13 @@ private fun FileManagementScreen(
                             else -> "Private app workspace"
                         },
                         items = entries.map { it.toAtelierFileItem(folderCounts[it.path]) },
+                        expanded = expandedFolders,
+                        setExpanded = { expandedFolders = it },
+                        revision = activeWorkspaceId to refreshKey,
+                        loadBranch = { directory ->
+                            storage.listDirectory(directory).filterNot { WorkspaceSafety.isReservedPath(it.path) }
+                                .map { it.toAtelierFileItem(null) }
+                        },
                         selectedPaths = selectedPaths,
                         selectionMode = selectionMode,
                         savedWorkspaceCount = savedWorkspaceFolders.size,
@@ -4578,16 +4610,8 @@ private fun FileManagementScreen(
                             }
                         },
                         onOpenEntry = ::openWorkspaceEntry,
-                        // Use the row already on screen. Walking the full path on the UI thread
-                        // could silently drop a press during autosave or block on a document provider.
-                        onInspectEntry = { path ->
-                            inspectorEntry = entries.firstOrNull { it.path == path }
-                            if (inspectorEntry == null) notify("This item is no longer available.")
-                        },
-                        onLongPressEntry = { path ->
-                            contextMenuEntry = entries.firstOrNull { it.path == path }
-                            if (contextMenuEntry == null) notify("This item is no longer available.")
-                        },
+                        onInspectEntry = { inspectExplorerItem(it, false) },
+                        onLongPressEntry = { inspectExplorerItem(it, true) },
                         onGoUp = {
                             requestNavigation {
                                 selectionMode = false
@@ -5229,206 +5253,211 @@ private fun FileManagementScreen(
         )
     }
 
-    if (showLspHoverDialog) {
-        AlertDialog(
-            onDismissRequest = { showLspHoverDialog = false },
-            title = { Text("Language Server Hover") },
-            text = {
-                Text(
-                    lspHoverText,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
-                    fontSize = 13.sp,
-                )
-            },
-            confirmButton = { TextButton(onClick = { showLspHoverDialog = false }) { Text("Close") } },
-        )
-    }
+    // Keep dialog composition outside the already large workspace method's JVM bytecode.
+    val editorDialogs: @Composable () -> Unit = {
+        if (showLspHoverDialog) {
+            AlertDialog(
+                onDismissRequest = { showLspHoverDialog = false },
+                title = { Text("Language Server Hover") },
+                text = {
+                    Text(
+                        lspHoverText,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                        fontSize = 13.sp,
+                    )
+                },
+                confirmButton = { TextButton(onClick = { showLspHoverDialog = false }) { Text("Close") } },
+            )
+        }
 
-    if (showLspReferencesDialog) {
-        AlertDialog(
-            onDismissRequest = { showLspReferencesDialog = false },
-            title = { Text("References (" + lspReferenceLocations.size + ")") },
-            text = {
-                if (lspReferenceLocations.isEmpty()) {
-                    Text("No references were found.")
-                } else {
-                    Column(
-                        Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+        if (showLspReferencesDialog) {
+            AlertDialog(
+                onDismissRequest = { showLspReferencesDialog = false },
+                title = { Text("References (" + lspReferenceLocations.size + ")") },
+                text = {
+                    if (lspReferenceLocations.isEmpty()) {
+                        Text("No references were found.")
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            lspReferenceLocations.forEach { location ->
+                                val uri = location.substringBefore('#')
+                                val fileLabel = runCatching { File(java.net.URI(uri)).name }.getOrDefault(uri)
+                                val position = location.substringAfter('#', "")
+                                TextButton(
+                                    onClick = {
+                                        showLspReferencesDialog = false
+                                        openLspLocation(location)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(fileLabel + " · " + position, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showLspReferencesDialog = false }) { Text("Close") } },
+            )
+        }
+
+        if (showLspConfigureDialog) {
+            AlertDialog(
+                onDismissRequest = { showLspConfigureDialog = false },
+                title = { Text("Configure language server") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Enter an installed executable as a JSON array of command arguments. Example: [\"/absolute/path/to/server\"]. AstraCode does not download language servers.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = lspCommandArgsJson,
+                            onValueChange = { lspCommandArgsJson = it.take(4096); lspConfigureError = null },
+                            modifier = Modifier.fillMaxWidth().testTag("lsp-command-args"),
+                            label = { Text("Command arguments (JSON array)") },
+                            minLines = 2,
+                            maxLines = 4,
+                        )
+                        OutlinedTextField(
+                            value = lspLanguageId,
+                            onValueChange = { lspLanguageId = it.take(64); lspConfigureError = null },
+                            modifier = Modifier.fillMaxWidth().testTag("lsp-language-id"),
+                            label = { Text("Language ID") },
+                            singleLine = true,
+                        )
+                        OutlinedTextField(
+                            value = lspExtensions,
+                            onValueChange = { lspExtensions = it.take(160); lspConfigureError = null },
+                            modifier = Modifier.fillMaxWidth().testTag("lsp-file-extensions"),
+                            label = { Text("File extensions (comma separated)") },
+                            singleLine = true,
+                        )
+                        Text(
+                            "A configured language server runs with AstraCode's app permissions. Only use an executable you trust. Local process launch is unavailable for SAF document-tree workspaces.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        lspConfigureError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                val json = JSONArray(lspCommandArgsJson)
+                                require(json.length() in 1..64) { "Enter between 1 and 64 command arguments." }
+                                val command = (0 until json.length()).map { json.get(it) as? String
+                                    ?: throw IllegalArgumentException("Every command argument must be a string.") }
+                                LanguageServerConfiguration(
+                                    id = "workspace-language-server",
+                                    languageIds = setOf(lspLanguageId.trim()),
+                                    fileExtensions = lspExtensions.split(',').map(String::trim).filter(String::isNotBlank).toSet(),
+                                    command = command,
+                                )
+                            }.onSuccess {
+                                if (lspManager != null) disconnectLanguageServer(showMessage = false)
+                                lspPreferences.edit()
+                                    .putString("command_args_$activeWorkspaceId", JSONArray(it.command).toString())
+                                    .putString("language_id_$activeWorkspaceId", lspLanguageId.trim())
+                                    .putString("extensions_$activeWorkspaceId", lspExtensions)
+                                    .apply()
+                                lspConfigureError = null
+                                showLspConfigureDialog = false
+                                if (storage.storageType != WorkspaceStorageType.DOCUMENT_TREE) lspStatus = "Configured"
+                                notify("Language-server profile saved.")
+                            }.onFailure { error ->
+                                lspConfigureError = error.message ?: "Invalid language-server profile."
+                            }
+                        },
+                        modifier = Modifier.testTag("lsp-config-save"),
+                    ) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { showLspConfigureDialog = false }) { Text("Cancel") } },
+            )
+        }
+
+        if (showRecentFilesDialog) {
+            AlertDialog(
+                onDismissRequest = { showRecentFilesDialog = false },
+                title = { Text("Recent files") },
+                text = {
+                    if (recentEditorPaths.isEmpty()) Text("No recently opened files in this workspace yet.")
+                    else Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        lspReferenceLocations.forEach { location ->
-                            val uri = location.substringBefore('#')
-                            val fileLabel = runCatching { File(java.net.URI(uri)).name }.getOrDefault(uri)
-                            val position = location.substringAfter('#', "")
+                        recentEditorPaths.forEach { path ->
                             TextButton(
                                 onClick = {
-                                    showLspReferencesDialog = false
-                                    openLspLocation(location)
+                                    showRecentFilesDialog = false
+                                    openWorkspaceEditorPath(path)
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().testTag("recent-file-" + path.replace("/", "__")),
                             ) {
-                                Text(fileLabel + " · " + position, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(fileName(path), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(path, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showLspReferencesDialog = false }) { Text("Close") } },
-        )
-    }
+                },
+                confirmButton = { TextButton(onClick = { showRecentFilesDialog = false }) { Text("Close") } },
+            )
+        }
 
-    if (showLspConfigureDialog) {
-        AlertDialog(
-            onDismissRequest = { showLspConfigureDialog = false },
-            title = { Text("Configure language server") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Enter an installed executable as a JSON array of command arguments. Example: [\"/absolute/path/to/server\"]. AstraCode does not download language servers.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = lspCommandArgsJson,
-                        onValueChange = { lspCommandArgsJson = it.take(4096); lspConfigureError = null },
-                        modifier = Modifier.fillMaxWidth().testTag("lsp-command-args"),
-                        label = { Text("Command arguments (JSON array)") },
-                        minLines = 2,
-                        maxLines = 4,
-                    )
-                    OutlinedTextField(
-                        value = lspLanguageId,
-                        onValueChange = { lspLanguageId = it.take(64); lspConfigureError = null },
-                        modifier = Modifier.fillMaxWidth().testTag("lsp-language-id"),
-                        label = { Text("Language ID") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = lspExtensions,
-                        onValueChange = { lspExtensions = it.take(160); lspConfigureError = null },
-                        modifier = Modifier.fillMaxWidth().testTag("lsp-file-extensions"),
-                        label = { Text("File extensions (comma separated)") },
-                        singleLine = true,
-                    )
-                    Text(
-                        "A configured language server runs with AstraCode's app permissions. Only use an executable you trust. Local process launch is unavailable for SAF document-tree workspaces.",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    lspConfigureError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        runCatching {
-                            val json = JSONArray(lspCommandArgsJson)
-                            require(json.length() in 1..64) { "Enter between 1 and 64 command arguments." }
-                            val command = (0 until json.length()).map { json.get(it) as? String
-                                ?: throw IllegalArgumentException("Every command argument must be a string.") }
-                            LanguageServerConfiguration(
-                                id = "workspace-language-server",
-                                languageIds = setOf(lspLanguageId.trim()),
-                                fileExtensions = lspExtensions.split(',').map(String::trim).filter(String::isNotBlank).toSet(),
-                                command = command,
-                            )
-                        }.onSuccess {
-                            if (lspManager != null) disconnectLanguageServer(showMessage = false)
-                            lspPreferences.edit()
-                                .putString("command_args_$activeWorkspaceId", JSONArray(it.command).toString())
-                                .putString("language_id_$activeWorkspaceId", lspLanguageId.trim())
-                                .putString("extensions_$activeWorkspaceId", lspExtensions)
-                                .apply()
-                            lspConfigureError = null
-                            showLspConfigureDialog = false
-                            if (storage.storageType != WorkspaceStorageType.DOCUMENT_TREE) lspStatus = "Configured"
-                            notify("Language-server profile saved.")
-                        }.onFailure { error ->
-                            lspConfigureError = error.message ?: "Invalid language-server profile."
-                        }
-                    },
-                    modifier = Modifier.testTag("lsp-config-save"),
-                ) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showLspConfigureDialog = false }) { Text("Cancel") } },
-        )
-    }
-
-    if (showRecentFilesDialog) {
-        AlertDialog(
-            onDismissRequest = { showRecentFilesDialog = false },
-            title = { Text("Recent files") },
-            text = {
-                if (recentEditorPaths.isEmpty()) Text("No recently opened files in this workspace yet.")
-                else Column(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    recentEditorPaths.forEach { path ->
-                        TextButton(
-                            onClick = {
-                                showRecentFilesDialog = false
-                                openWorkspaceEditorPath(path)
+        if (showGoToLineDialog) {
+            val maximumLine = editorText.count { it == '\n' } + 1
+            AlertDialog(
+                onDismissRequest = {
+                    showGoToLineDialog = false
+                    goToLineError = null
+                },
+                title = { Text("Go to Line") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Enter a line from 1 to " + maximumLine + ".")
+                        OutlinedTextField(
+                            value = goToLineInput,
+                            onValueChange = {
+                                goToLineInput = it.filter { character -> character.isDigit() }.take(7)
+                                goToLineError = null
                             },
-                            modifier = Modifier.fillMaxWidth().testTag("recent-file-" + path.replace("/", "__")),
-                        ) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Text(fileName(path), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(path, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
+                            modifier = Modifier.fillMaxWidth().testTag("go-to-line-input"),
+                            label = { Text("Line number") },
+                            singleLine = true,
+                            isError = goToLineError != null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                        goToLineError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                     }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showRecentFilesDialog = false }) { Text("Close") } },
-        )
-    }
-
-    if (showGoToLineDialog) {
-        val maximumLine = editorText.count { it == '\n' } + 1
-        AlertDialog(
-            onDismissRequest = {
-                showGoToLineDialog = false
-                goToLineError = null
-            },
-            title = { Text("Go to Line") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Enter a line from 1 to " + maximumLine + ".")
-                    OutlinedTextField(
-                        value = goToLineInput,
-                        onValueChange = {
-                            goToLineInput = it.filter { character -> character.isDigit() }.take(7)
-                            goToLineError = null
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val requestedLine = goToLineInput.toIntOrNull()
+                            if (requestedLine == null || requestedLine !in 1..maximumLine) {
+                                goToLineError = "Enter a valid line number between 1 and " + maximumLine + "."
+                            } else {
+                                goToLineError = null
+                                goToLineRequest = SourceJump(selectedDocument?.name ?: openedFile.orEmpty(),
+                                    requestedLine, documentId = selectedDocument?.id)
+                                showGoToLineDialog = false
+                            }
                         },
-                        modifier = Modifier.fillMaxWidth().testTag("go-to-line-input"),
-                        label = { Text("Line number") },
-                        singleLine = true,
-                        isError = goToLineError != null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                    goToLineError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val requestedLine = goToLineInput.toIntOrNull()
-                        if (requestedLine == null || requestedLine !in 1..maximumLine) {
-                            goToLineError = "Enter a valid line number between 1 and " + maximumLine + "."
-                        } else {
-                            goToLineError = null
-                            goToLineRequest = SourceJump(selectedDocument?.name ?: openedFile.orEmpty(),
-                                requestedLine, documentId = selectedDocument?.id)
-                            showGoToLineDialog = false
-                        }
-                    },
-                    modifier = Modifier.testTag("go-to-line-confirm"),
-                ) { Text("Go") }
-            },
-            dismissButton = { TextButton(onClick = { showGoToLineDialog = false }) { Text("Cancel") } },
-        )
+                        modifier = Modifier.testTag("go-to-line-confirm"),
+                    ) { Text("Go") }
+                },
+                dismissButton = { TextButton(onClick = { showGoToLineDialog = false }) { Text("Cancel") } },
+            )
+        }
+
     }
+    editorDialogs()
 
     if (showWorkspaceTree) renderTree(false)
 

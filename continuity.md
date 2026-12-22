@@ -2,6 +2,40 @@
 
 Updated 2026-12-21
 
+## 0.12.0 · AstraBot and Android development tools
+
+### Chat
+
+- AstraBot is AstraCode’s original robot avatar. A live card above the composer shows the active model or team, current action and latest completed tool result. It distinguishes streamed code, pending permissions, execution and completion. Command captions omit arguments. The saved action list and changed-file links remain available after the turn.
+- The robot has 15 states including blinking, thinking, confusion, an idea, scanning, reading, coding, terminal use, skill use, building, waiting, speaking, celebrating, waving and teamwork. Older replies use a still avatar. The separate 15 activity animations shuffle without replacement or an immediate repeat at the boundary. System animation settings control motion. The model selector also animates name changes.
+- For API and CLI chat, the active thread indexes up to the existing 200 saved messages. Reopening a thread rebuilds the index from the local database on the next send. Each turn includes recent messages, an early request and keyword matches. Tool follow-ups use a smaller history. Retried prompts, other threads, raw activity logs and attached file bytes stay out of the index.
+- In Chat → Tools, **Search this chat** lets the model request relevant passages, a message list or a specific 3,800-character page. It follows the read permission. When enabled, long text requests are shortened after the first call. The model can request more of the current text during that turn. Deleting messages removes them from subsequent lookups. This is local retrieval. Models still receive and can bill for transmitted text and media. Website chats manage their own history.
+
+### Explorer
+
+Tap a folder to expand or collapse it. Tap its open-folder icon to enter it for creation, filtering and bulk operations. The overflow icon inspects a row and long press opens its actions. File taps open the editor or the existing archive flow. The tree keeps its open paths while switching screens within a workspace. The separate project tree uses the same tap gesture and filters reserved paths.
+
+### Development
+
+- **Visual → New Android layout** adds six view types. Tap a row to edit its label. Drag a handle or use Up and Down to reorder. Preview the design, inspect its XML and save a vertical layout under `app/src/main/res/layout`. The preview is approximate. Wire the layout into the app separately. Existing screenshot iteration and saved Compose source previews remain available.
+- **Preview → Web → Local scripts → Test page** runs up to 16 steps on a network-blocked local preview. Use `Fill query Mars`, `Tap Search` and `Expect Mars` on separate lines. Fill takes an element ID. Tap requires a unique button or link. The optional model planner shares the goal, control metadata and selected skills after review. Confirm the generated steps before running. A failed check can prepare a repair request in Develop.
+- **Workbench → Builds → Hybrid build and test** checks tools for the selected profile, records a local baseline if available, or presents a transfer for a configured SSH or container worker when tools are missing. It never silently uploads sources on build failure. Worker prerequisites and file restrictions from 0.11.0 still apply.
+- **Workbench → Project → Include related terms** ranks symbol and path matches using a small built-in vocabulary. **Maintenance** lists merge markers, dependency version issues, code markers and estimated branch counts. Enable a daily read-only scan while the project is open and idle. The documentation action generates `docs/ASTRACODE.md` from saved declarations and dependency references.
+- **Merge proposals** use a configured API model and selected skills. Review the proposed diff and configured test command. Failed tests trigger a restoration attempt that checks for intervening edits. Review source history after an interruption. Staging and committing stay manual.
+- **Snapshots** provides five named, encrypted restore points for eligible text sources. Compare before restoring. Files created later are kept unless you explicitly select the Trash option. Changes use the existing permission checks, checkpoint and transaction journal. Keep a separate backup of binaries, signing material, large files and other excluded data.
+- **Agents → Timeline** replays recorded project events with scrubbing and three speeds. It does not re-execute commands. Missions can assign temporary specialist roles to workers. **Debate** uses two different configured API workers and a selected judge for five model requests. Only the entered topic and their responses are shared. The marketplace includes a documentation search recipe for Android and Kotlin.
+- **Services → API explorer** imports up to 250 operations from a local OpenAPI 3 or Swagger 2 JSON document. Supply your own HTTPS origin, complete path parameters, review a request, or generate a Kotlin request builder. The GraphQL client accepts JSON variables. The WSS tester sends an optional text frame and waits for one reply. Use test data.
+
+### Remaining coverage
+
+Full Android Studio Compose rendering, general browser automation in signed-in external sessions, embedding-based code search, provider-side prompt cache guarantees and scheduled scans while the app is closed remain outside this build. Multi-agent development still uses disjoint file assignments with coordinated writes. Dedicated container workers require a compatible host. The installable builds are for development and testing. Physical-device installation, live model calls, public API connections and remote worker execution need integration testing.
+
+### 0.12.0 verification
+
+The build passed 421 JVM tests, 31 Python checks and repository validation. The instrumentation suite compiled. Android resource tools compiled and linked a layout exported by the builder. Seven local browser actions ran against a simulated DOM. A generated Kotlin client compiled, and the toolchain probes handled both missing and available Java installations.
+
+Both development APKs use version code 14, target SDK 28 and the matching 0.11.0 package IDs and signing certificate. The APKs passed archive integrity, signature, alignment, ABI payload and compiled feature checks. No physical device or emulator was connected.
+
 ## 0.11.0 · Android Workbench
 
 Open a project, choose Build and tap **Workbench** in the top row. A saved local project is recommended. File writes use the project journal and existing tool permissions. Keep test accounts, keys and production data out of public recipes, command text and source files.

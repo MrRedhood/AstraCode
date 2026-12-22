@@ -24,7 +24,7 @@ internal fun Bench.agentPage() {
     val library = run.shelf.library
     val context = run.app
     var tab by remember { mutableStateOf("Workflow") }
-    choices(listOf("Workflow","Marketplace","Benchmarks","Memory","Timeline"),tab) { tab=it }
+    choices(listOf("Workflow","Marketplace","Debate","Benchmarks","Memory","Timeline"),tab) { tab=it }
     when (tab) {
         "Marketplace" -> {
             SectionHeading("Agent marketplace")
@@ -129,6 +129,12 @@ internal fun Bench.agentPage() {
             }
             task("Run workflow",nodes.isNotEmpty()) { executeFlow(nodes) }
         }
+        "Debate" -> {
+            SectionHeading("Model debate")
+            Note("Two configured workers propose and critique designs. Your selected API model judges them. The temporary roles end with this run.")
+            input("decision","Decision and constraints",2400,lines=5)
+            task("Compare proposals",get("decision").isNotBlank()) { debate(get("decision")) }
+        }
         "Benchmarks" -> {
             SectionHeading("Model capability check")
             Note("A synthetic, single-response check for the current API model and configured team. Scores tool formatting, file creation requests, a small debugging exercise and instruction following. Costs depend on your providers.")
@@ -146,6 +152,7 @@ internal fun Bench.agentPage() {
             run.repairLessons.forEach { Note(it) }
         }
         "Timeline" -> {
+            TimelinePlayer(run.timeline)
             input("find","Filter actions, results and file paths")
             val hits=run.timeline.asReversed().filter { it.contains(get("find"),true) }
             Note("${hits.size} matches · last 500 events retained")

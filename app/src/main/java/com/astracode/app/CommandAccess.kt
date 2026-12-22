@@ -29,7 +29,7 @@ internal val ChatTool.grant get() = when (this) {
     ChatTool.SEARCH, ChatTool.WEB -> Grant.WEB
     ChatTool.AGENT, ChatTool.DELEGATE, ChatTool.CATALOG, ChatTool.SKILL, ChatTool.FIND, ChatTool.MANIFESTS, ChatTool.INSPECT -> Grant.READ
     ChatTool.SAVE_AGENT, ChatTool.SAVE_SKILL, ChatTool.IMPORT_SKILLS -> Grant.LIBRARY
-    ChatTool.LIST, ChatTool.READ, ChatTool.EDITOR, ChatTool.BUILD -> Grant.READ
+    ChatTool.RECALL, ChatTool.LIST, ChatTool.READ, ChatTool.EDITOR, ChatTool.BUILD -> Grant.READ
     ChatTool.CREATE, ChatTool.WRITE, ChatTool.REPLACE -> Grant.WRITE
     ChatTool.MOVE -> Grant.MOVE
     ChatTool.DELETE -> Grant.DELETE

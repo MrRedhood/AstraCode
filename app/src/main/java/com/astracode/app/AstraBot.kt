@@ -1,0 +1,292 @@
+package com.astracode.app
+
+import android.animation.ValueAnimator
+import androidx.compose.animation.AnimatedContent
+import com.astracode.connectors.MessageActivity
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.*
+import kotlin.random.Random
+
+internal enum class Expression {
+    Blink, Thinking, Confused, Idea, Reading, Scanning, Coding, Terminal, Skill,
+    Building, Waiting, Speaking, Happy, Waving, Team
+}
+
+internal fun expression(status: String, streaming: Boolean, code: Boolean, review: Boolean): Expression {
+    if (review) return Expression.Waiting
+    if (code) return Expression.Coding
+    if (streaming) return Expression.Speaking
+    val s = status.lowercase()
+    return when {
+        listOf("failed","error","corrected","declined","interrupted").any { it in s } -> Expression.Confused
+        "skill" in s -> Expression.Skill
+        "gradle" in s || "build" in s || "install" in s -> Expression.Building
+        "command" in s || "terminal" in s || "javascript" in s -> Expression.Terminal
+        "search" in s || "find " in s || "inspect" in s || "list files" in s -> Expression.Scanning
+        "assign" in s || "agent" in s || "comparing" in s -> Expression.Team
+        "reading result" in s || "plan" in s -> Expression.Idea
+        "read" in s || "preparing " in s && "request" !in s -> Expression.Reading
+        "file" in s || "edit" in s || "writing" in s -> Expression.Coding
+        "waiting" in s || "review" in s -> Expression.Waiting
+        "complete" in s -> Expression.Happy
+        else -> Expression.Thinking
+    }
+}
+
+internal enum class Motion {
+    Orbit, Ripple, Wave, Pulse, Chase, Equalizer, Helix, Radar, Diamond, Spinner,
+    Bounce, Comet, Tunnel, Rain, Pendulum
+}
+
+internal class MotionDeck(private val random: Random = Random.Default) {
+    private val bag = mutableListOf<Motion>()
+    private var last: Motion? = null
+    fun draw(): Motion {
+        if (bag.isEmpty()) {
+            bag.addAll(Motion.entries.shuffled(random))
+            if (bag.last() == last) bag.add(0,bag.removeAt(bag.lastIndex))
+        }
+        return bag.removeAt(bag.lastIndex).also { last = it }
+    }
+}
+
+private val ice = Color(0xFF7FFFE6)
+private val violet = Color(0xFFA391FF)
+private val shell = Color(0xFFECEBFF)
+private val night = Color(0xFF10132D)
+private val screen = Color(0xFF203354)
+
+@Composable
+private fun clock(active: Boolean, duration: Int): State<Float> {
+    if (!active || !ValueAnimator.areAnimatorsEnabled()) return remember { mutableFloatStateOf(.18f) }
+    return rememberInfiniteTransition(label="AstraBot").animateFloat(
+        0f,1f,infiniteRepeatable(tween(duration,easing=LinearEasing)),label="cycle")
+}
+
+@Composable
+internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = true) {
+    val time = clock(active,3200)
+    Canvas(modifier.semantics { contentDescription = "AstraBot, ${face.name}" }) {
+        val f = time.value
+        val a = f * 2f * PI.toFloat()
+        val beat = sin(a*2)
+        val blink = ((abs(f-.90f)-.006f)*45f).coerceIn(.06f,1f)
+        val jump = if (face == Expression.Happy) -7*abs(beat) else 2*beat
+        val turn = when(face) {
+            Expression.Confused -> 11f + beat * 5
+            Expression.Thinking -> -7f + sin(a)*4
+            Expression.Waving -> -5f
+            Expression.Team -> sin(a)*9
+            else -> 0f
+        }
+        val accent = when (face) {
+            Expression.Idea, Expression.Waiting -> Color(0xFFFFD677)
+            Expression.Confused -> Color(0xFFFF9CAC)
+            Expression.Skill -> Color(0xFFE4ABFF)
+            else -> ice
+        }
+        fun point(x:Float,y:Float) = Offset(x,y)
+        fun stroke(x:Float,y:Float,u:Float,v:Float,w:Float=3f,c:Color=accent) =
+            drawLine(c,point(x,y),point(u,v),w,StrokeCap.Round)
+        fun pill(x:Float,y:Float,w:Float,h:Float,r:Float,c:Color) =
+            drawRoundRect(c,point(x,y),Size(w,h),CornerRadius(r))
+        fun star(x:Float,y:Float,r:Float,c:Color) {
+            val path = Path()
+            for (i in 0..7) {
+                val d = if (i%2==0) r else r*.35f
+                val px=x+cos(i*PI/4).toFloat()*d
+                val py=y+sin(i*PI/4).toFloat()*d
+                if (i==0) path.moveTo(px,py) else path.lineTo(px,py)
+            }
+            path.close()
+            drawPath(path,c)
+        }
+        scale(size.minDimension/100f,pivot=Offset.Zero) {
+            drawOval(violet.copy(.24f),point(27f+beat*3,94f),Size(46f-beat*6,5f))
+            translate(0f,jump) {
+                pill(32f,66f,36f,25f,13f,violet)
+                pill(33f,64f,34f,24f,12f,shell)
+                pill(41f,73f,18f,12f,5f,night)
+                star(50f,79f,5f,accent)
+                rotate(turn,point(50f,46f)) {
+                    stroke(50f,23f,50f,12f,4f,violet)
+                    drawCircle(accent.copy(.2f),8f+beat*2,point(50f,12f))
+                    if (face == Expression.Idea || face == Expression.Skill) star(50f,12f,9f+beat*2,accent)
+                    else drawCircle(accent,4.5f,point(50f,12f))
+                    pill(4f,36f,92f,23f,9f,violet)
+                    pill(5f,40f,90f,13f,6f,accent)
+                    drawRoundRect(Brush.verticalGradient(listOf(Color.White,shell,Color(0xFF9389E7)),18f,73f),
+                        point(10f,18f),Size(80f,55f),CornerRadius(24f))
+                    pill(16f,26f,68f,40f,18f,night)
+                    pill(19f,28f,62f,34f,16f,screen)
+                    pill(20f,32f,60f,30f,14f,night)
+                    val dx = when(face) {
+                        Expression.Scanning -> sin(a*2)*7
+                        Expression.Reading -> (f*4%1f)*10-5
+                        Expression.Thinking -> -4f
+                        Expression.Waiting -> 5*sin(a)
+                        else -> 0f
+                    }
+                    for (sign in listOf(-1,1)) {
+                        val x=50f+sign*14+dx
+                        val y=when(face) {
+                            Expression.Thinking -> 40f
+                            Expression.Reading -> 47f
+                            Expression.Confused -> 44f+sign*3
+                            else -> 44f
+                        }
+                        val h=blink*(if (face==Expression.Confused) 12f-sign*5 else 15f)
+                        when(face) {
+                            Expression.Happy, Expression.Waving -> drawArc(accent,190f,160f,false,point(x-6,y-4),Size(12f,14f),style=Stroke(4f,cap=StrokeCap.Round))
+                            Expression.Skill, Expression.Idea -> star(x,y,8f+beat*2,accent)
+                            Expression.Terminal, Expression.Coding -> {
+                                val dir=if(face==Expression.Terminal) 1 else sign
+                                stroke(x-4*dir,y-6,x+3*dir,y,3.5f)
+                                stroke(x+3*dir,y,x-4*dir,y+6,3.5f)
+                            }
+                            else -> {
+                                pill(x-4.5f,y-h/2,9f,h,5f,accent)
+                                if(h>7) drawCircle(Color.White,1.8f,point(x-1,y-h/2+3))
+                            }
+                        }
+                        pill(47f+sign*22,53f,6f,3f,2f,Color(0xFFFF98BE))
+                    }
+                    when(face) {
+                        Expression.Speaking -> pill(45f,51f,10f,5f+4*sin(6*a),5f,accent)
+                        Expression.Terminal -> stroke(46f,55f,54f,55f,3f,accent.copy(.6f+.4f*beat))
+                        Expression.Confused -> drawCircle(accent,3.5f,point(50f,55f),style=Stroke(2f))
+                        Expression.Waiting -> repeat(3) { drawCircle(accent,1.7f+sin(a*2-it)*.7f,point(44f+6*it,55f)) }
+                        else -> drawArc(accent,10f,160f,false,point(44f,48f),Size(12f,9f),style=Stroke(2.8f,cap=StrokeCap.Round))
+                    }
+                    if(face==Expression.Scanning) stroke(24f,45f+12*beat,76f,45f+12*beat,2f,accent.copy(.5f))
+                }
+                for (side in listOf(-1,1)) {
+                    val hand = when {
+                        face == Expression.Waving && side==1 -> point(88f+6*beat,66f+4*cos(a*2))
+                        face == Expression.Thinking && side== -1 -> point(33f,66f+beat)
+                        face == Expression.Happy -> point(50f+38*side,68f+3*beat)
+                        face in listOf(Expression.Coding,Expression.Terminal,Expression.Building) -> point(50f+22*side,80f+side*5*sin(a*5))
+                        else -> point(50f+28*side,77f+side*beat*2)
+                    }
+                    drawCircle(violet,8f,hand)
+                    drawCircle(shell,7f,hand-point(0f,2f))
+                }
+                when(face) {
+                    Expression.Thinking -> repeat(3) { drawCircle(ice,2.2f+sin(a*2-it),point(67f+9*it,13f)) }
+                    Expression.Idea,Expression.Happy,Expression.Skill -> {
+                        star(15f,19f,6f+beat*2,accent)
+                        star(85f,17f,7f-beat*3,accent)
+                    }
+                    Expression.Building -> repeat(4) { pill(33f+it*9,91f,8f,4f,2f,if (it<=f*4) ice else screen) }
+                    Expression.Confused -> {
+                        drawArc(accent,190f,255f,false,point(78f,5f),Size(11f,11f),style=Stroke(3.5f,cap=StrokeCap.Round))
+                        drawCircle(accent,2f,point(84f,21f))
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LiveAction(face: Expression, motion: Motion, status: String, model: String, last: MessageActivity?) {
+    val time = clock(true,1600)
+    Surface(Modifier.fillMaxWidth().padding(horizontal=9.dp,vertical=3.dp).testTag("live-activity"),
+        color=Color(0xFF201F2B),shape=MaterialTheme.shapes.large) {
+        Row(Modifier.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            AstraBot(face,Modifier.size(48.dp))
+            Column(Modifier.weight(1f)) {
+                Text("AstraBot · $model",fontSize=12.sp,color=violet,maxLines=1,overflow=TextOverflow.Ellipsis)
+                AnimatedContent(status,label="Current action") { caption ->
+                    Text(caption,fontSize=13.sp,lineHeight=17.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
+                if (last!=null) AnimatedContent(last,label="Last completed action") { action ->
+                    Text((if(action.succeeded) "✓ " else "! ")+action.kind.label+" · "+action.detail,
+                        color=if(action.succeeded) ice else MaterialTheme.colorScheme.error,
+                        fontSize=11.sp,lineHeight=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+            }
+            Canvas(Modifier.size(34.dp)) {
+                val f=time.value
+                val a=f*2*PI.toFloat()
+                scale(size.width/40,pivot=Offset.Zero) {
+                    val origin=Offset(20f,20f)
+                    fun polar(t:Float,r:Float)=origin+Offset(cos(t)*r,sin(t)*r)
+                    fun dot(x:Float,y:Float,r:Float=2.3f,c:Color=ice)=drawCircle(c,r,Offset(x,y))
+                    fun ring(r:Float,c:Color)=drawCircle(c,r,origin,style=Stroke(2f))
+                    when(motion) {
+                        Motion.Orbit -> {
+                            ring(14f,screen)
+                            drawCircle(ice,4f,polar(a,14f))
+                            drawCircle(violet,3f,polar(-a*2,8f))
+                        }
+                        Motion.Ripple -> repeat(3) {
+                            val p=(f+it/3f)%1f
+                            ring(2+p*16,ice.copy(1-p))
+                        }
+                        Motion.Wave -> repeat(6) { dot(5f+it*6,20+8*sin(2*a-it)) }
+                        Motion.Pulse -> {
+                            ring(12f+4*sin(a),violet)
+                            drawCircle(ice,6f-3*sin(a),origin)
+                        }
+                        Motion.Chase -> repeat(5) { dot(6f+it*7,20f,2.5f+sin(a-it),ice.copy(.55f+.44f*sin(a-it))) }
+                        Motion.Equalizer -> repeat(6) {
+                            val h=9+7*sin(2*a-it*2)
+                            drawLine(if(it%2==0) ice else violet,Offset(5f+6*it,20-h),Offset(5f+6*it,20+h),3f,StrokeCap.Round)
+                        }
+                        Motion.Helix -> repeat(7) {
+                            val h=8*sin(a+it*.8f)
+                            dot(5f+it*5,20f+h,2f,violet)
+                            dot(5f+it*5,20f-h,2f)
+                        }
+                        Motion.Radar -> {
+                            ring(16f,violet)
+                            ring(8f,screen)
+                            drawLine(ice,origin,polar(a,16f),2f)
+                            drawCircle(ice.copy(1-f),3f,polar(.2f,12f))
+                        }
+                        Motion.Diamond -> rotate(a*57.29578f,origin) {
+                            repeat(4) { drawCircle(if(it%2==0) ice else violet,4f,polar(it*1.5708f,10+4*sin(2*a))) }
+                        }
+                        Motion.Spinner -> repeat(8) {
+                            val t=it*.7854f
+                            drawLine(ice.copy(.56f+.43f*cos(a-t)),polar(t,10f),polar(t,16f),3f,StrokeCap.Round)
+                        }
+                        Motion.Bounce -> repeat(3) { dot(9f+11*it,28-16*abs(sin(a-it*.65f)),4f) }
+                        Motion.Comet -> repeat(16) { drawCircle(ice.copy(1-it/16f),4f-it*.2f,polar(a*2-it*.17f,14f)) }
+                        Motion.Tunnel -> repeat(3) {
+                            val p=(f+it/3f)%1f
+                            val r=2+p*16
+                            drawRect(violet.copy(1-p),origin-Offset(r,r),Size(2*r,2*r),style=Stroke(2f))
+                        }
+                        Motion.Rain -> repeat(5) {
+                            val p=(2*f+it*.37f)%1f
+                            dot(6f+it*7,5+30*p,2.7f,ice.copy(sin(p*PI.toFloat()).coerceIn(0f,1f)))
+                        }
+                        Motion.Pendulum -> {
+                            val end=polar(1.57f+.95f*sin(a),16f)-Offset(0f,8f)
+                            drawLine(violet,Offset(20f,12f),end,2f)
+                            drawCircle(ice,4f,end)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

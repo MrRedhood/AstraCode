@@ -786,6 +786,7 @@ class MainActivityUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             runCatching { composeRule.onNodeWithTag("entry-src").assertTextContains("2 items", substring = true) }.isSuccess
         }
+        composeRule.onNodeWithTag("entry-app").assertIsDisplayed()
         composeRule.onNodeWithTag("entry-src").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             runCatching { composeRule.onNodeWithTag("entry-.env").assertIsDisplayed() }.isSuccess
@@ -931,7 +932,7 @@ class MainActivityUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             runCatching { composeRule.onNodeWithTag("entry-app").assertIsDisplayed() }.isSuccess
         }
-        composeRule.onNodeWithTag("entry-app").performClick()
+        composeRule.onNodeWithContentDescription("Enter app").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             runCatching { composeRule.onNodeWithTag("entry-build.gradle.kts").assertIsDisplayed() }.isSuccess
         }

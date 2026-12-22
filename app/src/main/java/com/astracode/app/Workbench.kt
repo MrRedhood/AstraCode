@@ -81,7 +81,7 @@ internal fun DevelopmentRun.backend(folder:String):Map<String,String> {
 internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,open:(StudioPage)->Unit) {
     var page by remember { mutableStateOf("Project") }
     val b = remember(run,page) { Bench(run,owner) }
-    b.choices(listOf("Project","Builds","Agents","Devices","Services","Quality"),page) { page=it }
+    b.choices(listOf("Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots"),page) { page=it }
     if (run.active) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
         TextButton({run.cancel()}) { Text("Stop") }
@@ -108,6 +108,8 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             "Devices" -> b.devicesPage()
             "Services" -> b.servicesPage()
             "Quality" -> b.qualityPage()
+            "Maintenance" -> b.engineering(access)
+            "Snapshots" -> b.revisions()
         }
     }
 }
@@ -124,12 +126,14 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
         graph=lens
         withContext(Dispatchers.Default) { "${lens.nodes.size} entries · ${lens.links.values.sumOf { it.size }} links\n"+importReport(files) }
     }
-    input("search","Name, path or kind")
+    input("search","Symbol, path or concept")
+    flag("concept","Include related terms")
     val lens = graph
     val query = get("search")
-    LaunchedEffect(lens,query) {
+    val related = get("concept")=="on"
+    LaunchedEffect(lens,query,related) {
         delay(200)
-        results = withContext(Dispatchers.Default) { lens?.matches(query)?.take(30).orEmpty() }
+        results = withContext(Dispatchers.Default) { lens?.let { if (related) it.discover(query) else it.matches(query) }?.take(30).orEmpty() }
     }
     if (lens!=null) {
         if (results.isEmpty()) Note("No matches")
@@ -244,6 +248,8 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
     input("host","SSH host or user@host")
     input("image","Container image or digest")
     choices(listOf("podman","docker"),get("engine").ifBlank { "podman" }) { set("engine",it) }
+    Note("Hybrid build checks the selected profile locally. If a tool is missing, review the transfer to your worker. Successful local builds update the baseline.")
+    task("Hybrid build and test") { hybridBuild(profile,data+("engine" to get("engine").ifBlank { "podman" })) }
     task("Review and run worker") {
         val options = mapOf("host" to get("host"),"image" to get("image"),"engine" to get("engine").ifBlank { "podman" })
         configureBench(options)

@@ -11,6 +11,7 @@ internal val agentCatalog = listOf(
     AgentRecipe("Python verifier","Check syntax and run unittest discovery","TERMINAL python -m compileall -q .\nTERMINAL python -m unittest discover"),
     AgentRecipe("Web verifier","Test and compile a Node project","TERMINAL npm test\nTERMINAL npm run build --if-present"),
     AgentRecipe("Flutter verifier","Check Dart sources and widget tests","TERMINAL flutter analyze\nTERMINAL flutter test"),
+    AgentRecipe("Documentation researcher","Search developer documentation by topic · online","SEARCH site:developer.android.com {input}\nSEARCH site:kotlinlang.org {input}"),
     AgentRecipe("Release bundle","Test and create a release bundle using project signing settings","TERMINAL sh gradlew :app:testReleaseUnitTest :app:bundleRelease")
 )
 

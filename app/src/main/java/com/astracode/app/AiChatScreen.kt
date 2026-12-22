@@ -291,6 +291,7 @@ internal fun AiChatScreen(
     var deleteTarget by remember { mutableStateOf<AiConversationThread?>(null) }
 
     var currentThread by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
+    val memory = remember(activeWorkspaceId, currentThread?.id) { currentThread?.let { ThreadMemory(it.id) } }
     var messages by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationMessage>()) }
     var history by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationThread>()) }
     var historySearch by remember(activeWorkspaceId) { mutableStateOf("") }
@@ -323,6 +324,8 @@ internal fun AiChatScreen(
     val typing = remember(activeWorkspaceId) { ReplyTyping() }
     AnimateReply(typing)
     var streamedText by remember { mutableStateOf("") }
+    val shuffle = remember { MotionDeck() }
+    var motion by remember { mutableStateOf(Motion.Orbit) }
     var activityStatus by remember { mutableStateOf("") }
     val liveActions = remember(activeWorkspaceId) { androidx.compose.runtime.mutableStateListOf<MessageActivity>() }
     var activityEvents by remember { mutableStateOf(emptyList<String>()) }
@@ -575,6 +578,7 @@ internal fun AiChatScreen(
         chatError = null
         typing.reset(); streamedText = ""
         activityStatus = "Preparing request…"
+        motion = shuffle.draw()
         activityEvents = emptyList()
         usage = null
         updateDraft("")
@@ -620,8 +624,11 @@ internal fun AiChatScreen(
             val retry = messages.lastOrNull()?.takeIf {
                 it.threadId == thread.id && it.role == AiConversationRole.USER && it.content == safePrompt
             }
-            val historyContext = withContext(Dispatchers.IO) {
-                conversationStore.buildHistoryContext(thread.id, retryingMessage = retry?.id)
+            val cache = memory ?: ThreadMemory(thread.id)
+            val transcript = messages
+            val (historyContext, continuation) = withContext(Dispatchers.Default) {
+                cache.sync(transcript, retry?.id)
+                cache.context(safePrompt) to cache.context(safePrompt, followUp = true)
             }
             val userMessage = retry ?: withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
@@ -649,7 +656,7 @@ internal fun AiChatScreen(
                         check(active.directory == original.directory) { "Project changed. Start a new request." }
                         return active
                     }
-                    original.copy(checkpoint = { paths, _ ->
+                    original.copy(recall = cache::recall, checkpoint = { paths, _ ->
                         current().checkpoint?.invoke(paths, turnId)
                     },execute = { call ->
                         val active = current()
@@ -660,6 +667,7 @@ internal fun AiChatScreen(
                         { script, record -> requireNotNull(current().command).invoke(script, record) }
                     })
                 }
+                var firstCall = true
                 return toolTurn(task, tools, label, host, { title, body, action ->
                     typing.reset(); streamedText = ""
                     activityStatus = title
@@ -674,7 +682,8 @@ internal fun AiChatScreen(
                     streamedText = ""
                     activityStatus = status
                 }) { prompt ->
-                    val history = AiSecretRedactor.redact(historyContext).content
+                    val history = if (firstCall) historyContext else continuation
+                    firstCall = false
                     estimatedIn += withContext(Dispatchers.Default) {
                         (history.toByteArray().size + prompt.toByteArray().size + 3L) / 4L
                     }
@@ -697,8 +706,11 @@ internal fun AiChatScreen(
                                     typing.raw = streamedText
                                 }
                                     is AiStreamEvent.Status -> activityStatus = event.message
-                                    is AiStreamEvent.ToolStarted -> activityEvents = (activityEvents + event.name).takeLast(8)
-                                    is AiStreamEvent.ToolFinished -> Unit
+                                    is AiStreamEvent.ToolStarted -> {
+                                        activityStatus = "Using " + AiSecretRedactor.redact(event.name).content.take(60)
+                                        activityEvents = (activityEvents + activityStatus).takeLast(8)
+                                    }
+                                    is AiStreamEvent.ToolFinished -> activityStatus = "Reading result"
                                     is AiStreamEvent.Usage -> usage = usage?.plus(event.usage) ?: event.usage
                                 }
                             }
@@ -870,7 +882,7 @@ internal fun AiChatScreen(
                     item {
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AstraMark(Modifier.size(48.dp))
+                            AstraBot(Expression.Waving,Modifier.size(92.dp))
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 WebChat.entries.forEach { site ->
@@ -886,6 +898,7 @@ internal fun AiChatScreen(
                 items(messages, key = { it.id }) { message ->
                     ChatMessageItem(
                         message = message,
+                        latest = !isSending && message.id == messages.lastOrNull()?.id,
                         openFile = access?.openFile?.takeUnless { isSending || opening },
                         typing = typing.takeIf { it.finalId == message.id },
                         providerName = message.providerId?.let {
@@ -909,6 +922,7 @@ internal fun AiChatScreen(
                                             if (permissions.automatic(Grant.COMMAND) || gate.review("Run in terminal",
                                                 "Folder: " + host.directory + "\nCommands may change files or use the network.\n\n" + code,
                                                 "Allow once")) {
+                                                activityStatus = "Running command"
                                                 val changes = mutableListOf<MessageActivity>()
                                                 val output = host.command?.invoke(code) { changes += it }
                                                     ?: host.execute(ToolCall(ChatTool.TERMINAL, code))
@@ -939,15 +953,8 @@ internal fun AiChatScreen(
                         },
                     )
                 }
-                if (isSending && streamedText.isBlank()) {
-                    item(key = "thinking-indicator") {
-                        ThinkingRow(status = activityStatus.ifBlank { "Thinking…" })
-                    }
-                }
                 if (streamedText.isNotBlank()) {
-                    item(key = "streaming-response") {
-                        StreamingMessage(providerName = route.label, modelName = route.modelLabel, typing = typing)
-                    }
+                    item(key = "streaming-response") { TypedBody(typing) }
                 }
                 if (isSending && liveActions.isNotEmpty()) {
                     item(key = "live-files") { ChatTrace(liveActions.toList(), files = true) }
@@ -957,10 +964,30 @@ internal fun AiChatScreen(
                 }
             }
 
+            if (isSending) {
+                val streaming = streamedText.isNotBlank()
+                val drafting = streaming && ChatProtocol.hasRequest(streamedText.take(1300))
+                val code = streaming && (typing.blocks.lastOrNull()?.language != null ||
+                    drafting && listOf("CREATE","WRITE","REPLACE").any { it in streamedText.take(1300) })
+                val status = when {
+                    gate.pending != null -> "Waiting for permission"
+                    code -> "Writing code…"
+                    drafting -> "Preparing tool call…"
+                    streaming -> "Replying…"
+                    else -> activityStatus.ifBlank { "Thinking…" }
+                }
+                LaunchedEffect(status) {
+                    if (status != "Preparing request…") motion = shuffle.draw()
+                }
+                LiveAction(expression(status,streaming && !drafting,code,gate.pending != null),
+                    motion,status,if (compare) "Team" else route.modelLabel,liveActions.lastOrNull())
+            }
+
             chatError?.let { message ->
                 Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (activityStatus == "Request failed") AstraBot(Expression.Confused,Modifier.size(40.dp))
                         Text(message, color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f).heightIn(max = 96.dp)
@@ -1293,6 +1320,7 @@ private fun AiConversationMessage.displayText() =
 
 @Composable
 private fun ChatMessageItem(
+    latest: Boolean,
     message: AiConversationMessage,
     openFile: ((String) -> Unit)?,
     typing: ReplyTyping?,
@@ -1324,13 +1352,16 @@ private fun ChatMessageItem(
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Box(Modifier.size(27.dp), contentAlignment = Alignment.Center) {
-                        AstraMark(Modifier.size(24.dp))
-                    }
+                val face = when {
+                    message.activity.any { !it.succeeded } || message.content.startsWith("Response interrupted") ||
+                        message.content.startsWith("**Action not run**") -> Expression.Confused
+                    typing != null -> Expression.Speaking
+                    message.activity.isNotEmpty() -> Expression.Happy
+                    else -> Expression.Blink
                 }
+                AstraBot(face,Modifier.size(41.dp),active=latest)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("AstraCode", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text("AstraBot", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 message.durationMillis?.let {
@@ -1406,29 +1437,6 @@ internal fun CodeMessageCard(language: String, code: String, review: ((String) -
     panel(false)
     if (expanded) Dialog({ expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color(0xFF101016)).statusBarsPadding().navigationBarsPadding().padding(10.dp)) { panel(true) }
-    }
-}
-
-@Composable
-private fun StreamingMessage(providerName: String, modelName: String, typing: ReplyTyping) {
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Box(Modifier.size(27.dp), contentAlignment = Alignment.Center) {
-                    AstraMark(Modifier.size(24.dp))
-                }
-            }
-            Text(providerName + " · " + modelName, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-        }
-        TypedBody(typing)
-    }
-}
-
-@Composable
-private fun ThinkingRow(status: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        CircularProgressIndicator(color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(17.dp), strokeWidth = 2.dp)
-        Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
 
