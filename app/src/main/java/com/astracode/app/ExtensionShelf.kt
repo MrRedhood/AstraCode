@@ -69,14 +69,14 @@ internal class ExtensionShelf(context: Context, workspace: String) {
     fun catalog(filter: String): String {
         val query = filter.trim().takeUnless { it == "all" }.orEmpty()
         val agents = library.agents.map { it.name + " · " + it.purpose }.filter { it.contains(query, true) }
-        val skills = installed.filter { it.skill != null && it.name.contains(query, true) }
+        val skills = this.skills.filter { it.name.contains(query,true) || it.id.contains(query,true) }
         return "Agents\n" + agents.joinToString("\n") + "\nSkills\n" +
             skills.joinToString("\n") { it.name + " · " + it.id }
     }
 
     fun readSkill(name: String): String {
-        val entry = installed.filter { it.skill != null }.singleOrNull { it.name.equals(name, true) || it.id == name }
-        return requireNotNull(entry) { "Use CATALOG to find a unique skill name or ID" }.skill!!
+        val entry = resolveSelectedSkill(skills,name)
+        return requireNotNull(entry) { "Select this skill in the current workspace; use CATALOG for its exact name or ID" }.skill!!
     }
 
     private fun saveDocument(bytes: ByteArray, fallback: String): Boolean {

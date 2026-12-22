@@ -56,7 +56,7 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
         })
         val policy = ChatPermissions.read(prefs, workspace)
         val trustedCaps = remember(agent, capabilityRevision) { library.automatic(agent) }
-        val templateTools = remember(agent) { runCatching { agent.calls("example") }.getOrDefault(emptyList()).map { it.tool }.distinct() }
+        val capabilities = agentToolCapabilities(agent,input,enabledCapabilities,policy,trustedCaps,shelf.skills)
         val close = { if (job == null) selected = null }
         AlertDialog(onDismissRequest = close,title = { Text(agent.name) },text = {
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -87,13 +87,16 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
                         } else confirming = true
                     }) { Text(if (confirming) "Confirm removal" else "Remove agent") }
                 }
-                if (templateTools.isNotEmpty()) {
+                if (capabilities.isNotEmpty()) {
                     Text("Tool capabilities", style = MaterialTheme.typography.titleSmall)
-                    templateTools.forEach { tool ->
-                        val capability = toolAvailability(tool, enabledCapabilities, policy, trustedCaps)
-                        Text(tool.label + " · " + capability.label, style = MaterialTheme.typography.bodySmall)
+                    capabilities.forEach { capability ->
+                        Text(capability.tool.label + " · " + capability.availability.label, style = MaterialTheme.typography.bodySmall)
+                        capability.skill?.let { name ->
+                            Note(name + if (capability.selectedSkill) " · selected in this workspace" else " · unavailable in this workspace")
+                        }
                     }
-                    Note("Availability does not guarantee a command or external service will succeed.")
+                    if (ChatTool.AGENT !in enabledCapabilities) Note("Enable Run agent in Chat tools to use this recipe.")
+                    Note("Local recipes use the workspace tool and skill permissions. Command and external service success still depend on availability.")
                 }
                 if (job != null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(status,style = MaterialTheme.typography.labelLarge)
