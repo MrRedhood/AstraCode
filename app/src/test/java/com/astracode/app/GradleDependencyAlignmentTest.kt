@@ -32,6 +32,7 @@ class GradleDependencyAlignmentTest {
         assertTrue(runCatching { alignGradleLiteralVersions(old, "example:x:1", "2") }.isFailure)
         val other = old + ("lib/build.gradle.kts" to "dependencies { api(\"example:x:2\") }")
         assertTrue(runCatching { alignGradleLiteralVersions(other, "example:x", "3.+") }.isFailure)
+        assertTrue(runCatching { alignGradleLiteralVersions(other, "example:x", "2-SNAPSHOT") }.isFailure)
         assertEquals(1, alignGradleLiteralVersions(other, "example:x", "2").size)
     }
 }

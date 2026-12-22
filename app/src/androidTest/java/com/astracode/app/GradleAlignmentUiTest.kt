@@ -1,0 +1,65 @@
+package com.astracode.app
+
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.test.core.app.ApplicationProvider
+import com.astracode.filesystem.FileManagementSystem
+import com.astracode.ui.theme.AstraCodeTheme
+import kotlinx.coroutines.sync.Mutex
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import java.nio.file.Files
+import java.util.UUID
+
+class GradleAlignmentUiTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun alignmentEntersRealSourcePreviewAndDoesNotWriteScripts() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "gradle-align-ui").toFile()
+        val a = "dependencies { implementation(\"demo:lib:1\") }"
+        val b = "dependencies { api(\"demo:lib:2\") }"
+        root.resolve("a").mkdir()
+        root.resolve("b").mkdir()
+        root.resolve("a/build.gradle.kts").writeText(a)
+        root.resolve("b/build.gradle.kts").writeText(b)
+        val show = mutableStateOf(true)
+        try {
+            FileManagementSystem(root.toPath()).use { storage ->
+                val id = UUID.randomUUID().toString()
+                val run = DevelopmentRun(context, id, storage, context.getSharedPreferences("gradle-alignment-fixture", Context.MODE_PRIVATE),
+                    ExtensionShelf(context, id), Mutex()).apply { loaded = true }
+                try {
+                    compose.setContent {
+                        AstraCodeTheme {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                if (show.value) ProjectChecks(run, rememberCoroutineScope())
+                            }
+                        }
+                    }
+                    compose.onNodeWithText("Project health & dependencies").performClick()
+                    compose.onNodeWithText("group:artifact[:version]").performScrollTo().performTextReplacement("demo:lib")
+                    compose.onNodeWithText("New version", substring = true).performScrollTo().performTextReplacement("3")
+                    compose.onNodeWithText("Preview mixed-version alignment").performScrollTo().performClick()
+                    compose.waitUntil(15_000) {
+                        compose.onAllNodesWithText("Review 2 Gradle script changes.", substring = true).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.runOnIdle { assertEquals(listOf("a/build.gradle.kts", "b/build.gradle.kts"), run.preview.map { it.path }) }
+                    assertEquals(a, root.resolve("a/build.gradle.kts").readText())
+                    assertEquals(b, root.resolve("b/build.gradle.kts").readText())
+                } finally {
+                    compose.runOnIdle { show.value = false }
+                    compose.waitForIdle()
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+}

@@ -37,7 +37,7 @@ private fun gradleTokens(source: String): List<GradleToken> = buildList {
                 i = if (end >= 0) end + 2 else source.length
                 add(GradleToken("", start, i))
             }
-            c == '/' && lastOrNull()?.contents?.let { it in setOf("=", "~", "(", "[", ",", "return") } == true -> {
+            c == '/' && lastOrNull()?.contents in setOf("=", "~", "(", "[", ",", "return") -> {
                 val start = i++
                 while (i < source.length && source[i] != '/') {
                     if (source[i] == '\\' && i + 1 < source.length) i += 2 else i++
@@ -101,7 +101,7 @@ internal fun gradleLiteralUses(path: String, source: String): List<GradleLiteral
                         tokens.getOrNull(index - 1)?.contents == "."
                     ) return@forEachIndexed
                     val startsCall = tokens.getOrNull(index + 1)?.let { it.contents == "(" && !it.quoted } == true
-                    val literal = tokens.getOrNull(index + (if (startsCall) 2 else 1))?.takeIf { it.quoted }
+                    val literal = tokens.getOrNull(index + if (startsCall) 2 else 1)?.takeIf { it.quoted }
                         ?: return@forEachIndexed
                     if (startsCall) {
                         val close = tokens.getOrNull(index + 3)
@@ -121,7 +121,9 @@ internal fun alignGradleLiteralVersions(
     files: Map<String, String>, target: String, version: String,
 ): List<Revision> {
     val artifact = coordinate.matchEntire(target)?.groupValues?.get(1) ?: target
-    require(gradleArtifact.matches(artifact) && fixedVersion.matches(version)) { "Enter group:artifact and a fixed version" }
+    require(gradleArtifact.matches(artifact) && fixedVersion.matches(version) &&
+        !version.contains("SNAPSHOT", ignoreCase = true) && !version.startsWith("latest.", ignoreCase = true)
+    ) { "Enter group:artifact and a fixed version" }
     val uses = files.flatMap { (path, source) -> gradleLiteralUses(path, source) }.filter { it.artifact == artifact }
     require(uses.map { it.version }.distinct().size > 1) { "No mixed literal versions found for $artifact in supported Gradle calls" }
     val changed = uses.filter { it.version != version }.groupBy(GradleLiteralUse::path)
