@@ -143,5 +143,5 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
             store.apply(preview)
             message = "Applied to " + screen.title.lowercase() + "."
         }, enabled = preview != store[screen]) { Text("Apply to screen") }
-    }, dismissButton = { TextButton(onClick = close) { Text("Close") } })
+    }, dismissButton = { TextButton(onClick = close, modifier = Modifier.testTag("astra-designer-close")) { Text("Close") } })
 }

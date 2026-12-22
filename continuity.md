@@ -341,7 +341,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 
 | # | Item | Status | Evidence and limits |
 |---:|---|---|---|
-| 1 | Interactive AstraBot | Implemented, verification pending | Chat robot opens current model, tools and permissions; UiTest change in this batch. |
+| 1 | Interactive AstraBot | Implemented | Chat robot opens current model, tools and permissions, validated by Android CI on 8114674. |
 | 2 | Emotion engine | Partial | AstraBot uses local browsing, edit, composing and idle signals; active AI takes priority. Some active task labels still derive from status text. |
 | 3 | Voice conversations | Partial | AiChatScreen speech input; no bidirectional session. |
 | 4 | Floating AstraBot | Partial | FloatingAiAssistantButton.kt is draggable; not the configurable chat character. |
@@ -364,10 +364,10 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 21 | Interactive tool timeline | Partial | ChatTrace and live actions expose results; not every operation has duration, diff and per-agent grouping. |
 | 22 | Live code diff streaming | Partial | LiveReply.kt streaming and ChatWorkspace.kt post-action diffs; not real-time patch streaming. |
 | 23 | Chat checkpoints | Partial | ChatWorkspace.kt snapshots and ProjectRevisions.kt; no atomic thread-plus-project restore. |
-| 24 | Branching conversations | Implemented, verification pending | Local chat message menu forks the selected prefix transactionally in the same workspace; keeps origin metadata and avoids replaying actions or charging duplicate usage. Project files are unchanged. |
+| 24 | Branching conversations | Implemented | Local chat message menu forks the selected prefix transactionally in the same workspace; keeps origin metadata and avoids replaying actions or charging duplicate usage. Project files are unchanged. |
 | 25 | Multi-model chat rooms | Partial | ChatTeams.kt receives parallel replies; not persistent interactive rooms. |
 | 26 | AI response comparison | Partial | ChatTeams.kt and Workbench debate; no normalized patch/test side-by-side. |
-| 27 | Chat-to-task conversion | Implemented, verification pending | Save as project task persists redacted message text per workspace; list, toggle completion, remove, or add to a draft. Nothing executes automatically. |
+| 27 | Chat-to-task conversion | Implemented | Save as project task persists redacted message text per workspace; list, toggle completion, remove, or add to a draft. Nothing executes automatically. |
 | 28 | Intelligent error cards | Partial | BuildProblems.kt and ChatPanels.kt expose bounded error details; no unified stack trace navigation. |
 | 29 | Context inspector | Partial | AstraBot actions displays redacted earlier chat excerpts supplied to the latest turn, scoped to the current conversation; provider wire, project/tool context and cross-session history are out of scope. |
 | 30 | Token and cost dashboard | Partial | AiConversationStore usage report groups saved replies by workspace/provider/model and labels estimates; no normalized agent-level pricing view. |
@@ -387,7 +387,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 44 | Agent capability registry | Partial | Local agents list enabled and approval-gated tools under consistent AstraCore requirements; provider runtime capability negotiation remains open. |
 | 45 | Agent recovery manager | Partial | AgentRecovery.kt and MissionRunner.kt resume checkpoints; no device lifecycle proof. |
 | 46 | Agent evaluation engine | Partial | AgentWorkbench.kt benchmarks and Mission.kt check evidence; no acceptance framework across tasks. |
-| 47 | Agent versioning | Implemented, verification pending | Local Agent editor keeps five prior revisions, compares steps, and restores through a new revision that does not inherit approval. Built-ins remain read-only. |
+| 47 | Agent versioning | Implemented | Local Agent editor keeps five prior revisions, compares steps, and restores through a new revision that does not inherit approval. Built-ins remain read-only. |
 | 48 | Agent workflow templates | Partial | AgentWorkbench.kt flow recipes; broader reusable starter collection unverified. |
 | 49 | Agent execution isolation | Partial | Workers stage bounded immutable overlays and receive only redacted prerequisite diffs before coordinated guarded writes; independent executable worktrees remain open. |
 | 50 | Agent activity dashboard | Partial | AgentPanel.kt and AgentBenchPanel.kt provide scoped timelines; no unified live dashboard. |
@@ -402,9 +402,9 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 59 | Autonomous release assistant | Partial | ReleaseDesk.kt and ReleaseProject.kt provide guarded signing/validation. BuiltAppPreview checks visible installed version and signer before updating. Full automated release handoff remains open. |
 | 60 | AI project health monitor | Partial | ProjectChecks.kt and Workbench provide on-demand checks; no durable ongoing monitor. |
 | — | AstraCore | Partial | Chat, local agent and development gates share tool grant requirements and availability; independent build/browser/worker transports still need adapters. |
-| — | AstraForge | Partial | MissionRunner.kt and ProjectStarter.kt scaffold and verify supported local targets; remote/phone end-to-end remains open. |
-| — | AstraLab | Partial | TestBench.kt, MissionDevice.kt and VisualStudio.kt provide test/report primitives; no unified end-to-end evidence on a physical device. |
-| — | Hierarchical AI memory | Partial | Chat history layers implemented in ThreadMemory.kt; standalone project knowledge and inspector still missing. |
+| — | AstraForge | Partial | Supported missions scaffold and verify local targets, then can preview or export checksum-verified Android artifacts. Physical-phone and authorized remote end-to-end checks remain open. |
+| — | AstraLab | Partial | Unit/test reports and guarded ADB journey require verified APK bytes, an actual foreground launch and expected UI labels; visual/platform integration and physical handset checks remain open. |
+| — | Hierarchical AI memory | Partial | Redacted transcript layers, session inspector and opt-in encrypted project decisions are wired. Automatic architecture extraction and semantic retrieval remain open. |
 
 Verify each batch against the exact commit's CI and list limitations in this file. Do not treat a debug APK as a signed-update replacement without package, version and certificate checks.
 
@@ -433,3 +433,5 @@ Open AstraBot actions → AstraBot UI Designer, or Settings → Workspace contro
 Workspace controls store toolbar Tab indentation, Explorer default sort and dotfile visibility, interactive terminal font/scrollback/quick keys, chat reply token labels, and idle gestures. Terminal scrollback applies to a new session; existing session state is kept. UI zoom does not shrink touch targets or reduce Android’s larger-font accessibility setting.
 
 Mission evidence now rechecks the installed standalone APK hash on the authorized test device before launching it. A completed mission can explicitly open its checksum-verified APK in the normal Android preview flow, and artifact export stages verified bytes before opening the chosen destination. Device policies can prevent reading an installed APK for verification; such runs do not count as verified. Physical ARM64 build/install/launch still requires real-device testing.
+
+The original 60-item ledger records four implemented items, 55 partial items and one open item. The four implemented items passed their integrated baseline on `8114674`; later changes use their own exact-revision workflows. All four shared system rows remain partial.
