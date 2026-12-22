@@ -399,7 +399,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 56 | Visual workflow automation | Partial | The Agent Workflow editor loads draft templates, shows prerequisites, and reorders/removes steps without rewriting dependency meaning; no general trigger graph. |
 | 57 | Local environment manager | Partial | BuildProfiles.kt, PhoneRuntime.kt and optional configured workers; no per-project environment isolation proof. |
 | 58 | Smart build accelerator | Partial | Build history and input baselines exist; no verified reusable artifact cache for arbitrary projects. |
-| 59 | Autonomous release assistant | Partial | ReleaseDesk.kt and ReleaseProject.kt provide guarded signing/validation. BuiltAppPreview checks visible installed version and signer before updating. Full automated release handoff remains open. |
+| 59 | Autonomous release assistant | Partial | ReleaseDesk.kt and ReleaseProject.kt provide guarded signing/validation. BuiltAppPreview checks visible installed version and signer before updating. The reviewed preview APK can export package/version, exact checksum, visible installed compatibility and candidate signing certificate fingerprints. Full automated release handoff remains open. |
 | 60 | AI project health monitor | Partial | On-demand build, test and lint evidence retains 12 encrypted project snapshots and compares equivalent check contracts. No scheduled scanning or arbitrary auto-repair. |
 | — | AstraCore | Partial | Chat, workflows and development tools share explicit grants and now retain typed blocked/declined/invalid records without raw arguments. Other provider/native adapters and full universal audit still remain. |
 | — | AstraForge | Partial | Supported missions scaffold and verify local targets, then can preview or export checksum-verified Android artifacts. Physical-phone and authorized remote end-to-end checks remain open. |
@@ -460,3 +460,4 @@ Agent workflow editing can now load guarded read-only templates and reorder inde
 - Private device inspect commands use a distinct executor. The local result is available to the feature, but terminal/activity logs see only generic purpose and outcome, including on errors.
 
 - In **Workbench → Project map**, scan the current project, pick a symbol and tap **References**. Tap an occurrence to open its source line. Results are lexical suggestions, not compiler-resolved references.
+- In **Preview built app**, select a signed standalone APK and tap **Export APK review** to save a local integrity and update-compatibility report before installing. Android still makes the final install decision.

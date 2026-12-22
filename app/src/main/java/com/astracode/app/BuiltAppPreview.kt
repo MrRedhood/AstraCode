@@ -45,6 +45,33 @@ internal enum class PreviewUpdate(val explanation: String, val blocked: Boolean 
     DifferentSigner("This build has a different signing certificate. Keep the existing install and use a compatible signing key or a different app ID.", true),
 }
 
+internal fun apkReviewReport(
+    packageName: String,
+    version: String,
+    digest: String,
+    size: Long,
+    identity: PreviewIdentity,
+    update: PreviewUpdate,
+): String = buildString {
+    fun field(value: String) = value.take(200).map { character ->
+        if (character.isISOControl() || Character.getType(character) in setOf(
+                Character.FORMAT.toInt(), Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt(),
+            )) ' ' else character
+    }.joinToString("").trim()
+    appendLine("AstraCode APK review")
+    appendLine("Review only. Android still makes the final install decision.")
+    appendLine("Package: " + field(packageName))
+    appendLine("Version name: " + field(version))
+    appendLine("Version code: " + identity.versionCode)
+    appendLine("Bytes: " + size)
+    appendLine("APK SHA-256: " + digest)
+    appendLine("Visible installed app: " + update.explanation)
+    appendLine("Candidate signing certificate SHA-256:")
+    if (identity.signers.isEmpty()) appendLine("Not available")
+    else identity.signers.sorted().forEach { appendLine(it) }
+    appendLine("This report does not install, sign, publish, or declare the APK trusted.")
+}
+ 
 internal fun previewUpdate(candidate: PreviewIdentity, existing: PreviewIdentity?): PreviewUpdate {
     if (existing == null) return PreviewUpdate.NoVisibleInstall
     if (candidate.versionCode < existing.versionCode) return PreviewUpdate.Older
@@ -148,6 +175,7 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var installing by remember { mutableStateOf(false) }
+    var pendingReport by remember { mutableStateOf<String?>(null) }
     DisposableEffect(app) {
         val staged = app?.file
         onDispose { staged?.delete() }
@@ -186,6 +214,16 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) choose { requireNotNull(context.contentResolver.openInputStream(uri)) }
+    }
+    val saveReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val report = pendingReport
+        pendingReport = null
+        if (uri != null && report != null) work {
+            withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(report) }
+            }
+            message = "APK review report saved."
+        }
     }
     val installer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         installing = false
@@ -243,6 +281,10 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
         Note("SHA-256 · " + item.digest)
         Note("Version code · " + item.identity.versionCode)
         Note(update.explanation)
+        TextButton({
+            pendingReport = apkReviewReport(item.packageName, item.version, item.digest, item.file.length(), item.identity, update)
+            saveReport.launch("AstraCode-APK-review.txt")
+        }, enabled = !busy && !installing) { Text("Export APK review") }
         Button({ work {
             update = withContext(Dispatchers.IO) {
                 previewUpdate(item.identity, installedPreviewIdentity(context, item.packageName))

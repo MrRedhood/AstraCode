@@ -43,6 +43,7 @@ class BuiltAppPreviewUiTest {
                 compose.onNodeWithText("Matches the visible installed signing certificate", substring = true).assertExists()
                 compose.onNodeWithText("Install and launch").performScrollTo().assertIsEnabled()
                 compose.onNodeWithText("Launch build").assertIsEnabled()
+                compose.onNodeWithText("Export APK review").performScrollTo().assertIsEnabled()
             }
         } finally { root.deleteRecursively() }
     }
