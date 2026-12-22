@@ -15,6 +15,7 @@ import com.astracode.ui.screens.FileOrder
 
 internal data class AstraWorkspaceOptions(
     val tabSpaces: Int = 0,
+    val compactMinimap: Boolean = false,
     val explorerSort: FileOrder = FileOrder.DEFAULT,
     val explorerDotfiles: Boolean = true,
     val terminalFont: Int = 14,
@@ -28,6 +29,7 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
     private val key = "astra-workspace-ui:$workspace:"
     var options by mutableStateOf(AstraWorkspaceOptions(
         tabSpaces = prefs.getInt(key + "tab",0).takeIf { it in listOf(0,2,4,8) } ?: 0,
+        compactMinimap = prefs.getBoolean(key + "compact-minimap",false),
         explorerSort = FileOrder.entries.firstOrNull { it.name == prefs.getString(key + "sort",null) } ?: FileOrder.DEFAULT,
         explorerDotfiles = prefs.getBoolean(key + "dotfiles",true),
         terminalFont = prefs.getInt(key + "font",14).coerceIn(10,24),
@@ -41,7 +43,8 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
     fun save(value: AstraWorkspaceOptions) {
         require(value.tabSpaces in listOf(0,2,4,8) && value.terminalFont in 10..24 &&
             value.terminalScrollback in listOf(1000,3000,5000))
-        prefs.edit().putInt(key + "tab",value.tabSpaces).putString(key + "sort",value.explorerSort.name)
+        prefs.edit().putBoolean(key + "compact-minimap",value.compactMinimap)
+            .putInt(key + "tab",value.tabSpaces).putString(key + "sort",value.explorerSort.name)
             .putBoolean(key + "dotfiles",value.explorerDotfiles).putInt(key + "font",value.terminalFont)
             .putInt(key + "scrollback",value.terminalScrollback).putBoolean(key + "keys",value.terminalQuickKeys)
             .putBoolean(key + "tokens",value.chatTokens).putBoolean(key + "idle",value.idleGestures).apply()
@@ -61,6 +64,9 @@ internal fun AstraWorkspaceOptionsPanel(settings: AstraWorkspaceSettings, openDe
                 FilterChip(options.tabSpaces == count, { save(options.copy(tabSpaces = count)) },
                     { Text(if (count == 0) "Tab" else "$count spaces") })
             }
+        }
+        WorkspaceOptionToggle("Show minimap on phones", options.compactMinimap, "settings-compact-minimap") {
+            save(options.copy(compactMinimap = it))
         }
         Text("File explorer", style = MaterialTheme.typography.titleSmall)
         Text("Default sort", style = MaterialTheme.typography.bodySmall)

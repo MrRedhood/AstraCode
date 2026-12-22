@@ -33,7 +33,8 @@ internal fun EditorFrame(
     path: String, text: String, caret: Int, standalone: Boolean,
     shellLog: String, buildLog: String, diagnostics: List<BuildDiagnostic>,
     openIssue: (BuildDiagnostic) -> Unit, go: (Destination) -> Unit,
-    jump: (Int) -> Unit, sourceTools: () -> Unit, explorer: @Composable () -> Unit, editor: @Composable () -> Unit,
+    jump: (Int) -> Unit, sourceTools: () -> Unit, compactMinimap: Boolean = false,
+    explorer: @Composable () -> Unit, editor: @Composable () -> Unit,
 ) {
     var showTree by rememberSaveable { mutableStateOf(true) }
     var panel by rememberSaveable { mutableIntStateOf(0) }
@@ -41,6 +42,7 @@ internal fun EditorFrame(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 680.dp && !standalone
         val room = maxHeight >= 460.dp
+        val showMinimap = wide || (compactMinimap && maxWidth >= 320.dp)
         val dockHeight = (maxHeight * .30f).coerceIn(132.dp,260.dp)
         val treeWidth = (maxWidth * .22f).coerceIn(170.dp,290.dp)
         Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 3.dp),
@@ -55,7 +57,7 @@ internal fun EditorFrame(
                     if (wide && showTree) Box(Modifier.width(treeWidth).fillMaxHeight()) { explorer() }
                     Row(Modifier.weight(1f).fillMaxHeight().glass(radius = 11)) {
                         Box(Modifier.weight(1f)) { editor() }
-                        if (wide && text.length in 1..160_000) CodeMap(text,caret,jump)
+                        if (showMinimap && text.length in 1..160_000) CodeMap(text,caret,jump)
                     }
                     if (wide && room) {
                         Column(Modifier.glass().padding(vertical = 3.dp)) {

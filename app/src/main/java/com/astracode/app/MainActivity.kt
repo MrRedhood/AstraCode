@@ -4460,6 +4460,7 @@ private fun FileManagementScreen(
                             terminalOutput, buildOutput, buildDiagnostics, ::openBuildProblem, ::navigate,
                             jump = { goToLineRequest = SourceJump(panelPath, it, documentId = panelDocumentId) },
                             sourceTools = { studioPage = StudioPage.SOURCE },
+                            compactMinimap = uiOptions.compactMinimap,
                             explorer = { key(refreshKey) { renderTree(true) } }) {
                             key(panelKey) {
                             AstraScreenDesign(designStore[DesignScreen.Editor]) { EditorPanel(

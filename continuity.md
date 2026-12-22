@@ -375,7 +375,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 32 | Intelligent code completion | Partial | CodeCompletion.kt provides editor suggestions; no full language-server parity. |
 | 33 | Real-time error detection | Partial | BuildProblems.kt reports compiler diagnostics; no comprehensive real-time LSP. |
 | 34 | Split editor | Partial | WorkWindows.kt and editor tools support multiple views; simultaneous responsive panes need verification. |
-| 35 | Code minimap | Partial | Wide editor map now supports tap/drag, an accessible line range, and tracks the selection. Phone layouts and source above the map safety cap still use editor navigation. |
+| 35 | Code minimap | Implemented | Interactive wide-editor minimap with an opt-in phone setting, tap/drag navigation, accessible line selection and tracking for bounded text files. |
 | 36 | Visual Git history | Partial | ProjectHistory.kt and SourceControl.kt show entries; graph visualization remains unverified. |
 | 37 | Dependency conflict resolver | Partial | BuildProblems.kt and Mission.kt selected dependency diagnosis/retry; no general resolver. |
 | 38 | Automatic project migration | Partial | BuildProfiles.kt and ProjectChecks.kt existing setup/compatibility; no verified migration workflow. |

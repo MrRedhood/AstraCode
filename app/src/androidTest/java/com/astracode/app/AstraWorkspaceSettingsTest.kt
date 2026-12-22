@@ -37,7 +37,7 @@ class AstraWorkspaceSettingsTest {
         prefs.edit().clear().commit()
         val first = AstraWorkspaceSettings(prefs, "first")
         assertEquals(AstraWorkspaceOptions(), first.options)
-        val set = first.options.copy(tabSpaces = 4, explorerSort = FileOrder.NAME, explorerDotfiles = false,
+        val set = first.options.copy(tabSpaces = 4, compactMinimap = true, explorerSort = FileOrder.NAME, explorerDotfiles = false,
             terminalScrollback = 5000, terminalFont = 17, terminalQuickKeys = false, chatTokens = false, idleGestures = false)
         first.save(set)
         assertEquals(set, AstraWorkspaceSettings(prefs, "first").options)
