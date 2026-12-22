@@ -20,13 +20,25 @@ class AstraUiDesignTest {
     @Test fun moveShowAndHideNeverRemoveEssentialSemantics() {
         val editor = ScreenDesign(DesignScreen.Editor)
         val moved = localDesignRequest(editor, "move Find or replace before Snippets")
-        assertEquals(listOf("find", "snippets", "source"), moved.order)
+        assertEquals(listOf("find", "snippets", "source", "save"), moved.order)
         val hidden = localDesignRequest(moved, "hide Snippets")
         assertEquals(listOf("find", "source"), hidden.visibleOrder)
         assertEquals(moved.order, hidden.order)
         assertEquals(moved, localDesignRequest(hidden, "add Snippets"))
         assertTrue(runCatching { localDesignRequest(editor, "remove Find or replace") }.isFailure)
         assertTrue(runCatching { localDesignRequest(editor, "hide nonexistent") }.isFailure)
+    }
+
+    @Test fun addShowsAnExistingShortcutAndPreservesStoredVersionOneDesigns() {
+        val initial = ScreenDesign(DesignScreen.Editor)
+        assertFalse("save" in initial.visibleOrder)
+        assertTrue("save" in localDesignRequest(initial, "add Save file").visibleOrder)
+        assertFalse("save" in localDesignRequest(initial.visible("save", true), "hide Save file").visibleOrder)
+        val legacy = """{"version":1,"screen":"Editor","zoom":110,"spacing":"Roomy","palette":"Mint","order":["find","snippets","source"],"labels":{},"hidden":["snippets"]}"""
+        val imported = ScreenDesign.decode(legacy, DesignScreen.Editor)
+        assertEquals(110, imported.zoom)
+        assertEquals(listOf("find", "source"), imported.visibleOrder)
+        assertEquals(setOf("snippets", "save"), imported.hidden)
     }
 
     @Test fun designRoundTripsAndRejectsUnexpectedOrMissingControls() {

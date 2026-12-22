@@ -176,6 +176,24 @@ internal class ExtensionShelf(context: Context, workspace: String) {
         check(installed.any { it.digest == ext.digest }) { "Extension failed verification after install" }
     }
 
+    suspend fun installGenerated(draft: SnippetPluginDraft, cache: File) = writing.withLock {
+        val staged = withContext(Dispatchers.IO) {
+            val temporary = File.createTempFile("snippet-", ".tmp", cache)
+            val target = File(cache, temporary.name + "-" + draft.filename)
+            try {
+                temporary.writeText(draft.artifact())
+                val extension = temporary.inputStream().use { DeveloperExtensions.parse(draft.filename, it) }
+                check(extension.skill == null && extension.snippets.size == 1)
+                check(temporary.renameTo(target)) { "Could not stage the snippet" }
+                extension to target
+            } finally {
+                temporary.delete()
+            }
+        }
+        try { install(staged.first, staged.second) }
+        finally { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { staged.second.delete() } }
+    }
+
     suspend fun remove(item: DeveloperExtension) {
         require(item !in DeveloperExtensions.bundled)
         withContext(Dispatchers.IO) {
@@ -201,6 +219,7 @@ internal fun ExtensionsPanel(shelf: ExtensionShelf) {
     val scope = rememberCoroutineScope()
     var staged by remember { mutableStateOf<Pair<DeveloperExtension, File>?>(null) }
     var detail by remember { mutableStateOf<DeveloperExtension?>(null) }
+    var generator by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             runCatching { shelf.inspect(context, uri) }.onSuccess { staged = it }
@@ -214,6 +233,8 @@ internal fun ExtensionsPanel(shelf: ExtensionShelf) {
     OutlinedButton({ picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth().testTag("import-extension")) {
         Text("Import extension or skill")
     }
+    OutlinedButton({ generator = true }, Modifier.fillMaxWidth().testTag("snippet-plugin-generator")) { Text("Generate snippet plugin") }
+    if (generator) SnippetPluginGenerator(shelf) { generator = false }
     Note("VSIX snippets, .code-snippets, SKILL.md or a skill ZIP. Imported code never runs automatically.")
     shelf.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     var search by remember { mutableStateOf("") }

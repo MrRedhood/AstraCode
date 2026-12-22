@@ -13,12 +13,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
-internal enum class DesignScreen(val title: String, val controls: Map<String, String>, val essential: Set<String>) {
-    Editor("Editor", linkedMapOf("snippets" to "Snippets", "source" to "Source tools", "find" to "Find or replace"), setOf("find")),
-    Explorer("File explorer", linkedMapOf("new_file" to "New file", "new_folder" to "New folder"), setOf("new_file")),
+internal enum class DesignScreen(
+    val title: String, val controls: Map<String, String>, val essential: Set<String>,
+    val defaultHidden: Set<String> = emptySet(),
+) {
+    Editor("Editor", linkedMapOf("snippets" to "Snippets", "source" to "Source tools", "find" to "Find or replace",
+        "save" to "Save file"), setOf("find"), setOf("save")),
+    Explorer("File explorer", linkedMapOf("new_file" to "New file", "new_folder" to "New folder",
+        "open_file" to "Open device file", "saved" to "Saved documents"), setOf("new_file"), setOf("open_file", "saved")),
     Terminal("Terminal", linkedMapOf("quick" to "Quick Run", "tasks" to "Tasks", "logs" to "Logs", "termux" to "Termux"), setOf("quick", "termux")),
     Chat("Chat", linkedMapOf("search" to "Search messages", "activity" to "Chat activity", "connection" to "Provider connection",
-        "settings" to "AI settings", "browser" to "Browser", "close" to "Close AI chat"), setOf("settings", "close")),
+        "settings" to "AI settings", "browser" to "Browser", "close" to "Close AI chat", "new_chat" to "New chat"),
+        setOf("settings", "close"), setOf("new_chat")),
 }
 
 internal enum class DesignPalette { Original, Mint, Lavender, Amber, HighContrast }
@@ -31,7 +37,7 @@ internal data class ScreenDesign(
     val zoom: Int = 100,
     val palette: DesignPalette = DesignPalette.Original,
     val spacing: DesignSpacing = DesignSpacing.Standard,
-    val hidden: Set<String> = emptySet(),
+    val hidden: Set<String> = screen.defaultHidden,
 ) {
     init {
         require(order.size == screen.controls.size && order.toSet() == screen.controls.keys) { "Keep every supported control exactly once" }
@@ -57,7 +63,7 @@ internal data class ScreenDesign(
         else labels + (id to text))
 
     fun encode(): String = JSONObject()
-        .put("version", 1).put("screen", screen.name).put("zoom", zoom)
+        .put("version", 2).put("screen", screen.name).put("zoom", zoom)
         .put("spacing", spacing.name).put("palette", palette.name)
         .put("order", JSONArray(order)).put("labels", JSONObject(labels)).put("hidden", JSONArray(hidden.toList())).toString()
 
@@ -71,15 +77,20 @@ internal data class ScreenDesign(
             require(data.keys().asSequence().toSet() == setOf("version", "screen", "zoom", "spacing", "palette", "order", "labels", "hidden")) {
                 "Unexpected design fields"
             }
-            require(data.get("version") == 1 && data.get("screen") == expected.name) { "Proposal belongs to a different screen or format" }
+            val version = data.get("version") as? Int ?: error("Invalid design format")
+            require(version in 1..2 && data.get("screen") == expected.name) { "Proposal belongs to a different screen or format" }
+            val expectedIds = if (version == 1) expected.controls.keys - expected.defaultHidden else expected.controls.keys
             val rawOrder = data.getJSONArray("order")
-            require(rawOrder.length() == expected.controls.size)
-            val order = List(rawOrder.length()) { rawOrder.get(it) as? String ?: error("Invalid control ID") }
+            require(rawOrder.length() == expectedIds.size)
+            val original = List(rawOrder.length()) { rawOrder.get(it) as? String ?: error("Invalid control ID") }
+            require(original.toSet() == expectedIds) { "Keep every supported control exactly once" }
+            val order = original + if (version == 1) expected.defaultHidden else emptySet()
             val rawLabels = data.getJSONObject("labels")
             val labels = rawLabels.keys().asSequence().associateWith { rawLabels.get(it) as? String ?: error("Invalid label") }
             val hidden = data.getJSONArray("hidden")
             require(hidden.length() <= expected.controls.size)
-            val hiddenIds = List(hidden.length()) { hidden.get(it) as? String ?: error("Invalid control ID") }.toSet()
+            val hiddenIds = List(hidden.length()) { hidden.get(it) as? String ?: error("Invalid control ID") }.toSet() +
+                if (version == 1) expected.defaultHidden else emptySet()
             return ScreenDesign(expected, order, labels, data.get("zoom") as? Int ?: error("Zoom must be an integer"),
                 DesignPalette.valueOf(data.getString("palette")), DesignSpacing.valueOf(data.getString("spacing")), hiddenIds)
         }

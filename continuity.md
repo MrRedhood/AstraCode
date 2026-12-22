@@ -388,19 +388,19 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 45 | Agent recovery manager | Partial | AgentRecovery.kt and MissionRunner.kt resume checkpoints; no device lifecycle proof. |
 | 46 | Agent evaluation engine | Partial | AgentWorkbench.kt benchmarks and Mission.kt check evidence; no acceptance framework across tasks. |
 | 47 | Agent versioning | Implemented | Local Agent editor keeps five prior revisions, compares steps, and restores through a new revision that does not inherit approval. Built-ins remain read-only. |
-| 48 | Agent workflow templates | Partial | AgentWorkbench.kt flow recipes; broader reusable starter collection unverified. |
+| 48 | Agent workflow templates | Partial | Local draft templates for workspace inventory and TODO review are editable and require existing approvals when run; broader presets remain open. |
 | 49 | Agent execution isolation | Partial | Workers stage bounded immutable overlays and receive only redacted prerequisite diffs before coordinated guarded writes; independent executable worktrees remain open. |
 | 50 | Agent activity dashboard | Partial | AgentPanel.kt and AgentBenchPanel.kt provide scoped timelines; no unified live dashboard. |
 | 51 | AI app factory | Partial | ProjectStarter.kt and MissionRunner.kt can scaffold and run a bounded mission; no multi-app pipeline. |
 | 52 | Screenshot-to-app engine | Partial | VisualStudio.kt and PreviewJourney.kt provide device/visual checks; screenshot-to-source fidelity unverified. |
 | 53 | Voice-to-app development | Partial | AiChatScreen speech capture; no end-to-end voice mission lifecycle. |
 | 54 | Autonomous bug hunter | Partial | ProjectChecks.kt and ProjectAutomation.kt cover bounded defensive checks; no continuous verified proposed-fix service. |
-| 55 | AI plugin generator | Open | ExtensionShelf.kt imports extensions; no verified generator. |
-| 56 | Visual workflow automation | Partial | AgentWorkbench.kt and ProjectAutomation.kt store workflows; no graph editor. |
+| 55 | AI plugin generator | Partial | The template generator exports and installs VS Code-compatible snippets, with offline descriptions and optional validated model proposals. No executable plugin generation or auto-enabling. |
+| 56 | Visual workflow automation | Partial | The Agent Workflow editor loads draft templates, shows prerequisites, and reorders/removes steps without rewriting dependency meaning; no general trigger graph. |
 | 57 | Local environment manager | Partial | BuildProfiles.kt, PhoneRuntime.kt and optional configured workers; no per-project environment isolation proof. |
 | 58 | Smart build accelerator | Partial | Build history and input baselines exist; no verified reusable artifact cache for arbitrary projects. |
 | 59 | Autonomous release assistant | Partial | ReleaseDesk.kt and ReleaseProject.kt provide guarded signing/validation. BuiltAppPreview checks visible installed version and signer before updating. Full automated release handoff remains open. |
-| 60 | AI project health monitor | Partial | ProjectChecks.kt and Workbench provide on-demand checks; no durable ongoing monitor. |
+| 60 | AI project health monitor | Partial | On-demand build, test and lint evidence retains 12 encrypted project snapshots and compares equivalent check contracts. No scheduled scanning or arbitrary auto-repair. |
 | — | AstraCore | Partial | Chat, local agent and development gates share tool grant requirements and availability; independent build/browser/worker transports still need adapters. |
 | — | AstraForge | Partial | Supported missions scaffold and verify local targets, then can preview or export checksum-verified Android artifacts. Physical-phone and authorized remote end-to-end checks remain open. |
 | — | AstraLab | Partial | Unit/test reports and guarded ADB journey require verified APK bytes, an actual foreground launch and expected UI labels; visual/platform integration and physical handset checks remain open. |
@@ -434,4 +434,10 @@ Workspace controls store toolbar Tab indentation, Explorer default sort and dotf
 
 Mission evidence now rechecks the installed standalone APK hash on the authorized test device before launching it. A completed mission can explicitly open its checksum-verified APK in the normal Android preview flow, and artifact export stages verified bytes before opening the chosen destination. Device policies can prevent reading an installed APK for verification; such runs do not count as verified. Physical ARM64 build/install/launch still requires real-device testing.
 
-The original 60-item ledger records four implemented items, 55 partial items and one open item. The four implemented items passed their integrated baseline on `8114674`; later changes use their own exact-revision workflows. All four shared system rows remain partial.
+The original 60-item ledger records four implemented items and 56 partial items (including the bounded generator scaffold). The four implemented items passed their integrated baseline on `8114674`; later changes use their own exact-revision workflows. All four shared system rows remain partial.
+
+Project health history compares recorded outcomes against runs using the same configured checks; stores bounded encrypted counts/hashes/pass-fail only, no raw commands/logs. The offline designer can add hidden-by-default shortcuts for already-existing Save file, Open device file, Saved documents, and New chat actions without removing features or changing defaults. Older designs are migrated safely.
+
+Extensions → Generate snippet plugin creates real .code-snippets packages from supported templates. Preview, export and install locally; packs remain disabled until the user explicitly enables them and inserts a snippet. Optional model proposals can select only a known template, a bounded title and a plain prefix. They cannot supply a body, plugins with executable code, network hooks or permission requests. Copying a proposal prompt does not send it.
+
+Agent workflow editing can now load guarded read-only templates and reorder independent steps while preserving prerequisite links, numbering and approval choices. Removing a prerequisite is refused until dependents are removed. Loading or editing a workflow does not execute it.

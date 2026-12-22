@@ -185,8 +185,20 @@ internal fun FilesScreen(
                     design.visibleOrder.forEach { id ->
                         DropdownMenuItem(
                             text = { Text(design.label(id)) },
-                            onClick = { createMenuExpanded = false; if (id == "new_file") onNewFile() else onNewFolder() },
-                            modifier = Modifier.testTag(if (id == "new_file") "new-file-button" else "new-folder-button"),
+                            onClick = {
+                                createMenuExpanded = false
+                                when (id) {
+                                    "new_file" -> onNewFile()
+                                    "new_folder" -> onNewFolder()
+                                    "open_file" -> onOpenStandaloneFile()
+                                    "saved" -> onManageSavedDocuments()
+                                }
+                            },
+                            modifier = Modifier.testTag(when (id) {
+                                "new_file" -> "new-file-button"
+                                "new_folder" -> "new-folder-button"
+                                else -> "explorer-shortcut-" + id
+                            }),
                         )
                     }
                 }

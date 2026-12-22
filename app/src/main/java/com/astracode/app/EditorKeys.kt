@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 internal fun EditorKeys(
     path: String, value: TextFieldValue, shelf: ExtensionShelf,
     onChange: (TextFieldValue) -> Boolean, sourceTools: () -> Unit, onFind: () -> Unit, onError: (String) -> Unit,
-    design: ScreenDesign = ScreenDesign(DesignScreen.Editor), tabSpaces: Int = 0,
+    design: ScreenDesign = ScreenDesign(DesignScreen.Editor), tabSpaces: Int = 0, onSaveShortcut: () -> Unit = {},
 ) {
     var showSnippets by remember(path) { mutableStateOf(false) }
     val selection = value.selection
@@ -34,9 +34,9 @@ internal fun EditorKeys(
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy((design.spacing.gap - DesignSpacing.Standard.gap).coerceAtLeast(0).dp)) {
             design.visibleOrder.forEach { id ->
-                val action: () -> Unit = when (id) { "snippets" -> ({ showSnippets = true }); "source" -> sourceTools; else -> onFind }
-                val icon = when (id) { "snippets" -> Icons.Filled.Extension; "source" -> Icons.Filled.AutoFixHigh; else -> Icons.Filled.Search }
-                val tag = when (id) { "snippets" -> "insert-snippet"; "source" -> "source-tools"; else -> "editor-find-action" }
+                val action: () -> Unit = when (id) { "snippets" -> ({ showSnippets = true }); "source" -> sourceTools; "save" -> onSaveShortcut; else -> onFind }
+                val icon = when (id) { "snippets" -> Icons.Filled.Extension; "source" -> Icons.Filled.AutoFixHigh; "save" -> Icons.Filled.Save; else -> Icons.Filled.Search }
+                val tag = when (id) { "snippets" -> "insert-snippet"; "source" -> "source-tools"; "save" -> "editor-save-shortcut"; else -> "editor-find-action" }
                 val description = if (id == "source") "Source tools and inline edit" else design.screen.controls.getValue(id)
                 if (id in design.labels) TextButton(action, Modifier.testTag(tag)) { Text(design.label(id)) }
                 else IconButton(action, Modifier.testTag(tag)) { Icon(icon, description) }

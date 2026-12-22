@@ -69,6 +69,7 @@ internal fun ChatBar(
                         "connection" -> connection
                         "settings" -> settings
                         "browser" -> browser
+                        "new_chat" -> newChat
                         else -> close
                     }
                     DropdownMenuItem({ Text(design.label(id) + if (notices && id == "activity") " •" else "") },

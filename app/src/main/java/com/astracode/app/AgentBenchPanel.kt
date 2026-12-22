@@ -91,6 +91,20 @@ internal fun Bench.agentPage() {
             val names=library.agents.map { it.name }
             var nodes by remember { mutableStateOf(emptyList<FlowNode>()) }
             var after by remember { mutableStateOf(setOf<Int>()) }
+            var flowFeedback by remember { mutableStateOf("") }
+            fun editGraph(change: () -> List<FlowNode>) {
+                runCatching(change).onSuccess {
+                    nodes = it
+                    after = if (it.isEmpty()) emptySet() else setOf(it.size)
+                    flowFeedback = ""
+                }.onFailure { flowFeedback = it.message ?: "Could not edit workflow" }
+            }
+            Note("Templates load a draft. Running still requires the existing tools and approvals.")
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                starterWorkflows.forEach { (label, template) ->
+                    button("Load $label") { nodes = template; after = setOf(template.size); flowFeedback = "" }
+                }
+            }
             val saved = cfg.keys.filter { it.startsWith("flow.") }.map { it.removePrefix("flow.") }.sorted()
             if (saved.isNotEmpty()) choices(saved,get("flowName")) { name ->
                 set("flowName",name)
@@ -100,11 +114,17 @@ internal fun Bench.agentPage() {
             input("flowName","Workflow name",48)
             nodes.forEachIndexed { i,n ->
                 Text("${i+1} · ${n.agent}"+(if (n.confirm) " · approval" else "")+(if (n.review) " · AI review" else ""))
-                Note(n.argument+" · after "+n.after.joinToString().ifEmpty { "start" })
+                val prerequisites = n.after.sorted().joinToString { id -> "$id · " + nodes[id-1].agent }.ifEmpty { "Start" }
+                Note(if (n.argument.isBlank()) "After: $prerequisites" else "Input: ${n.argument} · After: $prerequisites")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    button("Move step ${i+1} up", i > 0) { editGraph { moveWorkflowStep(nodes, i, i-1) } }
+                    button("Move step ${i+1} down", i < nodes.lastIndex) { editGraph { moveWorkflowStep(nodes, i, i+1) } }
+                    button("Remove step ${i+1}") { editGraph { removeWorkflowStep(nodes, i) } }
+                }
             }
+            if (flowFeedback.isNotBlank()) Note(flowFeedback)
             if (nodes.isNotEmpty()) {
-                button("Remove last") { nodes=nodes.dropLast(1);after=emptySet() }
-                Note("Select prerequisites. Failed prerequisites skip dependent steps.")
+                Note("Select prerequisites for the next step. Reordering retains dependencies; steps cannot move ahead of a prerequisite.")
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     nodes.indices.forEach { i ->
                         val index=i+1

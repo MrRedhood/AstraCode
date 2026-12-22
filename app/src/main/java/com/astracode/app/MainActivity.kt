@@ -8558,7 +8558,7 @@ private fun EditorPanel(
         }
         if (!readOnly && !showFindReplace && LocalAppearance.current.keys) {
             EditorKeys(path, editorFieldValue, shelf, ::commitEditorValue, sourceTools = sourceTools,
-                onFind = { showFindReplace = true }, onError = { editorToolMessage = it }, design = design, tabSpaces = tabSpaces)
+                onFind = { showFindReplace = true }, onError = { editorToolMessage = it }, design = design, tabSpaces = tabSpaces, onSaveShortcut = onSave)
         }
         Spacer(Modifier.height(2.dp))
         if (showFindReplace) {

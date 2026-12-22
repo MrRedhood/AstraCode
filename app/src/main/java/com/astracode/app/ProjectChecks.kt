@@ -115,10 +115,30 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
     var target by remember { mutableStateOf("app/build.gradle.kts") }
     var confirm by remember { mutableStateOf<List<LibraryUse>?>(null) }
     var snapshot by remember { mutableIntStateOf(1) }
+    var healthHistory by remember(run.workspace) { mutableStateOf<List<HealthSample>>(emptyList()) }
+    LaunchedEffect(run.workspace) {
+        healthHistory = withContext(Dispatchers.IO) { runCatching { readHealth(run.records.read("health-runs")["entries"]) }.getOrDefault(emptyList()) }
+    }
     @Composable fun action(title: String, block: suspend DevelopmentRun.() -> Unit) {
         OutlinedButton({ run.launch(owner,title,block) },enabled = idle) { Text(title) }
     }
-    Note("The health check runs the build and tests configured in Develop. Android projects also run lint and check for a release bundle.")
+    Note("Run trusted build/test commands from Develop. Android projects also run lint and check for a release bundle. Nothing runs on a schedule.")
+    if (healthHistory.isNotEmpty()) {
+        SectionHeading("Recent verification")
+        val evidence = healthHistory.first()
+        Note("Latest run · ${evidence.results.count { it.value }} of ${evidence.results.size} passed · project ${evidence.projectFingerprint.take(8)}")
+        healthChanges(healthHistory)?.let { (regressions, recovered) ->
+            if (regressions.isNotEmpty()) Note("New failures · " + regressions.joinToString())
+            if (recovered.isNotEmpty()) Note("Recovered · " + recovered.joinToString())
+            if (regressions.isEmpty() && recovered.isEmpty()) Note("Same outcome as the previous run of these checks.")
+        }
+        healthHistory.take(5).forEach { sample ->
+            val time = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sample.at))
+            Note("$time · " + sample.results.entries.joinToString(" · ") { (kind, ok) ->
+                kind.name + if (ok) " passed" else " failed"
+            })
+        }
+    }
     action("Run health check") {
         val files = withContext(Dispatchers.IO) { projectSources(storage) }
         val android = files.values.any { "com.android.application" in it }
@@ -127,14 +147,24 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
         report = resources(app) + "\n${files.size} eligible files · ${entries.size} direct dependencies\n" +
             "Mixed versions · " + conflicts.keys.joinToString().ifEmpty { "none detected" } +
             "\nEditor diagnostics · " + diagnostics.size
-        val checks = linkedMapOf("Build" to build,"Tests" to tests)
-        if (android) checks["Lint"] = "sh gradlew --max-workers=2 lintDebug"
-        var failed = false
+        val checks = linkedMapOf(HealthCheckKind.Build to build, HealthCheckKind.Tests to tests)
+        if (android) checks[HealthCheckKind.Lint] = "sh gradlew --max-workers=2 lintDebug"
+        val results = linkedMapOf<HealthCheckKind,Boolean>()
         for ((label,script) in checks) {
-            status = label
+            status = label.name
             val result = command(script)
-            report += "\n$label · " + if (result.ok) "Passed" else "Failed\n" + result.text.takeLast(850)
-            if (!result.ok) failed = true
+            results[label] = result.ok
+            report += "\n${label.name} · " + if (result.ok) "Passed" else "Failed\n" + result.text.takeLast(850)
+        }
+        healthHistory = withContext(Dispatchers.IO) {
+            val source = sourceFingerprint(files)
+            val contract = contentId(checks.entries.joinToString("\n") { (label, script) ->
+                label.name + "\u0000" + script
+            }.toByteArray())
+            val sample = HealthSample(System.currentTimeMillis(), source, contract, files.size, entries.size, conflicts.size, results)
+            val next = newerHealth(readHealth(records.read("health-runs")["entries"]), sample)
+            records.save("health-runs", mapOf("entries" to encodeHealth(next)))
+            next
         }
         if (android) {
             val root = (storage as? com.astracode.filesystem.FileManagementSystem)?.rootDirectory?.toFile()
@@ -142,7 +172,7 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
             report += if (exists == true) "\nRelease AAB found. Verify its signature before upload." else "\nNo default app release AAB found"
         }
         event(report)
-        check(!failed) { "Some checks failed. See the report." }
+        check(results.values.all { it }) { "Some checks failed. See the report." }
     }
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         action("Dependency graph") { report = withContext(Dispatchers.IO) { dependencyGraph(projectSources(storage)).take(24000) } }

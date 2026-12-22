@@ -46,10 +46,48 @@ internal fun parseFlow(text:String):List<FlowNode> {
         FlowNode(row.getString("agent"),row.getString("input"),deps,row.getBoolean("confirm"),row.optBoolean("review",false))
     }
 }
-internal fun flowText(steps:List<FlowNode>) = JSONArray(steps.map { it.encode() }).toString()
+internal fun flowText(steps:List<FlowNode>) = JSONArray(validateWorkflow(steps).map { it.encode() }).toString()
+
+internal fun validateWorkflow(steps: List<FlowNode>): List<FlowNode> {
+    require(steps.size <= 16) { "Use at most 16 agent steps" }
+    steps.forEachIndexed { i, step ->
+        require(step.agent.isNotBlank() && step.agent.length <= 48 && step.argument.length <= 1024)
+        require(step.after.all { it in 1..i }) { "A prerequisite must come before its dependent step" }
+    }
+    return steps
+}
+
+/** Renumber stable old indices without dropping or reassigning dependency edges. */
+private fun remapWorkflow(steps: List<FlowNode>, oldIds: List<Int>): List<FlowNode> {
+    val newIds = oldIds.withIndex().associate { (index, id) -> id to index + 1 }
+    return validateWorkflow(oldIds.map { id ->
+        val step = steps[id - 1]
+        step.copy(after = step.after.map { newIds[it] ?: error("Remove the dependent step first") }.toSet())
+    })
+}
+
+internal fun moveWorkflowStep(steps: List<FlowNode>, from: Int, to: Int): List<FlowNode> {
+    require(from in steps.indices && to in steps.indices)
+    val oldIds = (1..steps.size).toMutableList().apply { add(to, removeAt(from)) }
+    return remapWorkflow(validateWorkflow(steps), oldIds)
+}
+
+internal fun removeWorkflowStep(steps: List<FlowNode>, index: Int): List<FlowNode> {
+    require(index in steps.indices)
+    return remapWorkflow(validateWorkflow(steps), (1..steps.size).filterNot { it == index + 1 })
+}
+
+internal val starterWorkflows = linkedMapOf(
+    "Workspace inventory" to listOf(FlowNode("Navigator","",emptySet(),true),
+        FlowNode("Dependencies","",setOf(1),true)),
+    "Review TODOs" to listOf(FlowNode("Navigator","",emptySet(),true),
+        FlowNode("Code search","TODO",setOf(1),true), FlowNode("Debugger","",emptySet(),true)),
+)
+
 
 internal suspend fun DevelopmentRun.executeFlow(steps:List<FlowNode>):String {
     require(steps.isNotEmpty())
+    validateWorkflow(steps)
     val access = requireNotNull(latest).invoke()
     require(!prefs.getBoolean("chat-plan-$workspace",false)) { "Leave Plan mode to run workflows" }
     val agents = steps.map { step -> requireNotNull(shelf.library.agents.find { it.name==step.agent }) { "Missing agent · "+step.agent } }

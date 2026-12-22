@@ -48,6 +48,27 @@ class LocalAgentsUiTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun generatedPackPersistsButDoesNotEnableAnExtensionWithoutUserChoice() = runBlocking {
+        val id = java.util.UUID.randomUUID().toString()
+        val draft = SnippetPluginDraft(SnippetTemplate.KotlinTest, "Generated test", "test-" + id.take(8))
+        val shelf = ExtensionShelf(context, id)
+        shelf.reload()
+        try {
+            shelf.installGenerated(draft, context.cacheDir)
+            val reopened = ExtensionShelf(context, id)
+            reopened.reload()
+            val item = reopened.installed.single { it.snippets.any { snippet -> snippet.prefix == draft.prefix } }
+            assertFalse(reopened.selected(item))
+            reopened.toggle(item,true)
+            val snippet = reopened.active.flatMap { it.snippets }.single { it.prefix == draft.prefix }
+            assertTrue(snippet.expand("").first.contains("@Test fun example"))
+        } finally {
+            shelf.reload()
+            shelf.installed.firstOrNull { it.snippets.any { snippet -> snippet.prefix == draft.prefix } }
+                ?.let { shelf.remove(it) }
+        }
+    }
+
     @Test fun projectDecisionsReopenOnlyInTheirOwnWorkspace() {
         val id = java.util.UUID.randomUUID().toString()
         val memory = ProjectDecisionMemory(context, id)
