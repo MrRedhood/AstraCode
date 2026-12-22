@@ -75,7 +75,17 @@ internal class ThreadMemory(private val thread: String) {
         earlier.firstOrNull { it.role == AiConversationRole.USER }?.let {
             chosen[it.id] = excerpt(it.text, if (followUp) 160 else 360)
         }
-        if (!followUp) matches(earlier,query,3,520).forEach { (e,text) -> chosen[e.id] = text }
+        if (!followUp) {
+            matches(earlier,query,3,520).forEach { (e,text) -> chosen[e.id] = text }
+            val decision = Regex("""\b(always|never|must|only|do not|don't|going forward|from now on)\b""", RegexOption.IGNORE_CASE)
+            earlier.asReversed().asSequence()
+                .filter { it.role == AiConversationRole.USER && decision.containsMatchIn(it.text) }
+                .filter { it.id !in chosen }
+                .distinctBy { it.text }
+                .take(3).forEach { e ->
+                    chosen[e.id] = excerpt(e.text, 320, decision.find(e.text)?.range?.first ?: -1)
+                }
+        }
         recent.forEachIndexed { i,e ->
             chosen[e.id] = excerpt(e.text, when {
                 followUp -> 360
