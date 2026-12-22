@@ -23,15 +23,14 @@ internal class RunEdits {
     fun rollback() = history.values.filter { it.before != it.after }.map { it.reverse() }
 }
 
-internal fun chooseWorker(prompt: String, workers: List<AiWorker>): AiWorker? {
+internal fun chooseWorker(
+    prompt: String, workers: List<AiWorker>, specialty: ProjectSpecialty? = null,
+): AiWorker? {
     val role = when {
-        prompt.startsWith("Review the actual") -> Regex("review|audit|verif",RegexOption.IGNORE_CASE)
-        prompt.startsWith("Plan this") -> Regex("plan|architect|lead",RegexOption.IGNORE_CASE)
-        prompt.startsWith("Implement only") -> {
-            val assigned = prompt.substringAfter("\nAssigned\n","").substringBefore("\nOther agents")
-            if (Regex("\\b(test\\w*|specs?|verify)\\b",RegexOption.IGNORE_CASE).containsMatchIn(assigned))
-                Regex("test|qa|verif",RegexOption.IGNORE_CASE) else Regex("develop|implement|coder",RegexOption.IGNORE_CASE)
-        }
+        specialty != null -> specialty.approvedWorkerRole
+        prompt.startsWith("Review the actual") -> Regex("review|audit|verif", RegexOption.IGNORE_CASE)
+        prompt.startsWith("Plan this") -> Regex("plan|architect|lead", RegexOption.IGNORE_CASE)
+        prompt.startsWith("Implement only") -> ProjectSpecialty.General.approvedWorkerRole
         else -> return null
     }
     return workers.firstOrNull { role.containsMatchIn(it.role) }

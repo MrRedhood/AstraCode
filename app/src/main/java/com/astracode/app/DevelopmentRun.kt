@@ -52,7 +52,10 @@ class DevelopmentService : Service() {
     }
 }
 
-internal data class Assignment(val task: String, val paths: List<String>, val after: Set<Int> = emptySet(), val role: String = "Developer")
+internal data class Assignment(
+    val task: String, val paths: List<String>, val after: Set<Int> = emptySet(), val role: String = "Developer",
+    val specialty: ProjectSpecialty = ProjectSpecialty.General,
+)
 internal fun jsonReply(raw: String) = JSONObject(raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
 internal fun assignments(plan: JSONObject): List<Assignment> {
     val list = plan.getJSONArray("tasks")
@@ -64,13 +67,15 @@ internal fun assignments(plan: JSONObject): List<Assignment> {
         require(paths.length() in 1..8)
         val after = row.optJSONArray("after")
         val dependencies = List(after?.length() ?: 0) { requireNotNull(after).getInt(it) }.toSet()
-        Assignment(row.getString("task").take(2000),List(paths.length()) {
+        val validatedPaths = List(paths.length()) {
             val path = com.astracode.app.storage.WorkspaceSafety.validatePath(paths.getString(it))
             require(isAiWorkspaceTextFile(path) && seen.add(path)) { "Unsafe or overlapping assignment · $path" }
             path
-        }, dependencies, row.optString("role").trim().takeIf {
-            it.matches(Regex("""[\p{L}\d][\p{L}\d ._-]{0,47}"""))
-        } ?: "Developer")
+        }
+        val specialty = assignmentSpecialty(validatedPaths)
+        val planRole = row.optString("role").trim().takeIf { it.matches(Regex("""[\p{L}\d][\p{L}\d ._-]{0,47}""")) }
+        val title = if (specialty == ProjectSpecialty.General) planRole ?: specialty.label else specialty.label
+        Assignment(row.getString("task").take(2000), validatedPaths, dependencies, title, specialty)
     }
 }
 
@@ -250,7 +255,7 @@ internal class DevelopmentRun(
         checkResources()
 
         val worker = if (autoRoute && route.web == null && route.cli == null && media.isEmpty())
-            chooseWorker(prompt,approvedWorkers) else null
+            chooseWorker(prompt,approvedWorkers,currentCoroutineContext()[SpecialistRouting]?.specialty) else null
         val model = worker?.let { ChatRoute(it.provider,it.model) } ?: route
         if (worker != null) event(worker.role + " · " + model.label + " · " + worker.model)
         val input = withContext(Dispatchers.Default) {
@@ -469,8 +474,11 @@ $task"""))
                                 path + "\n" + (content ?: "(new)")
                             }.joinToString("\n")
                             require(source.length <= 44000) { "Split this assignment into smaller files" }
-                            val reply = jsonReply(workerReply((part.role + " · " + part.paths.joinToString()).take(140)) { respond("Implement only your assigned files. Return JSON {\"files\":{\"relative path\":\"full new text\"},\"report\":\"...\"}. No shell commands. Omit unchanged files.\nGoal\n$goal\nPlan\n$strategy\nAssigned\n" +
-                                "Temporary role · " + part.role + "\n" + part.task + "\nDeclared prerequisites’ changes\n$shared\nError\n$failure\nCurrent files\n$source") })
+                            val raw = withContext(SpecialistRouting(part.specialty)) {
+                                workerReply((part.role + " · " + part.paths.joinToString()).take(140)) { respond("Implement only your assigned files. Return JSON {\"files\":{\"relative path\":\"full new text\"},\"report\":\"...\"}. No shell commands. Omit unchanged files.\nGoal\n$goal\nPlan\n$strategy\nAssigned\n" +
+                                "Temporary role · " + part.role + "\n" + part.task + "\nDeclared prerequisites’ changes\n$shared\nError\n$failure\nCurrent files\n$source") }
+                            }
+                            val reply = jsonReply(raw)
                             event(part.role + " · " + reply.optString("report").take(700))
                             val proposed = stageAssignment(part, sources, reply.getJSONObject("files"))
                             if (session != null) withContext(NonCancellable) {
