@@ -325,21 +325,32 @@ class AiConversationStoreTest {
         val original = store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"Saved reply",
             estimatedInputTokens = 17L, activity = listOf(MessageActivity(ActivityKind.READ,"app.kt")))
         store.writableDatabase.apply {
+            execSQL("DROP TABLE agent_usage")
+            execSQL("DROP TABLE activity_pages")
             execSQL("ALTER TABLE messages RENAME TO prior_messages")
-            execSQL("""CREATE TABLE messages AS SELECT id, thread_id, role, content, provider_id,
+            execSQL("""CREATE TABLE messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
+                provider_id TEXT, model_id TEXT, created_at INTEGER NOT NULL, duration_ms INTEGER,
+                estimated_input_tokens INTEGER, activity TEXT,
+                FOREIGN KEY(thread_id) REFERENCES conversations(id) ON DELETE CASCADE
+            )""".trimIndent())
+            execSQL("""INSERT INTO messages SELECT id, thread_id, role, content, provider_id,
                 model_id, created_at, duration_ms, estimated_input_tokens, activity FROM prior_messages""")
             execSQL("DROP TABLE prior_messages")
             version = 3
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(8, store.readableDatabase.version)
+        assertEquals(9, store.readableDatabase.version)
         assertEquals(original,store.loadMessages(thread.id).single())
         val usage = AiTokenUsage(inputTokens = 41L,outputTokens = 23L)
         store.writableDatabase.execSQL("UPDATE messages SET input_tokens=41, output_tokens=23")
         val updated = store.loadMessages(thread.id).single()
         assertEquals(usage.inputTokens,updated.inputTokens)
         assertEquals(usage.outputTokens,updated.outputTokens)
+        store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"Comparison after migration",agentUsage = listOf(
+            AiAgentUsage("Migrated reviewer","test","test",null,12)))
+        assertTrue(store.usageReport("migration").contains("Migrated reviewer · test / test"))
     }
 
     @Test
@@ -348,6 +359,7 @@ class AiConversationStoreTest {
         val first = store.appendMessage(thread.id, AiConversationRole.ASSISTANT, "Changed files",
             activity = listOf(MessageActivity(ActivityKind.CREATED, "first.txt")))
         store.writableDatabase.apply {
+            execSQL("DROP TABLE agent_usage")
             execSQL("DROP TABLE activity_pages")
             version = 4
         }
@@ -372,12 +384,13 @@ class AiConversationStoreTest {
         val thread = store.createThread("old", "Old version")
         val original = store.appendMessage(thread.id, AiConversationRole.USER, "Existing content")
         store.writableDatabase.apply {
+            execSQL("DROP TABLE agent_usage")
             execSQL("DROP TABLE ai_recovery")
             version = 1
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(8, store.readableDatabase.version)
+        assertEquals(9, store.readableDatabase.version)
         assertEquals(original, store.loadMessages(thread.id).single())
         assertEquals("old", store.getThread(thread.id)?.workspaceId)
         assertNull(AiRecovery(store).load("old"))
