@@ -103,14 +103,18 @@ internal fun syncWorkspaceEntry(
     if (source.type == FileEntryType.SYMBOLIC_LINK || source.type == FileEntryType.OTHER) {
         throw IOException("This item type cannot be synced safely: $safeSourcePath")
     }
-    if (sourceStorage === targetStorage && safeSourcePath == safeTargetPath) {
-        throw IOException("Source and destination are the same item.")
+    if (syncPathsOverlap(sourceStorage,safeSourcePath,targetStorage,safeTargetPath)) {
+        throw IOException("Source and destination overlap. Choose separate folders or files.")
     }
     val target = findEntry(targetStorage, safeTargetPath)
     if (target != null && !overwriteExisting) {
         throw IOException("The destination already exists: $safeTargetPath")
     }
-    mirrorNode(sourceStorage, source, targetStorage, safeTargetPath, target, overwriteExisting, 0)
+    val prune = mutableListOf<FileEntry>()
+    mirrorNode(sourceStorage, source, targetStorage, safeTargetPath, target, overwriteExisting, 0,prune)
+    // Never discard destination-only data if any new copy failed or a stale subtree has recovery data.
+    prune.forEach { checkPrunable(targetStorage,it,0) }
+    prune.forEach { targetStorage.delete(it.path,recursive = true) }
 }
 
 private fun mirrorNode(
@@ -121,13 +125,13 @@ private fun mirrorNode(
     targetEntry: FileEntry?,
     overwriteExisting: Boolean,
     depth: Int,
+    prune: MutableList<FileEntry>,
 ) {
     if (depth > 128) throw IOException("The folder tree is too deep to sync safely.")
     when (sourceEntry.type) {
         FileEntryType.DIRECTORY -> {
             if (targetEntry != null && targetEntry.type != FileEntryType.DIRECTORY) {
-                if (!overwriteExisting) throw IOException("The destination has a different item type: $targetPath")
-                targetStorage.delete(targetPath, recursive = true)
+                throw IOException("The destination has a different item type and was kept: $targetPath")
             }
             if (targetEntry?.type != FileEntryType.DIRECTORY) {
                 targetStorage.createDirectory(targetPath)
@@ -142,9 +146,7 @@ private fun mirrorNode(
             if (overwriteExisting) {
                 targetChildren.filterNot {
                     WorkspaceSafety.isReservedPath(it.path) || it.name in sourceNames
-                }.forEach { extra ->
-                    targetStorage.delete(extra.path, recursive = true)
-                }
+                }.forEach { extra -> prune.add(extra) }
             }
 
             sourceChildren.forEach { child ->
@@ -164,19 +166,60 @@ private fun mirrorNode(
                     targetEntry = childTarget,
                     overwriteExisting = overwriteExisting,
                     depth = depth + 1,
+                    prune = prune,
                 )
             }
         }
         FileEntryType.FILE -> {
             if (targetEntry != null && targetEntry.type != FileEntryType.FILE) {
-                if (!overwriteExisting) throw IOException("The destination has a different item type: $targetPath")
-                targetStorage.delete(targetPath, recursive = true)
+                throw IOException("The destination has a different item type and was kept: $targetPath")
             }
             val bytes = sourceStorage.readBytes(sourceEntry.path)
             targetStorage.writeBytes(targetPath, bytes)
         }
         FileEntryType.SYMBOLIC_LINK, FileEntryType.OTHER ->
             throw IOException("This item type cannot be synced safely: " + sourceEntry.path)
+    }
+}
+
+private fun syncPathsOverlap(source: WorkspaceStorage, from: String, target: WorkspaceStorage, to: String): Boolean {
+    if (source is FileManagementSystem && target is FileManagementSystem) {
+        val a = source.rootDirectory.resolve(from).toAbsolutePath().normalize()
+        val b = target.rootDirectory.resolve(to).toAbsolutePath().normalize()
+        return a.startsWith(b) || b.startsWith(a)
+    }
+    val sameTree = source === target ||
+        (source is SafWorkspaceStorage && target is SafWorkspaceStorage && source.treeUri == target.treeUri)
+    return sameTree && (from == to || from.startsWith(to + "/") || to.startsWith(from + "/"))
+}
+
+private fun checkPrunable(storage: WorkspaceStorage, entry: FileEntry, depth: Int) {
+    require(depth <= 128) { "A destination folder is too deep to remove safely." }
+    if (WorkspaceSafety.isReservedPath(entry.path))
+        throw IOException("The destination has private recovery data and was kept: " + entry.path)
+    if (entry.type == FileEntryType.DIRECTORY)
+        storage.listDirectory(entry.path).forEach { child -> checkPrunable(storage,child,depth+1) }
+}
+
+/** Confirm a same-provider move can remove every source item without losing uncopied data. */
+internal fun verifyWorkspaceMoveCopy(storage: WorkspaceStorage, sourcePath: String, targetPath: String, depth: Int = 0) {
+    require(depth <= 128) { "The folder tree is too deep to verify safely." }
+    val original = findEntry(storage,sourcePath) ?: throw IOException("The source disappeared during copying.")
+    val copy = findEntry(storage,targetPath) ?: throw IOException("The destination could not be verified.")
+    if (original.type != copy.type) throw IOException("Source and destination types differ.")
+    when (original.type) {
+        FileEntryType.FILE -> requireUnchangedProviderBytes(storage.readBytes(sourcePath),storage.readBytes(targetPath))
+        FileEntryType.DIRECTORY -> {
+            val originalChildren = storage.listDirectory(sourcePath)
+            if (originalChildren.any { WorkspaceSafety.isReservedPath(it.path) })
+                throw IOException("Source contains private recovery data and cannot be removed.")
+            val copiedChildren = storage.listDirectory(targetPath)
+            if (originalChildren.map { it.name }.toSet() != copiedChildren.map { it.name }.toSet())
+                throw IOException("Source changed while copying.")
+            for (child in originalChildren)
+                verifyWorkspaceMoveCopy(storage,child.path,joinWorkspacePath(targetPath,child.name),depth+1)
+        }
+        else -> throw IOException("This item type cannot be moved safely.")
     }
 }
 

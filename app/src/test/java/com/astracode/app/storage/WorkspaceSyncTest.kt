@@ -1,6 +1,7 @@
 package com.astracode.app.storage
 
 import com.astracode.filesystem.FileManagementSystem
+import com.astracode.filesystem.WorkspaceStorage
 import java.io.IOException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -13,6 +14,101 @@ import org.junit.rules.TemporaryFolder
 class WorkspaceSyncTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    @Test fun copyFailureDoesNotPruneExistingDestinationChildren() {
+        FileManagementSystem(temporaryFolder.newFolder("source-failure").toPath()).use { source ->
+            FileManagementSystem(temporaryFolder.newFolder("target-failure").toPath()).use { actual ->
+                val target = object : WorkspaceStorage by actual {
+                    override fun writeBytes(relativePath: String, bytes: ByteArray) =
+                        if (relativePath == "mirror/new.txt") throw IOException("Fixture write rejected")
+                        else actual.writeBytes(relativePath,bytes)
+                }
+                source.writeText("project/new.txt","not copied")
+                actual.writeText("mirror/only-target.txt","keep until copy succeeds")
+                val failure = runCatching { syncWorkspaceEntry(source,"project",target,"mirror") }.exceptionOrNull()
+                assertTrue(failure is IOException)
+                assertEquals("keep until copy succeeds",actual.readText("mirror/only-target.txt").text)
+            }
+        }
+    }
+
+    @Test fun overlappingSourceAndDestinationAreRejectedBeforeCreatingAnything() {
+        FileManagementSystem(temporaryFolder.newFolder("overlap").toPath()).use { storage ->
+            storage.writeText("project/src/Note.kt","keep")
+            for ((source,target) in listOf("project" to "project/src/new","project/src" to "project")) {
+                assertTrue(runCatching { syncWorkspaceEntry(storage,source,storage,target) }.exceptionOrNull() is IOException)
+            }
+            assertFalse(storage.exists("project/src/new"))
+            assertEquals("keep",storage.readText("project/src/Note.kt").text)
+        }
+    }
+
+    @Test fun typeConflictsAndNestedRecoveryCopiesAreNotRemovedByAMirror() {
+        FileManagementSystem(temporaryFolder.newFolder("mirror-source").toPath()).use { source ->
+            FileManagementSystem(temporaryFolder.newFolder("mirror-target").toPath()).use { target ->
+                source.writeText("project/item","new file")
+                target.writeText("other/item/existing.txt","unchanged")
+                assertTrue(runCatching { syncWorkspaceEntry(source,"project",target,"other") }.exceptionOrNull() is IOException)
+                assertEquals("unchanged",target.readText("other/item/existing.txt").text)
+                target.writeText("mirror/stale/.astracode-backup-test","backup")
+                assertTrue(runCatching { syncWorkspaceEntry(source,"project",target,"mirror") }.isFailure)
+                assertEquals("backup",target.readText("mirror/stale/.astracode-backup-test").text)
+            }
+        }
+    }
+
+    @Test fun providerMoveNeverDeletesTheCompleteCopyWhenOriginalRemovalFails() {
+        val source = temporaryFolder.newFolder("move-source")
+        val target = temporaryFolder.newFolder("move-target")
+        val first = java.io.File(source,"first.txt").apply { writeText("first bytes") }
+        val second = java.io.File(source,"second.txt").apply { writeText("second bytes") }
+        var refreshed = false
+        val failure = runCatching {
+            finishProviderMove("source","target",
+                copy = { for (child in listOf(first,second)) child.copyTo(java.io.File(target,child.name)) },
+                verifyCopy = { assertTrue(java.io.File(target,"first.txt").isFile) },
+                removeSource = { assertTrue(first.delete()); throw IOException("Fixture failed deleting second child") },
+                refreshPartial = { refreshed = true })
+        }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertTrue(failure!!.message!!.contains("copy at 'target' was kept"))
+        assertTrue(refreshed)
+        assertFalse(first.exists())
+        assertEquals("first bytes",java.io.File(target,"first.txt").readText())
+        assertEquals("second bytes",java.io.File(target,"second.txt").readText())
+        assertTrue(second.exists())
+    }
+
+    @Test fun providerSaveRefusesKnownExternalContentChangeBeforeAnyWrite() {
+        val backup = "previous version".toByteArray()
+        val live = "external edit during backup".toByteArray()
+        var writes = 0
+        try { requireUnchangedProviderBytes(backup,live); writes++ } catch (_: IOException) {}
+        assertEquals(0,writes)
+        assertArrayEquals("external edit during backup".toByteArray(),live)
+        requireUnchangedProviderBytes(backup,backup.copyOf())
+    }
+
+    @Test fun providerMoveKeepsBothCopiesWhenTheSourceChangesDuringCopy() {
+        FileManagementSystem(temporaryFolder.newFolder("provider-reverify").toPath()).use { files ->
+            files.writeText("source.txt","snapshot")
+            var removed = false
+            val failure = runCatching {
+                finishProviderMove("source.txt","target.txt",
+                    copy = {
+                        syncWorkspaceEntry(files,"source.txt",files,"target.txt",overwriteExisting = false)
+                        files.writeText("source.txt","a newer external edit")
+                    },
+                    verifyCopy = { verifyWorkspaceMoveCopy(files,"source.txt","target.txt") },
+                    removeSource = { removed = true; files.delete("source.txt",false) },
+                    refreshPartial = {})
+            }.exceptionOrNull()
+            assertTrue(failure is IOException)
+            assertFalse(removed)
+            assertEquals("a newer external edit",files.readText("source.txt").text)
+            assertEquals("snapshot",files.readText("target.txt").text)
+        }
+    }
 
     @Test
     fun syncMirrorsNestedFilesPreservesBinaryBytesAndRemovesStaleItems() {

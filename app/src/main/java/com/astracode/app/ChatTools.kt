@@ -113,6 +113,7 @@ internal data class ChatAccess(
     val jump: ((String,Int) -> Unit)? = null,
     val history: ((String) -> Unit)? = null,
     val command: (suspend (String, (MessageActivity) -> Unit) -> String)? = null,
+    val privateCommand: (suspend (String) -> String)? = null,
 )
 
 internal data class ToolReview(val title: String, val body: String, val action: String,
@@ -234,7 +235,7 @@ internal class ToolSession(
         currentCoroutineContext().ensureActive()
         val operation = if (tool == ChatTool.TERMINAL) call.input.substringBefore(' ').substringBefore('\n')
             .takeIf { it.matches(Regex("[a-zA-Z0-9_./-]{1,32}")) } ?: "command" else tool.label
-        val caption = when (tool) {
+        val caption = if (privateOutput) "Running private inspection" else when (tool) {
             ChatTool.TERMINAL -> "Running command · $operation"
             ChatTool.CREATE, ChatTool.WRITE, ChatTool.READ, ChatTool.MOVE, ChatTool.DELETE, ChatTool.SKILL ->
                 "$operation · " + AiSecretRedactor.redact(call.input).content.substringAfterLast('/').take(70)
@@ -260,7 +261,9 @@ internal class ToolSession(
                     .addSkills(call.input,call.replacement,tool == ChatTool.IMPORT_SKILLS)
                 ChatTool.SEARCH, ChatTool.WEB -> withContext(Dispatchers.IO) { publicPage(call) }
                 ChatTool.INSTALL -> requireNotNull(access?.command).invoke(packageCommand(call.input), record)
-                ChatTool.TERMINAL -> access?.command?.invoke(call.input, record) ?: requireNotNull(access).execute(call)
+                ChatTool.TERMINAL -> if (privateOutput)
+                    requireNotNull(access?.privateCommand) { "Private terminal inspection is unavailable." }.invoke(call.input)
+                    else access?.command?.invoke(call.input, record) ?: requireNotNull(access).execute(call)
                 else -> requireNotNull(access).execute(call)
             }
         } catch (e: CancellationException) { throw e }
@@ -278,7 +281,11 @@ internal class ToolSession(
             else -> tool.label
         }
         val ok = !result.startsWith("Tool error: ") && (tool.grant != Grant.COMMAND || result.startsWith("Exit 0\n"))
-        val shown = if (!ok && result.startsWith("Tool error: ")) "$detail · " + result.removePrefix("Tool error: ").take(180) else detail
+        val shown = when {
+            privateOutput -> if (ok) "Private inspection" else "Private inspection failed"
+            !ok && result.startsWith("Tool error: ") -> "$detail · " + result.removePrefix("Tool error: ").take(180)
+            else -> detail
+        }
         record(MessageActivity(tool.kind, shown, (System.nanoTime() / 1000000L) - start, ok,
             previousPath = call.input.takeIf { tool == ChatTool.MOVE }, operationLabel = tool.label).safe())
         // Redact before clipping so an excerpt cannot cut off a credential prefix.

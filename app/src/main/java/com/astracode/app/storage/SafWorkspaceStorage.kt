@@ -277,17 +277,17 @@ class SafWorkspaceStorage(
     ): String {
         val current = parent.findFile(name)
             ?: throw IOException("The file disappeared while it was being saved: $name")
-        if (current.uri != original.uri ||
-            current.length().coerceAtLeast(0L) != original.length().coerceAtLeast(0L) ||
-            current.lastModified() != original.lastModified()
-        ) {
+        if (current.uri != original.uri) {
             throw IOException("The file changed outside AstraCode while it was being saved. Reopen it before saving again.")
         }
         if (!current.canWrite()) {
             throw SecurityException("The storage provider no longer allows writing '$name'.")
         }
 
-        val previousBytes = readDocumentBytes(current.uri, name)
+        val originalUri = current.uri
+        val originalSize = current.length().coerceAtLeast(0L)
+        val modifiedAt = current.lastModified()
+        val previousBytes = readDocumentBytes(originalUri, name)
         val backupSuffix = fileExtensionSuffix(name)
             ?: fileExtensionForMimeType(mimeType)?.let { ".$it" }
             ?: ".bak"
@@ -302,13 +302,27 @@ class SafWorkspaceStorage(
             throw IOException("The existing file could not be backed up safely; it was not changed.", error)
         }
 
+        val writable = try {
+            val live = parent.findFile(name) ?: throw IOException("The original document disappeared.")
+            if (live.uri != originalUri || live.length().coerceAtLeast(0L) != originalSize ||
+                live.lastModified() != modifiedAt || !live.canWrite()) {
+                throw IOException("The document identity, metadata or access changed.")
+            }
+            requireUnchangedProviderBytes(previousBytes,readDocumentBytes(live.uri,name))
+            live
+        } catch (changed: Exception) {
+            // Do not enter the rollback path below: no write has been attempted.
+            throw IOException("The document was not overwritten. Reopen it before saving again. " +
+                "A verified copy of the earlier version remains at '$backupName'.",changed)
+        }
+
         try {
-            writeDocumentBytes(current.uri, bytes)
-            verifyDocumentBytes(current.uri, bytes)
+            writeDocumentBytes(writable.uri, bytes)
+            verifyDocumentBytes(writable.uri, bytes)
         } catch (error: Exception) {
             try {
-                writeDocumentBytes(current.uri, previousBytes)
-                verifyDocumentBytes(current.uri, previousBytes)
+                writeDocumentBytes(writable.uri, previousBytes)
+                verifyDocumentBytes(writable.uri, previousBytes)
             } catch (restoreError: Exception) {
                 error.addSuppressed(restoreError)
                 throw IOException(
@@ -444,13 +458,15 @@ class SafWorkspaceStorage(
 
         // Some document providers cannot move between folders. Copy the complete
         // tree first, then remove the source only after the copy fully succeeds.
-        syncWorkspaceEntry(this, sourceName, this, canonicalTargetPath, overwriteExisting = false)
-        try {
-            delete(sourceName, recursive = true)
-        } catch (error: Exception) {
-            runCatching { delete(canonicalTargetPath, recursive = true) }
-            throw IOException("The item was copied but the original could not be removed; the copy was rolled back when possible.", error)
-        }
+        finishProviderMove(sourceName,canonicalTargetPath,
+            copy = { syncWorkspaceEntry(this,sourceName,this,canonicalTargetPath,overwriteExisting = false) },
+            verifyCopy = { verifyWorkspaceMoveCopy(this,sourceName,canonicalTargetPath) },
+            removeSource = { delete(sourceName,recursive = true) },
+            refreshPartial = {
+                publish(FileChangeEvent(FileChangeType.MODIFIED,sourceName))
+                publish(FileChangeEvent(FileChangeType.MODIFIED,canonicalTargetPath))
+            },
+        )
         val moved = resolve(canonicalTargetPath)
         publish(FileChangeEvent(FileChangeType.MOVED, canonicalTargetPath, sourceName))
         return describe(moved, canonicalTargetPath)

@@ -441,3 +441,10 @@ Project health history compares recorded outcomes against runs using the same co
 Extensions → Generate snippet plugin creates real .code-snippets packages from supported templates. Preview, export and install locally; packs remain disabled until the user explicitly enables them and inserts a snippet. Optional model proposals can select only a known template, a bounded title and a plain prefix. They cannot supply a body, plugins with executable code, network hooks or permission requests. Copying a proposal prompt does not send it.
 
 Agent workflow editing can now load guarded read-only templates and reorder independent steps while preserving prerequisite links, numbering and approval choices. Removing a prerequisite is refused until dependents are removed. Loading or editing a workflow does not execute it.
+
+### Defensive storage and tool review
+
+- SAF cross-folder moves keep the destination on incomplete source removal. Reverification compares both file trees and contents first, and refuses to remove source trees containing uncopied recovery items. Providers still supply no atomic compare-and-set.
+- SAF saves verify the backup and recheck the live URI, metadata and bytes before attempting a write. A known concurrent edit is never overwritten; failed revalidation keeps a verified recovery copy. Writes after that recheck remain provider-dependent.
+- Mirrors reject overlapping paths and type-changing replacements instead of deleting directories first. Extra destination data is pruned only after copies succeed and all candidates are checked for protected recovery data.
+- Private device inspect commands use a distinct executor. The local result is available to the feature, but terminal/activity logs see only generic purpose and outcome, including on errors.

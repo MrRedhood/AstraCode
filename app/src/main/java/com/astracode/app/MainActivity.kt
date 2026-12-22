@@ -4759,7 +4759,7 @@ private fun FileManagementScreen(
             if (editorTabs.none { it.path == openedFile }) openedFile = null
         }
 
-        suspend fun runChatCommand(script: String, record: (MessageActivity) -> Unit): String = commandQueue.withLock {
+        suspend fun runChatCommand(script: String, record: (MessageActivity) -> Unit, privateOutput: Boolean = false): String = commandQueue.withLock {
             check(!terminalBusy && !aiBusy) { "Workspace is busy" }
             val runner = terminalRunner.getOrThrow()
             val directory = File(terminalWorkingDirectory)
@@ -4773,7 +4773,9 @@ private fun FileManagementScreen(
                     val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
                     val log = status + "\n" + result.standardOutput + "\n" + result.standardError
                     if (result.outputTruncated && "exec-out uiautomator dump" in script) error("Screen hierarchy truncated")
-                    terminalOutput = (terminalOutput + "\n$ " + (if ("| adb pair " in script) "adb pair" else cleaned(script)) + "\n" + (if ("exec-out uiautomator dump" in script || "exec-out run-as " in script) status else cleaned(log))).takeLast(96 * 1024)
+                    val label = if (privateOutput) "Private inspection" else if ("| adb pair " in script) "adb pair" else cleaned(script)
+                    val displayed = if (privateOutput || "exec-out uiautomator dump" in script || "exec-out run-as " in script) status else cleaned(log)
+                    terminalOutput = (terminalOutput + "\n$ " + label + "\n" + displayed).takeLast(96 * 1024)
                     log
                 } finally {
                     if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {
@@ -4800,7 +4802,8 @@ private fun FileManagementScreen(
             editor = selectedDocument?.name ?: openedFile,
             directory = terminalWorkingDirectory,
             privateProject = storage is FileManagementSystem,
-            command = ::runChatCommand,
+            command = { script, record -> runChatCommand(script,record) },
+            privateCommand = { script -> runChatCommand(script,{},privateOutput = true) },
             history = { entry ->
                 development.event(entry)
                 if (!development.active && development.loaded) scope.launch { development.persist(false) }
