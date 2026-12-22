@@ -4793,6 +4793,7 @@ private fun FileManagementScreen(
             shelf = shelf,
             jump = { path,line -> studioPage = null; showAiChat = false; activeMainScreen = Screen.Editor; pendingSourceJump = SourceJump(path,line) },
             checkpoint = development::saveAutomaticCheckpoint,
+            pairedCheckpoints = if (storage is FileManagementSystem) development.pairedChatCheckpoints else null,
             develop = { goal ->
                 if (!development.active && goal.isNotBlank()) development.goal = goal
                 showAiChat = false

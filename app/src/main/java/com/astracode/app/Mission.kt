@@ -69,6 +69,7 @@ internal data class MissionState(
     val artifacts: Map<String,String> = emptyMap(),
     val checks: MissionCheckEvidence = MissionCheckEvidence(),
     val validatedWorkers: Set<Int> = emptySet(),
+    val assignmentGraph: List<MissionGraphTask> = emptyList(),
 ) {
     val canResumeAutomatically get() = running && spec.resume && phase in setOf(
         MissionPhase.PLAN, MissionPhase.IMPLEMENT)
@@ -83,7 +84,8 @@ internal data class MissionState(
         "artifacts" to JSONObject(artifacts).toString(),
         "checkBuild" to checks.buildExited.toString(),"checkTests" to checks.testsExited.toString(),
         "checkUnitCount" to (checks.unitCount?.toString() ?: ""),"checkDevice" to checks.device.name,
-        "validatedWorkers" to validatedWorkers.sorted().joinToString(","))
+        "validatedWorkers" to validatedWorkers.sorted().joinToString(","),
+        "assignmentGraph" to encodeMissionGraph(assignmentGraph))
     companion object {
         fun restore(map: Map<String,String>): MissionState? {
             if (map.isEmpty()) return null
@@ -103,7 +105,8 @@ internal data class MissionState(
                     map["checkUnitCount"]?.toIntOrNull()?.takeIf { it > 0 },
                     MissionDeviceEvidence.entries.firstOrNull { it.name == map["checkDevice"] } ?: MissionDeviceEvidence.NotRecorded),
                 map["validatedWorkers"].orEmpty().split(",").filter(String::isNotEmpty)
-                    .map { it.toInt().also { ordinal -> require(ordinal in 0..3) } }.toSet())
+                    .map { it.toInt().also { ordinal -> require(ordinal in 0..3) } }.toSet(),
+                decodeMissionGraph(map["assignmentGraph"]))
         }
     }
 }

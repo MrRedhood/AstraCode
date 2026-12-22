@@ -49,6 +49,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                 Text(state.request.take(300),maxLines = 4)
                 LinearProgressIndicator(progress = { state.phase.ordinal.toFloat()/MissionPhase.DONE.ordinal },modifier = Modifier.fillMaxWidth())
                 Note("Pass ${state.pass+1} · ${state.calls} model calls · ${state.commands} commands · ≈${state.tokens} text tokens")
+                MissionAssignmentGraphPanel(state,run.missionRunning)
                 if (missionCompletionVerified(state)) run.missionVerifiedAt?.let { at ->
                     VerifiedAstraBotBadge("Mission checks completed",at,mascotOptions)
                 }

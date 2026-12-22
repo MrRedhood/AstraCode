@@ -16,4 +16,14 @@ class ActivityOperationEvidenceTest {
         val output = MessageActivity(ActivityKind.OTHER, "Example", operationLabel = "tool\ncommand")
         assertNull(MessageActivity.decode(MessageActivity.encode(listOf(output))).single().operationLabel)
     }
+
+    @Test fun deniedPolicyDecisionNeverDecodesAsSuccessfulOrRetainsAnOldPath() {
+        val denied = MessageActivity(ActivityKind.MOVED,"Approval declined",succeeded = true,
+            previousPath = "never-record-this-path.kt", operationLabel = "Move file",
+            policyDecision = ToolPolicyDecision.Declined)
+        val restored = MessageActivity.decode(MessageActivity.encode(listOf(denied))).single()
+        org.junit.Assert.assertFalse(restored.succeeded)
+        assertNull(restored.previousPath)
+        assertEquals(ToolPolicyDecision.Declined,restored.policyDecision)
+    }
 }

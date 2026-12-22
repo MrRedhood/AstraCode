@@ -114,6 +114,7 @@ internal data class ChatAccess(
     val history: ((String) -> Unit)? = null,
     val command: (suspend (String, (MessageActivity) -> Unit) -> String)? = null,
     val privateCommand: (suspend (String) -> String)? = null,
+    val pairedCheckpoints: PairedChatCheckpoints? = null,
 )
 
 internal data class ToolReview(val title: String, val body: String, val action: String,
@@ -171,18 +172,26 @@ internal fun toolGuide(enabled: Set<ChatTool>, developer: Boolean = false) = bui
 
 internal data class ToolOutcome(val text: String, val ok: Boolean = true)
 
+private fun blockedTool(tool: ChatTool?, decision: ToolPolicyDecision): MessageActivity =
+    MessageActivity(tool?.kind ?: ActivityKind.OTHER,decision.label,succeeded = false,
+        operationLabel = tool?.label ?: "Tool request",policyDecision = decision).safe()
+
 internal class ToolSession(
     val enabled: Set<ChatTool>, val destination: String, val access: ChatAccess?,
     val approve: suspend (String, String, String) -> Boolean, val record: (MessageActivity) -> Unit,
     val permissions: ChatPermissions, val progress: (String) -> Unit,
-    val command: (suspend (String, String) -> Boolean)? = null
+    val command: (suspend (String, String) -> Boolean)? = null,
+    val recordPolicy: (MessageActivity) -> Unit = {},
 ) {
     private val checkpointId = java.util.UUID.randomUUID().toString()
     // A fresh stack for every invocation. No job or prior exit code is reused.
     suspend fun run(call: ToolCall, step: Int = 0, privateOutput: Boolean = false): ToolOutcome? {
         currentCoroutineContext().ensureActive()
         val tool = call.tool
-        if (tool !in enabled) return ToolOutcome("Disabled tool · " + tool.label, false)
+        if (tool !in enabled) {
+            recordPolicy(blockedTool(tool,ToolPolicyDecision.OutsideScope))
+            return ToolOutcome("Disabled tool · " + tool.label, false)
+        }
         if (tool == ChatTool.AGENT) {
             val agent = access.agent(call.input) ?: return ToolOutcome("Unknown agent. Use CATALOG to list agents.", false)
             progress("Running " + agent.name)
@@ -193,7 +202,7 @@ internal class ToolSession(
                 val missing = steps.firstOrNull { it.tool !in enabled }
                 if (missing != null) return ToolOutcome("Enable " + missing.tool.label + " in Tools first",false)
                 val trusted = access?.shelf?.library?.automatic(agent) != false
-                val executor = if (trusted) this else ToolSession(enabled,agent.name,access,approve,record,ChatPermissions(),progress,command)
+                val executor = if (trusted) this else ToolSession(enabled,agent.name,access,approve,record,ChatPermissions(),progress,command,recordPolicy)
                 val output = mutableListOf<String>()
                 for ((index, action) in steps.withIndex()) {
                     val result = executor.run(action,index) ?: return null
@@ -231,7 +240,10 @@ internal class ToolSession(
                 ChatTool.TERMINAL -> "Run command"
                 else -> "Allow once"
             })
-        if (!accepted) return null
+        if (!accepted) {
+            recordPolicy(blockedTool(tool,ToolPolicyDecision.Declined))
+            return null
+        }
         currentCoroutineContext().ensureActive()
         val operation = if (tool == ChatTool.TERMINAL) call.input.substringBefore(' ').substringBefore('\n')
             .takeIf { it.matches(Regex("[a-zA-Z0-9_./-]{1,32}")) } ?: "command" else tool.label
@@ -305,6 +317,7 @@ internal suspend fun toolTurn(
     maxSteps: Int = MAX_AGENT_STEPS,
     directives: Boolean = false,
     readOnlyReason: String? = null,
+    recordPolicy: (MessageActivity) -> Unit = {},
     ask: suspend (String) -> String,
 ): String {
     val results = ArrayDeque<String>()
@@ -312,7 +325,7 @@ internal suspend fun toolTurn(
         TurnReference(question,it)
     }
     val host = if (reference!=null) access?.copy(recall=reference::read) else access
-    val session = ToolSession(enabled,destination,host,approve,record,permissions,progress,command)
+    val session = ToolSession(enabled,destination,host,approve,record,permissions,progress,command,recordPolicy)
     var delegations = 0
     var invalidRequests = 0
     for (step in 0..maxSteps) {
@@ -327,18 +340,23 @@ internal suspend fun toolTurn(
         val call = ToolCall.parse(reply) ?: (if (directives) AgentIntents.parse(reply) else null)
         if (call == null) {
             if (!ChatProtocol.hasRequest(reply)) return reply
-            if (allowed.isEmpty() || ++invalidRequests > 2)
+            if (allowed.isEmpty() || ++invalidRequests > 2) {
+                recordPolicy(blockedTool(null,ToolPolicyDecision.InvalidRequest))
                 return "**Action not run**\n\nThe model sent an incomplete or ambiguous tool request. Review the activity above and retry."
+            }
             progress("Requesting a corrected action")
             results.addLast("No action executed for step ${step+1}. Send exactly ONE enabled ASTRA_TOOL JSON object with no explanation, fences or extra calls. Escape newlines in strings. For CREATE or WRITE include replacement. If no action is needed, give your final answer without tool syntax.")
             continue
         }
         invalidRequests = 0
         val tool = call.tool
-        if (tool !in allowed) return when {
-            step == maxSteps -> "No action taken. Reached the $maxSteps step limit. Review completed actions before continuing."
-            readOnlyReason != null -> "No action taken. $readOnlyReason"
-            else -> "No action taken. Enable **${tool.label}** in **Tools** to let the model use it."
+        if (tool !in allowed) {
+            recordPolicy(blockedTool(tool,if (step == maxSteps) ToolPolicyDecision.LimitReached else ToolPolicyDecision.OutsideScope))
+            return when {
+                step == maxSteps -> "No action taken. Reached the $maxSteps step limit. Review completed actions before continuing."
+                readOnlyReason != null -> "No action taken. $readOnlyReason"
+                else -> "No action taken. Enable **${tool.label}** in **Tools** to let the model use it."
+            }
         }
         val outcome = if (tool == ChatTool.DELEGATE) {
             if (++delegations > 2) return "Reached the limit of two model assignments for this request."
@@ -347,10 +365,14 @@ internal suspend fun toolTurn(
             else {
                 val start = (System.nanoTime() / 1000000L)
                 var done = false
+                var declined = false
                 try {
                     val trusted = access?.shelf?.library?.automatic(agent) != false
-                    if (!trusted && !approve("Delegate to " + agent.name,agent.recipe + "\n" + call.replacement,"Continue"))
+                    if (!trusted && !approve("Delegate to " + agent.name,agent.recipe + "\n" + call.replacement,"Continue")) {
+                        declined = true
+                        recordPolicy(blockedTool(tool,ToolPolicyDecision.Declined))
                         return "Request declined."
+                    }
                     progress("Assigning task · " + agent.name)
                     val role = "You are the " + agent.name + " specialist. " + agent.purpose +
                         "\nReference workflow (use only relevant permitted steps):\n" + agent.recipe +
@@ -358,12 +380,12 @@ internal suspend fun toolTurn(
                         call.replacement
                     val answer = toolTurn(access?.shelf?.withSkills(role) ?: role, enabled.intersect(recipeTools),
                         "$destination · " + agent.name, access, approve, record, command, progress, if (trusted) permissions else ChatPermissions(),
-                        maxSteps = 4, directives = directives, ask = ask)
+                        maxSteps = 4, directives = directives, recordPolicy = recordPolicy, ask = ask)
                     done = !answer.startsWith("Request declined.") && !answer.startsWith("No action taken.")
                     if (!done) return answer
                     ToolOutcome(AiSecretRedactor.redact(answer).content.take(5200))
                 } finally {
-                    record(MessageActivity(ActivityKind.TASK,agent.name,(System.nanoTime() / 1000000L)-start,done).safe())
+                    if (!declined) record(MessageActivity(ActivityKind.TASK,agent.name,(System.nanoTime() / 1000000L)-start,done).safe())
                 }
             }
         } else session.run(call,step) ?: return "Request declined. I stopped before using " + tool.label + "."

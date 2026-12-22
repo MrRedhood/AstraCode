@@ -188,6 +188,7 @@ internal fun Bench.engineering(access:ChatAccess) {
         }
         button("Discard proposal") { proposal=null; report="" }
     }
+    regressionTests(access)
     SectionHeading("Documentation")
     Note("Generate a source, API and dependency index in $docsPath.")
     task("Update project guide") {

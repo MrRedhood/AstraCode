@@ -10,18 +10,27 @@ enum class ActivityKind(val label: String) {
     COMMAND("Ran command"), OTHER("Tool call")
 }
 
+enum class ToolPolicyDecision(val label: String) {
+    OutsideScope("Blocked by tool scope"),
+    Declined("Approval declined"),
+    InvalidRequest("Invalid action"),
+    LimitReached("Action limit reached"),
+}
+
 /** Presentation metadata only. It is never included in a later provider request. */
 data class MessageActivity(
     val kind: ActivityKind, val detail: String, val elapsedMs: Long? = null, val succeeded: Boolean = true,
     val previousPath: String? = null,
     val operationLabel: String? = null,
+    val policyDecision: ToolPolicyDecision? = null,
 ) {
     fun safe(): MessageActivity = copy(
         detail = AiSecretRedactor.redact(detail.take(4096)).content
             .filterNot { it.isISOControl() && it != '\n' }.take(if (kind == ActivityKind.SUMMARY) 1800 else 240),
         elapsedMs = elapsedMs?.coerceAtLeast(0),
+        succeeded = succeeded && policyDecision == null,
         operationLabel = operationLabel?.takeIf { it.length in 1..54 && it.all { c -> c.isLetterOrDigit() || c in " _-" } },
-        previousPath = previousPath?.takeIf { kind == ActivityKind.MOVED }?.let {
+        previousPath = previousPath?.takeIf { kind == ActivityKind.MOVED && policyDecision == null }?.let {
             AiSecretRedactor.redact(it.take(240)).content.filterNot(Char::isISOControl)
         },
     )
@@ -32,7 +41,7 @@ data class MessageActivity(
             events.takeLast(80).forEach { event ->
                 val clean = event.safe()
                 result.put(JSONObject().put("kind",clean.kind.name).put("detail",clean.detail)
-                    .put("ms",clean.elapsedMs ?: -1L).put("ok",clean.succeeded).put("from", clean.previousPath).put("operation", clean.operationLabel))
+                    .put("ms",clean.elapsedMs ?: -1L).put("ok",clean.succeeded).put("from", clean.previousPath).put("operation", clean.operationLabel).put("policy", clean.policyDecision?.name))
             }
             return result.toString()
         }
@@ -45,7 +54,8 @@ data class MessageActivity(
                 val kind = ActivityKind.entries.find { item -> item.name == row.optString("kind") } ?: return@mapNotNull null
                 MessageActivity(kind, row.optString("detail"),row.optLong("ms",-1).takeIf { ms -> ms >= 0 },
                     row.optBoolean("ok",false), row.optString("from", "").takeIf { path -> path.isNotEmpty() },
-                    row.optString("operation","").takeIf(String::isNotEmpty)).safe()
+                    row.optString("operation","").takeIf(String::isNotEmpty),
+                    ToolPolicyDecision.entries.firstOrNull { it.name == row.optString("policy","") }).safe()
             }
         }
 

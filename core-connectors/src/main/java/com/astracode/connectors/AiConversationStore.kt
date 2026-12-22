@@ -346,10 +346,11 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         workspaceId: String,
         title: String = DEFAULT_TITLE,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ): AiConversationThread {
+    ): AiConversationThread = createThreadWithId(workspaceId,title,nowEpochMillis,UUID.randomUUID().toString())
+
+    private fun createThreadWithId(workspaceId: String, title: String, nowEpochMillis: Long, id: String): AiConversationThread {
         validateWorkspaceId(workspaceId)
         val normalizedTitle = normalizeTitle(title)
-        val id = UUID.randomUUID().toString()
         val values = ContentValues().apply {
             put("id", id)
             put("workspace_id", workspaceId)
@@ -367,6 +368,27 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         sourceThreadId: String,
         throughMessageId: Long,
         nowEpochMillis: Long = System.currentTimeMillis(),
+    ): AiConversationThread = forkThreadWithId(workspaceId,sourceThreadId,throughMessageId,nowEpochMillis,UUID.randomUUID().toString())
+
+    /** Finish the same previously journaled source-restore fork without producing duplicate chats. */
+    fun finishPairedSourceFork(
+        workspaceId: String, sourceThreadId: String, throughMessageId: Long, branchId: String,
+    ): AiConversationThread {
+        validateWorkspaceId(workspaceId)
+        require(UUID.fromString(branchId).toString() == branchId)
+        val prior = getThread(branchId)
+        if (prior != null) {
+            require(prior.workspaceId == workspaceId && readableDatabase.query(
+                "conversation_forks",arrayOf("thread_id"),"thread_id=? AND source_thread_id=? AND source_message_id=?",
+                arrayOf(branchId,sourceThreadId,throughMessageId.toString()),null,null,null,
+            ).use { it.moveToFirst() }) { "Saved branch is not the branch for this source restore." }
+            return prior
+        }
+        return forkThreadWithId(workspaceId,sourceThreadId,throughMessageId,System.currentTimeMillis(),branchId)
+    }
+
+    private fun forkThreadWithId(
+        workspaceId: String, sourceThreadId: String, throughMessageId: Long, nowEpochMillis: Long, branchId: String,
     ): AiConversationThread {
         validateWorkspaceId(workspaceId)
         val db = writableDatabase
@@ -381,7 +403,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 require(cursor.moveToFirst()) { "Message is no longer available" }
                 cursor.getLong(0)
             }
-            val fork = createThread(workspaceId, "Branch: " + source.title, nowEpochMillis)
+            val fork = createThreadWithId(workspaceId, "Branch: " + source.title, nowEpochMillis, branchId)
             db.execSQL("""
                 INSERT INTO messages (thread_id,role,content,provider_id,model_id,created_at)
                 SELECT ?,role,content,provider_id,model_id,created_at FROM messages

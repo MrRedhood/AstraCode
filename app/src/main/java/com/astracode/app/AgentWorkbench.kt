@@ -91,7 +91,8 @@ internal suspend fun DevelopmentRun.executeFlow(steps:List<FlowNode>):String {
     val access = requireNotNull(latest).invoke()
     require(!prefs.getBoolean("chat-plan-$workspace",false)) { "Leave Plan mode to run workflows" }
     val agents = steps.map { step -> requireNotNull(shelf.library.agents.find { it.name==step.agent }) { "Missing agent · "+step.agent } }
-    val session = ToolSession(enabled(),"Workflow",access,gate::review,{ event(it.kind.name+" · "+it.detail) },permissions,{ status=it })
+    val session = ToolSession(enabled(),"Workflow",access,gate::review,{ event(it.kind.name+" · "+it.detail) },permissions,{ status=it },
+        recordPolicy = { event("Tool policy · " + it.operationLabel + " · " + it.detail) })
     if (steps.any { it.review }) {
         require(route.cli==null && route.web==null && ChatTool.DELEGATE in enabled()) { "Choose an API model and enable delegation" }
         authorize(ChatTool.READ,"Read agent results for review")

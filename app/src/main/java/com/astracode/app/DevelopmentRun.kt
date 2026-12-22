@@ -133,6 +133,11 @@ internal class DevelopmentRun(
     val route get() = chosen ?: ChatRoute.read(prefs)
     val permissions get() = ChatPermissions.read(prefs,workspace)
     val active get() = job != null
+    val pairedChatCheckpoints by lazy {
+        PairedChatCheckpoints(workspace,storage,records,queue,checkReady = {
+            check(loaded && !active && !pending && !dirty()) { "Save drafts and finish pending work before using a source checkpoint." }
+        },refresh = { paths -> refresh(paths) })
+    }
 
     suspend fun load() {
         val saved = withContext(Dispatchers.IO) { records.read("run") }
@@ -350,7 +355,8 @@ internal class DevelopmentRun(
         check(!dirty()) { "Save your drafts before running commands" }
         budget.command(commandLimit)
         event("Command · " + (if ("adb pair" in script) "adb pair" else if (privateOutput) "Private inspection" else script.take(160)))
-        val session = ToolSession(enabled(),"Project task",access,gate::review,{ event(it.detail) },permissions,{ status = it })
+        val session = ToolSession(enabled(),"Project task",access,gate::review,{ event(it.detail) },permissions,{ status = it },
+            recordPolicy = { event("Tool policy · " + it.operationLabel + " · " + it.detail) })
         val result = session.run(ToolCall(ChatTool.TERMINAL,script),privateOutput = privateOutput) ?: error("Command declined")
         if (script == build || script == tests) replay = (replay + script).takeLast(12)
         if (!privateOutput) event(result.text)
@@ -404,7 +410,7 @@ internal class DevelopmentRun(
             if (!verifyOnly) {
                 val fingerprint = if (missionRunning) withContext(Dispatchers.Default) { sourceFingerprint(sources) } else ""
                 if (session != null && prior?.plan.isNullOrEmpty()) saveMission(session.copy(phase = MissionPhase.PLAN,pass = attempt,
-                    sourceId = fingerprint,plan = "",wave = 0,staged = emptyMap(),validatedWorkers = emptySet(),failure = failure),"Preparing assignment queue")
+                    sourceId = fingerprint,plan = "",wave = 0,staged = emptyMap(),validatedWorkers = emptySet(),assignmentGraph = emptyList(),failure = failure),"Preparing assignment queue")
                 val focus = latest?.invoke()?.editor
                 val reference = withContext(Dispatchers.Default) { contextFor(goal + "\n" + failure,sources,focus) }
                 val lens = if (session != null) withContext(Dispatchers.Default) { ProjectLens(sources) } else null
@@ -439,7 +445,8 @@ $task"""))
                         require(path in finishedPaths)
                         completed += Revision(path,sources[path],text)
                     }
-                    saveMission(requireNotNull(mission).copy(phase = MissionPhase.IMPLEMENT,plan = plan.toString()),
+                    saveMission(requireNotNull(mission).copy(phase = MissionPhase.IMPLEMENT,plan = plan.toString(),
+                        assignmentGraph = missionAssignmentGraph(assignments,waves),validatedWorkers = validated.toSet()),
                         "Plan · " + summary.take(500))
                 }
                 event("Queue · " + waves.joinToString(" → ") { tasks -> tasks.joinToString(" + ") { it.task.take(80) } })
@@ -492,7 +499,7 @@ $task"""))
                     if (issues.isNotEmpty()) {
                         failure = "Architecture check failed · "+issues.take(8).joinToString("\n")
                         val state = requireNotNull(mission)
-                        saveMission(state.copy(phase=MissionPhase.PLAN,plan="",wave=0,staged=emptyMap(),validatedWorkers=emptySet(),
+                        saveMission(state.copy(phase=MissionPhase.PLAN,plan="",wave=0,staged=emptyMap(),validatedWorkers=emptySet(),assignmentGraph=emptyList(),
                             failure=failure,pass=minOf(attempt+1,retries)),failure)
                         if (attempt>=retries) error(failure)
                         continue
@@ -507,7 +514,7 @@ $task"""))
                 }
                 if (session != null) {
                     val fresh = withContext(Dispatchers.IO) { sourceFingerprint(projectSources(storage)) }
-                    saveMission(requireNotNull(mission).copy(phase = MissionPhase.BUILD,sourceId = fresh,staged = emptyMap(),wave = 0,plan = "",validatedWorkers = emptySet()))
+                    saveMission(requireNotNull(mission).copy(phase = MissionPhase.BUILD,sourceId = fresh,staged = emptyMap(),wave = 0,plan = ""))
                 }
             }
             if (missionRunning) {

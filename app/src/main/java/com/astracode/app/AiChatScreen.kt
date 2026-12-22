@@ -312,6 +312,7 @@ internal fun AiChatScreen(
     var includeDecisions by remember(activeWorkspaceId) { mutableStateOf(preferences.getBoolean(decisionKey, false)) }
     var showArchitectureMemory by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showOlderChatMemory by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var showPairedCheckpoints by remember(activeWorkspaceId) { mutableStateOf(false) }
     val architectureMemory = remember(context,activeWorkspaceId) { ProjectArchitectureMemory(context,activeWorkspaceId) }
     var showProjectDecisions by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showWorkspaceTasks by remember(activeWorkspaceId) { mutableStateOf(false) }
@@ -746,11 +747,16 @@ internal fun AiChatScreen(
                     activityStatus = title
                     gate.review(title, body, action)
                 }, { item ->
-                    latestAccess?.history?.invoke("Chat · "+item.kind.name+" · "+item.detail+" · "+if (item.succeeded) "done" else "failed")
+                    host?.history?.invoke("Chat · "+item.kind.name+" · "+item.detail+" · "+if (item.succeeded) "done" else "failed")
                     completed += item
                     activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
                 }, directives = (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),
                     readOnlyReason = if (comparisonRole != null) "Comparison agents are limited to read-only tools." else null,
+                    recordPolicy = { event ->
+                        completed += event
+                        activityEvents = (activityEvents + event.detail).takeLast(8)
+                        host?.history?.invoke("Chat policy · " + event.operationLabel + " · " + event.detail)
+                    },
                     permissions = permissions, progress = { status ->
                     typing.reset()
                     streamedText = ""
@@ -1257,10 +1263,21 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showProjectDecisions = true }) { Text("Project decisions") }
                 TextButton(onClick = { showBotActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
                 TextButton(onClick = { showBotActions = false; showOlderChatMemory = true }) { Text("Older chat memory") }
+                if (access?.pairedCheckpoints != null) TextButton(onClick = { showBotActions = false; showPairedCheckpoints = true }) {
+                    Text("Chat and source checkpoint")
+                }
             }
         },
         confirmButton = { TextButton(onClick = { showBotActions = false }) { Text("Close") } },
     )
+
+    if (showPairedCheckpoints) access?.pairedCheckpoints?.let { checkpoints ->
+        PairedChatCheckpointDialog(checkpoints,conversationStore,currentThread,
+            messages.lastOrNull()?.id, openBranch = { fork ->
+                showPairedCheckpoints = false
+                scope.launch { openThread(fork) }
+            },close = { showPairedCheckpoints = false })
+    }
 
     if (showOlderChatMemory) OlderChatMemoryDialog(conversationStore,activeWorkspaceId,currentThread?.id) {
         showOlderChatMemory = false
@@ -1438,7 +1455,10 @@ internal fun AiChatScreen(
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
-                        runCatching { withContext(Dispatchers.IO) { conversationStore.deleteThread(target.id) } }
+                        runCatching {
+                            access?.pairedCheckpoints?.forgetForThread(target.id)
+                            withContext(Dispatchers.IO) { conversationStore.deleteThread(target.id) }
+                        }
                             .onSuccess {
                                 drafts.remove(target.id)
                                 if (currentThread?.id == target.id) createNewConversation()

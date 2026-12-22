@@ -176,28 +176,32 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                     Box(Modifier.size(6.dp).background(Color(0xFFC488FC),CircleShape))
                 }
                 Icon(icon, null, Modifier.size(15.dp))
-                Text(if (item.succeeded) label else "Failed", fontSize = 11.sp, lineHeight = 15.sp,
+                Text(item.policyDecision?.label ?: if (item.succeeded) label else "Failed", fontSize = 11.sp, lineHeight = 15.sp,
                     color = when {
+                        item.policyDecision != null -> Color(0xFFFFD677)
                         !item.succeeded -> Color(0xFFFF939D)
                         item.kind == ActivityKind.CREATED -> Mint
                         item.kind == ActivityKind.EDITED -> Color(0xFF60DEEA)
                         else -> Lilac
                     })
-                Text(item.detail, Modifier.weight(1f).padding(vertical = 5.dp),
+                Text(if (item.policyDecision != null) item.operationLabel.orEmpty() else item.detail,
+                    Modifier.weight(1f).padding(vertical = 5.dp),
                     fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Icon(if (openDetails) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     null, Modifier.size(16.dp))
             }
             if (openDetails) Column(Modifier.fillMaxWidth().padding(start = 34.dp, end = 10.dp, bottom = 8.dp)
                 .testTag("chat-tool-detail-$index"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Note((item.operationLabel ?: item.kind.label) + if (item.succeeded) " · Reported complete" else " · Failed")
+                Note((item.operationLabel ?: item.kind.label) + " · " +
+                    (item.policyDecision?.label ?: if (item.succeeded) "Reported complete" else "Failed"))
                 item.elapsedMs?.let { Note("Duration · " + activityDuration(it)) }
-                if (item.detail.isNotBlank()) SelectionContainer { Text(item.detail, style = MaterialTheme.typography.bodySmall) }
+                if (item.detail.isNotBlank() && item.policyDecision == null)
+                    SelectionContainer { Text(item.detail, style = MaterialTheme.typography.bodySmall) }
                 item.previousPath?.let { Note("Previous path · " + it) }
                 recordedActionPath(item)?.let { path ->
                     if (openFile != null) TextButton(onClick = { openFile(path) }) { Text("Open recorded file") }
                 }
-                if (item.kind == ActivityKind.COMMAND) Note("Raw command output is not stored in this timeline.")
+                if (item.kind == ActivityKind.COMMAND && item.policyDecision == null) Note("Raw command output is not stored in this timeline.")
             }
             if (index != actions.lastIndex) HorizontalDivider(Modifier.padding(start = 34.dp,end = 10.dp),0.5.dp,Color(0xFF353148))
         }
