@@ -34,6 +34,7 @@ internal fun EditorFrame(
     shellLog: String, buildLog: String, diagnostics: List<BuildDiagnostic>,
     openIssue: (BuildDiagnostic) -> Unit, go: (Destination) -> Unit,
     jump: (Int) -> Unit, sourceTools: () -> Unit, compactMinimap: Boolean = false,
+    miniMascot: EditorMascotState? = null,
     explorer: @Composable () -> Unit, editor: @Composable () -> Unit,
 ) {
     var showTree by rememberSaveable { mutableStateOf(true) }
@@ -100,6 +101,11 @@ internal fun EditorFrame(
                         }
                     }
                 }
+                if (miniMascot != null && (!wide || text.length > 160_000)) {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End) {
+                        EditorMiniAstraBot(miniMascot) { go(Destination.CHAT) }
+                    }
+                }
                 if (wide && text.length <= 160_000) {
                     val at = caret.coerceIn(0,text.length)
                     val line = remember(text,at) { 1 + text.take(at).count { it == '\n' } }
@@ -110,6 +116,7 @@ internal fun EditorFrame(
                         Spacer(Modifier.weight(1f))
                         Text("Ln $line, Col $column",fontSize = 11.sp)
                         Text(path.substringAfterLast('.',"Text").uppercase(),fontSize = 11.sp,color = Lilac)
+                        if (miniMascot != null) EditorMiniAstraBot(miniMascot) { go(Destination.CHAT) }
                     }
                 }
             }

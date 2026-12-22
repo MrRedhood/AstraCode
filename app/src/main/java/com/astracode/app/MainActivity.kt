@@ -4461,6 +4461,10 @@ private fun FileManagementScreen(
                             jump = { goToLineRequest = SourceJump(panelPath, it, documentId = panelDocumentId) },
                             sourceTools = { studioPage = StudioPage.SOURCE },
                             compactMinimap = uiOptions.compactMinimap,
+                            miniMascot = if (uiOptions.miniEditorMascot && LocalAppearance.current.assistant) EditorMascotState(
+                                uiOptions, botEditorActivity to editorCaretTextIndex,
+                                workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy)
+                            ) else null,
                             explorer = { key(refreshKey) { renderTree(true) } }) {
                             key(panelKey) {
                             AstraScreenDesign(designStore[DesignScreen.Editor]) { EditorPanel(
@@ -4950,7 +4954,12 @@ private fun FileManagementScreen(
         val display = androidx.compose.ui.platform.LocalConfiguration.current
         val hasEditorRail = openedFile != null && selectedDocument == null &&
             display.screenWidthDp >= 680 && display.screenHeightDp >= 560
-        if (!hasModalUi && !hasEditorRail && LocalAppearance.current.assistant) {
+        val dockedMiniMascot = uiOptions.miniEditorMascot && when {
+            selectedDocument != null -> !standaloneDocumentLoading
+            openedFile != null -> activeEditorTab?.isLoading != true
+            else -> false
+        }
+        if (!hasModalUi && !hasEditorRail && !dockedMiniMascot && LocalAppearance.current.assistant) {
             FloatingAiAssistantButton(
                 homeMark = if (home) markBounds else null,
                 preferences = aiPreferences,
@@ -4964,13 +4973,7 @@ private fun FileManagementScreen(
                 idleGestures = uiOptions.idleGestures,
                 idleSequence = uiOptions.idleSequence,
                 accentColor = uiOptions.mascotAccent.color,
-                activeAi = when {
-                    buildBusy -> Expression.Building
-                    terminalBusy -> Expression.Terminal
-                    development.job != null -> Expression.Team
-                    aiBusy -> Expression.Thinking
-                    else -> null
-                },
+                activeAi = workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy),
                 onOpenChat = { origin ->
                     aiChatTransformOrigin = origin
                     aiMessage = null

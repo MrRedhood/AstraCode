@@ -347,7 +347,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 4 | Floating AstraBot | Implemented | The character shares workspace accent and idle sequences with chat, supports clamped long-press drag, restores its position across recreation, and exposes accessible move and reset actions. |
 | 5 | Robot customization | Partial | Workspace accent and editable idle sequences persist across chat and floating robot. Accessory and custom geometry editing are not implemented. |
 | 6 | Robot-to-agent interaction | Partial | AstraBot Team expression and ChatTeams.kt role state; no agent message animation. |
-| 7 | Mini robot mode | Partial | Chat message avatar and floating assistant; no compact editor robot. |
+| 7 | Mini robot mode | Implemented | An opt-in workspace editor setting docks a compact animated AstraBot, shows local editing and active work states, respects reduced motion, and opens the real chat without a provider requirement. |
 | 8 | Achievement animations | Partial | AstraBot celebrates completed saved replies; no build achievement feed. |
 | 9 | Smart suggestions | Implemented | Offline context-sensitive shortcuts review the last failed action, draft a non-mutating review of the active file, or open workspace tasks; never runs a tool or sends a message. |
 | 10 | Robot Animation Studio | Implemented | Local pose gallery and idle sequence editor create, reorder, time, preview and persist animations from a safe pose library. Overrides neither verified execution states nor reduced motion. No raw animation scripting. |
