@@ -371,7 +371,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 28 | Intelligent error cards | Partial | BuildProblems.kt and ChatPanels.kt expose bounded error details; no unified stack trace navigation. |
 | 29 | Context inspector | Partial | AstraBot actions displays redacted earlier chat excerpts supplied to the latest turn, scoped to the current conversation; provider wire, project/tool context and cross-session history are out of scope. |
 | 30 | Token and cost dashboard | Partial | Workspace Resources & usage shows model/provider and saved comparison-agent usage, distinguishing estimated input, reported output and priced requests. Missions, other agents and failed unsaved turns still lack durable coverage. |
-| 31 | Project-wide symbol index | Partial | ProjectLens.kt indexes bounded sources; no exhaustive language-aware references. |
+| 31 | Project-wide symbol index | Partial | ProjectLens.kt indexes bounded sources and navigates exact saved Java/Kotlin/JS/TS token occurrences, distinguishing imports and known declarations; no scope-resolved indexing. |
 | 32 | Intelligent code completion | Partial | CodeCompletion.kt provides editor suggestions; no full language-server parity. |
 | 33 | Real-time error detection | Partial | Opt-in offline JSON/XML syntax diagnostics update while editing and navigate to the exact first issue. BuildProblems shows compiler output separately; no general LSP or real-time Kotlin compiler. |
 | 34 | Split editor | Partial | WorkWindows.kt and editor tools support multiple views; simultaneous responsive panes need verification. |
@@ -458,3 +458,5 @@ Agent workflow editing can now load guarded read-only templates and reorder inde
 - SAF saves verify the backup and recheck the live URI, metadata and bytes before attempting a write. A known concurrent edit is never overwritten; failed revalidation keeps a verified recovery copy. Writes after that recheck remain provider-dependent.
 - Mirrors reject overlapping paths and type-changing replacements instead of deleting directories first. Extra destination data is pruned only after copies succeed and all candidates are checked for protected recovery data.
 - Private device inspect commands use a distinct executor. The local result is available to the feature, but terminal/activity logs see only generic purpose and outcome, including on errors.
+
+- In **Workbench → Project map**, scan the current project, pick a symbol and tap **References**. Tap an occurrence to open its source line. Results are lexical suggestions, not compiler-resolved references.

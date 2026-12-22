@@ -118,6 +118,15 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
 private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     var graph by remember { mutableStateOf<ProjectLens?>(null) }
     var results by remember { mutableStateOf<List<Landmark>>(emptyList()) }
+    var selectedReference by remember(graph) { mutableStateOf<String?>(null) }
+    var inspectedSymbol by remember(graph) { mutableStateOf<Pair<String, SymbolOccurrenceResult>?>(null) }
+    LaunchedEffect(graph, selectedReference) {
+        inspectedSymbol = null
+        val index = graph ?: return@LaunchedEffect
+        val name = selectedReference ?: return@LaunchedEffect
+        val hits = withContext(Dispatchers.Default) { index.occurrences(name) }
+        inspectedSymbol = name to hits
+    }
     SectionHeading("Project map")
     Note("Search saved declarations, routes and SQL tables. Links are estimates from source references. Refresh after edits.")
     task("Scan project and compatibility") {
@@ -144,8 +153,26 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
                 Row {
                     TextButton({access.jump?.invoke(hit.path,hit.line)},enabled=idle) { Text("Open") }
                     TextButton({report=lens.impact(setOf(hit.path))+"\nUses\n"+lens.links[hit.path].orEmpty().joinToString("\n")},enabled=idle) { Text("Impact") }
+                    if (hit.kind !in setOf("file", "API", "table")) {
+                        TextButton({ selectedReference = hit.name }, enabled=idle) { Text("References") }
+                    }
                 }
             }
+        }
+    }
+    if (selectedReference != null && inspectedSymbol == null) Note("Finding saved source occurrences…")
+    inspectedSymbol?.let { (name, hits) ->
+        SectionHeading("Occurrences of " + name)
+        Note("Exact token matches in saved Java, Kotlin and JavaScript/TypeScript sources. Matches are not scope-resolved. Comments and quoted text are skipped.")
+        TextButton({ selectedReference = null; inspectedSymbol = null }) { Text("Close occurrences") }
+        if (hits.occurrences.isEmpty()) Note("No indexed occurrences.")
+        Column(Modifier.fillMaxWidth().heightIn(max=240.dp).verticalScroll(rememberScrollState())) {
+            hits.occurrences.forEach { item ->
+                TextButton({ access.jump?.invoke(item.path, item.line) }, enabled=idle && access.jump != null) {
+                    Text(item.kind.label + " · " + item.path + ":" + item.line + ":" + item.column)
+                }
+            }
+            if (hits.truncated) Note("Showing the first 100 matches.")
         }
     }
     SectionHeading("Feature builder")

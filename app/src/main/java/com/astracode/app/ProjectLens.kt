@@ -46,6 +46,8 @@ internal class ProjectLens(private val files: Map<String,String>) {
     fun matches(query:String) = nodes.filter {
         query.isBlank() || it.name.contains(query,true) || it.path.contains(query,true) || it.kind.equals(query,true)
     }
+    fun occurrences(name: String) = findSymbolOccurrences(files, name, nodes)
+
     fun affected(paths:Set<String>):Map<String,Int> {
         val dist = paths.associateWith { 0 }.toMutableMap()
         val queue = ArrayDeque(paths)
