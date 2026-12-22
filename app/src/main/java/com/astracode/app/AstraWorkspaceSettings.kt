@@ -17,12 +17,14 @@ internal data class AstraWorkspaceOptions(
     val tabSpaces: Int = 0,
     val compactMinimap: Boolean = false,
     val miniEditorMascot: Boolean = false,
+    val localSyntaxChecks: Boolean = false,
     val explorerSort: FileOrder = FileOrder.DEFAULT,
     val explorerDotfiles: Boolean = true,
     val terminalFont: Int = 14,
     val terminalScrollback: Int = 3_000,
     val terminalQuickKeys: Boolean = true,
     val chatTokens: Boolean = true,
+    val parallelComparisonLimit: Int = 3,
     val shareArchitectureMemory: Boolean = false,
     val idleGestures: Boolean = true,
     val mascotAccent: RobotAccent = RobotAccent.Mint,
@@ -37,12 +39,14 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
         tabSpaces = prefs.getInt(key + "tab",0).takeIf { it in listOf(0,2,4,8) } ?: 0,
         compactMinimap = prefs.getBoolean(key + "compact-minimap",false),
         miniEditorMascot = prefs.getBoolean(key + "mini-editor-mascot",false),
+        localSyntaxChecks = prefs.getBoolean(key + "local-syntax",false),
         explorerSort = FileOrder.entries.firstOrNull { it.name == prefs.getString(key + "sort",null) } ?: FileOrder.DEFAULT,
         explorerDotfiles = prefs.getBoolean(key + "dotfiles",true),
         terminalFont = prefs.getInt(key + "font",14).coerceIn(10,24),
         terminalScrollback = prefs.getInt(key + "scrollback",3000).takeIf { it in listOf(1000,3000,5000) } ?: 3000,
         terminalQuickKeys = prefs.getBoolean(key + "keys",true),
         chatTokens = prefs.getBoolean(key + "tokens",true),
+        parallelComparisonLimit = prefs.getInt(key + "comparison-limit",3).coerceIn(1,3),
         shareArchitectureMemory = prefs.getBoolean(key + "share-architecture",false),
         idleGestures = prefs.getBoolean(key + "idle",true),
         mascotAccent = RobotAccent.read(prefs.getString(accentKey,null)),
@@ -53,9 +57,10 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
 
     fun save(value: AstraWorkspaceOptions) {
         require(value.tabSpaces in listOf(0,2,4,8) && value.terminalFont in 10..24 &&
-            value.terminalScrollback in listOf(1000,3000,5000))
+            value.terminalScrollback in listOf(1000,3000,5000) && value.parallelComparisonLimit in 1..3)
         prefs.edit().putBoolean(key + "compact-minimap",value.compactMinimap)
             .putBoolean(key + "mini-editor-mascot",value.miniEditorMascot)
+            .putBoolean(key + "local-syntax",value.localSyntaxChecks)
             .putInt(key + "tab",value.tabSpaces).putString(key + "sort",value.explorerSort.name)
             .putBoolean(key + "dotfiles",value.explorerDotfiles).putInt(key + "font",value.terminalFont)
             .putInt(key + "scrollback",value.terminalScrollback).putBoolean(key + "keys",value.terminalQuickKeys)
@@ -63,7 +68,8 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
             .putString(key + "idle-sequence",idlePoseSequenceEncode(value.idleSequence))
             .putString(accentKey,value.mascotAccent.name)
             .putString(key + "accessory",value.mascotAccessory.name)
-            .putBoolean(key + "share-architecture",value.shareArchitectureMemory).apply()
+            .putBoolean(key + "share-architecture",value.shareArchitectureMemory)
+            .putInt(key + "comparison-limit",value.parallelComparisonLimit).apply()
         options = value
     }
 }
@@ -80,6 +86,9 @@ internal fun AstraWorkspaceOptionsPanel(settings: AstraWorkspaceSettings, openDe
                 FilterChip(options.tabSpaces == count, { save(options.copy(tabSpaces = count)) },
                     { Text(if (count == 0) "Tab" else "$count spaces") })
             }
+        }
+        WorkspaceOptionToggle("Local JSON and XML syntax checks", options.localSyntaxChecks, "settings-local-syntax") {
+            save(options.copy(localSyntaxChecks = it))
         }
         WorkspaceOptionToggle("Mini AstraBot in editor", options.miniEditorMascot, "settings-mini-editor-mascot") {
             save(options.copy(miniEditorMascot = it))
@@ -114,6 +123,13 @@ internal fun AstraWorkspaceOptionsPanel(settings: AstraWorkspaceSettings, openDe
         }
         Text("Chat and AstraBot", style = MaterialTheme.typography.titleSmall)
         WorkspaceOptionToggle("Show reply token counts", options.chatTokens, "settings-chat-tokens") { save(options.copy(chatTokens = it)) }
+        Text("Parallel requests in model comparisons",style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            (1..3).forEach { limit ->
+                FilterChip(options.parallelComparisonLimit == limit,{ save(options.copy(parallelComparisonLimit = limit)) },{ Text(limit.toString()) })
+            }
+        }
+        Note("Battery Saver and low memory use one request at a time.")
         WorkspaceOptionToggle("AstraBot idle gestures", options.idleGestures, "settings-bot-idle") { save(options.copy(idleGestures = it)) }
         Text("Accessibility and layout", style = MaterialTheme.typography.titleSmall)
         TextButton(onClick = openDesigner) { Text("AstraBot UI Designer") }

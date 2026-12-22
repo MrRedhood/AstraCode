@@ -404,7 +404,7 @@ internal class DevelopmentRun(
             if (!verifyOnly) {
                 val fingerprint = if (missionRunning) withContext(Dispatchers.Default) { sourceFingerprint(sources) } else ""
                 if (session != null && prior?.plan.isNullOrEmpty()) saveMission(session.copy(phase = MissionPhase.PLAN,pass = attempt,
-                    sourceId = fingerprint,plan = "",wave = 0,staged = emptyMap(),failure = failure),"Preparing assignment queue")
+                    sourceId = fingerprint,plan = "",wave = 0,staged = emptyMap(),validatedWorkers = emptySet(),failure = failure),"Preparing assignment queue")
                 val focus = latest?.invoke()?.editor
                 val reference = withContext(Dispatchers.Default) { contextFor(goal + "\n" + failure,sources,focus) }
                 val lens = if (session != null) withContext(Dispatchers.Default) { ProjectLens(sources) } else null
@@ -431,9 +431,10 @@ $task"""))
                 val completed = mutableListOf<Revision>()
                 val waves = assignmentWaves(assignments,parallel)
                 val done = prior?.wave ?: 0
-                require(done in 0..waves.size)
+                val validated = validateMissionWorkerCheckpoint(assignments,waves,done,prior?.validatedWorkers.orEmpty()).toMutableSet()
+                val workerCheckpoint = Mutex()
                 if (session != null) {
-                    val finishedPaths = waves.take(done).flatten().flatMap { it.paths }.toSet()
+                    val finishedPaths = validated.flatMap { assignments[it].paths }.toSet()
                     prior?.staged?.forEach { (path,text) ->
                         require(path in finishedPaths)
                         completed += Revision(path,sources[path],text)
@@ -446,8 +447,9 @@ $task"""))
                     if (index < done) continue
                     event("Group ${index+1}/${waves.size} · " + group.joinToString { it.paths.joinToString() })
                     val stagedBeforeWave = completed.toList()
+                    val pendingWorkers = group.filterNot { assignments.indexOf(it) in validated }
                     val edits = coroutineScope {
-                        group.map { part -> async {
+                        pendingWorkers.map { part -> async {
                             status = part.role + " · " + part.paths.joinToString()
                             event("Started " + status)
                             val shared = dependencyChanges(assignments, part, stagedBeforeWave)
@@ -462,12 +464,24 @@ $task"""))
                             val reply = jsonReply(workerReply((part.role + " · " + part.paths.joinToString()).take(140)) { respond("Implement only your assigned files. Return JSON {\"files\":{\"relative path\":\"full new text\"},\"report\":\"...\"}. No shell commands. Omit unchanged files.\nGoal\n$goal\nPlan\n$strategy\nAssigned\n" +
                                 "Temporary role · " + part.role + "\n" + part.task + "\nDeclared prerequisites’ changes\n$shared\nError\n$failure\nCurrent files\n$source") })
                             event(part.role + " · " + reply.optString("report").take(700))
-                            stageAssignment(part, sources, reply.getJSONObject("files"))
+                            val proposed = stageAssignment(part, sources, reply.getJSONObject("files"))
+                            if (session != null) withContext(NonCancellable) {
+                                workerCheckpoint.withLock {
+                                    validated += assignments.indexOf(part)
+                                    completed += proposed
+                                    saveMission(requireNotNull(mission).copy(
+                                        staged = completed.associate { it.path to requireNotNull(it.after) },
+                                        validatedWorkers = validated.toSet(),
+                                    ),"Validated worker checkpoint · " + part.role)
+                                }
+                            }
+                            proposed
                         } }.awaitAll().flatten()
                     }
-                    completed.addAll(edits)
+                    if (session == null) completed.addAll(edits)
                     if (session != null) saveMission(requireNotNull(mission).copy(wave = index+1,
-                        staged = completed.associate { it.path to requireNotNull(it.after) }),
+                        staged = completed.associate { it.path to requireNotNull(it.after) },
+                        validatedWorkers = validated.toSet()),
                         "Validated worker group " + (index+1) + " · " + edits.joinToString { it.path })
                 }
                 if (lens!=null && completed.isNotEmpty() && benchSettings["guard"]=="on") {
@@ -478,7 +492,7 @@ $task"""))
                     if (issues.isNotEmpty()) {
                         failure = "Architecture check failed · "+issues.take(8).joinToString("\n")
                         val state = requireNotNull(mission)
-                        saveMission(state.copy(phase=MissionPhase.PLAN,plan="",wave=0,staged=emptyMap(),
+                        saveMission(state.copy(phase=MissionPhase.PLAN,plan="",wave=0,staged=emptyMap(),validatedWorkers=emptySet(),
                             failure=failure,pass=minOf(attempt+1,retries)),failure)
                         if (attempt>=retries) error(failure)
                         continue
@@ -493,7 +507,7 @@ $task"""))
                 }
                 if (session != null) {
                     val fresh = withContext(Dispatchers.IO) { sourceFingerprint(projectSources(storage)) }
-                    saveMission(requireNotNull(mission).copy(phase = MissionPhase.BUILD,sourceId = fresh,staged = emptyMap(),wave = 0,plan = ""))
+                    saveMission(requireNotNull(mission).copy(phase = MissionPhase.BUILD,sourceId = fresh,staged = emptyMap(),wave = 0,plan = "",validatedWorkers = emptySet()))
                 }
             }
             if (missionRunning) {

@@ -46,6 +46,7 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean) {
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
     var review by remember { mutableStateOf<String?>(null) }
+    var showGraph by remember(storage) { mutableStateOf(false) }
     var commit by remember { mutableStateOf(false) }
     var author by remember { mutableStateOf(prefs.getString("name", "").orEmpty()) }
     var mail by remember { mutableStateOf(prefs.getString("email", "").orEmpty()) }
@@ -116,6 +117,7 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean) {
             if (files.size > count) TextButton({ count += 30 }) { Text("Show more") }
         }
         if (state.history.isNotEmpty()) SectionHeading("History")
+        TextButton(onClick = { showGraph = true },enabled = !busy) { Text("Commit graph") }
         state.history.forEach { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
         if (commit) AlertDialog(onDismissRequest = { commit = false }, title = { Text("Commit ${state.staged.size} files") },
             text = {
@@ -138,6 +140,7 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean) {
             }, enabled = title.isNotBlank() && author.isNotBlank() && '@' in mail) { Text("Commit locally") } },
             dismissButton = { TextButton({ commit = false }) { Text("Cancel") } })
     }
+    if (showGraph) CommitGraphDialog(git) { showGraph = false }
     review?.let {
         AlertDialog(onDismissRequest = { review = null }, title = { Text("Changes") },
             text = {

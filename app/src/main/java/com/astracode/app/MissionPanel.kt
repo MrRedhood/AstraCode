@@ -97,6 +97,9 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
             label = { Text("Android module") },singleLine = true,enabled = idle)
         Note("An empty project gets a Kotlin starter. Checks require a fresh debug APK and passing JVM tests. Bundle also builds a debug AAB.")
     } else if (spec.target == GoalTarget.CUSTOM) Note("Uses the build and test commands below. Only run trusted scripts.")
+    VoiceMissionDraftControl(enabled = idle && !pending && access.privateProject,hasDraft = run.goal.isNotBlank()) {
+        run.goal = it
+    }
     OutlinedTextField(spec.criteria,{ run.missionSpec = spec.copy(criteria = it.take(2000)) },modifier = Modifier.fillMaxWidth(),
         label = { Text("Acceptance criteria · optional") },maxLines = 5,enabled = idle)
     if (access.developer && spec.target != GoalTarget.CUSTOM) {

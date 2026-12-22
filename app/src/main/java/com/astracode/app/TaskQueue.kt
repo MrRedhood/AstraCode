@@ -66,3 +66,17 @@ internal fun stageAssignment(
         Revision(path, sources[path], text)
     }.filter { it.before != it.after }.toList()
 }
+
+/** A saved partial worker may belong only to completed waves or the one currently in flight. */
+internal fun validateMissionWorkerCheckpoint(
+    assignments: List<Assignment>, waves: List<List<Assignment>>, doneWaves: Int, extraWorkers: Set<Int>,
+): Set<Int> {
+    require(doneWaves in 0..waves.size)
+    fun ordinals(parts: List<Assignment>): Set<Int> = parts.map { assignments.indexOf(it) }.toSet().also {
+        require(it.all { index -> index in assignments.indices })
+    }
+    val finished = ordinals(waves.take(doneWaves).flatten())
+    val inFlight = ordinals(waves.getOrNull(doneWaves).orEmpty())
+    require(extraWorkers.all { it in finished || it in inFlight }) { "Invalid saved agent checkpoint. Start a new mission." }
+    return finished + extraWorkers
+}

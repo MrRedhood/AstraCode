@@ -116,6 +116,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         createForks(db)
         createWorkspaceTasks(db)
         createAgentUsage(db)
+        createPrunedUserMemory(db)
     }
 
     private fun createForks(db: SQLiteDatabase) {
@@ -244,8 +245,86 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    private fun createPrunedUserMemory(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS workspace_user_memory (
+            workspace_id TEXT PRIMARY KEY NOT NULL
+        )""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS pruned_user_memory (
+            thread_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+            excerpts TEXT NOT NULL
+        )""")
+    }
+
+    private fun archivePrunedUserMessages(db: SQLiteDatabase, threadId: String) {
+        val nearTrim = db.rawQuery("""
+            SELECT id,created_at,content
+            FROM messages
+            WHERE thread_id=? AND role='user' AND length(content)<=2000 AND id NOT IN (
+                SELECT id FROM messages WHERE thread_id=? ORDER BY created_at DESC,id DESC LIMIT ?
+            )
+            ORDER BY created_at DESC,id DESC LIMIT 24
+        """.trimIndent(),arrayOf(threadId,threadId,MAX_MESSAGES_PER_THREAD.toString())).use { rows ->
+            buildList {
+                while (rows.moveToNext())
+                    PrunedUserMemory.excerpt(rows.getLong(0),rows.getLong(1),rows.getString(2))?.let { add(it) }
+            }
+        }
+        if (nearTrim.isEmpty()) return
+        val old = db.query("pruned_user_memory",arrayOf("excerpts"),"thread_id=?",arrayOf(threadId),null,null,null)
+            .use { row -> if (row.moveToFirst()) PrunedUserMemory.decode(row.getString(0)) else emptyList() }
+        db.insertWithOnConflict("pruned_user_memory",null,ContentValues().apply {
+            put("thread_id",threadId)
+            put("excerpts",PrunedUserMemory.encode(PrunedUserMemory.combine(old,nearTrim)))
+        },SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    /**
+     * Archived excerpts are separately opt-in in the consumer and never expose whole discarded messages.
+     * Scope lookup to the workspace as well as the conversation.
+     */
+    fun olderUserExcerpts(workspaceId: String, threadId: String): List<String> {
+        validateWorkspaceId(workspaceId)
+        return readableDatabase.rawQuery("""
+            SELECT p.excerpts FROM pruned_user_memory p JOIN conversations c ON c.id=p.thread_id
+            JOIN workspace_user_memory u ON c.workspace_id=u.workspace_id
+            WHERE c.workspace_id=? AND p.thread_id=?
+        """.trimIndent(),arrayOf(workspaceId,threadId)).use {
+            if (it.moveToFirst()) PrunedUserMemory.decode(it.getString(0)).map(PrunedUserExcerpt::text)
+            else emptyList()
+        }
+    }
+
+    private fun keepsOlderUserExcerpts(db: SQLiteDatabase, workspaceId: String): Boolean = db.query(
+        "workspace_user_memory",arrayOf("workspace_id"),"workspace_id=?",arrayOf(workspaceId),null,null,null,
+    ).use { it.moveToFirst() }
+
+    fun keepsOlderUserExcerpts(workspaceId: String): Boolean {
+        validateWorkspaceId(workspaceId)
+        return keepsOlderUserExcerpts(readableDatabase,workspaceId)
+    }
+
+    /** Declining disables retention and erases archived excerpts for this workspace atomically. */
+    fun setOlderUserExcerpts(workspaceId: String, retain: Boolean) {
+        validateWorkspaceId(workspaceId)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (retain) db.insertWithOnConflict("workspace_user_memory",null,ContentValues().apply {
+                put("workspace_id",workspaceId)
+            },SQLiteDatabase.CONFLICT_IGNORE)
+            else {
+                db.delete("workspace_user_memory","workspace_id=?",arrayOf(workspaceId))
+                db.delete("pruned_user_memory","thread_id IN (SELECT id FROM conversations WHERE workspace_id=?)",
+                    arrayOf(workspaceId))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..8 && newVersion == 9)
+        require(oldVersion in 1..9 && newVersion == 10)
+        createPrunedUserMemory(db)
+        if (oldVersion == 9) return
         createAgentUsage(db)
         if (oldVersion == 8) return
         createForks(db)
@@ -521,6 +600,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 "id = ?",
                 arrayOf(threadId),
             )
+            if (keepsOlderUserExcerpts(db,threadBeforeInsert.workspaceId)) archivePrunedUserMessages(db,threadId)
             db.execSQL(
                 """
                 DELETE FROM messages
@@ -773,7 +853,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "astracode_ai_conversations.db"
-        const val DATABASE_VERSION = 9
+        const val DATABASE_VERSION = 10
         const val PAGED = "pages"
         const val PAGE_SIZE = 80
         const val DEFAULT_TITLE = "New conversation"

@@ -68,6 +68,7 @@ internal data class MissionState(
     val recovery: Boolean = false, val build: String = "", val tests: String = "",
     val artifacts: Map<String,String> = emptyMap(),
     val checks: MissionCheckEvidence = MissionCheckEvidence(),
+    val validatedWorkers: Set<Int> = emptySet(),
 ) {
     val canResumeAutomatically get() = running && spec.resume && phase in setOf(
         MissionPhase.PLAN, MissionPhase.IMPLEMENT)
@@ -81,7 +82,8 @@ internal data class MissionState(
         "tokens" to tokens.toString(),"recovered" to recovery.toString(),"build" to build,"tests" to tests,
         "artifacts" to JSONObject(artifacts).toString(),
         "checkBuild" to checks.buildExited.toString(),"checkTests" to checks.testsExited.toString(),
-        "checkUnitCount" to (checks.unitCount?.toString() ?: ""),"checkDevice" to checks.device.name)
+        "checkUnitCount" to (checks.unitCount?.toString() ?: ""),"checkDevice" to checks.device.name,
+        "validatedWorkers" to validatedWorkers.sorted().joinToString(","))
     companion object {
         fun restore(map: Map<String,String>): MissionState? {
             if (map.isEmpty()) return null
@@ -99,7 +101,9 @@ internal data class MissionState(
                 artifacts.keys().asSequence().associateWith(artifacts::getString),
                 MissionCheckEvidence(map["checkBuild"] == "true",map["checkTests"] == "true",
                     map["checkUnitCount"]?.toIntOrNull()?.takeIf { it > 0 },
-                    MissionDeviceEvidence.entries.firstOrNull { it.name == map["checkDevice"] } ?: MissionDeviceEvidence.NotRecorded))
+                    MissionDeviceEvidence.entries.firstOrNull { it.name == map["checkDevice"] } ?: MissionDeviceEvidence.NotRecorded),
+                map["validatedWorkers"].orEmpty().split(",").filter(String::isNotEmpty)
+                    .map { it.toInt().also { ordinal -> require(ordinal in 0..3) } }.toSet())
         }
     }
 }

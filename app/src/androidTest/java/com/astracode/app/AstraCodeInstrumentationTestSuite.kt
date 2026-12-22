@@ -18,5 +18,10 @@ import org.junit.runners.Suite
     ScreenRegressionUiTest::class,
     EditorMiniAstraBotUiTest::class,
     ProjectArchitectureUiTest::class,
+    OlderChatMemoryUiTest::class,
+    AstraWorkspaceSettingsTest::class,
+    LocalEditorSyntaxUiTest::class,
+    GitCommitGraphUiTest::class,
+    VoiceMissionDraftUiTest::class,
 )
 class AstraCodeInstrumentationTestSuite

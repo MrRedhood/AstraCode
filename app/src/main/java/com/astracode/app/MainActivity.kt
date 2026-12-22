@@ -4464,6 +4464,7 @@ private fun FileManagementScreen(
                             jump = { goToLineRequest = SourceJump(panelPath, it, documentId = panelDocumentId) },
                             sourceTools = { studioPage = StudioPage.SOURCE },
                             compactMinimap = uiOptions.compactMinimap,
+                            localSyntaxChecks = uiOptions.localSyntaxChecks,
                             miniMascot = if (uiOptions.miniEditorMascot && LocalAppearance.current.assistant) EditorMascotState(
                                 uiOptions, botEditorActivity to editorCaretTextIndex,
                                 workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy)

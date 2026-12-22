@@ -356,11 +356,11 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 13 | Self-correction engine | Partial | MissionRunner.kt dependency fallback and repairs, bounded to supported failures. |
 | 14 | AI confidence estimation | Partial | Mission cards record command success, parsed fresh tests, artifact digests and matching-APK device launches or journeys separately. No calibrated probability or per-change coverage. |
 | 15 | Autonomous test generation | Partial | Mission.kt can request proposed checks; suite and device support are bounded. |
-| 16 | Smart context compression | Partial | ThreadMemory.kt now groups extractive history, related excerpts, decisions and recent text; no semantic compression. |
+| 16 | Smart context compression | Implemented | Bounded recent and extractive context; separately opt-in archive keeps up to 12 short older user excerpts, favors explicit cues, redacts recognized secrets, skips long messages and code blocks, and erases on opt-out. No semantic or full-transcript retention. |
 | 17 | Long-term project knowledge | Partial | Encrypted workspace decisions and an explicit local architecture metadata index survive restarts. Sharing each is separately opt-in; code/semantic index, automatic decisions and richer architecture remain open. |
 | 18 | Multi-model consensus | Partial | The chat team can offer a separate, explicitly approved API comparison review of multiple independent replies with evidence, disagreements and unknowns. Mission integration and calibrated model evaluation remain. |
 | 19 | Automatic agent specialization | Partial | MissionRunner.kt assigns configured roles; no generalized capability-aware specialization. |
-| 20 | Autonomous task resumption | Partial | MissionRunner.kt records and restores selected phases; live interruption matrix remains unverified. |
+| 20 | Autonomous task resumption | Partial | Verified Mission checkpoints preserve dependency waves and validated workers within an interrupted parallel wave. No source writes until every assignment validates; interrupted commits require review. Live provider/device restart coverage remains. |
 | 21 | Interactive tool timeline | Partial | Selected completed actions expand to show status, available elapsed time, complete recorded text, recorded skill/tool labels and move origin. Validated successful workspace-text paths open in the editor. Raw command results are not retained in the timeline, and agent/skill phase grouping is incomplete. |
 | 22 | Live code diff streaming | Partial | LiveReply.kt streaming and ChatWorkspace.kt post-action diffs; not real-time patch streaming. |
 | 23 | Chat checkpoints | Partial | ChatWorkspace.kt snapshots and ProjectRevisions.kt; no atomic thread-plus-project restore. |
@@ -373,19 +373,19 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 30 | Token and cost dashboard | Partial | Workspace Resources & usage shows model/provider and saved comparison-agent usage, distinguishing estimated input, reported output and priced requests. Missions, other agents and failed unsaved turns still lack durable coverage. |
 | 31 | Project-wide symbol index | Partial | ProjectLens.kt indexes bounded sources; no exhaustive language-aware references. |
 | 32 | Intelligent code completion | Partial | CodeCompletion.kt provides editor suggestions; no full language-server parity. |
-| 33 | Real-time error detection | Partial | BuildProblems.kt reports compiler diagnostics; no comprehensive real-time LSP. |
+| 33 | Real-time error detection | Partial | Opt-in offline JSON/XML syntax diagnostics update while editing and navigate to the exact first issue. BuildProblems shows compiler output separately; no general LSP or real-time Kotlin compiler. |
 | 34 | Split editor | Partial | WorkWindows.kt and editor tools support multiple views; simultaneous responsive panes need verification. |
 | 35 | Code minimap | Implemented | Interactive wide-editor minimap with an opt-in phone setting, tap/drag navigation, accessible line selection and tracking for bounded text files. |
-| 36 | Visual Git history | Partial | ProjectHistory.kt and SourceControl.kt show entries; graph visualization remains unverified. |
+| 36 | Visual Git history | Implemented | Offline local commit graph shows bounded HEAD and existing branch topology, real parent edges and selected commit changes against each parent. Does not fetch or mutate refs. |
 | 37 | Dependency conflict resolver | Partial | BuildProblems.kt and Mission.kt selected dependency diagnosis/retry; no general resolver. |
 | 38 | Automatic project migration | Partial | BuildProfiles.kt and ProjectChecks.kt existing setup/compatibility; no verified migration workflow. |
 | 39 | Integrated performance profiler | Partial | DeviceInspection.kt and Workbench provide device metrics; no full integrated profiler. |
 | 40 | Visual debugger | Partial | DeviceInspection.kt and TestBench.kt inspect output; breakpoint/step/locals integration unverified. |
 | 41 | Agent supervisor | Partial | DevelopmentRun.kt and MissionRunner.kt coordinate tasks and limits; not isolated supervision. |
-| 42 | Agent resource manager | Partial | Mission.kt request/time caps; no per-worker CPU/memory allocation. |
+| 42 | Agent resource manager | Partial | Mission command/token/time limits and dependency waves; chat comparisons enforce a per-workspace concurrency cap and throttle to one request during Battery Saver or low memory. No system-wide CPU reservation or provider cost quota. |
 | 43 | Agent communication bus | Partial | AgentRuns.kt and MissionRunner.kt pass dependency outputs; no general bus. |
 | 44 | Agent capability registry | Partial | Local agents list enabled and approval-gated tools under consistent AstraCore requirements; provider runtime capability negotiation remains open. |
-| 45 | Agent recovery manager | Partial | AgentRecovery.kt and MissionRunner.kt resume checkpoints; no device lifecycle proof. |
+| 45 | Agent recovery manager | Partial | Resumed Missions keep individually validated worker proposals and retry only unfinished workers in the current wave. Android fixtures exercise interruption and real local build/test commands; no independent remote or external CLI recovery. |
 | 46 | Agent evaluation engine | Partial | AgentWorkbench.kt benchmarks and Mission.kt check evidence; no acceptance framework across tasks. |
 | 47 | Agent versioning | Implemented | Local Agent editor keeps five prior revisions, compares steps, and restores through a new revision that does not inherit approval. Built-ins remain read-only. |
 | 48 | Agent workflow templates | Partial | Local draft templates for workspace inventory and TODO review are editable and require existing approvals when run; broader presets remain open. |
@@ -393,7 +393,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 50 | Agent activity dashboard | Partial | AgentPanel.kt and AgentBenchPanel.kt provide scoped timelines; no unified live dashboard. |
 | 51 | AI app factory | Partial | ProjectStarter.kt and MissionRunner.kt can scaffold and run a bounded mission; no multi-app pipeline. |
 | 52 | Screenshot-to-app engine | Partial | VisualStudio.kt and PreviewJourney.kt provide device/visual checks; screenshot-to-source fidelity unverified. |
-| 53 | Voice-to-app development | Partial | AiChatScreen speech capture; no end-to-end voice mission lifecycle. |
+| 53 | Voice-to-app development | Implemented | Develop can take an Android recognition result, review/edit it, fill the mission draft only on approval and start through normal mission permissions. Physical microphone and installed voice-provider availability are device-dependent. |
 | 54 | Autonomous bug hunter | Partial | ProjectChecks.kt and ProjectAutomation.kt cover bounded defensive checks; no continuous verified proposed-fix service. |
 | 55 | AI plugin generator | Partial | The template generator exports and installs VS Code-compatible snippets, with offline descriptions and optional validated model proposals. No executable plugin generation or auto-enabling. |
 | 56 | Visual workflow automation | Partial | The Agent Workflow editor loads draft templates, shows prerequisites, and reorders/removes steps without rewriting dependency meaning; no general trigger graph. |

@@ -177,6 +177,68 @@ class DevelopmentUiTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun missionKeepsAValidatedSiblingWithinAnInterruptedParallelWave() {
+        val root = Files.createTempDirectory(context.cacheDir.toPath(),"resume-parallel").toFile()
+        val id = UUID.randomUUID().toString()
+        try {
+            FileManagementSystem(root.toPath()).use { storage ->
+                val prefs = context.getSharedPreferences("mission-test",Context.MODE_PRIVATE)
+                ChatPermissions(AccessLevel.FULL).save(prefs,id)
+                val shell = TermuxShell.get(context).runner(root)
+                val commands = mutableListOf<String>()
+                fun session() = DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex()).apply {
+                    latest = { ChatAccess(null,root.path,{ error("unexpected tool") },{},command = { script,_ ->
+                        commands += script
+                        val result = shell.execute(script)
+                        "Exit " + result.exitCode + "\n" + result.standardOutput + result.standardError
+                    }) }
+                }
+                runBlocking {
+                    val first = session()
+                    first.load()
+                    first.parallel = 2
+                    first.goal = "Add a demo and check"
+                    first.lowPower = false
+                    first.build = "grep -q ready Demo.kt"
+                    first.tests = "test -f Check.kt"
+                    first.missionSpec = MissionSpec(GoalTarget.CUSTOM,resume = true)
+                    val interrupted = runCatching {
+                        first.startMission { prompt ->
+                            when {
+                                prompt.startsWith("Plan this") -> """{"summary":"demo","tasks":[{"task":"implement","files":["Demo.kt"]},{"task":"verify","files":["Check.kt"]}]}"""
+                                "\nAssigned\nTemporary role · Developer\nimplement" in prompt -> """{"files":{"Demo.kt":"// ready"}}"""
+                                "\nAssigned\nTemporary role · Developer\nverify" in prompt -> {
+                                    kotlinx.coroutines.withTimeout(5_000) {
+                                        while (first.mission?.validatedWorkers != setOf(0)) kotlinx.coroutines.delay(10)
+                                    }
+                                    throw CancellationException("Interrupted after sibling validation")
+                                }
+                                else -> error("Unexpected command before the whole wave completes")
+                            }
+                        }
+                    }
+                    assertTrue(interrupted.exceptionOrNull() is CancellationException)
+                    assertFalse(storage.exists("Demo.kt"))
+                    assertTrue(commands.isEmpty())
+                    val second = session()
+                    second.load()
+                    assertEquals(0,second.mission!!.wave)
+                    assertEquals(setOf(0),second.mission!!.validatedWorkers)
+                    second.startMission(true) { prompt ->
+                        when {
+                            "\nAssigned\nTemporary role · Developer\nverify" in prompt -> """{"files":{"Check.kt":"// tested"}}"""
+                            prompt.startsWith("Review the actual") -> """{"passed":true,"evidence":"Both files were checked"}"""
+                            else -> error("Replayed completed worker or plan: " + prompt.take(80))
+                        }
+                    }
+                    assertEquals(listOf(first.build,first.tests),commands)
+                    assertEquals("// ready",storage.readText("Demo.kt").text)
+                    assertEquals(MissionPhase.DONE,second.mission!!.phase)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun workerCannotWriteOutsideItsAssignmentOrReachBuild() {
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "worker-boundary").toFile()
         val id = UUID.randomUUID().toString()

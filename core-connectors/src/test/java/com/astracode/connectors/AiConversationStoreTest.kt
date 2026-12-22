@@ -81,6 +81,8 @@ class AiConversationStoreTest {
         val thread = store.createThread("migration")
         store.appendMessage(thread.id,AiConversationRole.USER,"Preserve this")
         store.writableDatabase.execSQL("DROP TABLE agent_usage")
+        store.writableDatabase.execSQL("DROP TABLE pruned_user_memory")
+        store.writableDatabase.execSQL("DROP TABLE workspace_user_memory")
         store.writableDatabase.version = 8
         store.close()
         store = AiConversationStore(context)
@@ -88,6 +90,44 @@ class AiConversationStoreTest {
         store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"Saved",agentUsage = listOf(
             AiAgentUsage("Reviewer","test","test",null,3)))
         assertTrue(store.usageReport("migration").contains("Reviewer · test / test"))
+    }
+
+    @Test fun olderUserMemoryIsOptInBoundedAndDeletedWithoutCopyingToForks() {
+        val thread = store.createThread("archive-project")
+        assertFalse(store.keepsOlderUserExcerpts("archive-project"))
+        store.appendMessage(thread.id,AiConversationRole.USER,"Earlier objective",nowEpochMillis = 1)
+        repeat(200) { index ->
+            store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"Old reply $index",nowEpochMillis = index + 2L)
+        }
+        assertTrue(store.olderUserExcerpts("archive-project",thread.id).isEmpty())
+        store.setOlderUserExcerpts("archive-project",true)
+        store.appendMessage(thread.id,AiConversationRole.USER,"Always preserve the editor docs.",nowEpochMillis = 201L)
+        store.appendMessage(thread.id,AiConversationRole.USER,"~~~kotlin\nprivate code\n~~~",nowEpochMillis = 202L)
+        repeat(200) { index ->
+            store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"New reply $index",nowEpochMillis = index + 203L)
+        }
+        assertEquals(listOf("Always preserve the editor docs."),store.olderUserExcerpts("archive-project",thread.id))
+        assertTrue(store.olderUserExcerpts("unrelated",thread.id).isEmpty())
+        assertFalse(store.loadMessages(thread.id).any { it.content.contains("preserve the editor") })
+        val branch = store.forkThread("archive-project",thread.id,store.loadMessages(thread.id).last().id)
+        assertTrue(store.olderUserExcerpts("archive-project",branch.id).isEmpty())
+        store.setOlderUserExcerpts("archive-project",false)
+        assertFalse(store.keepsOlderUserExcerpts("archive-project"))
+        store.setOlderUserExcerpts("archive-project",true)
+        assertTrue(store.olderUserExcerpts("archive-project",thread.id).isEmpty())
+    }
+
+    @Test fun existingVersionNineChatsMigrateWithOlderMemoryOff() {
+        val old = store.createThread("migration-nine")
+        store.appendMessage(old.id,AiConversationRole.USER,"Existing note")
+        store.writableDatabase.execSQL("DROP TABLE pruned_user_memory")
+        store.writableDatabase.execSQL("DROP TABLE workspace_user_memory")
+        store.writableDatabase.version = 9
+        store.close()
+        store = AiConversationStore(context)
+        assertEquals(10,store.readableDatabase.version)
+        assertFalse(store.keepsOlderUserExcerpts("migration-nine"))
+        assertEquals("Existing note",store.loadMessages(old.id).single().content)
     }
 
     @Test fun aSavedWorkspaceTaskStaysPrivateAndHasReversibleCompletion() {
@@ -326,6 +366,8 @@ class AiConversationStoreTest {
             estimatedInputTokens = 17L, activity = listOf(MessageActivity(ActivityKind.READ,"app.kt")))
         store.writableDatabase.apply {
             execSQL("DROP TABLE agent_usage")
+            execSQL("DROP TABLE pruned_user_memory")
+            execSQL("DROP TABLE workspace_user_memory")
             execSQL("DROP TABLE activity_pages")
             execSQL("ALTER TABLE messages RENAME TO prior_messages")
             execSQL("""CREATE TABLE messages (
@@ -341,7 +383,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(9, store.readableDatabase.version)
+        assertEquals(10, store.readableDatabase.version)
         assertEquals(original,store.loadMessages(thread.id).single())
         val usage = AiTokenUsage(inputTokens = 41L,outputTokens = 23L)
         store.writableDatabase.execSQL("UPDATE messages SET input_tokens=41, output_tokens=23")
@@ -360,6 +402,8 @@ class AiConversationStoreTest {
             activity = listOf(MessageActivity(ActivityKind.CREATED, "first.txt")))
         store.writableDatabase.apply {
             execSQL("DROP TABLE agent_usage")
+            execSQL("DROP TABLE pruned_user_memory")
+            execSQL("DROP TABLE workspace_user_memory")
             execSQL("DROP TABLE activity_pages")
             version = 4
         }
@@ -385,12 +429,14 @@ class AiConversationStoreTest {
         val original = store.appendMessage(thread.id, AiConversationRole.USER, "Existing content")
         store.writableDatabase.apply {
             execSQL("DROP TABLE agent_usage")
+            execSQL("DROP TABLE pruned_user_memory")
+            execSQL("DROP TABLE workspace_user_memory")
             execSQL("DROP TABLE ai_recovery")
             version = 1
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(9, store.readableDatabase.version)
+        assertEquals(10, store.readableDatabase.version)
         assertEquals(original, store.loadMessages(thread.id).single())
         assertEquals("old", store.getThread(thread.id)?.workspaceId)
         assertNull(AiRecovery(store).load("old"))

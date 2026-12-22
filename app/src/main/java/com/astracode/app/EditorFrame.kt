@@ -35,6 +35,7 @@ internal fun EditorFrame(
     openIssue: (BuildDiagnostic) -> Unit, go: (Destination) -> Unit,
     jump: (Int) -> Unit, sourceTools: () -> Unit, compactMinimap: Boolean = false,
     miniMascot: EditorMascotState? = null,
+    localSyntaxChecks: Boolean = false,
     explorer: @Composable () -> Unit, editor: @Composable () -> Unit,
 ) {
     var showTree by rememberSaveable { mutableStateOf(true) }
@@ -101,6 +102,7 @@ internal fun EditorFrame(
                         }
                     }
                 }
+                if (localSyntaxChecks) LocalEditorIssueSummary(path,text,jump)
                 if (miniMascot != null && (!wide || text.length > 160_000)) {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End) {
                         EditorMiniAstraBot(miniMascot) { go(Destination.CHAT) }

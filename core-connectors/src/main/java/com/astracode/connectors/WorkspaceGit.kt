@@ -1,6 +1,12 @@
 package com.astracode.connectors
 
 import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.diff.DiffFormatter
+import org.eclipse.jgit.revwalk.RevSort
+import org.eclipse.jgit.revwalk.RevWalk
+import org.eclipse.jgit.treewalk.CanonicalTreeParser
+import org.eclipse.jgit.treewalk.EmptyTreeIterator
+import org.eclipse.jgit.util.io.DisabledOutputStream
 import org.eclipse.jgit.lib.CommitBuilder
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.ObjectId
@@ -21,6 +27,12 @@ data class GitSummary(
     val head: String?,
     val indexHash: Int,
 )
+
+data class GitGraphCommit(
+    val id: String, val title: String, val parents: List<String>, val localBranches: List<String>, val head: Boolean,
+)
+
+data class GitGraphChange(val operation: String, val path: String)
 
 /** Local index and object database operations. No implicit network or shell commands. */
 class WorkspaceGit(directory: File) {
@@ -69,6 +81,53 @@ class WorkspaceGit(directory: File) {
                 val item = cache.getEntry(i)
                 31 * hash + listOf(item.pathString, item.fileMode.bits, item.objectId.name).hashCode()
             } })
+    }
+
+
+    /** Topological history of existing local branches and HEAD. Never writes refs or fetches. */
+    fun historyGraph(maximum: Int = 60): List<GitGraphCommit> = read { git ->
+        require(maximum in 1..120)
+        val repo = git.repository
+        val head = repo.resolve(Constants.HEAD)
+        val refs = repo.refDatabase.getRefs(Constants.R_HEADS).values.sortedBy { it.name }.take(32)
+        val labels = refs.mapNotNull { ref ->
+            ref.objectId?.name?.let { it to ref.name.removePrefix(Constants.R_HEADS).take(80) }
+        }.groupBy({ it.first },{ it.second })
+        RevWalk(repo).use { walker ->
+            walker.sort(RevSort.TOPO)
+            (refs.mapNotNull { it.objectId } + listOfNotNull(head)).distinct().forEach { id ->
+                walker.markStart(walker.parseCommit(id))
+            }
+            buildList {
+                while (size < maximum) {
+                    val node = walker.next() ?: break
+                    add(GitGraphCommit(node.name,AiSecretRedactor.redact(node.shortMessage).content.take(180),
+                        node.parents.map { it.name }.take(12),labels[node.name].orEmpty(),node.name == head?.name))
+                }
+            }
+        }
+    }
+
+    /** Compare the selected existing commit against one parent; root commits compare against empty. */
+    fun historyChanges(id: String, parentIndex: Int = 0, maximum: Int = 120): List<GitGraphChange> = read { git ->
+        require(id.matches(Regex("[0-9a-f]{40}")) && parentIndex in 0..11 && maximum in 1..120)
+        val repo = git.repository
+        RevWalk(repo).use { walk ->
+            val commit = walk.parseCommit(ObjectId.fromString(id))
+            require(parentIndex == 0 && commit.parentCount == 0 || parentIndex < commit.parentCount)
+            repo.newObjectReader().use { reader ->
+                val after = CanonicalTreeParser().apply { reset(reader,commit.tree.id) }
+                val before = if (commit.parentCount == 0) EmptyTreeIterator()
+                    else CanonicalTreeParser().apply { reset(reader,walk.parseCommit(commit.getParent(parentIndex)).tree.id) }
+                DiffFormatter(DisabledOutputStream.INSTANCE).use { formatter ->
+                    formatter.setRepository(repo)
+                    formatter.scan(before,after).take(maximum).map { diff ->
+                        val path = if (diff.changeType == org.eclipse.jgit.diff.DiffEntry.ChangeType.DELETE) diff.oldPath else diff.newPath
+                        GitGraphChange(diff.changeType.name,AiSecretRedactor.redact(path).content.take(240))
+                    }
+                }
+            }
+        }
     }
 
     fun stage(path: String) {

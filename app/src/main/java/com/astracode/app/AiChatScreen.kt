@@ -311,6 +311,7 @@ internal fun AiChatScreen(
     val decisionKey = "chat-use-project-decisions-$activeWorkspaceId"
     var includeDecisions by remember(activeWorkspaceId) { mutableStateOf(preferences.getBoolean(decisionKey, false)) }
     var showArchitectureMemory by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var showOlderChatMemory by remember(activeWorkspaceId) { mutableStateOf(false) }
     val architectureMemory = remember(context,activeWorkspaceId) { ProjectArchitectureMemory(context,activeWorkspaceId) }
     var showProjectDecisions by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showWorkspaceTasks by remember(activeWorkspaceId) { mutableStateOf(false) }
@@ -688,12 +689,15 @@ internal fun AiChatScreen(
             val projectDecisions = if (includeDecisions) withContext(Dispatchers.IO) {
                 runCatching { decisionMemory.list() }.getOrDefault(emptyList())
             } else emptyList()
-            val architectureContext = if (ui.shareArchitectureMemory) withContext(Dispatchers.IO) {
-                projectArchitectureContext(runCatching { architectureMemory.read() }.getOrNull(),safePrompt)
-            } else ""
+            val (architectureContext, olderChatContext) = withContext(Dispatchers.IO) {
+                val architecture = if (ui.shareArchitectureMemory)
+                    projectArchitectureContext(runCatching { architectureMemory.read() }.getOrNull(),safePrompt) else ""
+                val archived = runCatching { conversationStore.olderUserExcerpts(workspaceId,thread.id) }.getOrDefault(emptyList())
+                architecture to olderUserContext(archived)
+            }
             val (historyContext, continuation) = withContext(Dispatchers.Default) {
                 cache.sync(transcript, retry?.id)
-                (cache.context(safePrompt) + projectDecisionContext(projectDecisions, safePrompt) + architectureContext) to
+                (cache.context(safePrompt) + projectDecisionContext(projectDecisions, safePrompt) + architectureContext + olderChatContext) to
                     cache.context(safePrompt, followUp = true)
             }
             val userMessage = retry ?: withContext(Dispatchers.IO) {
@@ -813,7 +817,7 @@ internal fun AiChatScreen(
                 compareAgentsWithEvidence(team, { changed ->
                     agentProgress = changed
                     activityEvents = changed.map(ComparisonAgentProgress::wireLine)
-                }) { worker ->
+                },parallel = deviceComparisonWorkerLimit(context,ui.parallelComparisonLimit)) { worker ->
                     reply(worker.route, worker.baseUrl, "Respond independently as " + worker.role +
                         ". Inspect read-only. Propose changes without applying them, running commands or delegating.\n" + question,
                         false, worker.role)
@@ -1252,10 +1256,15 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
                 TextButton(onClick = { showBotActions = false; showProjectDecisions = true }) { Text("Project decisions") }
                 TextButton(onClick = { showBotActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
+                TextButton(onClick = { showBotActions = false; showOlderChatMemory = true }) { Text("Older chat memory") }
             }
         },
         confirmButton = { TextButton(onClick = { showBotActions = false }) { Text("Close") } },
     )
+
+    if (showOlderChatMemory) OlderChatMemoryDialog(conversationStore,activeWorkspaceId,currentThread?.id) {
+        showOlderChatMemory = false
+    }
 
     if (showArchitectureMemory) ProjectArchitectureDialog(architectureMemory,ui.shareArchitectureMemory,
         change = { share -> settings.save(settings.options.copy(shareArchitectureMemory = share)) },
