@@ -193,6 +193,24 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithText("Preview only. No AI or tools run.").assertIsDisplayed()
             composeRule.onNodeWithTag("mascot-pose-Glow").performClick()
             composeRule.onNodeWithTag("mascot-preview").assertIsDisplayed()
+            composeRule.onNodeWithText("Idle sequence").performClick()
+            composeRule.onNodeWithTag("idle-sequence-clear").performClick()
+            composeRule.onNodeWithTag("idle-sequence-add").performClick()
+            composeRule.onNodeWithTag("idle-sequence-add-Yawn").performScrollTo().performClick()
+            composeRule.onNodeWithTag("idle-sequence-add").performClick()
+            composeRule.onNodeWithTag("idle-sequence-add-Wave").performScrollTo().performClick()
+            composeRule.onNodeWithTag("idle-sequence-up-1").performClick()
+            composeRule.onNodeWithTag("idle-sequence-duration-0").performClick()
+            composeRule.onNodeWithTag("apply-idle-sequence").performClick()
+            composeRule.runOnIdle {
+                assertEquals(listOf(IdlePoseBeat(MascotPose.Wave,4700),IdlePoseBeat(MascotPose.Yawn)),
+                    AstraWorkspaceSettings(preferences,"mascot-studio-ui").options.idleSequence)
+            }
+            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
+            composeRule.onNodeWithText("Animation studio").performScrollTo().performClick()
+            composeRule.onNodeWithText("Idle sequence").performClick()
+            composeRule.onNodeWithText("1. Wave").assertIsDisplayed()
+
         } finally { store.close() }
     }
 

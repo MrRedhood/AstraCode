@@ -119,18 +119,20 @@ internal fun AstraBot(
     announce: Boolean = true,
     pose: MascotPose? = null,
     idle: Boolean = false,
+    idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
 ) {
     var idlePose by remember { mutableStateOf(MascotPose.Blink) }
     val motionEnabled = ValueAnimator.areAnimatorsEnabled()
-    LaunchedEffect(idle, active, face, motionEnabled) {
+    LaunchedEffect(idle, active, face, motionEnabled, idleSequence) {
         idlePose = MascotPose.Blink
-        if (idle && active && face == Expression.Blink && motionEnabled) {
+        if (idle && active && face == Expression.Blink && motionEnabled && idleSequence.isNotEmpty()) {
             var next = 0
             while (true) {
                 kotlinx.coroutines.delay(11_000)
-                idlePose = mascotIdlePoses[next]
-                next = (next + 1) % mascotIdlePoses.size
-                kotlinx.coroutines.delay(3_300)
+                val beat = idleSequence[next]
+                idlePose = beat.pose
+                next = (next + 1) % idleSequence.size
+                kotlinx.coroutines.delay(beat.milliseconds.toLong())
                 idlePose = MascotPose.Blink
             }
         }

@@ -350,7 +350,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 7 | Mini robot mode | Partial | Chat message avatar and floating assistant; no compact editor robot. |
 | 8 | Achievement animations | Partial | AstraBot celebrates completed saved replies; no build achievement feed. |
 | 9 | Smart suggestions | Implemented | Offline context-sensitive shortcuts review the last failed action, draft a non-mutating review of the active file, or open workspace tasks; never runs a tool or sends a message. |
-| 10 | Robot animation studio | Partial | Offline studio previews 44 built-in poses with play/pause/reduced motion, while fully custom animation authoring remains open. |
+| 10 | Robot Animation Studio | Implemented | Local pose gallery and idle sequence editor create, reorder, time, preview and persist animations from a safe pose library. Overrides neither verified execution states nor reduced motion. No raw animation scripting. |
 | 11 | Autonomous goal engine | Partial | MissionPanel.kt, MissionRunner.kt scope missions and verify selected outcomes; live phone/provider runs remain unverified. |
 | 12 | AI task dependency graph | Partial | AgentWorkbench.kt workflow DAG and dependent mission workers; no live cross-run dependency graph. |
 | 13 | Self-correction engine | Partial | MissionRunner.kt dependency fallback and repairs, bounded to supported failures. |

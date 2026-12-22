@@ -36,6 +36,7 @@ internal fun FloatingAiAssistantButton(
     activityStamp: Any? = null,
     activeAi: Expression? = null,
     idleGestures: Boolean = true,
+    idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
     onOpenChat: (TransformOrigin) -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier) {
@@ -118,7 +119,7 @@ internal fun FloatingAiAssistantButton(
                 tonalElevation = 5.dp,
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AstraBot(face, Modifier.size(42.dp), announce = false, idle = idleGestures)
+                    AstraBot(face, Modifier.size(42.dp), announce = false, idle = idleGestures, idleSequence = idleSequence)
                 }
             }
         }

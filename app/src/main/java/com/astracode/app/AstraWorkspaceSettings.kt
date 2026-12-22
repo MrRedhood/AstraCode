@@ -23,6 +23,7 @@ internal data class AstraWorkspaceOptions(
     val terminalQuickKeys: Boolean = true,
     val chatTokens: Boolean = true,
     val idleGestures: Boolean = true,
+    val idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
 )
 
 internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, workspace: String) {
@@ -37,6 +38,7 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
         terminalQuickKeys = prefs.getBoolean(key + "keys",true),
         chatTokens = prefs.getBoolean(key + "tokens",true),
         idleGestures = prefs.getBoolean(key + "idle",true),
+        idleSequence = idlePoseSequenceDecode(prefs.getString(key + "idle-sequence",null)),
     ))
         private set
 
@@ -47,7 +49,8 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
             .putInt(key + "tab",value.tabSpaces).putString(key + "sort",value.explorerSort.name)
             .putBoolean(key + "dotfiles",value.explorerDotfiles).putInt(key + "font",value.terminalFont)
             .putInt(key + "scrollback",value.terminalScrollback).putBoolean(key + "keys",value.terminalQuickKeys)
-            .putBoolean(key + "tokens",value.chatTokens).putBoolean(key + "idle",value.idleGestures).apply()
+            .putBoolean(key + "tokens",value.chatTokens).putBoolean(key + "idle",value.idleGestures)
+            .putString(key + "idle-sequence",idlePoseSequenceEncode(value.idleSequence)).apply()
         options = value
     }
 }

@@ -977,7 +977,7 @@ internal fun AiChatScreen(
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             AstraBot(userBotExpression(null, draftActivity), Modifier.size(92.dp).testTag("astrabot-quick-actions")
-                                 .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color, idle = ui.idleGestures)
+                                 .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color, idle = ui.idleGestures, idleSequence = ui.idleSequence)
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 WebChat.entries.forEach { site ->
@@ -1255,7 +1255,8 @@ internal fun AiChatScreen(
         },
     )
 
-    if (showMascotStudio) MascotStudio(robotAccent.color) { showMascotStudio = false }
+    if (showMascotStudio) MascotStudio(robotAccent.color,ui.idleSequence,
+        save = { sequence -> settings.save(settings.options.copy(idleSequence = sequence)) }) { showMascotStudio = false }
 
     if (showRobotColors) AlertDialog(
         onDismissRequest = { showRobotColors = false },
