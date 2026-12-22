@@ -117,7 +117,7 @@ internal fun FloatingAiAssistantButton(
                 tonalElevation = 5.dp,
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AstraBot(face, Modifier.size(42.dp), announce = false)
+                    AstraBot(face, Modifier.size(42.dp), announce = false, idle = true)
                 }
             }
         }

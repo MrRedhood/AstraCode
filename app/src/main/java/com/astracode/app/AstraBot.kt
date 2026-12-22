@@ -111,22 +111,60 @@ private fun clock(active: Boolean, duration: Int): State<Float> {
 }
 
 @Composable
-internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = true, accentColor: Color = ice, announce: Boolean = true) {
+internal fun AstraBot(
+    face: Expression,
+    modifier: Modifier,
+    active: Boolean = true,
+    accentColor: Color = ice,
+    announce: Boolean = true,
+    pose: MascotPose? = null,
+    idle: Boolean = false,
+) {
+    var idlePose by remember { mutableStateOf(MascotPose.Blink) }
+    val motionEnabled = ValueAnimator.areAnimatorsEnabled()
+    LaunchedEffect(idle, active, face, motionEnabled) {
+        idlePose = MascotPose.Blink
+        if (idle && active && face == Expression.Blink && motionEnabled) {
+            var next = 0
+            while (true) {
+                kotlinx.coroutines.delay(11_000)
+                idlePose = mascotIdlePoses[next]
+                next = (next + 1) % mascotIdlePoses.size
+                kotlinx.coroutines.delay(3_300)
+                idlePose = MascotPose.Blink
+            }
+        }
+    }
+    val chosen = pose ?: if (idle && face == Expression.Blink) idlePose else mascotPoseFor(face)
+    val renderFace = pose?.let(::mascotFaceForPose) ?: face
     val time = clock(active,3200)
     Canvas(if (announce) modifier.semantics { contentDescription = "AstraBot, ${face.name}" } else modifier) {
         val f = time.value
         val a = f * 2f * PI.toFloat()
         val beat = sin(a*2)
         val blink = ((abs(f-.90f)-.006f)*45f).coerceIn(.06f,1f)
-        val jump = if (face == Expression.Happy) -7*abs(beat) else 2*beat
-        val turn = when(face) {
+        val jump = when (chosen) {
+            MascotPose.Bounce, MascotPose.TapWake, MascotPose.Dance, MascotPose.Sparkles -> -9f * abs(beat)
+            MascotPose.Float, MascotPose.Hologram -> -4f + 3f * sin(a)
+            MascotPose.Sleep, MascotPose.Dream, MascotPose.Recharge -> 2.5f + sin(a)
+            MascotPose.Stretch -> -4f * abs(sin(a))
+            MascotPose.Peek -> 9f * (1f + sin(a))
+            MascotPose.Success -> -7f * abs(beat)
+            else -> 2f * beat
+        }
+        val turn = when {
+            chosen == MascotPose.HeadTilt -> -10f + 7f * sin(a)
+            chosen == MascotPose.Dance -> 11f * beat
+            chosen == MascotPose.Relaxed -> -6f
+            else -> when(renderFace) {
             Expression.Confused -> 11f + beat * 5
             Expression.Thinking -> -7f + sin(a)*4
             Expression.Waving -> -5f
             Expression.Team -> sin(a)*9
             else -> 0f
+            }
         }
-        val accent = when (face) {
+        val accent = when (renderFace) {
             Expression.Idea, Expression.Waiting -> Color(0xFFFFD677)
             Expression.Confused -> Color(0xFFFF9CAC)
             Expression.Skill -> Color(0xFFE4ABFF)
@@ -148,8 +186,26 @@ internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = tr
             path.close()
             drawPath(path,c)
         }
+        fun heart(x: Float, y: Float, r: Float, color: Color) {
+            val shape = Path().apply {
+                moveTo(x, y+r)
+                cubicTo(x-2f*r, y-r*.35f, x-r, y-1.45f*r, x, y-r*.32f)
+                cubicTo(x+r, y-1.45f*r, x+2f*r, y-r*.35f, x, y+r)
+                close()
+            }
+            drawPath(shape,color)
+        }
+        fun ring(x: Float, y: Float, radius: Float, color: Color, width: Float = 2f) =
+            drawCircle(color, radius, point(x,y), style = Stroke(width))
+        val rose = Color(0xFFFF8EB4)
         scale(size.minDimension/100f,pivot=Offset.Zero) {
+            if (chosen in setOf(MascotPose.Glow, MascotPose.Proud, MascotPose.Success, MascotPose.Hologram)) {
+                val color = if (chosen == MascotPose.Hologram) violet else accent
+                drawCircle(color.copy(alpha = .16f), 38f+4f*sin(a), point(50f,48f))
+                ring(50f,48f,42f+3f*beat,color.copy(alpha=.30f))
+            }
             drawOval(violet.copy(.24f),point(27f+beat*3,94f),Size(46f-beat*6,5f))
+            rotate(if (chosen == MascotPose.Spin) 360f * f else 0f, pivot = point(50f,51f)) {
             translate(0f,jump) {
                 pill(32f,66f,36f,25f,13f,violet)
                 pill(33f,64f,34f,24f,12f,shell)
@@ -158,7 +214,7 @@ internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = tr
                 rotate(turn,point(50f,46f)) {
                     stroke(50f,23f,50f,12f,4f,violet)
                     drawCircle(accent.copy(.2f),8f+beat*2,point(50f,12f))
-                    if (face == Expression.Idea || face == Expression.Skill) star(50f,12f,9f+beat*2,accent)
+                    if (renderFace == Expression.Idea || renderFace == Expression.Skill) star(50f,12f,9f+beat*2,accent)
                     else drawCircle(accent,4.5f,point(50f,12f))
                     pill(4f,36f,92f,23f,9f,violet)
                     pill(5f,40f,90f,13f,6f,accent)
@@ -167,27 +223,54 @@ internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = tr
                     pill(16f,26f,68f,40f,18f,night)
                     pill(19f,28f,62f,34f,16f,screen)
                     pill(20f,32f,60f,30f,14f,night)
-                    val dx = when(face) {
+                    val dx = when {
+                        chosen in setOf(MascotPose.LookAround, MascotPose.Curious, MascotPose.Search) -> sin(a * 2) * 7
+                        chosen == MascotPose.Blush -> -4f
+                        else -> when(renderFace) {
                         Expression.Scanning -> sin(a*2)*7
                         Expression.Reading -> (f*4%1f)*10-5
                         Expression.Thinking -> -4f
                         Expression.Waiting -> 5*sin(a)
                         else -> 0f
+                        }
                     }
                     for (sign in listOf(-1,1)) {
                         val x=50f+sign*14+dx
-                        val y=when(face) {
+                        val y=when(renderFace) {
                             Expression.Thinking -> 40f
                             Expression.Reading -> 47f
                             Expression.Confused -> 44f+sign*3
                             else -> 44f
                         }
-                        val h=blink*(if (face==Expression.Confused) 12f-sign*5 else 15f)
-                        when(face) {
+                        val h=blink*(if (renderFace==Expression.Confused) 12f-sign*5 else 15f)
+                        when (chosen) {
+                            MascotPose.HeartEyes -> heart(x, y, 7f, rose)
+                            MascotPose.Sleep, MascotPose.Sleepy, MascotPose.Dream, MascotPose.Recharge,
+                            MascotPose.Relaxed, MascotPose.Yawn -> stroke(x-5f,y,x+5f,y,3f)
+                            MascotPose.Wink -> if (sign==1 && f < .66f) stroke(x-5f,y,x+5f,y,3f)
+                                else pill(x-4f,y-h/2,8f,h,4f,accent)
+                            MascotPose.Surprise -> {
+                                ring(x,y,7f,accent,3f)
+                                drawCircle(accent,2f,point(x,y))
+                            }
+                            MascotPose.Focus, MascotPose.Determined, MascotPose.Debug -> {
+                                pill(x-5f,y-4f,10f,8f,3f,accent)
+                                stroke(x-5f,y-8f-sign*2f,x+5f,y-8f+sign*2f,2f,accent)
+                            }
+                            MascotPose.Worried, MascotPose.Tears -> {
+                                stroke(x-5f,y-9f+sign*3f,x+5f,y-9f-sign*3f,2f,accent)
+                                pill(x-4f,y-h/2,8f,h,4f,accent)
+                                if (chosen == MascotPose.Tears) {
+                                    drawOval(ice.copy(alpha=.8f),point(x-1f,y+7f+(f*.9f%1)*7f),Size(3f,5f))
+                                }
+                            }
+                            MascotPose.Glow, MascotPose.Proud, MascotPose.Sparkles, MascotPose.Dance,
+                            MascotPose.Spin -> drawArc(accent,190f,160f,false,point(x-6,y-4),Size(12f,14f),style=Stroke(4f,cap=StrokeCap.Round))
+                            else -> when(renderFace) {
                             Expression.Happy, Expression.Waving -> drawArc(accent,190f,160f,false,point(x-6,y-4),Size(12f,14f),style=Stroke(4f,cap=StrokeCap.Round))
                             Expression.Skill, Expression.Idea -> star(x,y,8f+beat*2,accent)
                             Expression.Terminal, Expression.Coding -> {
-                                val dir=if(face==Expression.Terminal) 1 else sign
+                                val dir=if(renderFace==Expression.Terminal) 1 else sign
                                 stroke(x-4*dir,y-6,x+3*dir,y,3.5f)
                                 stroke(x+3*dir,y,x-4*dir,y+6,3.5f)
                             }
@@ -196,29 +279,107 @@ internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = tr
                                 if(h>7) drawCircle(Color.White,1.8f,point(x-1,y-h/2+3))
                             }
                         }
-                        pill(47f+sign*22,53f,6f,3f,2f,Color(0xFFFF98BE))
+                        }
+                        val cheeks = if (chosen == MascotPose.Blush || chosen == MascotPose.Kiss) 9f else 6f
+                        pill(47f+sign*22,53f,cheeks,3f,2f,rose)
                     }
-                    when(face) {
+                    when {
+                        chosen == MascotPose.Yawn || chosen == MascotPose.Surprise ->
+                            drawOval(accent,point(46f,51f),Size(8f,4f+4f*abs(beat)))
+                        chosen == MascotPose.Kiss ->
+                            drawOval(rose,point(47f,52f),Size(6f,5f))
+                        chosen in setOf(MascotPose.Sleep,MascotPose.Dream,MascotPose.Recharge) ->
+                            stroke(47f,55f,53f,55f,2f,accent)
+                        else -> when(renderFace) {
                         Expression.Speaking -> pill(45f,51f,10f,5f+4*sin(6*a),5f,accent)
                         Expression.Terminal -> stroke(46f,55f,54f,55f,3f,accent.copy(.6f+.4f*beat))
                         Expression.Confused -> drawCircle(accent,3.5f,point(50f,55f),style=Stroke(2f))
                         Expression.Waiting -> repeat(3) { drawCircle(accent,1.7f+sin(a*2-it)*.7f,point(44f+6*it,55f)) }
                         else -> drawArc(accent,10f,160f,false,point(44f,48f),Size(12f,9f),style=Stroke(2.8f,cap=StrokeCap.Round))
                     }
-                    if(face==Expression.Scanning) stroke(24f,45f+12*beat,76f,45f+12*beat,2f,accent.copy(.5f))
+                    }
+                    if(renderFace==Expression.Scanning || chosen == MascotPose.Browse) stroke(24f,45f+12*beat,76f,45f+12*beat,2f,accent.copy(.5f))
                 }
                 for (side in listOf(-1,1)) {
                     val hand = when {
-                        face == Expression.Waving && side==1 -> point(88f+6*beat,66f+4*cos(a*2))
-                        face == Expression.Thinking && side== -1 -> point(33f,66f+beat)
-                        face == Expression.Happy -> point(50f+38*side,68f+3*beat)
-                        face in listOf(Expression.Coding,Expression.Terminal,Expression.Building) -> point(50f+22*side,80f+side*5*sin(a*5))
+                        (renderFace == Expression.Waving || chosen == MascotPose.Wave) && side==1 -> point(88f+6*beat,66f+4*cos(a*2))
+                        chosen == MascotPose.Stretch -> point(50f+side*(28f+10f*abs(beat)),64f-9f*abs(beat))
+                        chosen == MascotPose.Peek -> point(50f+side*16f,54f-5f*beat)
+                        chosen == MascotPose.Dance -> point(50f+side*36f,63f+side*8f*beat)
+                        chosen == MascotPose.Kiss && side==1 -> point(58f+21f*f,58f-11f*f)
+                        renderFace == Expression.Thinking && side== -1 -> point(33f,66f+beat)
+                        renderFace == Expression.Happy -> point(50f+38*side,68f+3*beat)
+                        renderFace in listOf(Expression.Coding,Expression.Terminal,Expression.Building) -> point(50f+22*side,80f+side*5*sin(a*5))
                         else -> point(50f+28*side,77f+side*beat*2)
                     }
                     drawCircle(violet,8f,hand)
                     drawCircle(shell,7f,hand-point(0f,2f))
                 }
-                when(face) {
+                when (chosen) {
+                    MascotPose.Sparkles, MascotPose.HeartsStars, MascotPose.Glow, MascotPose.Dance -> {
+                        star(12f,19f,3f+2f*abs(beat),accent)
+                        star(87f,15f,4f+2f*abs(sin(a)),accent)
+                        if (chosen == MascotPose.HeartsStars) heart(80f,70f-12f*f,5f,rose)
+                    }
+                    MascotPose.Kiss -> heart(72f+16f*f,49f-20f*f,4f+2f*beat,rose)
+                    MascotPose.Question, MascotPose.Error, MascotPose.Think -> {
+                        drawArc(accent,180f,260f,false,point(80f,10f),Size(10f,10f),style=Stroke(2f))
+                        stroke(85f,19f,85f,23f,2f)
+                        drawCircle(accent,1.3f,point(85f,27f))
+                    }
+                    MascotPose.Curious, MascotPose.Search -> {
+                        ring(84f,60f,8f,accent)
+                        stroke(90f,66f,96f,72f,3f)
+                    }
+                    MascotPose.Dream, MascotPose.Sleep -> {
+                        drawCircle(ice.copy(alpha=.40f),3f,point(76f,20f-4f*beat))
+                        drawCircle(ice.copy(alpha=.62f),5f,point(84f,14f-4f*beat))
+                        if (chosen == MascotPose.Dream) ring(91f,7f,5f,ice.copy(alpha=.70f))
+                    }
+                    MascotPose.Recharge -> {
+                        pill(68f,79f,25f,9f,2f,screen)
+                        pill(92f,82f,3f,3f,1f,ice)
+                        pill(70f,81f,6f+14f*f,5f,1f,ice)
+                    }
+                    MascotPose.Hologram, MascotPose.Edit, MascotPose.Terminal -> {
+                        val panelColor = if (chosen == MascotPose.Hologram) violet else accent
+                        pill(66f,66f,29f,20f,3f,screen.copy(alpha=.85f))
+                        for (row in 0..2) stroke(70f,71f+row*4f,84f+row*2f,71f+row*4f,1.8f,panelColor.copy(alpha=.72f))
+                        pill(88f,79f,3f,2f,1f,panelColor.copy(alpha=.4f+.5f*abs(beat)))
+                    }
+                    MascotPose.Team -> {
+                        stroke(16f,78f,31f,78f,2f,violet)
+                        drawCircle(violet,4f,point(17f,78f))
+                        drawCircle(accent,3f,point(18f+11f*f,78f))
+                        drawCircle(ice,4f,point(30f,78f))
+                    }
+                    MascotPose.Build -> {
+                        val assemble = 7f * (1f-f)
+                        pill(74f,74f,15f,10f,3f,ice)
+                        pill(74f,67f-assemble,15f,6f,3f,accent)
+                        stroke(77f,67f-assemble,75f,64f-assemble,1.3f)
+                        stroke(86f,67f-assemble,88f,64f-assemble,1.3f)
+                        drawCircle(night,1f,point(78f,70f-assemble))
+                        drawCircle(night,1f,point(85f,70f-assemble))
+                    }
+                    MascotPose.Idea -> {
+                        drawCircle(accent.copy(alpha=.28f),7f+2f*beat,point(85f,16f))
+                        drawCircle(accent,4.5f,point(85f,16f))
+                        stroke(83f,21f,87f,21f,2f)
+                        stroke(84f,24f,86f,24f,2f)
+                    }
+                    MascotPose.Debug -> {
+                        ring(79f,77f,5f,accent,3f)
+                        for (spoke in 0..5) {
+                            val angle = spoke*PI.toFloat()/3f+a
+                            stroke(79f+5f*cos(angle),77f+5f*sin(angle),79f+8f*cos(angle),77f+8f*sin(angle),2f)
+                        }
+                    }
+                    MascotPose.Proud, MascotPose.TapWake -> star(84f,21f,5f+2f*beat,accent)
+                    MascotPose.Spin -> ring(50f,66f,40f,accent.copy(alpha=.32f))
+                    else -> Unit
+                }
+                when(renderFace) {
                     Expression.Thinking -> repeat(3) { drawCircle(ice,2.2f+sin(a*2-it),point(67f+9*it,13f)) }
                     Expression.Idea,Expression.Happy,Expression.Skill -> {
                         star(15f,19f,6f+beat*2,accent)
@@ -234,16 +395,22 @@ internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = tr
             }
         }
     }
+    }
 }
 
 @Composable
 internal fun LiveAction(face: Expression, motion: Motion, status: String, model: String, last: MessageActivity?, accentColor: Color = ice) {
     val time = clock(true,1600)
+    val activityPose = when {
+        status.contains("List files", ignoreCase = true) -> MascotPose.Browse
+        status.startsWith("Diagnosing", ignoreCase = true) || status.startsWith("Fixing", ignoreCase = true) -> MascotPose.Debug
+        else -> null
+    }
     Surface(Modifier.fillMaxWidth().padding(horizontal=9.dp,vertical=3.dp).testTag("live-activity"),
         color=Color(0xFF201F2B),shape=MaterialTheme.shapes.large) {
         Row(Modifier.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            AstraBot(face,Modifier.size(48.dp), accentColor = accentColor)
+            AstraBot(face,Modifier.size(48.dp), accentColor = accentColor, pose = activityPose)
             Column(Modifier.weight(1f)) {
                 Text("AstraBot · $model",fontSize=12.sp,color=violet,maxLines=1,overflow=TextOverflow.Ellipsis)
                 AnimatedContent(status,label="Current action") { caption ->

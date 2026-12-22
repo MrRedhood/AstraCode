@@ -350,7 +350,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 7 | Mini robot mode | Partial | Chat message avatar and floating assistant; no compact editor robot. |
 | 8 | Achievement animations | Partial | AstraBot celebrates completed saved replies; no build achievement feed. |
 | 9 | Smart suggestions | Partial | ProjectLens.kt and ProjectChecks.kt provide findings; no robot recommendation entry. |
-| 10 | Robot animation studio | Open | AstraBot.kt has 15 fixed built-in motion patterns. |
+| 10 | Robot animation studio | Partial | Offline studio previews 44 built-in poses with play/pause/reduced motion, while fully custom animation authoring remains open. |
 | 11 | Autonomous goal engine | Partial | MissionPanel.kt, MissionRunner.kt scope missions and verify selected outcomes; live phone/provider runs remain unverified. |
 | 12 | AI task dependency graph | Partial | AgentWorkbench.kt workflow DAG and dependent mission workers; no live cross-run dependency graph. |
 | 13 | Self-correction engine | Partial | MissionRunner.kt dependency fallback and repairs, bounded to supported failures. |
@@ -423,3 +423,5 @@ AstraBot now uses offline coarse UI events for browsing, editor activity, and co
 Agent capability cards use the same compound project grants as ToolSession; for example, unattended skill import still needs both web and library grants. No new tools or permission defaults are enabled.
 
 Built-app preview now checks the selected APK’s public signing certificate and version code against any visible installed copy, rechecks before opening Android’s installer, and avoids uninstall recommendations. Compatibility does not prove installation or a physical-phone build.
+
+The optional, explicitly requested AstraBot expression pack adds 44 offline emotional, idle, action and tool poses. Idle gestures are spaced out; no idle or tap state indicates success. Studio previews are explicitly labeled simulations and never run models or tools. Live celebrations use recorded successful results.

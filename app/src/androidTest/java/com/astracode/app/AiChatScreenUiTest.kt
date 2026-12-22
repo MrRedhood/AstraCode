@@ -148,6 +148,28 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun mascotStudioPreviewsPosesWithoutConfiguringAnyProvider() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val preferences = context.getSharedPreferences("mascot-studio-ui", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        val store = AiConversationStore(context)
+        val assistant = WorkspaceAiAssistant(context)
+        try {
+            composeRule.setContent {
+                AstraCodeTheme {
+                    AiChatScreen(activeWorkspaceId = "mascot-studio-ui", preferences = preferences,
+                        assistant = assistant, conversationStore = store)
+                }
+            }
+            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
+            composeRule.onNodeWithText("Animation studio").performScrollTo().performClick()
+            composeRule.onNodeWithText("Preview only. No AI or tools run.").assertIsDisplayed()
+            composeRule.onNodeWithTag("mascot-pose-Glow").performClick()
+            composeRule.onNodeWithTag("mascot-preview").assertIsDisplayed()
+        } finally { store.close() }
+    }
+
+    @Test
     fun branchesFromOneMessageWithoutCopyingLaterTurns() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("chat-fork-ui", Context.MODE_PRIVATE)

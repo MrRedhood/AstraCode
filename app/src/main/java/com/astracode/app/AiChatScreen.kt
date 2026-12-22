@@ -293,6 +293,7 @@ internal fun AiChatScreen(
     var currentThread by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
     var showBotActions by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var showRobotColors by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var showMascotStudio by remember(activeWorkspaceId) { mutableStateOf(false) }
     val robotColorKey = "chat-robot-accent-$activeWorkspaceId"
     var robotAccent by remember(activeWorkspaceId) { mutableStateOf(RobotAccent.read(preferences.getString(robotColorKey, null))) }
     var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
@@ -933,7 +934,7 @@ internal fun AiChatScreen(
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             AstraBot(userBotExpression(null, draftActivity), Modifier.size(92.dp).testTag("astrabot-quick-actions")
-                                .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color)
+                                 .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color, idle = true)
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 WebChat.entries.forEach { site ->
@@ -1158,11 +1159,14 @@ internal fun AiChatScreen(
         title = { Text("AstraBot actions") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                AstraBot(Expression.Waving, Modifier.size(49.dp), accentColor = robotAccent.color,
+                    pose = MascotPose.TapWake, announce = false)
                 TextButton(onClick = { showBotActions = false; showTools = true }) { Text("Choose tools") }
                 TextButton(onClick = { showBotActions = false; showPermissions = true }) { Text("Review permissions") }
                 TextButton(onClick = { showBotActions = false; showModelSheet = true }) { Text("Choose a model") }
                 TextButton(onClick = { showBotActions = false; showContextInspector = true }) { Text("Inspect chat context") }
                 TextButton(onClick = { showBotActions = false; showRobotColors = true }) { Text("Customize AstraBot") }
+                TextButton(onClick = { showBotActions = false; showMascotStudio = true }) { Text("Animation studio") }
                 TextButton(onClick = { showBotActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
                 TextButton(onClick = { showBotActions = false; showProjectDecisions = true }) { Text("Project decisions") }
             }
@@ -1187,6 +1191,8 @@ internal fun AiChatScreen(
             }
         },
     )
+
+    if (showMascotStudio) MascotStudio(robotAccent.color) { showMascotStudio = false }
 
     if (showRobotColors) AlertDialog(
         onDismissRequest = { showRobotColors = false },
@@ -1530,10 +1536,12 @@ private fun ChatMessageItem(
                     !showOutcome -> Expression.Blink
                     message.activity.any { !it.succeeded } || message.content.startsWith("Response interrupted") ||
                         message.content.startsWith("**Action not run**") -> Expression.Confused
-                    message.durationMillis != null && !ChatProtocol.hasRequest(message.content) -> Expression.Happy
+                    hasVerifiedMascotOutcome(message.activity) -> Expression.Happy
                     else -> Expression.Blink
                 }
-                AstraBot(face, Modifier.size(41.dp).clickable(onClickLabel = "Open AstraBot actions", onClick = onBotActions), active = latest, accentColor = robotAccent)
+                AstraBot(face, Modifier.size(41.dp).clickable(onClickLabel = "Open AstraBot actions", onClick = onBotActions),
+                    active = latest, accentColor = robotAccent, idle = latest,
+                    pose = if (face == Expression.Happy) verifiedCelebration(true, message.id.toInt()) else null)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text("AstraBot", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
