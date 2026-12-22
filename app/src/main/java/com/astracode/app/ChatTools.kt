@@ -115,6 +115,7 @@ internal data class ChatAccess(
     val command: (suspend (String, (MessageActivity) -> Unit) -> String)? = null,
     val privateCommand: (suspend (String) -> String)? = null,
     val pairedCheckpoints: PairedChatCheckpoints? = null,
+    val agentLedger: WorkspaceAgentLedger? = null,
 )
 
 internal data class ToolReview(val title: String, val body: String, val action: String,

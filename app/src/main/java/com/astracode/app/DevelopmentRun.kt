@@ -80,6 +80,7 @@ internal class DevelopmentRun(
 ) {
     val app = context.applicationContext
     val records = ProjectRecords(app,workspace)
+    val agentLedger = WorkspaceAgentLedger()
     val gate = ToolGate()
     val ai = WorkspaceAiAssistant(app)
     var job by mutableStateOf<Job?>(null)

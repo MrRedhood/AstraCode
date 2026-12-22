@@ -651,6 +651,7 @@ internal fun AiChatScreen(
         val actualId = if (team.isEmpty()) selected.id else "team"
         val actualModel = if (team.isEmpty()) selected.modelLabel else team.joinToString { it.role }.take(200)
         val workspaceId = activeWorkspaceId
+        val agentLedger = latestAccess?.agentLedger
         isSending = true
         chatError = null
         typing.reset(); streamedText = ""
@@ -842,14 +843,19 @@ internal fun AiChatScreen(
             val teamReplies = mutableMapOf<ChatAgent,String>()
             val comparison = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
                 activityStatus = "Comparing " + team.size + " agents"
-                compareAgentsWithEvidence(team, { changed ->
-                    agentProgress = changed
-                    activityEvents = changed.map(ComparisonAgentProgress::wireLine)
-                },parallel = deviceComparisonWorkerLimit(context,ui.parallelComparisonLimit)) { worker ->
-                    reply(worker.route, worker.baseUrl, "Respond independently as " + worker.role +
-                        ". Inspect read-only. Propose changes without applying them, running commands or delegating.\n" + question,
-                        false, worker.role)
-                        .also { teamReplies[worker] = it }
+                try {
+                    compareAgentsWithEvidence(team, { changed ->
+                        agentProgress = changed
+                        agentLedger?.comparisonProgress(changed)
+                        activityEvents = changed.map(ComparisonAgentProgress::wireLine)
+                    },parallel = deviceComparisonWorkerLimit(context,ui.parallelComparisonLimit)) { worker ->
+                        reply(worker.route, worker.baseUrl, "Respond independently as " + worker.role +
+                            ". Inspect read-only. Propose changes without applying them, running commands or delegating.\n" + question,
+                            false, worker.role)
+                            .also { teamReplies[worker] = it }
+                    }
+                } finally {
+                    agentLedger?.finishComparison()
                 }
             }
 

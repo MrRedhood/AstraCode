@@ -43,6 +43,8 @@ class DevelopmentUiTest {
                         FlowNode("Terminal","independent",emptySet(),false)))
                     assertTrue("Skipped" in result)
                     assertEquals(listOf("false","independent"),actions)
+                    assertEquals(listOf(DashboardPhase.Failed, DashboardPhase.Blocked, DashboardPhase.Passed),
+                        session.agentLedger.workflow.map { it.phase })
                     session.persist(false)
                     val loaded = DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex())
                     loaded.load()

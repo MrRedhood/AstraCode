@@ -173,6 +173,7 @@ internal fun Bench.agentPage() {
             run.repairLessons.forEach { Note(it) }
         }
         "Timeline" -> {
+            WorkspaceAgentDashboard(run)
             TimelinePlayer(run.timeline)
             input("find","Filter actions, results and file paths")
             val hits=run.timeline.asReversed().filter { it.contains(get("find"),true) }
