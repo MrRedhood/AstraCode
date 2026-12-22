@@ -23,6 +23,7 @@ internal data class AstraWorkspaceOptions(
     val terminalScrollback: Int = 3_000,
     val terminalQuickKeys: Boolean = true,
     val chatTokens: Boolean = true,
+    val shareArchitectureMemory: Boolean = false,
     val idleGestures: Boolean = true,
     val mascotAccent: RobotAccent = RobotAccent.Mint,
     val mascotAccessory: RobotAccessory = RobotAccessory.None,
@@ -42,6 +43,7 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
         terminalScrollback = prefs.getInt(key + "scrollback",3000).takeIf { it in listOf(1000,3000,5000) } ?: 3000,
         terminalQuickKeys = prefs.getBoolean(key + "keys",true),
         chatTokens = prefs.getBoolean(key + "tokens",true),
+        shareArchitectureMemory = prefs.getBoolean(key + "share-architecture",false),
         idleGestures = prefs.getBoolean(key + "idle",true),
         mascotAccent = RobotAccent.read(prefs.getString(accentKey,null)),
         mascotAccessory = RobotAccessory.read(prefs.getString(key + "accessory",null)),
@@ -60,7 +62,8 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
             .putBoolean(key + "tokens",value.chatTokens).putBoolean(key + "idle",value.idleGestures)
             .putString(key + "idle-sequence",idlePoseSequenceEncode(value.idleSequence))
             .putString(accentKey,value.mascotAccent.name)
-            .putString(key + "accessory",value.mascotAccessory.name).apply()
+            .putString(key + "accessory",value.mascotAccessory.name)
+            .putBoolean(key + "share-architecture",value.shareArchitectureMemory).apply()
         options = value
     }
 }

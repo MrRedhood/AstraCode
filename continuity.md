@@ -357,7 +357,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 14 | AI confidence estimation | Partial | Mission cards record command success, parsed fresh tests, artifact digests and matching-APK device launches or journeys separately. No calibrated probability or per-change coverage. |
 | 15 | Autonomous test generation | Partial | Mission.kt can request proposed checks; suite and device support are bounded. |
 | 16 | Smart context compression | Partial | ThreadMemory.kt now groups extractive history, related excerpts, decisions and recent text; no semantic compression. |
-| 17 | Long-term project knowledge | Partial | Encrypted project decisions reopen across chats and are retrieved locally when explicitly enabled; automatic architecture indexing and synthesis remain separate. |
+| 17 | Long-term project knowledge | Partial | Encrypted workspace decisions and an explicit local architecture metadata index survive restarts. Sharing each is separately opt-in; code/semantic index, automatic decisions and richer architecture remain open. |
 | 18 | Multi-model consensus | Partial | The chat team can offer a separate, explicitly approved API comparison review of multiple independent replies with evidence, disagreements and unknowns. Mission integration and calibrated model evaluation remain. |
 | 19 | Automatic agent specialization | Partial | MissionRunner.kt assigns configured roles; no generalized capability-aware specialization. |
 | 20 | Autonomous task resumption | Partial | MissionRunner.kt records and restores selected phases; live interruption matrix remains unverified. |
@@ -404,7 +404,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | — | AstraCore | Partial | Chat, local agent and development gates share tool grant requirements and availability; independent build/browser/worker transports still need adapters. |
 | — | AstraForge | Partial | Supported missions scaffold and verify local targets, then can preview or export checksum-verified Android artifacts. Physical-phone and authorized remote end-to-end checks remain open. |
 | — | AstraLab | Partial | Unit/test reports and guarded ADB journeys verify APK bytes and real launch/labels. Visual Studio stores an explicit private local screenshot baseline, checks decoded size and sampled pixel changes against a tolerance offline. Live ADB baseline pipelines and physical handset checks remain. |
-| — | Hierarchical AI memory | Partial | Redacted transcript layers, session inspector and opt-in encrypted project decisions are wired. Automatic architecture extraction and semantic retrieval remain open. |
+| — | Hierarchical AI Memory | Partial | Recent and extractive older conversation, related excerpts, encrypted user decisions and explicit local architecture metadata index. No automatic raw-code ingest or background semantic indexing. |
 
 Verify each batch against the exact commit's CI and list limitations in this file. Do not treat a debug APK as a signed-update replacement without package, version and certificate checks.
 

@@ -310,6 +310,8 @@ internal fun AiChatScreen(
     val decisionMemory = remember(context, activeWorkspaceId) { ProjectDecisionMemory(context, activeWorkspaceId) }
     val decisionKey = "chat-use-project-decisions-$activeWorkspaceId"
     var includeDecisions by remember(activeWorkspaceId) { mutableStateOf(preferences.getBoolean(decisionKey, false)) }
+    var showArchitectureMemory by remember(activeWorkspaceId) { mutableStateOf(false) }
+    val architectureMemory = remember(context,activeWorkspaceId) { ProjectArchitectureMemory(context,activeWorkspaceId) }
     var showProjectDecisions by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showWorkspaceTasks by remember(activeWorkspaceId) { mutableStateOf(false) }
     var taskRevision by remember(activeWorkspaceId) { mutableStateOf(0) }
@@ -682,9 +684,12 @@ internal fun AiChatScreen(
             val projectDecisions = if (includeDecisions) withContext(Dispatchers.IO) {
                 runCatching { decisionMemory.list() }.getOrDefault(emptyList())
             } else emptyList()
+            val architectureContext = if (ui.shareArchitectureMemory) withContext(Dispatchers.IO) {
+                projectArchitectureContext(runCatching { architectureMemory.read() }.getOrNull(),safePrompt)
+            } else ""
             val (historyContext, continuation) = withContext(Dispatchers.Default) {
                 cache.sync(transcript, retry?.id)
-                (cache.context(safePrompt) + projectDecisionContext(projectDecisions, safePrompt)) to
+                (cache.context(safePrompt) + projectDecisionContext(projectDecisions, safePrompt) + architectureContext) to
                     cache.context(safePrompt, followUp = true)
             }
             val userMessage = retry ?: withContext(Dispatchers.IO) {
@@ -1234,10 +1239,15 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showDesigner = true }) { Text("AstraBot UI Designer") }
                 TextButton(onClick = { showBotActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
                 TextButton(onClick = { showBotActions = false; showProjectDecisions = true }) { Text("Project decisions") }
+                TextButton(onClick = { showBotActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
             }
         },
         confirmButton = { TextButton(onClick = { showBotActions = false }) { Text("Close") } },
     )
+
+    if (showArchitectureMemory) ProjectArchitectureDialog(architectureMemory,ui.shareArchitectureMemory,
+        change = { share -> settings.save(settings.options.copy(shareArchitectureMemory = share)) },
+        close = { showArchitectureMemory = false })
 
     if (showProjectDecisions) ProjectDecisionDialog(decisionMemory, includeDecisions, onInclude = {
         includeDecisions = it
@@ -1297,7 +1307,7 @@ internal fun AiChatScreen(
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (receipt == null) Text("Send a message in this chat to inspect its context.")
                     else {
-                        Text("Earlier chat excerpts and enabled project decisions prepared for the latest completed turn. Provider formatting can differ. Current request, file contents, tools, and skill instructions are not shown.")
+                        Text("Earlier chat excerpts and enabled project memory prepared for the latest completed turn. Provider formatting can differ. Current request, file contents, tools, and skill instructions are not shown.")
                         if (receipt.attachmentCount > 0) Text("Attached files: ${receipt.attachmentCount}")
                         Text(receipt.initial.ifBlank { "No earlier chat excerpts." })
                         receipt.followUp?.let { history ->

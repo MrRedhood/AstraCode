@@ -17,5 +17,6 @@ import org.junit.runners.Suite
     CodeMinimapUiTest::class,
     ScreenRegressionUiTest::class,
     EditorMiniAstraBotUiTest::class,
+    ProjectArchitectureUiTest::class,
 )
 class AstraCodeInstrumentationTestSuite

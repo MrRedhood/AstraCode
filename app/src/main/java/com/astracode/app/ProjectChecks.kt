@@ -175,6 +175,15 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
         check(results.values.all { it }) { "Some checks failed. See the report." }
     }
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        action("Refresh architecture memory") {
+            val snapshot = withContext(Dispatchers.IO) {
+                val paths = requireNotNull(chatSnapshot(storage)) { "The project scan did not finish. Existing memory was kept." }.keys
+                indexProjectArchitecture(paths,System.currentTimeMillis()).also {
+                    ProjectArchitectureMemory(app,workspace).save(it)
+                }
+            }
+            report = "Saved a local architecture snapshot. No files or facts were sent.\n" + snapshot.facts.joinToString("\n")
+        }
         action("Dependency graph") { report = withContext(Dispatchers.IO) { dependencyGraph(projectSources(storage)).take(24000) } }
         action("Scan with OSV") { confirm = withContext(Dispatchers.IO) { dependencies(projectSources(storage)) } }
         action("Resources & usage") {
