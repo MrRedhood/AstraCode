@@ -7,6 +7,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -18,6 +20,54 @@ import kotlin.math.roundToInt
 
 internal val widgetTypes = listOf("TextView","EditText","Button","CheckBox","Switch","Space")
 internal data class Widget(val id:Int,val type:String,val label:String)
+internal data class AndroidLayoutDraft(
+    val widgets: List<Widget>,
+    val next: Int,
+    val selection: Int,
+    val resource: String,
+) {
+    fun encode(): Map<String, String> = buildMap {
+        put("version", "1")
+        put("next", next.toString())
+        put("selection", selection.toString())
+        put("resource", resource)
+        widgets.forEachIndexed { index, widget ->
+            put("widget_" + index, widget.id.toString() + ":" + widget.type + ":" + widget.label)
+        }
+    }
+
+    companion object {
+        fun decode(data: Map<String, String>): AndroidLayoutDraft? {
+            if (data["version"] != "1") return null
+            val resource = data["resource"] ?: return null
+            val next = data["next"]?.toIntOrNull() ?: return null
+            val selection = data["selection"]?.toIntOrNull() ?: return null
+            val rows = data.filterKeys { it.startsWith("widget_") }
+            if (rows.size > 40 || resource.length > 64 || resource.any(Char::isISOControl) || next !in 1..1_000_000) return null
+            val widgets = (0 until rows.size).map { index ->
+                val fields = rows["widget_" + index]?.split(":", limit = 3) ?: return null
+                if (fields.size != 3) return null
+                val id = fields[0].toIntOrNull()?.takeIf { it in 1 until next } ?: return null
+                if (fields[1] !in widgetTypes || fields[2].length > 120 || fields[2].any(Char::isISOControl)) return null
+                Widget(id, fields[1], fields[2])
+            }
+            if (widgets.distinctBy(Widget::id).size != widgets.size || (selection != 0 && widgets.none { it.id == selection })) return null
+            return AndroidLayoutDraft(widgets, next, selection, resource)
+        }
+    }
+}
+
+private val widgetListSaver = listSaver<List<Widget>, String>(
+    save = { widgets ->
+        AndroidLayoutDraft(widgets, (widgets.maxOfOrNull { it.id } ?: 0) + 1, 0, "").encode()
+            .flatMap { (key, value) -> listOf(key, value) }
+    },
+    restore = { values ->
+        if (values.size % 2 != 0) null
+        else AndroidLayoutDraft.decode(values.chunked(2).associate { it[0] to it[1] })?.widgets
+    },
+)
+
 internal fun designXml(items:List<Widget>):String = buildString {
     require(items.size in 1..40 && items.distinctBy { it.id }.size==items.size)
     appendLine("""<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" """.trimEnd())
@@ -45,16 +95,50 @@ internal fun reorder(items:List<Widget>,from:Int,delta:Int) = items.toMutableLis
 
 @Composable
 internal fun LayoutDesigner(run:DevelopmentRun, owner:CoroutineScope, saved:(String)->Unit) {
-    var open by remember { mutableStateOf(false) }
-    var items by remember { mutableStateOf(emptyList<Widget>()) }
-    var next by remember { mutableIntStateOf(1) }
-    var selected by remember { mutableIntStateOf(0) }
-    var name by remember { mutableStateOf("astra_screen") }
-    var preview by remember { mutableStateOf(false) }
-    var code by remember { mutableStateOf(false) }
+    key(run.workspace) { AndroidLayoutDesignerScreen(run, owner, saved) }
+}
+
+@Composable
+private fun AndroidLayoutDesignerScreen(run:DevelopmentRun, owner:CoroutineScope, saved:(String)->Unit) {
+    var open by rememberSaveable(run.workspace) { mutableStateOf(false) }
+    var items by rememberSaveable(run.workspace, stateSaver = widgetListSaver) { mutableStateOf(emptyList<Widget>()) }
+    var next by rememberSaveable(run.workspace) { mutableStateOf(1) }
+    var selected by rememberSaveable(run.workspace) { mutableStateOf(0) }
+    var name by rememberSaveable(run.workspace) { mutableStateOf("astra_screen") }
+    var preview by rememberSaveable(run.workspace) { mutableStateOf(false) }
+    var code by rememberSaveable(run.workspace) { mutableStateOf(false) }
+    var draftStatus by remember(run.workspace) { mutableStateOf("") }
     OutlinedButton({open=!open},Modifier.fillMaxWidth()) { Text(if (open) "Close layout builder" else "New Android layout") }
     if (!open) return
     Note("Add views, drag their handles to reorder and tap a row to edit. This creates a vertical XML layout in the app module.")
+    Row {
+        TextButton({
+            val draft = AndroidLayoutDraft(items, next, selected, name)
+            run.launch(owner, "Save private layout draft") {
+                withContext(Dispatchers.IO) { records.save("android-layout-draft", draft.encode()) }
+                draftStatus = "Private draft saved. Project files are unchanged."
+            }
+        }, enabled = run.loaded && !run.active && !run.pending && items.isNotEmpty()) { Text("Save draft") }
+        TextButton({
+            run.launch(owner, "Restore private layout draft") {
+                val encoded = withContext(Dispatchers.IO) { records.read("android-layout-draft") }
+                val draft = AndroidLayoutDraft.decode(encoded)
+                if (draft == null) {
+                    draftStatus = if (encoded.isEmpty()) "No saved draft for this workspace." else "Saved draft could not be read."
+                } else if (items.isEmpty() || (items == draft.widgets && name == draft.resource) ||
+                    gate.review("Restore saved layout draft?", "This replaces your current unsaved layout draft, not any project files.", "Restore draft")) {
+                    items = draft.widgets
+                    next = draft.next
+                    selected = draft.selection
+                    name = draft.resource
+                    preview = false
+                    code = false
+                    draftStatus = "Private draft restored."
+                }
+            }
+        }, enabled = run.loaded && !run.active && !run.pending) { Text("Restore draft") }
+    }
+    if (draftStatus.isNotBlank()) Note(draftStatus)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
         widgetTypes.forEach { type ->
             AssistChip({
@@ -120,7 +204,7 @@ internal fun LayoutDesigner(run:DevelopmentRun, owner:CoroutineScope, saved:(Str
         if (w!=null) {
             if(w.type!="Space") OutlinedTextField(w.label,{ value ->
                 items=items.map { if (it.id!=selected) it else it.copy(label=value.filterNot(Char::isISOControl).take(120)) }
-            },label={Text(if(w.type=="EditText") "Hint" else "Label")},singleLine=true)
+            },label={Text(if(w.type=="EditText") "Hint" else "Label")},singleLine=true,enabled=!run.active)
             Row {
                 TextButton({ items=reorder(items,index,-1) },enabled=index>0) { Text("Up") }
                 TextButton({ items=reorder(items,index,1) },enabled=index<items.lastIndex) { Text("Down") }
@@ -129,7 +213,7 @@ internal fun LayoutDesigner(run:DevelopmentRun, owner:CoroutineScope, saved:(Str
         }
     }
     if(code) Text(xml,Modifier.heightIn(max=200.dp).verticalScroll(rememberScrollState()),style=MaterialTheme.typography.bodySmall)
-    OutlinedTextField(name,{ name=it.take(64) },label={Text("Layout resource name")},singleLine=true)
+    OutlinedTextField(name,{ name=it.filterNot(Char::isISOControl).take(64) },label={Text("Layout resource name")},singleLine=true,enabled=!run.active)
     Button({
         val path="app/src/main/res/layout/$name.xml"
         run.launch(owner,"Save Android layout") {

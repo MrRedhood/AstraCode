@@ -19,6 +19,7 @@ import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -141,10 +142,7 @@ internal suspend fun assembleOnPhone(
                                     left -= n
                                 }
                             }
-                            ZipFile(result).use { archive ->
-                                val manifest = if (extension == "apk") "AndroidManifest.xml" else "base/manifest/AndroidManifest.xml"
-                                check(archive.getEntry(manifest) != null) { "Invalid debug artifact" }
-                            }
+                            verifyReturnedBuildArchive(result, extension)
                         }
                         'D' -> {
                             check(length == 0 && (profile.output == null || artifact != null)) { "Missing build output" }
@@ -171,5 +169,51 @@ internal suspend fun assembleOnPhone(
         listener.close()
         active.get()?.close()
         task.cancel()
+    }
+}
+
+// This proves ZIP payload integrity only; the Android installer makes the signer/trust decision.
+internal suspend fun verifyReturnedBuildArchive(file: File, extension: String) {
+    val manifest = when (extension) {
+        "apk" -> "AndroidManifest.xml"
+        "aab" -> "base/manifest/AndroidManifest.xml"
+        else -> error("Unsupported build artifact")
+    }
+    ZipFile(file).use { zip ->
+        check(zip.size() in 1..20_000) { "Invalid build artifact entry count" }
+        val names = HashSet<String>()
+        val buffer = ByteArray(64 * 1024)
+        var remaining = 512L * 1024 * 1024
+        var foundManifest = false
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            coroutineContext.ensureActive()
+            val entry = entries.nextElement()
+            check(names.add(entry.name)) { "Duplicate build artifact entry" }
+            check(entry.size in 0L..remaining && entry.crc in 0L..0xffffffffL) {
+                "Build artifact exceeds verification limits or has invalid ZIP metadata"
+            }
+            if (entry.name == manifest) {
+                check(!entry.isDirectory && entry.size > 0L) { "Invalid build artifact manifest" }
+                foundManifest = true
+            }
+            val crc = CRC32()
+            var count = 0L
+            zip.getInputStream(entry).use { input ->
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    check(n > 0 && n.toLong() <= remaining && n.toLong() <= entry.size - count) {
+                        "Invalid build artifact entry length"
+                    }
+                    count += n
+                    remaining -= n
+                    crc.update(buffer, 0, n)
+                }
+            }
+            check(count == entry.size && crc.value == entry.crc) { "Build artifact failed ZIP integrity verification" }
+        }
+        check(foundManifest) { "Missing build artifact manifest" }
     }
 }
