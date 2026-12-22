@@ -377,7 +377,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 34 | Split editor | Partial | Wide project editors can show an existing tab’s live unsaved buffer in a read-only side pane, then promote it into the real primary editor. Both panes do not edit simultaneously; narrow-window support remains out. |
 | 35 | Code minimap | Implemented | Interactive wide-editor minimap with an opt-in phone setting, tap/drag navigation, accessible line selection and tracking for bounded text files. |
 | 36 | Visual Git history | Implemented | Offline local commit graph shows bounded HEAD and existing branch topology, real parent edges and selected commit changes against each parent. Does not fetch or mutate refs. |
-| 37 | Dependency conflict resolver | Partial | BuildProblems.kt and Mission.kt selected dependency diagnosis/retry; no general resolver. |
+| 37 | Dependency conflict resolver | Partial | Project health can preview safe multi-script alignment for conflicting direct literal Gradle dependencies, with manual fixed version and reviewed source apply. Catalogs, transitive solver and compatibility proof remain open. |
 | 38 | Automatic project migration | Partial | BuildProfiles.kt and ProjectChecks.kt existing setup/compatibility; no verified migration workflow. |
 | 39 | Integrated performance profiler | Partial | The authorized ADB benchmark captures measured memory, CPU, frames and successful launch duration. Local comparisons and explicitly pinned encrypted baselines are isolated by device and app; no streaming tracing or physical device verification. |
 | 40 | Visual debugger | Partial | DeviceInspection.kt and TestBench.kt inspect output; breakpoint/step/locals integration unverified. |
@@ -509,7 +509,7 @@ Status labels are summarized in this document’s feature ledger. This map expla
 34. **Split editor** (Partial): In a wide (900 dp or more) project editor with two open source tabs, choose Open split reference. View one editable buffer alongside a read-only file; Edit this file swaps which buffer is active.
 35. **Code minimap** (Implemented): Use the editor’s wide minimap, or enable Show minimap on phones in Settings. Tap, drag or adjust the accessible range to jump.
 36. **Visual Git history** (Implemented): Source control → Git → Commit graph. Select local commits and compare a merge against each parent without fetching or editing refs.
-37. **Dependency conflict resolver** (Partial): Project health & dependencies → Dependency graph or Preview dependency change. Mission retries selected Gradle dependency resolution failures.
+37. **Dependency conflict resolver** (Partial): Project health & dependencies → enter a direct group:artifact plus a fixed replacement version → Preview mixed-version alignment. Inspect all proposed script changes, apply separately and run configured checks. This does not resolve catalogs or transitive dependencies.
 38. **Automatic project migration** (Partial): Develop → Migrate project supplies an editable goal and test scope. Inspect and approve migrations; no general automatic safe upgrade is promised.
 39. **Integrated performance profiler** (Partial): Test bench → Performance. Choose an authorized device and package, sample metrics, and optionally pin a local baseline for matching data.
 40. **Visual debugger** (Partial): Device, Logcat & SQLite or the test bench provide safe inspections and stack evidence. General breakpoints, stepping and variable watches are not complete.

@@ -215,9 +215,9 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
                 run.launch(owner,"OSV") { report = withContext(Dispatchers.IO) { advisoryReport(values) }.take(24000) }
             }) { Text("Check") } },dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } })
     }
-    Note("Manage literal dependencies. Use the source preview to apply changes and run a build to resolve them.")
+    Note("Manage literal dependencies. To align mixed versions, enter group:artifact and a fixed version. Review changes and re-run checks; catalogs and transitive conflicts need separate review.")
     OutlinedTextField(target,{ target = it.take(220) },singleLine = true,label = { Text("Gradle script") },enabled = idle)
-    OutlinedTextField(library,{ library = it.trim().take(240) },singleLine = true,label = { Text("group:artifact:version") },enabled = idle)
+    OutlinedTextField(library,{ library = it.trim().take(240) },singleLine = true,label = { Text("group:artifact[:version]") },enabled = idle)
     OutlinedTextField(replacement,{ replacement = it.trim().take(90) },singleLine = true,label = { Text("New version · leave empty to add") },enabled = idle)
     action("Preview dependency change") {
         require(target.endsWith(".gradle.kts") || target.endsWith(".gradle"))
@@ -233,6 +233,15 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
         reviewMode = null
         preview = listOf(Revision(target,old,next))
         report = "Review the proposed change below"
+    }
+    action("Preview mixed-version alignment") {
+        val artifact = library
+        val selectedVersion = replacement
+        val files = withContext(Dispatchers.IO) { projectSources(storage) }
+        val proposed = withContext(Dispatchers.Default) { alignGradleLiteralVersions(files, artifact, selectedVersion) }
+        reviewMode = null
+        preview = proposed
+        report = "Review ${proposed.size} Gradle script changes. This aligns direct literal declarations only; it does not run Gradle."
     }
     Note("Three encrypted source snapshots. Excludes generated, binary and sensitive files. Maximum 4 MiB per slot.")
     Row(Modifier.horizontalScroll(rememberScrollState())) {
