@@ -400,7 +400,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 57 | Local environment manager | Partial | BuildProfiles.kt, PhoneRuntime.kt and optional configured workers; no per-project environment isolation proof. |
 | 58 | Smart build accelerator | Partial | Build history and input baselines exist; no verified reusable artifact cache for arbitrary projects. |
 | 59 | Autonomous release assistant | Partial | ReleaseDesk.kt and ReleaseProject.kt provide guarded signing/validation. BuiltAppPreview checks visible installed version and signer before updating. The reviewed preview APK can export package/version, exact checksum, visible installed compatibility and candidate signing certificate fingerprints. Full automated release handoff remains open. |
-| 60 | AI project health monitor | Partial | On-demand build, test and lint evidence retains 12 encrypted project snapshots and compares equivalent check contracts. No scheduled scanning or arbitrary auto-repair. |
+| 60 | AI project health monitor | Partial | Project build/test/lint evidence compares equivalent checks. Workbench’s optional daily local maintenance scan and manual scans track source-level counts in an encrypted trend. No background build scheduler or unattended repairs. |
 | — | AstraCore | Partial | Chat, workflows and development tools share explicit grants and now retain typed blocked/declined/invalid records without raw arguments. Other provider/native adapters and full universal audit still remain. |
 | — | AstraForge | Partial | Supported missions scaffold and verify local targets, then can preview or export checksum-verified Android artifacts. Physical-phone and authorized remote end-to-end checks remain open. |
 | — | AstraLab | Partial | Unit/test reports and guarded ADB journeys verify APK bytes and real launch/labels. Visual Studio stores an explicit private local screenshot baseline, checks decoded size and sampled pixel changes against a tolerance offline. Live ADB baseline pipelines and physical handset checks remain. |
@@ -532,7 +532,7 @@ Status labels are summarized in this document’s feature ledger. This map expla
 57. **Local environment manager** (Partial): Toolchains and Develop profiles select local runtimes and configured commands. Setup may need explicit network and package approval; no general reproducible environment solution.
 58. **Smart build accelerator** (Partial): Build profiles, Gradle cache and reports reuse selected local dependencies and outputs. No complete content-addressed shared build cache.
 59. **Autonomous release assistant** (Partial): Preview built app → select a signed APK → Export APK review. Release Desk also helps review manifest/version and draft a listing. Verify and approve packaging/signing separately; the report is not a signature trust verdict.
-60. **AI project health monitor** (Partial): Project health & dependencies → Run health check, then compare saved build, test and lint outcomes from equivalent configured checks. No scheduled scanner or unattended repair.
+60. **AI project health monitor** (Partial): Project health & dependencies keeps actual build/test/lint outcomes. Workbench → Maintenance → Enable daily scan tracks source counts while the project is open and idle; open Source health trend to compare. No background build schedule or automatic repair.
 
 ### Major systems
 
@@ -545,3 +545,5 @@ Status labels are summarized in this document’s feature ledger. This map expla
 - **AstraBot and app UI**: AstraBot's appearance, interactions and idle animations work without a provider. Open **AstraBot actions → UI Designer** to preview, apply, undo or reset supported app-screen arrangements. Drag supported shortcuts, use accessible alternatives, and rescale or hide supported controls. Offline commands only affect existing UI preferences and cannot create or remove app features.
 - **Visual Android XML drafts**: Open **Visual Studio → New Android layout**. Add and rearrange XML widgets. **Save draft** and **Restore draft** use encrypted data scoped to the workspace, while **Save layout** writes reviewed XML. The workspace draft survives navigation without writing source.
 - **Phone build integrity**: Returned archives with unreadable/corrupt entries or missing/empty manifests are rejected. The ZIP integrity check is separate from Android's signature installation decision.
+
+Manual and opt-in daily maintenance scans now keep up to 12 encrypted workspace source count snapshots. They contain only timestamps and counts, not source text or file paths, and compare two observations. Source trends are not substitute test results.

@@ -142,10 +142,12 @@ internal fun Bench.engineering(access:ChatAccess) {
         val sample=withContext(Dispatchers.Default) { healthOf(files) }
         health=sample
         val previous=cfg["lastScan"]
-        configureBench(mapOf("lastScan" to sample.summary().take(3000)))
+        configureBench(mapOf("lastScan" to sample.summary().take(3000),
+            "sourceHealthTrend" to encodeSourceHealth(benchSettings["sourceHealthTrend"],sample.sourceMark(System.currentTimeMillis()))))
         sample.summary()+if (previous!=null) "\n\nPrevious scan\n$previous" else ""
     }
     if (health==null) cfg["lastScan"]?.let { Note(it) }
+    SourceHealthTrend(decodeSourceHealth(cfg["sourceHealthTrend"]))
     health?.let { h ->
         Note(h.summary())
         SectionHeading("Branch points by file")
@@ -217,9 +219,33 @@ internal suspend fun DevelopmentRun.maintenanceWatch() {
             val files=readSources()
             val sample=withContext(Dispatchers.Default) { healthOf(files) }
             if (active || pending || dirty() || benchSettings["watch"]!="on") continue
-            configureBench(mapOf("watchTime" to now.toString(),"lastScan" to cleaned(sample.summary()).take(3000)))
+            configureBench(mapOf("watchTime" to now.toString(),"lastScan" to cleaned(sample.summary()).take(3000),
+                "sourceHealthTrend" to encodeSourceHealth(benchSettings["sourceHealthTrend"],sample.sourceMark(now))))
             event("Maintenance · "+sample.summary())
         } catch (e:CancellationException) { throw e }
         catch (_:Exception) { delay(3_600_000) }
+    }
+}
+
+@Composable
+private fun SourceHealthTrend(samples: List<SourceHealthMark>) {
+    if (samples.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    TextButton({ open = !open }) { Text(if (open) "Hide source health trend" else "Source health trend") }
+    if (!open) return
+    val latest = samples.first()
+    val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+    Note("Source-only trend · " + samples.size + " saved checks\nLast checked " + date.format(java.util.Date(latest.checkedAt)))
+    Note("Counts are estimates from saved files; separate build, test and lint checks remain necessary.")
+    Column {
+        val prior = samples.getOrNull(1)
+        if (prior == null) Note("Run another scan to compare changes.")
+        else {
+            Note("Compared with " + date.format(java.util.Date(prior.checkedAt)))
+            sourceHealthDeltas(latest, prior).forEach { (label, change) ->
+                val text = if (change > 0) "+$change" else change.toString()
+                Note("$label: $text")
+            }
+        }
     }
 }
