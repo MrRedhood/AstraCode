@@ -150,6 +150,10 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
         if (actions.size == 1) "1 action " else "${actions.size} actions ", initial = !live) {
         var limit by rememberSaveable { mutableIntStateOf(30) }
         var expandedAction by rememberSaveable { mutableIntStateOf(-1) }
+        if (!live) changeEvidence(actions)?.let { evidence ->
+            Note("Change evidence · ${evidence.description}")
+            Note("No structured build or test result is attached to these edits. Use Develop to verify them.")
+        }
         actions.take(limit).forEachIndexed { index, item ->
             val icon = when (item.kind) {
                 ActivityKind.COMMAND -> Icons.Outlined.Terminal
