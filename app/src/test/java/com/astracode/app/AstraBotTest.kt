@@ -9,6 +9,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AstraBotTest {
+    @Test fun robotAccentFallsBackForMissingOrUnknownPreference() {
+        assertEquals(RobotAccent.Mint, RobotAccent.read(null))
+        assertEquals(RobotAccent.Mint, RobotAccent.read("unknown"))
+        assertEquals(RobotAccent.Orchid, RobotAccent.read("Orchid"))
+    }
+
     @Test fun everyMotionOncePerRoundAndNeverBackToBack() {
         val deck = MotionDeck(Random(42))
         val draws = List(1500) { deck.draw() }

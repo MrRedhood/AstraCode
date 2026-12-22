@@ -292,6 +292,11 @@ internal fun AiChatScreen(
 
     var currentThread by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
     var showBotActions by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
+    var showRobotColors by remember(activeWorkspaceId) { mutableStateOf(false) }
+    val robotColorKey = "chat-robot-accent-$activeWorkspaceId"
+    var robotAccent by remember(activeWorkspaceId) { mutableStateOf(RobotAccent.read(preferences.getString(robotColorKey, null))) }
+    var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
+    var contextReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatContextReceipt?>(null) }
     val memory = remember(activeWorkspaceId, currentThread?.id) { currentThread?.let { ThreadMemory(it.id) } }
     var messages by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationMessage>()) }
     var history by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationThread>()) }
@@ -375,6 +380,7 @@ internal fun AiChatScreen(
         activityEvents = emptyList()
         activityStatus = ""
         currentThread = thread
+        contextReceipt = null
         messages = loaded
         typing.reset(); streamedText = ""
         chatError = null
@@ -406,6 +412,7 @@ internal fun AiChatScreen(
         }
         drafts.select(null)
         currentThread = null
+        contextReceipt = null
         messages = emptyList()
         typing.reset(); streamedText = ""
         usage = null
@@ -648,6 +655,7 @@ internal fun AiChatScreen(
             var estimatedIn = 0L
             val linux = preferences.getBoolean("cli_debian", false)
             val turnId = java.util.UUID.randomUUID().toString()
+            var includedFollowUp = false
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean): String {
                 val label = destination.label + " · " + destination.modelLabel
                 val tools = toolsForTurn(enabledTools,readOnly)
@@ -683,6 +691,7 @@ internal fun AiChatScreen(
                     streamedText = ""
                     activityStatus = status
                 }) { prompt ->
+                    if (!firstCall) includedFollowUp = true
                     val history = if (firstCall) historyContext else continuation
                     firstCall = false
                     estimatedIn += withContext(Dispatchers.Default) {
@@ -760,6 +769,8 @@ internal fun AiChatScreen(
                 preferences.edit().putLong("$planKey-reply",plannedReply).apply()
             }
             messages = messages + assistantMessage
+            contextReceipt = ChatContextReceipt(thread.id, assistantMessage.id, historyContext,
+                continuation.takeIf { includedFollowUp }, attached.size)
             typing.raw = assistantMessage.content
             typing.finalId = assistantMessage.id
             streamedText = ""
@@ -884,7 +895,7 @@ internal fun AiChatScreen(
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             AstraBot(Expression.Waving, Modifier.size(92.dp).testTag("astrabot-quick-actions")
-                                .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true })
+                                .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color)
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 WebChat.entries.forEach { site ->
@@ -902,6 +913,7 @@ internal fun AiChatScreen(
                         message = message,
                         latest = !isSending && message.id == messages.lastOrNull()?.id,
                         onBotActions = { if (!opening && !isSending) showBotActions = true },
+                        robotAccent = robotAccent.color,
                         openFile = access?.openFile?.takeUnless { isSending || opening },
                         typing = typing.takeIf { it.finalId == message.id },
                         providerName = message.providerId?.let {
@@ -983,7 +995,7 @@ internal fun AiChatScreen(
                     if (status != "Preparing request…") motion = shuffle.draw()
                 }
                 LiveAction(expression(status,streaming && !drafting,code,gate.pending != null),
-                    motion,status,if (compare) "Team" else route.modelLabel,liveActions.lastOrNull())
+                    motion,status,if (compare) "Team" else route.modelLabel,liveActions.lastOrNull(), robotAccent.color)
             }
 
             chatError?.let { message ->
@@ -1092,10 +1104,55 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showTools = true }) { Text("Choose tools") }
                 TextButton(onClick = { showBotActions = false; showPermissions = true }) { Text("Review permissions") }
                 TextButton(onClick = { showBotActions = false; showModelSheet = true }) { Text("Choose a model") }
+                TextButton(onClick = { showBotActions = false; showContextInspector = true }) { Text("Inspect chat context") }
+                TextButton(onClick = { showBotActions = false; showRobotColors = true }) { Text("Customize AstraBot") }
             }
         },
         confirmButton = { TextButton(onClick = { showBotActions = false }) { Text("Close") } },
     )
+
+    if (showRobotColors) AlertDialog(
+        onDismissRequest = { showRobotColors = false },
+        title = { Text("AstraBot accent") },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AstraBot(Expression.Blink, Modifier.size(54.dp), accentColor = robotAccent.color)
+                RobotAccent.entries.forEach { option ->
+                    TextButton(onClick = {
+                        robotAccent = option
+                        preferences.edit().putString(robotColorKey, option.name).apply()
+                        showRobotColors = false
+                    }) { Text(option.label + if (robotAccent == option) " (selected)" else "") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showRobotColors = false }) { Text("Close") } },
+    )
+
+    if (showContextInspector) {
+        val receipt = contextReceipt?.takeIf { saved ->
+            saved.threadId == currentThread?.id && messages.any { it.id == saved.replyId }
+        }
+        AlertDialog(
+            onDismissRequest = { showContextInspector = false },
+            title = { Text("Chat context") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (receipt == null) Text("Send a message in this chat to inspect its context.")
+                    else {
+                        Text("Earlier chat excerpts prepared for the latest completed turn. Provider formatting can differ. Current request, file contents, tools, and skill instructions are not shown.")
+                        if (receipt.attachmentCount > 0) Text("Attached files: ${receipt.attachmentCount}")
+                        Text(receipt.initial.ifBlank { "No earlier chat excerpts." })
+                        receipt.followUp?.let { history ->
+                            Text("Tool follow-up chat excerpts", style = MaterialTheme.typography.titleSmall)
+                            Text(history.ifBlank { "No earlier chat excerpts." })
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showContextInspector = false }) { Text("Close") } },
+        )
+    }
 
     if (showPermissions) PermissionDialog(permissions, { showPermissions = false }) { selected ->
         permissions = selected
@@ -1334,6 +1391,14 @@ private fun HistoryDrawer(
 private fun AiConversationMessage.displayText() =
     if (role == AiConversationRole.ASSISTANT) ChatProtocol.visible(content,streaming = false) else content
 
+private data class ChatContextReceipt(
+    val threadId: String,
+    val replyId: Long,
+    val initial: String,
+    val followUp: String?,
+    val attachmentCount: Int,
+)
+
 @Composable
 private fun ChatMessageItem(
     latest: Boolean,
@@ -1342,6 +1407,7 @@ private fun ChatMessageItem(
     typing: ReplyTyping?,
     providerName: String,
     onBotActions: () -> Unit,
+    robotAccent: Color,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onEdit: () -> Unit,
@@ -1376,7 +1442,7 @@ private fun ChatMessageItem(
                     message.durationMillis != null && !ChatProtocol.hasRequest(message.content) -> Expression.Happy
                     else -> Expression.Blink
                 }
-                AstraBot(face, Modifier.size(41.dp).clickable(onClickLabel = "Open AstraBot actions", onClick = onBotActions), active = latest)
+                AstraBot(face, Modifier.size(41.dp).clickable(onClickLabel = "Open AstraBot actions", onClick = onBotActions), active = latest, accentColor = robotAccent)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text("AstraBot", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

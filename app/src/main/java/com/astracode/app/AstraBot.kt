@@ -63,6 +63,17 @@ internal class MotionDeck(private val random: Random = Random.Default) {
     }
 }
 
+internal enum class RobotAccent(val label: String, val color: Color) {
+    Mint("Mint", Color(0xFF7FFFE6)),
+    Sky("Sky", Color(0xFF83C8FF)),
+    Orchid("Orchid", Color(0xFFD4AFFF)),
+    Peach("Peach", Color(0xFFFFBF99));
+
+    companion object {
+        fun read(name: String?) = entries.firstOrNull { it.name == name } ?: Mint
+    }
+}
+
 private val ice = Color(0xFF7FFFE6)
 private val violet = Color(0xFFA391FF)
 private val shell = Color(0xFFECEBFF)
@@ -77,7 +88,7 @@ private fun clock(active: Boolean, duration: Int): State<Float> {
 }
 
 @Composable
-internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = true) {
+internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = true, accentColor: Color = ice) {
     val time = clock(active,3200)
     Canvas(modifier.semantics { contentDescription = "AstraBot, ${face.name}" }) {
         val f = time.value
@@ -96,7 +107,7 @@ internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = tr
             Expression.Idea, Expression.Waiting -> Color(0xFFFFD677)
             Expression.Confused -> Color(0xFFFF9CAC)
             Expression.Skill -> Color(0xFFE4ABFF)
-            else -> ice
+            else -> accentColor
         }
         fun point(x:Float,y:Float) = Offset(x,y)
         fun stroke(x:Float,y:Float,u:Float,v:Float,w:Float=3f,c:Color=accent) =
@@ -203,13 +214,13 @@ internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = tr
 }
 
 @Composable
-internal fun LiveAction(face: Expression, motion: Motion, status: String, model: String, last: MessageActivity?) {
+internal fun LiveAction(face: Expression, motion: Motion, status: String, model: String, last: MessageActivity?, accentColor: Color = ice) {
     val time = clock(true,1600)
     Surface(Modifier.fillMaxWidth().padding(horizontal=9.dp,vertical=3.dp).testTag("live-activity"),
         color=Color(0xFF201F2B),shape=MaterialTheme.shapes.large) {
         Row(Modifier.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            AstraBot(face,Modifier.size(48.dp))
+            AstraBot(face,Modifier.size(48.dp), accentColor = accentColor)
             Column(Modifier.weight(1f)) {
                 Text("AstraBot · $model",fontSize=12.sp,color=violet,maxLines=1,overflow=TextOverflow.Ellipsis)
                 AnimatedContent(status,label="Current action") { caption ->
