@@ -37,7 +37,9 @@ internal fun ProjectArchitectureDialog(
     AlertDialog(onDismissRequest = close,title = { Text("Project architecture memory") },text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Note("Build-directory names and file counts, not source contents. The snapshot is kept privately on this device.")
-            if (snapshot == null && !busy) Note("Use Refresh architecture memory in Project health & dependencies to create it.")
+            if (busy) Note("Loading the local architecture snapshot…")
+            if (snapshot == null && !busy && problem.isEmpty())
+                Note("Use Refresh architecture memory in Project health & dependencies to create it.")
             snapshot?.let { saved ->
                 Note("Recorded " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(saved.recordedAt)))
                 saved.facts.forEach { fact -> Text(fact) }

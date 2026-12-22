@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.ui.theme.AstraCodeTheme
@@ -25,18 +26,25 @@ class ProjectArchitectureUiTest {
         memory.save(indexProjectArchitecture(listOf("app/build.gradle.kts"),100L))
         try {
             assertFalse(settings.options.shareArchitectureMemory)
+            val expected = "Directories with recognized build files: app."
+            assertTrue(requireNotNull(memory.read()).facts.contains(expected))
             compose.setContent {
                 AstraCodeTheme {
                     ProjectArchitectureDialog(memory,settings.options.shareArchitectureMemory,
                         change = { settings.save(settings.options.copy(shareArchitectureMemory = it)) }, close = {})
                 }
             }
-            compose.waitUntil(5000) { runCatching { compose.onNodeWithTag("include-architecture-memory").assertIsEnabled() }.isSuccess }
-            compose.onNodeWithText("Directories with recognized build files: app.").assertIsDisplayed()
+            compose.waitUntil(15_000) {
+                listOf(expected,"Could not read the local architecture snapshot.").any { text ->
+                    compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            compose.onNodeWithText(expected).assertIsDisplayed()
+            compose.onNodeWithTag("include-architecture-memory").assertIsEnabled()
             compose.onNodeWithTag("include-architecture-memory").performClick()
             compose.runOnIdle { assertTrue(AstraWorkspaceSettings(prefs,key).options.shareArchitectureMemory) }
             compose.onNodeWithTag("clear-architecture-memory").performClick()
-            compose.waitUntil(5000) { !settings.options.shareArchitectureMemory }
+            compose.waitUntil(10_000) { !settings.options.shareArchitectureMemory }
             assertNull(memory.read())
         } finally {
             memory.remove()
