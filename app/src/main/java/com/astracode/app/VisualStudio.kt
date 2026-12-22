@@ -234,6 +234,7 @@ internal fun VisualStudio(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         val percent = remember(target,actual) { imageDifference(target!!,actual!!) }
         Note("Mean RGB difference · $percent% · normalized to same size")
     }
+    ScreenRegressionBench(run.workspace,target,actual,run.active)
     OutlinedTextField(instruction,{ instruction = it.take(1200) },label = { Text("Desired changes") })
     OutlinedTextField(command,{ command = it.take(1000) },label = { Text("Optional screenshot test command") })
     if (command.isNotBlank()) {

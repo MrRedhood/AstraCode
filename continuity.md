@@ -403,7 +403,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 60 | AI project health monitor | Partial | On-demand build, test and lint evidence retains 12 encrypted project snapshots and compares equivalent check contracts. No scheduled scanning or arbitrary auto-repair. |
 | — | AstraCore | Partial | Chat, local agent and development gates share tool grant requirements and availability; independent build/browser/worker transports still need adapters. |
 | — | AstraForge | Partial | Supported missions scaffold and verify local targets, then can preview or export checksum-verified Android artifacts. Physical-phone and authorized remote end-to-end checks remain open. |
-| — | AstraLab | Partial | Unit/test reports and guarded ADB journey require verified APK bytes, an actual foreground launch and expected UI labels; visual/platform integration and physical handset checks remain open. |
+| — | AstraLab | Partial | Unit/test reports and guarded ADB journeys verify APK bytes and real launch/labels. Visual Studio stores an explicit private local screenshot baseline, checks decoded size and sampled pixel changes against a tolerance offline. Live ADB baseline pipelines and physical handset checks remain. |
 | — | Hierarchical AI memory | Partial | Redacted transcript layers, session inspector and opt-in encrypted project decisions are wired. Automatic architecture extraction and semantic retrieval remain open. |
 
 Verify each batch against the exact commit's CI and list limitations in this file. Do not treat a debug APK as a signed-update replacement without package, version and certificate checks.
