@@ -696,11 +696,16 @@ internal fun AiChatScreen(
                 val archived = runCatching { conversationStore.olderUserExcerpts(workspaceId,thread.id) }.getOrDefault(emptyList())
                 architecture to olderUserContext(archived)
             }
-            val (historyContext, continuation) = withContext(Dispatchers.Default) {
+            val (contextLayers, continuation) = withContext(Dispatchers.Default) {
                 cache.sync(transcript, retry?.id)
-                (cache.context(safePrompt) + projectDecisionContext(projectDecisions, safePrompt) + architectureContext + olderChatContext) to
-                    cache.context(safePrompt, followUp = true)
+                ChatContextLayers(
+                    recent = cache.context(safePrompt),
+                    decisions = projectDecisionContext(projectDecisions, safePrompt),
+                    architecture = architectureContext,
+                    archived = olderChatContext,
+                ) to cache.context(safePrompt, followUp = true)
             }
+            val historyContext = contextLayers.wireText()
             val userMessage = retry ?: withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
                     threadId = thread.id,
@@ -876,8 +881,9 @@ internal fun AiChatScreen(
                 preferences.edit().putLong("$planKey-reply",plannedReply).apply()
             }
             messages = messages + assistantMessage
-            contextReceipt = ChatContextReceipt(thread.id, assistantMessage.id, historyContext,
-                continuation.takeIf { includedFollowUp }, attached.size)
+            contextReceipt = ChatContextReceipt(workspaceId, thread.id, assistantMessage.id, contextLayers,
+                continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
+                if (team.isEmpty()) prepared.size else 0, readOnly)
             typing.raw = assistantMessage.content
             typing.finalId = assistantMessage.id
             streamedText = ""
@@ -1336,7 +1342,7 @@ internal fun AiChatScreen(
 
     if (showContextInspector) {
         val receipt = contextReceipt?.takeIf { saved ->
-            saved.threadId == currentThread?.id && messages.any { it.id == saved.replyId }
+            saved.workspaceId == activeWorkspaceId && saved.threadId == currentThread?.id && messages.any { it.id == saved.replyId }
         }
         AlertDialog(
             onDismissRequest = { showContextInspector = false },
@@ -1345,9 +1351,16 @@ internal fun AiChatScreen(
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (receipt == null) Text("Send a message in this chat to inspect its context.")
                     else {
-                        Text("Earlier chat excerpts and enabled project memory prepared for the latest completed turn. Provider formatting can differ. Current request, file contents, tools, and skill instructions are not shown.")
-                        if (receipt.attachmentCount > 0) Text("Attached files: ${receipt.attachmentCount}")
-                        Text(receipt.initial.ifBlank { "No earlier chat excerpts." })
+                        Text("Context AstraCode prepared for the latest completed turn. Provider formatting can differ. The current request, attachment contents, tool results and skill instructions are not shown.")
+                        if (receipt.textFiles > 0) Text("Text file references: ${receipt.textFiles}")
+                        if (receipt.mediaFiles > 0) Text("Media attachments prepared: ${receipt.mediaFiles}")
+                        if (receipt.planOnly) Text("Plan-only request instructions included.")
+                        val layers = receipt.initial.visibleLayers()
+                        if (layers.isEmpty()) Text("No saved chat or project memory included.")
+                        layers.forEach { (name, body) ->
+                            Text(name, style = MaterialTheme.typography.titleSmall)
+                            Text(body)
+                        }
                         receipt.followUp?.let { history ->
                             Text("Tool follow-up chat excerpts", style = MaterialTheme.typography.titleSmall)
                             Text(history.ifBlank { "No earlier chat excerpts." })
@@ -1601,11 +1614,14 @@ private fun AiConversationMessage.displayText() =
     if (role == AiConversationRole.ASSISTANT) ChatProtocol.visible(content,streaming = false) else content
 
 private data class ChatContextReceipt(
+    val workspaceId: String,
     val threadId: String,
     val replyId: Long,
-    val initial: String,
+    val initial: ChatContextLayers,
     val followUp: String?,
-    val attachmentCount: Int,
+    val textFiles: Int,
+    val mediaFiles: Int,
+    val planOnly: Boolean,
 )
 
 @Composable

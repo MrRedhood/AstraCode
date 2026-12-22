@@ -369,7 +369,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 26 | AI response comparison | Partial | ChatTeams.kt and Workbench debate; no normalized patch/test side-by-side. |
 | 27 | Chat-to-task conversion | Implemented | Save as project task persists redacted message text per workspace; list, toggle completion, remove, or add to a draft. Nothing executes automatically. |
 | 28 | Intelligent error cards | Partial | BuildProblems.kt and ChatPanels.kt expose bounded error details; no unified stack trace navigation. |
-| 29 | Context inspector | Partial | AstraBot actions displays redacted earlier chat excerpts supplied to the latest turn, scoped to the current conversation; provider wire, project/tool context and cross-session history are out of scope. |
+| 29 | Context inspector | Partial | AstraBot actions shows the last completed turn’s distinct recent/older-chat, project decisions and architecture layers, scoped to the current workspace and conversation. Attachment metadata and plan-only instructions are identified; provider wire formatting, raw inputs and persistent receipts are out of scope. |
 | 30 | Token and cost dashboard | Partial | Workspace Resources & usage shows model/provider and saved comparison-agent usage, distinguishing estimated input, reported output and priced requests. Missions, other agents and failed unsaved turns still lack durable coverage. |
 | 31 | Project-wide symbol index | Partial | ProjectLens.kt indexes bounded sources and navigates exact saved Java/Kotlin/JS/TS token occurrences, distinguishing imports and known declarations; no scope-resolved indexing. |
 | 32 | Intelligent code completion | Partial | CodeCompletion.kt provides editor suggestions; no full language-server parity. |
@@ -461,3 +461,4 @@ Agent workflow editing can now load guarded read-only templates and reorder inde
 
 - In **Workbench → Project map**, scan the current project, pick a symbol and tap **References**. Tap an occurrence to open its source line. Results are lexical suggestions, not compiler-resolved references.
 - In **Preview built app**, select a signed standalone APK and tap **Export APK review** to save a local integrity and update-compatibility report before installing. Android still makes the final install decision.
+- In **Chat → AstraBot actions → Inspect chat context**, review memory prepared for the most recent completed turn by layer. This is not a saved provider transcript and avoids showing raw file and tool contents.
