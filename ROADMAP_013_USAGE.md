@@ -4,7 +4,7 @@ Status labels match [continuity.md](continuity.md). This map explains the curren
 
 1. **Interactive AstraBot** (Implemented): Chat → tap AstraBot to open quick actions; the avatar works offline.
 2. **Emotion engine** (Partial): Use Explorer, editor and Chat normally; active tools override local idle and user signals. Some active expressions still come from captions.
-3. **Voice conversations** (Partial): Chat → attachment/actions tray → Dictate fills a draft with Android speech recognition. Continuous two-way voice is not implemented.
+3. **Voice conversations** (Partial): In Chat, Dictate inserts Android speech recognition into the draft. Send it, then open the assistant reply’s Message options → Read aloud offline. Requires an installed offline Android voice, with manual turns and no continuous session.
 4. **Floating AstraBot** (Implemented): Long-press and drag the floating AstraBot. Accessibility actions move to corners or reset position.
 5. **Robot customization** (Implemented): Chat → AstraBot → Customize AstraBot. Pick accent and an accessory; idle sequence editing is in Animation studio.
 6. **Robot-to-agent interaction** (Partial): Chat → compare model agents. AstraBot's team strip shows actual assigned, received and failed replies; it is not a global agent messenger.

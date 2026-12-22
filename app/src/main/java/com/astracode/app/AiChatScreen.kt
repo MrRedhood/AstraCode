@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.ensureActive
 import android.content.Context
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -300,6 +302,19 @@ internal fun AiChatScreen(
     var deleteTarget by remember { mutableStateOf<AiConversationThread?>(null) }
 
     var currentThread by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
+    var voiceStatus by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(OfflineVoiceStatus()) }
+    val offlineVoice = remember(context, activeWorkspaceId, currentThread?.id) { OfflineReplyVoice(context) { voiceStatus = it } }
+    DisposableEffect(offlineVoice, context) {
+        val lifecycle = context.voiceReplyLifecycle()
+        val stopWhenHidden = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) offlineVoice.stop()
+        }
+        lifecycle?.addObserver(stopWhenHidden)
+        onDispose {
+            lifecycle?.removeObserver(stopWhenHidden)
+            offlineVoice.close()
+        }
+    }
     var showBotActions by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var showRobotColors by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showMascotStudio by remember(activeWorkspaceId) { mutableStateOf(false) }
@@ -1055,6 +1070,7 @@ internal fun AiChatScreen(
                             chatError = "Message copied."
                         },
                         onShare = { shareText(context, message.displayText()) },
+                        onReadOffline = { offlineVoice.read(message.displayText()) },
                         review = onReviewCommand?.takeIf { !message.inherited && !planning && !isSending && !opening }?.let { open ->
                             { code ->
                                 val host = latestAccess
@@ -1148,6 +1164,12 @@ internal fun AiChatScreen(
                 if (agentProgress.isNotEmpty()) AstraBotTeamStrip(agentProgress,robotAccent.color,robotAccessory)
             }
 
+            if (voiceStatus.message.isNotBlank()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(voiceStatus.message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(offlineVoice::stop) { Text(if (voiceStatus.reading) "Stop voice" else "Dismiss voice notice") }
+                }
+            }
             chatError?.let { message ->
                 Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
@@ -1669,6 +1691,7 @@ private fun ChatMessageItem(
     showTokens: Boolean,
     onCopy: () -> Unit,
     onShare: () -> Unit,
+    onReadOffline: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onBranch: () -> Unit,
@@ -1734,6 +1757,7 @@ private fun ChatMessageItem(
                     }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                         DropdownMenuItem(text = { Text("Copy message") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) }, onClick = { menuExpanded = false; onCopy() })
+                        DropdownMenuItem(text = { Text("Read aloud offline") }, onClick = { menuExpanded = false; onReadOffline() })
                         DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) }, onClick = { menuExpanded = false; onShare() })
                     DropdownMenuItem(text = { Text("Branch from here") }, onClick = { menuExpanded = false; onBranch() })
                     DropdownMenuItem(text = { Text("Save as project task") }, onClick = { menuExpanded = false; onSaveTask() })

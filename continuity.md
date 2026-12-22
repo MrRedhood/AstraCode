@@ -343,7 +343,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 |---:|---|---|---|
 | 1 | Interactive AstraBot | Implemented | Chat robot opens current model, tools and permissions, validated by Android CI on 8114674. |
 | 2 | Emotion engine | Partial | AstraBot uses local browsing, edit, composing and idle signals; active AI takes priority. Some active task labels still derive from status text. |
-| 3 | Voice conversations | Partial | AiChatScreen speech input; no bidirectional session. |
+| 3 | Voice conversations | Partial | Chat dictates the draft using Android speech recognition, and assistant messages can be read aloud with an installed offline text-to-speech voice. Manual turns, no automatic two-way session; speech volume and voice data are device-dependent. |
 | 4 | Floating AstraBot | Implemented | The character shares workspace accent and idle sequences with chat, supports clamped long-press drag, restores its position across recreation, and exposes accessible move and reset actions. |
 | 5 | Robot customization | Implemented | Workspace accent, explicit accessories, and editable expression sequences persist across chat, floating and mini-editor AstraBot. No arbitrary drawing or script execution. |
 | 6 | Robot-to-agent interaction | Partial | AstraBot shows actual queued, assigned, received and failed team handoffs, with typed persisted evidence instead of inferring outcomes from captions. Mission-to-agent communications are not visualized here. |
@@ -468,3 +468,4 @@ Agent workflow editing can now load guarded read-only templates and reorder inde
 
 See [AstraCode 0.13 roadmap usage map](ROADMAP_013_USAGE.md) for the current entry point and limitation of each of the sixty features.
 - After a successful two-or-more-model team reply, open **AstraBot actions → Review model comparison**. Select responses or complete proposed patches; model claims about tests are not verified results.
+- In **Chat**, use **Dictate** to enter a draft; send it yourself. Open the assistant reply’s **Message options → Read aloud offline** to hear prose using an installed local Android voice, or **Stop voice** to stop. Reading never sends the reply to an AI provider, and availability depends on the Android voice installation.
