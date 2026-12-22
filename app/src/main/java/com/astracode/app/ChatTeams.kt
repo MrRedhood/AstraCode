@@ -59,7 +59,7 @@ internal fun ChatTeamPicker(
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Compare answers") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Note("Choose 2–4 agents. Each gets this prompt, active skills and recent history. Charges may apply.")
+                Note("Choose 2–4 agents. Each gets this prompt, active skills and recent history. AstraCode tools are read-only for comparisons. Charges may apply.")
                 choices.forEach { agent ->
                     val checked = agent in pending
                     val enabled = checked || pending.size < 4
@@ -82,7 +82,7 @@ internal fun ChatTeamPicker(
                     }
                     if (synthesize) Note("After comparing, review what would be sent to the current API model. It is a separate request and may cost tokens.")
                 }
-                if (external) Note("CLI agents use the tools and sign-in of their Termux environment.")
+                if (external) Note("External CLI agents run with their Termux account and tools. AstraCode does not sandbox that environment.")
                 if (manage != null) TextButton(manage) { Text("Manage team") }
             }
         },

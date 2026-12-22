@@ -26,6 +26,20 @@ class StudioUpgradeTest {
             assertTrue(reply.contains("No action taken"))
         }
     }
+    @Test fun comparisonCannotChangeWorkspaceOrLaunchSubagentsEvenWithFullAccess() = runBlocking {
+        val tools = toolsForTurn(ChatTool.entries.toSet(),planning = false,comparison = true)
+        assertTrue(ChatTool.READ in tools)
+        assertTrue(tools.all { it.grant == Grant.READ })
+        for (operation in listOf("WRITE","DELETE","TERMINAL","AGENT","DELEGATE","INSTALL","SANDBOX")) {
+            val denied = toolTurn("compare",tools,"agent",
+                ChatAccess(null,"project",{ error("A competing agent executed a tool outside read-only") },{}),
+                { _,_,_ -> error("Restricted tool should never request change approval") },{ fail() },
+                permissions = ChatPermissions(AccessLevel.FULL)) {
+                "ASTRA_TOOL {\"name\":\"$operation\",\"input\":\"example\",\"replacement\":\"data\"}"
+            }
+            assertTrue(operation,denied.contains("No action taken"))
+        }
+    }
     @Test fun selectedSkillsRemainDiscoverable() {
         val all = DeveloperExtensions.bundled.filter { it.skill != null }
         assertTrue(all.size > 3)

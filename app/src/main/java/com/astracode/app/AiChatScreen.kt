@@ -714,7 +714,7 @@ internal fun AiChatScreen(
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean,
                 comparisonRole: String? = null): String {
                 val label = destination.label + " · " + destination.modelLabel
-                val tools = toolsForTurn(enabledTools,readOnly)
+                val tools = toolsForTurn(enabledTools,readOnly,comparison = comparisonRole != null)
                 val host = latestAccess?.let { original ->
                     fun current(): ChatAccess {
                         val active = requireNotNull(latestAccess)
@@ -806,7 +806,9 @@ internal fun AiChatScreen(
             val comparison = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
                 activityStatus = "Comparing " + team.size + " agents"
                 compareAgents(team, { activityEvents = it }) { worker ->
-                    reply(worker.route, worker.baseUrl, "Respond as " + worker.role + ".\n" + question, false, worker.role)
+                    reply(worker.route, worker.baseUrl, "Respond independently as " + worker.role +
+                        ". Inspect read-only. Propose changes without applying them, running commands or delegating.\n" + question,
+                        false, worker.role)
                         .also { teamReplies[worker] = it }
                 }
             }

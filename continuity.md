@@ -389,7 +389,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 46 | Agent evaluation engine | Partial | AgentWorkbench.kt benchmarks and Mission.kt check evidence; no acceptance framework across tasks. |
 | 47 | Agent versioning | Implemented | Local Agent editor keeps five prior revisions, compares steps, and restores through a new revision that does not inherit approval. Built-ins remain read-only. |
 | 48 | Agent workflow templates | Partial | Local draft templates for workspace inventory and TODO review are editable and require existing approvals when run; broader presets remain open. |
-| 49 | Agent execution isolation | Partial | Workers stage bounded immutable overlays and receive only redacted prerequisite diffs before coordinated guarded writes; independent executable worktrees remain open. |
+| 49 | Agent execution isolation | Partial | Mission proposals stage in separate agent-owned directories with validated write scopes. Parallel chat comparisons are read-only even under full access. External Termux CLI and build execution are not OS-sandboxed per worker. |
 | 50 | Agent activity dashboard | Partial | AgentPanel.kt and AgentBenchPanel.kt provide scoped timelines; no unified live dashboard. |
 | 51 | AI app factory | Partial | ProjectStarter.kt and MissionRunner.kt can scaffold and run a bounded mission; no multi-app pipeline. |
 | 52 | Screenshot-to-app engine | Partial | VisualStudio.kt and PreviewJourney.kt provide device/visual checks; screenshot-to-source fidelity unverified. |

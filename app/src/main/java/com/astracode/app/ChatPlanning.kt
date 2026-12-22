@@ -5,8 +5,8 @@ import com.astracode.connectors.DeveloperExtension
 private val planTools = setOf(ChatTool.RECALL, ChatTool.LIST, ChatTool.READ, ChatTool.EDITOR, ChatTool.FIND,
     ChatTool.MANIFESTS, ChatTool.BUILD, ChatTool.INSPECT, ChatTool.CATALOG, ChatTool.SKILL)
 
-internal fun toolsForTurn(enabled: Set<ChatTool>, planning: Boolean) =
-    if (planning) enabled.intersect(planTools) else enabled
+internal fun toolsForTurn(enabled: Set<ChatTool>, planning: Boolean, comparison: Boolean = false) =
+    if (planning || comparison) enabled.intersect(planTools) else enabled
 
 internal fun planRequest(task: String) = """
     PLAN MODE. Investigate with the available read-only tools. Never change files, execute code, or delegate.
