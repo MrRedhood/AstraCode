@@ -62,7 +62,8 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean) {
                 }
                 summary = result.second
                 message = result.first
-            } catch (e: Exception) { message = e.message ?: "Git operation failed" }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (e: Exception) { message = e.message ?: "Git operation failed" }
             finally { busy = false }
         }
     }
