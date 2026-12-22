@@ -131,7 +131,7 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                     preview = ScreenDesign(screen)
                     message = "Default layout previewed. Apply to reset this screen."
                 }) { Text("Reset preview") }
-                TextButton(enabled = store.canUndo(screen), onClick = {
+                TextButton(enabled = store.canUndo(screen), modifier = Modifier.testTag("astra-designer-undo"), onClick = {
                     store.undo(screen)
                     preview = store[screen]
                     message = "Previous layout restored."

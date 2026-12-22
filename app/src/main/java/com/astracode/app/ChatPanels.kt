@@ -201,7 +201,7 @@ internal fun ChatLookup(messages: List<AiConversationMessage>, activity: Boolean
                     }
                 }
             }
-        }, confirmButton = { TextButton(close) { Text("Close") } })
+        }, confirmButton = { TextButton(close, modifier = Modifier.testTag("chat-lookup-close")) { Text("Close") } })
 }
 
 @Composable

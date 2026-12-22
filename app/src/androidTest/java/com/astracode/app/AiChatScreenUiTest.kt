@@ -201,13 +201,18 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithContentDescription("Chat menu").performClick()
             composeRule.onNodeWithTag("design-chat-action-browser").assertDoesNotExist()
             composeRule.onNodeWithTag("design-chat-action-settings").assertExists()
-            composeRule.onNodeWithText("Search messages").performClick()
+            composeRule.onNodeWithTag("design-chat-action-search").performClick()
+            composeRule.onNodeWithTag("chat-lookup-close").performClick()
             openDesigner()
-            composeRule.onNodeWithText("Undo last apply").performScrollTo().performClick()
+            composeRule.onNodeWithTag("astra-designer-undo").performScrollTo().performClick()
+            composeRule.runOnIdle {
+                assertEquals(ScreenDesign(DesignScreen.Chat), designs[DesignScreen.Chat])
+                assertEquals(ScreenDesign(DesignScreen.Chat), AstraDesignStore(preferences, workspace)[DesignScreen.Chat])
+                assertTrue(!designs.canUndo(DesignScreen.Chat))
+            }
             composeRule.onNodeWithTag("astra-designer-close").performClick()
             composeRule.onNodeWithContentDescription("Chat menu").performClick()
             composeRule.onNodeWithTag("design-chat-action-browser").assertExists()
-            assertTrue(AstraDesignStore(preferences, workspace)[DesignScreen.Chat].hidden.isEmpty())
         } finally {
             store.close()
         }
