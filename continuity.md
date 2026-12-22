@@ -388,7 +388,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 45 | Agent recovery manager | Partial | Resumed Missions keep individually validated worker proposals and retry only unfinished workers in the current wave. Android fixtures exercise interruption and real local build/test commands; no independent remote or external CLI recovery. |
 | 46 | Agent evaluation engine | Partial | AgentWorkbench.kt benchmarks and Mission.kt check evidence; no acceptance framework across tasks. |
 | 47 | Agent versioning | Implemented | Local Agent editor keeps five prior revisions, compares steps, and restores through a new revision that does not inherit approval. Built-ins remain read-only. |
-| 48 | Agent workflow templates | Partial | Local draft templates for workspace inventory and TODO review are editable and require existing approvals when run; broader presets remain open. |
+| 48 | Agent workflow templates | Implemented | The workflow editor loads reusable local, editable development/test and source review presets with real built-in agents, explicit dependencies and per-step confirmation. Loading a template performs no commands or model calls. |
 | 49 | Agent execution isolation | Partial | Mission proposals stage in separate agent-owned directories with validated write scopes. Parallel chat comparisons are read-only even under full access. External Termux CLI and build execution are not OS-sandboxed per worker. |
 | 50 | Agent activity dashboard | Partial | AgentPanel.kt and AgentBenchPanel.kt provide scoped timelines; no unified live dashboard. |
 | 51 | AI app factory | Partial | New private workspaces can generate two reusable offline products (notes and checklist) with persistent native activities, distinct application IDs and wrapper. Existing missions can customize them; no bulk coordinated production pipeline. |
@@ -520,7 +520,7 @@ Status labels are summarized in this document’s feature ledger. This map expla
 45. **Agent recovery manager** (Partial): Reopen a paused Mission and review its saved worker state before resuming. Previously validated parallel workers are not replayed; only unfinished work is retried.
 46. **Agent evaluation engine** (Partial): Use Agents benchmarks or a Mission’s actual developer checks to evaluate outputs. General reusable scoring criteria are still partial.
 47. **Agent versioning** (Implemented): Agents → select a local agent and view its version history. Compare or restore an earlier verified definition; approval settings are rechecked.
-48. **Agent workflow templates** (Partial): Agents → workflow editor/templates. Load an editable local template and inspect its approved actions and prerequisites.
+48. **Agent workflow templates** (Implemented): Agents → Workflow editor → load Android test and debug build, Android release source review, Workspace inventory or Maintenance review. Inspect the real step actions, prerequisites and confirmations before running.
 49. **Agent execution isolation** (Partial): Mission workers propose assigned files independently; model comparisons are read-only. External Termux tools are not isolated at OS level.
 50. **Agent activity dashboard** (Partial): Use the current Mission, workflow and Chat team progress views. No unified dashboard for every workspace’s active agent.
 51. **AI app factory** (Partial): New workspace → Offline Notes or Offline Tasks. Choose a reusable project and generate it locally, then customize/build through the normal flow.

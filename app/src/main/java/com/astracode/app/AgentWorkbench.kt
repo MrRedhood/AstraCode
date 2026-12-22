@@ -82,6 +82,19 @@ internal val starterWorkflows = linkedMapOf(
         FlowNode("Dependencies","",setOf(1),true)),
     "Review TODOs" to listOf(FlowNode("Navigator","",emptySet(),true),
         FlowNode("Code search","TODO",setOf(1),true), FlowNode("Debugger","",emptySet(),true)),
+    "Android test and debug build" to listOf(
+        FlowNode("Navigator","",emptySet(),true),
+        FlowNode("Tester","",setOf(1),true),
+        FlowNode("Android builder","",setOf(2),true)),
+    "Android release source review" to listOf(
+        FlowNode("Navigator","",emptySet(),true),
+        FlowNode("Reader","app/src/main/AndroidManifest.xml",setOf(1),true),
+        FlowNode("Dependencies","",setOf(1),true)),
+    "Project maintenance review" to listOf(
+        FlowNode("Navigator","",emptySet(),true),
+        FlowNode("Code search","FIXME",setOf(1),true),
+        FlowNode("Code search","TODO",setOf(1),true),
+        FlowNode("Dependencies","",setOf(1),true)),
 )
 
 

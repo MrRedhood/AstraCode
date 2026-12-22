@@ -25,4 +25,19 @@ class WorkflowEditingTest {
         assertEquals(listOf("Navigator","Dependencies"), next.map { it.agent })
         assertEquals(setOf(1), next.last().after)
     }
+
+    @Test fun reusableDevelopmentAndTestTemplatesUseKnownReviewGatedAgents() {
+        val known = specialists.associateBy { it.name }
+        for (draft in starterWorkflows.values) {
+            assertEquals(draft, parseFlow(flowText(draft)))
+            assertTrue(draft.all { it.confirm && !it.review })
+            draft.forEach { step -> assertTrue(known.getValue(step.agent).calls(step.argument).isNotEmpty()) }
+        }
+        val build = starterWorkflows.getValue("Android test and debug build")
+        assertEquals(setOf(2), build.last().after)
+        assertEquals(ChatTool.TERMINAL, known.getValue(build[1].agent).calls("").single().tool)
+        assertEquals(ChatTool.TERMINAL, known.getValue(build[2].agent).calls("").single().tool)
+        val review = starterWorkflows.getValue("Android release source review")
+        assertTrue(review.flatMap { known.getValue(it.agent).calls(it.argument) }.all { it.tool.grant != Grant.COMMAND })
+    }
 }
