@@ -288,6 +288,7 @@ internal fun AiChatScreen(
     var showModelSheet by remember { mutableStateOf(false) }
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var workers by remember(activeWorkspaceId) { mutableStateOf(emptyList<ChatAgent>()) }
+    var offerSynthesis by remember(activeWorkspaceId) { mutableStateOf(false) }
     val compare = workers.isNotEmpty()
     var showTeam by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<AiConversationMessage?>(null) }
@@ -594,6 +595,7 @@ internal fun AiChatScreen(
         val local = selected.cli
         val readOnly = planning
         val team = if (compare) workers else emptyList()
+        val synthesize = offerSynthesis && team.isNotEmpty() && !readOnly
         if (readOnly && (if (team.isEmpty()) local != null else team.any { it.route.cli != null })) {
             chatError = "Choose an API model for Plan mode. External CLI tools manage their own permissions."
             return
@@ -795,12 +797,36 @@ internal fun AiChatScreen(
                     }
                 }
             }
-            val response = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
+            val teamReplies = mutableMapOf<ChatAgent,String>()
+            val comparison = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
                 activityStatus = "Comparing " + team.size + " agents"
                 compareAgents(team, { activityEvents = it }) { worker ->
                     reply(worker.route, worker.baseUrl, "Respond as " + worker.role + ".\n" + question, false, worker.role)
+                        .also { teamReplies[worker] = it }
                 }
             }
+
+            val response = if (synthesize && teamReplies.size >= 2 && selected.cli == null && selected.web == null &&
+                selected.model.isNotBlank() && runCatching { assistant.isConfigured(selected.provider) }.getOrDefault(false)) {
+                val excerpt = comparisonReviewExcerpt(safePrompt,team.mapNotNull { worker ->
+                    teamReplies[worker]?.let { worker.role + " · " + worker.label to it }
+                })
+                val target = "${selected.label} · ${selected.modelLabel}"
+                val approved = gate.review("Share comparison excerpts with $target?",
+                    "This is a separate provider request. The selected model will see exactly the excerpt below.\n\n$excerpt",
+                    "Run consensus review")
+                if (!approved) comparison else {
+                    activityStatus = "Reviewing model agreement"
+                    try {
+                        val review = reviewComparison(assistant,selected,baseUrl,excerpt) { comparedUsage.add(it) }
+                        comparison + "\n\n## Consensus review\n\n" + review
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        comparison + "\n\nConsensus review did not complete. The individual replies above are retained."
+                    }
+                }
+            } else comparison
             val assistantMessage = withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
                     threadId = thread.id,
@@ -1309,7 +1335,8 @@ internal fun AiChatScreen(
     if (showTeam) {
         ChatTeamPicker(preferences, route, workers,
             manage = onManageAgents?.let { open -> { showTeam = false; open() } },
-            onSelect = { workers = it; showTeam = false; chatError = null },
+            requestSynthesis = offerSynthesis,
+            onSelect = { selected, review -> workers = selected; offerSynthesis = review; showTeam = false; chatError = null },
             onDismiss = { showTeam = false })
     }
     deleting?.let { target ->

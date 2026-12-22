@@ -358,14 +358,14 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 15 | Autonomous test generation | Partial | Mission.kt can request proposed checks; suite and device support are bounded. |
 | 16 | Smart context compression | Partial | ThreadMemory.kt now groups extractive history, related excerpts, decisions and recent text; no semantic compression. |
 | 17 | Long-term project knowledge | Partial | Encrypted project decisions reopen across chats and are retrieved locally when explicitly enabled; automatic architecture indexing and synthesis remain separate. |
-| 18 | Multi-model consensus | Partial | AgentWorkbench.kt debate, ChatTeams.kt comparison; no generalized consensus protocol. |
+| 18 | Multi-model consensus | Partial | The chat team can offer a separate, explicitly approved API comparison review of multiple independent replies with evidence, disagreements and unknowns. Mission integration and calibrated model evaluation remain. |
 | 19 | Automatic agent specialization | Partial | MissionRunner.kt assigns configured roles; no generalized capability-aware specialization. |
 | 20 | Autonomous task resumption | Partial | MissionRunner.kt records and restores selected phases; live interruption matrix remains unverified. |
 | 21 | Interactive tool timeline | Partial | Selected completed actions expand to show status, available elapsed time, complete recorded text, recorded skill/tool labels and move origin. Validated successful workspace-text paths open in the editor. Raw command results are not retained in the timeline, and agent/skill phase grouping is incomplete. |
 | 22 | Live code diff streaming | Partial | LiveReply.kt streaming and ChatWorkspace.kt post-action diffs; not real-time patch streaming. |
 | 23 | Chat checkpoints | Partial | ChatWorkspace.kt snapshots and ProjectRevisions.kt; no atomic thread-plus-project restore. |
 | 24 | Branching conversations | Implemented | Local chat message menu forks the selected prefix transactionally in the same workspace; keeps origin metadata and avoids replaying actions or charging duplicate usage. Project files are unchanged. |
-| 25 | Multi-model chat rooms | Partial | ChatTeams.kt receives parallel replies; not persistent interactive rooms. |
+| 25 | Multi-model chat rooms | Partial | Independent model team replies and optional user-approved consensus review share a chat; not a persistent model-to-model room. |
 | 26 | AI response comparison | Partial | ChatTeams.kt and Workbench debate; no normalized patch/test side-by-side. |
 | 27 | Chat-to-task conversion | Implemented | Save as project task persists redacted message text per workspace; list, toggle completion, remove, or add to a draft. Nothing executes automatically. |
 | 28 | Intelligent error cards | Partial | BuildProblems.kt and ChatPanels.kt expose bounded error details; no unified stack trace navigation. |
