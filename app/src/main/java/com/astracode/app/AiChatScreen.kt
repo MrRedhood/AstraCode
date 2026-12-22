@@ -746,6 +746,7 @@ internal fun AiChatScreen(
                     completed += item
                     activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
                 }, directives = (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),
+                    readOnlyReason = if (comparisonRole != null) "Comparison agents are limited to read-only tools." else null,
                     permissions = permissions, progress = { status ->
                     typing.reset()
                     streamedText = ""

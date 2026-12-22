@@ -31,13 +31,15 @@ class StudioUpgradeTest {
         assertTrue(ChatTool.READ in tools)
         assertTrue(tools.all { it.grant == Grant.READ })
         for (operation in listOf("WRITE","DELETE","TERMINAL","AGENT","DELEGATE","INSTALL","SANDBOX")) {
+            val replacement = if (operation in setOf("WRITE","AGENT","DELEGATE")) ",\"replacement\":\"data\"" else ""
+            val request = "ASTRA_TOOL {\"name\":\"$operation\",\"input\":\"example\"$replacement}"
+            assertEquals(operation,ToolCall.parse(request)?.tool?.name)
             val denied = toolTurn("compare",tools,"agent",
                 ChatAccess(null,"project",{ error("A competing agent executed a tool outside read-only") },{}),
                 { _,_,_ -> error("Restricted tool should never request change approval") },{ fail() },
-                permissions = ChatPermissions(AccessLevel.FULL)) {
-                "ASTRA_TOOL {\"name\":\"$operation\",\"input\":\"example\",\"replacement\":\"data\"}"
-            }
-            assertTrue(operation,denied.contains("No action taken"))
+                permissions = ChatPermissions(AccessLevel.FULL),
+                readOnlyReason = "Comparison agents are limited to read-only tools.") { request }
+            assertEquals(operation,"No action taken. Comparison agents are limited to read-only tools.",denied)
         }
     }
     @Test fun selectedSkillsRemainDiscoverable() {

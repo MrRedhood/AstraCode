@@ -297,6 +297,7 @@ internal suspend fun toolTurn(
     permissions: ChatPermissions = ChatPermissions(),
     maxSteps: Int = MAX_AGENT_STEPS,
     directives: Boolean = false,
+    readOnlyReason: String? = null,
     ask: suspend (String) -> String,
 ): String {
     val results = ArrayDeque<String>()
@@ -327,8 +328,11 @@ internal suspend fun toolTurn(
         }
         invalidRequests = 0
         val tool = call.tool
-        if (tool !in allowed) return if (step == maxSteps) "No action taken. Reached the $maxSteps step limit. Review completed actions before continuing."
-            else "No action taken. Enable **${tool.label}** in **Tools** to let the model use it."
+        if (tool !in allowed) return when {
+            step == maxSteps -> "No action taken. Reached the $maxSteps step limit. Review completed actions before continuing."
+            readOnlyReason != null -> "No action taken. $readOnlyReason"
+            else -> "No action taken. Enable **${tool.label}** in **Tools** to let the model use it."
+        }
         val outcome = if (tool == ChatTool.DELEGATE) {
             if (++delegations > 2) return "Reached the limit of two model assignments for this request."
             val agent = access.agent(call.input)
