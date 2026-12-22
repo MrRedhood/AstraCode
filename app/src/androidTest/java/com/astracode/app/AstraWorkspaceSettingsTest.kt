@@ -2,11 +2,35 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
+import org.junit.Rule
 import com.astracode.ui.screens.FileOrder
 import org.junit.Assert.*
 import org.junit.Test
 
 class AstraWorkspaceSettingsTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun switchingDesignPaletteDoesNotReplaceRememberedInput() {
+        val design = mutableStateOf(ScreenDesign(DesignScreen.Editor))
+        compose.setContent {
+            AstraScreenDesign(design.value) {
+                var draft by remember { mutableStateOf("") }
+                OutlinedTextField(draft, { draft = it }, modifier = Modifier.testTag("desktop-design-draft"))
+            }
+        }
+        compose.onNodeWithTag("desktop-design-draft").performTextInput("Keep this draft")
+        compose.runOnIdle { design.value = design.value.copy(palette = DesignPalette.HighContrast) }
+        compose.onNodeWithTag("desktop-design-draft").assertTextEquals("Keep this draft")
+    }
+
     @Test fun settingsAndDesignArePersistedAndScoped() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("astra-workspace-ui-unit", Context.MODE_PRIVATE)

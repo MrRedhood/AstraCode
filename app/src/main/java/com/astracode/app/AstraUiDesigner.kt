@@ -116,7 +116,7 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                 }
             }
             TextButton(onClick = { showJson = !showJson }) { Text(if (showJson) "Hide design JSON" else "Import design JSON") }
-            if (import) {
+            if (showJson) {
                 OutlinedTextField(json, { json = it.take(2_400) }, label = { Text("Design JSON") }, maxLines = 4)
                 TextButton(onClick = { applyProposal { ScreenDesign.decode(json, screen) } },
                     enabled = json.isNotBlank()) { Text("Preview JSON") }

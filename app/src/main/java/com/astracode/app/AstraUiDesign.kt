@@ -137,15 +137,19 @@ internal fun AstraScreenDesign(spec: ScreenDesign, content: @Composable () -> Un
         DesignPalette.Lavender -> if (palette.surface.red < .5f) Color(0xFFD9C6FF) else Color(0xFF5D4092)
         DesignPalette.Amber -> if (palette.surface.red < .5f) Color(0xFFFFD88B) else Color(0xFF714C00)
     }
-    CompositionLocalProvider(LocalDensity provides Density(existing.density, designerFontScale(existing.fontScale, spec.zoom))) {
-        if (spec.palette == DesignPalette.HighContrast) MaterialTheme(colorScheme = darkColorScheme(
+    val colors = when {
+        spec.palette == DesignPalette.HighContrast -> darkColorScheme(
             primary = Color(0xFFFFFF75), onPrimary = Color.Black, background = Color.Black, onBackground = Color.White,
             surface = Color(0xFF101014), onSurface = Color.White, surfaceVariant = Color(0xFF2A2930),
             onSurfaceVariant = Color(0xFFF1EFF7), outline = Color(0xFFE0DFE6),
-        ), content = content)
-        else if (tint == null) content()
-        else MaterialTheme(colorScheme = palette.copy(primary = tint,
-            onPrimary = if (palette.surface.red < .5f) Color(0xFF141119) else Color.White), content = content)
+        )
+        tint != null -> palette.copy(primary = tint,
+            onPrimary = if (palette.surface.red < .5f) Color(0xFF141119) else Color.White)
+        else -> palette
+    }
+    // Keep a stable composition path so palette changes retain screen state and focus.
+    CompositionLocalProvider(LocalDensity provides Density(existing.density, designerFontScale(existing.fontScale, spec.zoom))) {
+        MaterialTheme(colorScheme = colors, content = content)
     }
 }
 
