@@ -272,6 +272,7 @@ internal class ToolSession(
             ChatTool.TERMINAL -> operation + " · " + (result.lineSequence().first().takeIf {
                 it.matches(Regex("Exit -?[0-9]+|Timed out")) } ?: "error")
             ChatTool.INSTALL -> "Install " + call.input
+            ChatTool.SKILL, ChatTool.SAVE_SKILL, ChatTool.IMPORT_SKILLS -> call.input.ifBlank { tool.label }
             ChatTool.MOVE -> call.replacement
             ChatTool.CREATE, ChatTool.WRITE, ChatTool.DELETE, ChatTool.READ, ChatTool.LIST -> call.input.ifBlank { "/" }
             else -> tool.label
@@ -279,7 +280,7 @@ internal class ToolSession(
         val ok = !result.startsWith("Tool error: ") && (tool.grant != Grant.COMMAND || result.startsWith("Exit 0\n"))
         val shown = if (!ok && result.startsWith("Tool error: ")) "$detail · " + result.removePrefix("Tool error: ").take(180) else detail
         record(MessageActivity(tool.kind, shown, (System.nanoTime() / 1000000L) - start, ok,
-            previousPath = call.input.takeIf { tool == ChatTool.MOVE }).safe())
+            previousPath = call.input.takeIf { tool == ChatTool.MOVE }, operationLabel = tool.label).safe())
         // Redact before clipping so an excerpt cannot cut off a credential prefix.
         val clean = withContext(Dispatchers.Default) { AiSecretRedactor.redact(result).content }
         val excerpt = if (privateOutput && tool == ChatTool.TERMINAL) clean else if (tool == ChatTool.SKILL) clean else if (clean.length <= 5200) clean.ifBlank { "(empty)" }

@@ -1578,7 +1578,7 @@ private fun ChatMessageItem(
                     }
                 }
             }
-            ChatTrace(message.activity)
+            ChatTrace(message.activity, openFile = openFile)
             if (typing != null) TypedBody(typing,review)
             else MessageBody(remember(message.content) { message.displayText() },review)
             ChatTrace(message.activity, files = true, openFile = openFile)

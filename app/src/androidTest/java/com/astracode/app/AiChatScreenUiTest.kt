@@ -553,6 +553,13 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithText("Updated").assertExists()
             composeRule.onNodeWithText("AI Thoughts").assertExists()
             composeRule.onNodeWithText("Input 218  ·  Output 94 tokens").assertExists()
+            composeRule.onNodeWithTag("chat-tool-action-0").performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.onNodeWithTag("chat-tool-detail-0").assertExists()
+            composeRule.onNodeWithText("Duration · 5 ms").assertExists()
+            composeRule.onNodeWithText("Open recorded file").performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.runOnIdle { assertEquals("index.html", opened) }
+            composeRule.onNodeWithTag("chat-tool-action-0").performSemanticsAction(SemanticsActions.OnClick)
+
             composeRule.onNodeWithTag("chat-changes").performClick()
             composeRule.onNode(hasText("src/theme.kt") and hasClickAction())
                 .performSemanticsAction(SemanticsActions.OnClick)

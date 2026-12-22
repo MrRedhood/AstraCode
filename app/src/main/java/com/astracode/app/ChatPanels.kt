@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -144,6 +145,7 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
     if (actions.isNotEmpty()) Foldout("Actions",Icons.Outlined.Bolt,"work-timeline",
         if (actions.size == 1) "1 action " else "${actions.size} actions ") {
         var limit by rememberSaveable { mutableIntStateOf(30) }
+        var expandedAction by rememberSaveable { mutableIntStateOf(-1) }
         actions.take(limit).forEachIndexed { index, item ->
             val icon = when (item.kind) {
                 ActivityKind.COMMAND -> Icons.Outlined.Terminal
@@ -160,7 +162,11 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                 ActivityKind.OTHER -> "Tool"
                 else -> item.kind.label
             }
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 10.dp),
+            val openDetails = expandedAction == index
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min)
+                .clickable(onClickLabel = if (openDetails) "Collapse action details" else "Expand action details") {
+                    expandedAction = if (openDetails) -1 else index
+                }.testTag("chat-tool-action-$index").padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Box(Modifier.width(8.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
                     Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF775399)))
@@ -174,7 +180,21 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                         item.kind == ActivityKind.EDITED -> Color(0xFF60DEEA)
                         else -> Lilac
                     })
-                Text(item.detail, Modifier.weight(1f).padding(vertical = 5.dp),fontSize = 11.sp, lineHeight = 15.sp)
+                Text(item.detail, Modifier.weight(1f).padding(vertical = 5.dp),
+                    fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Icon(if (openDetails) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    null, Modifier.size(16.dp))
+            }
+            if (openDetails) Column(Modifier.fillMaxWidth().padding(start = 34.dp, end = 10.dp, bottom = 8.dp)
+                .testTag("chat-tool-detail-$index"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Note((item.operationLabel ?: item.kind.label) + if (item.succeeded) " · Reported complete" else " · Failed")
+                item.elapsedMs?.let { Note("Duration · " + activityDuration(it)) }
+                if (item.detail.isNotBlank()) SelectionContainer { Text(item.detail, style = MaterialTheme.typography.bodySmall) }
+                item.previousPath?.let { Note("Previous path · " + it) }
+                recordedActionPath(item)?.let { path ->
+                    if (openFile != null) TextButton(onClick = { openFile(path) }) { Text("Open recorded file") }
+                }
+                if (item.kind == ActivityKind.COMMAND) Note("Raw command output is not stored in this timeline.")
             }
             if (index != actions.lastIndex) HorizontalDivider(Modifier.padding(start = 34.dp,end = 10.dp),0.5.dp,Color(0xFF353148))
         }

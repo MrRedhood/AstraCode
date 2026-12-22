@@ -361,7 +361,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 18 | Multi-model consensus | Partial | AgentWorkbench.kt debate, ChatTeams.kt comparison; no generalized consensus protocol. |
 | 19 | Automatic agent specialization | Partial | MissionRunner.kt assigns configured roles; no generalized capability-aware specialization. |
 | 20 | Autonomous task resumption | Partial | MissionRunner.kt records and restores selected phases; live interruption matrix remains unverified. |
-| 21 | Interactive tool timeline | Partial | ChatTrace and live actions expose results; not every operation has duration, diff and per-agent grouping. |
+| 21 | Interactive tool timeline | Partial | Selected completed actions expand to show status, available elapsed time, complete recorded text, recorded skill/tool labels and move origin. Validated successful workspace-text paths open in the editor. Raw command results are not retained in the timeline, and agent/skill phase grouping is incomplete. |
 | 22 | Live code diff streaming | Partial | LiveReply.kt streaming and ChatWorkspace.kt post-action diffs; not real-time patch streaming. |
 | 23 | Chat checkpoints | Partial | ChatWorkspace.kt snapshots and ProjectRevisions.kt; no atomic thread-plus-project restore. |
 | 24 | Branching conversations | Implemented | Local chat message menu forks the selected prefix transactionally in the same workspace; keeps origin metadata and avoids replaying actions or charging duplicate usage. Project files are unchanged. |
