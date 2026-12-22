@@ -119,9 +119,12 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
         }
         if (changes.isNotEmpty()) Foldout("Files changed (${changes.size})",Icons.Outlined.Layers,"chat-changes",initial = false) {
             var limit by rememberSaveable { mutableIntStateOf(30) }
-            changes.take(limit).forEach { item ->
+            changes.take(limit).forEachIndexed { index, item ->
                 val available = item.kind != ActivityKind.REMOVED && item.kind != ActivityKind.DELETED
-                Row(Modifier.fillMaxWidth().clickable(enabled = available && openFile != null) { openFile?.invoke(item.detail) }
+                Row(Modifier.fillMaxWidth().testTag("chat-changed-file-$index")
+                    .clickable(enabled = available && openFile != null, onClickLabel = "Open changed file") {
+                        openFile?.invoke(item.detail)
+                    }
                     .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

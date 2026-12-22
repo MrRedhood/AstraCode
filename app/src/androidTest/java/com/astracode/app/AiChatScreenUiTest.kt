@@ -587,7 +587,7 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("chat-tool-action-0").performSemanticsAction(SemanticsActions.OnClick)
 
             composeRule.onNodeWithTag("chat-changes").performClick()
-            composeRule.onNode(hasText("src/theme.kt") and hasClickAction())
+            composeRule.onNodeWithTag("chat-changed-file-1").assertTextContains("src/theme.kt")
                 .performSemanticsAction(SemanticsActions.OnClick)
             composeRule.runOnIdle { assertEquals("src/theme.kt", opened) }
             composeRule.onNodeWithTag("chat-changes").performSemanticsAction(SemanticsActions.OnClick)
