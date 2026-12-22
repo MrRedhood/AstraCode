@@ -307,6 +307,8 @@ internal fun AiChatScreen(
     val robotAccessory = ui.mascotAccessory
     var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var contextReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatContextReceipt?>(null) }
+    var comparisonReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatComparisonReceipt?>(null) }
+    var showComparisonReview by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     val decisionMemory = remember(context, activeWorkspaceId) { ProjectDecisionMemory(context, activeWorkspaceId) }
     val decisionKey = "chat-use-project-decisions-$activeWorkspaceId"
     var includeDecisions by remember(activeWorkspaceId) { mutableStateOf(preferences.getBoolean(decisionKey, false)) }
@@ -884,6 +886,16 @@ internal fun AiChatScreen(
             contextReceipt = ChatContextReceipt(workspaceId, thread.id, assistantMessage.id, contextLayers,
                 continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
                 if (team.isEmpty()) prepared.size else 0, readOnly)
+            if (team.size >= 2) {
+                val excerpts = withContext(Dispatchers.Default) {
+                    team.mapNotNull { worker ->
+                        teamReplies[worker]?.let { reviewedComparisonReply(worker.role + " · " + worker.label, it) }
+                    }
+                }
+                comparisonReceipt = excerpts.takeIf { it.size >= 2 }?.let {
+                    ChatComparisonReceipt(workspaceId, thread.id, assistantMessage.id, it)
+                }
+            }
             typing.raw = assistantMessage.content
             typing.finalId = assistantMessage.id
             streamedText = ""
@@ -1235,6 +1247,13 @@ internal fun AiChatScreen(
 
     if (showDesigner) AstraUiDesigner(designs) { showDesigner = false }
     gate.pending?.let { androidx.compose.runtime.key(it) { ReviewTool(it) } }
+    val visibleComparison = comparisonReceipt?.takeIf { review ->
+        review.workspaceId == activeWorkspaceId && review.threadId == currentThread?.id &&
+            messages.any { it.id == review.replyId }
+    }
+    if (showComparisonReview && visibleComparison != null) {
+        ComparisonReviewDialog(visibleComparison.replies) { showComparisonReview = false }
+    }
     if (showBotActions) AlertDialog(
         onDismissRequest = { showBotActions = false },
         title = { Text("AstraBot actions") },
@@ -1262,6 +1281,9 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showPermissions = true }) { Text("Review permissions") }
                 TextButton(onClick = { showBotActions = false; showModelSheet = true }) { Text("Choose a model") }
                 TextButton(onClick = { showBotActions = false; showContextInspector = true }) { Text("Inspect chat context") }
+                if (visibleComparison != null) TextButton(onClick = { showBotActions = false; showComparisonReview = true }) {
+                    Text("Review model comparison")
+                }
                 TextButton(onClick = { showBotActions = false; showRobotColors = true }) { Text("Customize AstraBot") }
                 TextButton(onClick = { showBotActions = false; showMascotStudio = true }) { Text("Animation studio") }
                 TextButton(onClick = { showBotActions = false; showDesigner = true }) { Text("AstraBot UI Designer") }
@@ -1612,6 +1634,13 @@ private fun HistoryDrawer(
 
 private fun AiConversationMessage.displayText() =
     if (role == AiConversationRole.ASSISTANT) ChatProtocol.visible(content,streaming = false) else content
+
+private data class ChatComparisonReceipt(
+    val workspaceId: String,
+    val threadId: String,
+    val replyId: Long,
+    val replies: List<ComparedReply>,
+)
 
 private data class ChatContextReceipt(
     val workspaceId: String,

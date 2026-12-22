@@ -366,7 +366,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 23 | Chat checkpoints | Implemented | Explicit paired chat-and-source snapshot in private projects. Review each changed source path and optional Recovery moves. Restore through a checked transaction; a durable pairing journal can finish a verified branch after app shutdown. The original chat remains unchanged. |
 | 24 | Branching conversations | Implemented | Local chat message menu forks the selected prefix transactionally in the same workspace; keeps origin metadata and avoids replaying actions or charging duplicate usage. Project files are unchanged. |
 | 25 | Multi-model chat rooms | Partial | Independent model team replies and optional user-approved consensus review share a chat; not a persistent model-to-model room. |
-| 26 | AI response comparison | Partial | ChatTeams.kt and Workbench debate; no normalized patch/test side-by-side. |
+| 26 | AI response comparison | Partial | Chat can inspect the latest completed model comparison side by side with independent scrollable replies and complete proposed diff blocks, using no added model call. It does not execute proposed patches or tests, and does not persist the comparison preview. |
 | 27 | Chat-to-task conversion | Implemented | Save as project task persists redacted message text per workspace; list, toggle completion, remove, or add to a draft. Nothing executes automatically. |
 | 28 | Intelligent error cards | Partial | BuildProblems.kt and ChatPanels.kt expose bounded error details; no unified stack trace navigation. |
 | 29 | Context inspector | Partial | AstraBot actions shows the last completed turn’s distinct recent/older-chat, project decisions and architecture layers, scoped to the current workspace and conversation. Attachment metadata and plan-only instructions are identified; provider wire formatting, raw inputs and persistent receipts are out of scope. |
@@ -467,3 +467,4 @@ Agent workflow editing can now load guarded read-only templates and reorder inde
 - On a wide workspace editor (at least 900 dp), open two source tabs and choose **Open split reference**. The second source scrolls independently; use **Edit this file** to swap it into the real editor or **Close split** to leave both tabs unchanged.
 
 See [AstraCode 0.13 roadmap usage map](ROADMAP_013_USAGE.md) for the current entry point and limitation of each of the sixty features.
+- After a successful two-or-more-model team reply, open **AstraBot actions → Review model comparison**. Select responses or complete proposed patches; model claims about tests are not verified results.

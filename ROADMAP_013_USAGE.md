@@ -27,7 +27,7 @@ Status labels match [continuity.md](continuity.md). This map explains the curren
 23. **Chat checkpoints** (Implemented): Chat → AstraBot → Chat and source checkpoint. Save a paired point, review affected paths and restore into a new chat branch with guarded source edits.
 24. **Branching conversations** (Implemented): Chat message menu → Branch from here. The original chat remains and previous tools do not replay.
 25. **Multi-model chat rooms** (Partial): Chat → Team/Compare answers. Use two to four independent model routes in one turn; no persistent freely conversing AI room.
-26. **AI response comparison** (Partial): Chat → Team/Compare answers groups independent replies with review and model headings. Interactive side-by-side patch and test comparison is incomplete.
+26. **AI response comparison** (Partial): After Team/Compare answers produces at least two replies, choose AstraBot actions → Review model comparison. Compare independent responses or proposed diff blocks side by side. The comparison does not run tests or apply patches.
 27. **Chat-to-task conversion** (Implemented): Chat message menu → Save as project task. Open AstraBot → Project tasks to reopen or draft a saved item.
 28. **Intelligent error cards** (Partial): Build and test exposes compiler problems and source jumps. Chat notices show errors; broader typed suggested-fix cards remain incomplete.
 29. **Context inspector** (Partial): Chat → AstraBot → Inspect chat context after a completed turn. See separate recent/older chat, project decisions and project architecture layers with attachment counts; not raw prompt/provider logs.
