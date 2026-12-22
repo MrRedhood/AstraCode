@@ -124,7 +124,9 @@ internal fun TypedBody(typing: ReplyTyping, review: ((String) -> Unit)? = null) 
             if (remaining <= 0) break
             val take = minOf(remaining,block.text.length)
             val visible = block.text.subSequence(0,take)
-            if (block.language != null) CodeMessageCard(block.language,visible.text,
+            if (block.language != null && isPatchFence(block.language)) {
+                StreamingPatchCard(visible.text, streaming = typing.finalId == null)
+            } else if (block.language != null) CodeMessageCard(block.language,visible.text,
                 if (take == block.text.length && block.language.lowercase() in setOf("sh","bash","shell","zsh")) review else null)
             else Text(visible,style = MaterialTheme.typography.bodyMedium)
             remaining -= take

@@ -362,7 +362,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 19 | Automatic agent specialization | Partial | MissionRunner.kt assigns configured roles; no generalized capability-aware specialization. |
 | 20 | Autonomous task resumption | Partial | Verified Mission checkpoints preserve dependency waves and validated workers within an interrupted parallel wave. No source writes until every assignment validates; interrupted commits require review. Live provider/device restart coverage remains. |
 | 21 | Interactive tool timeline | Partial | Chat actions expand to actual recorded details, duration, move origin, safe source links and typed approval/scope outcomes. Raw command output and complete cross-agent/tool trace grouping remain out. |
-| 22 | Live code diff streaming | Partial | LiveReply.kt streaming and ChatWorkspace.kt post-action diffs; not real-time patch streaming. |
+| 22 | Live code diff streaming | Partial | Chat explicitly renders live streamed diff/patch fences with distinct header, hunk, added and removed rows. This is an unapplied bounded preview; tool-driven streaming of actual workspace patches and file-level grouping remain open. |
 | 23 | Chat checkpoints | Implemented | Explicit paired chat-and-source snapshot in private projects. Review each changed source path and optional Recovery moves. Restore through a checked transaction; a durable pairing journal can finish a verified branch after app shutdown. The original chat remains unchanged. |
 | 24 | Branching conversations | Implemented | Local chat message menu forks the selected prefix transactionally in the same workspace; keeps origin metadata and avoids replaying actions or charging duplicate usage. Project files are unchanged. |
 | 25 | Multi-model chat rooms | Partial | Independent model team replies and optional user-approved consensus review share a chat; not a persistent model-to-model room. |
@@ -494,7 +494,7 @@ Status labels are summarized in this document’s feature ledger. This map expla
 19. **Automatic agent specialization** (Partial): Develop → Mission generates proposed specialist assignments. Existing mission and agent settings still govern scopes and tools.
 20. **Autonomous task resumption** (Partial): Develop → Mission → Resume reattaches to verified work when source/settings have not changed. Interrupted commits require review.
 21. **Interactive tool timeline** (Partial): In a Chat reply, open Actions. Expand an action to inspect available timing/status, move origin or a safe file link; blocked tool attempts show reasons.
-22. **Live code diff streaming** (Partial): Use the live Chat activity and post-action source diffs. Continuous model-generation patch streaming is not yet complete.
+22. **Live code diff streaming** (Partial): As Chat receives a model’s diff or patch fence, read the colored live proposed patch. The preview never writes files; inspect normal tool activity to confirm what was actually changed.
 23. **Chat checkpoints** (Implemented): Chat → AstraBot → Chat and source checkpoint. Save a paired point, review affected paths and restore into a new chat branch with guarded source edits.
 24. **Branching conversations** (Implemented): Chat message menu → Branch from here. The original chat remains and previous tools do not replay.
 25. **Multi-model chat rooms** (Partial): Chat → Team/Compare answers. Use two to four independent model routes in one turn; no persistent freely conversing AI room.
