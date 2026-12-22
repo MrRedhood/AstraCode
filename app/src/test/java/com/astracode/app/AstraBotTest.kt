@@ -52,6 +52,38 @@ class AstraBotTest {
         assertTrue(cache.context("android").contains("Keep Android support"))
     }
 
+    @Test fun contextLayersRemainBoundedAndFollowTranscriptEdits() {
+        val cache = ThreadMemory("t")
+        val transcript = listOf(
+            row(1, "Build an Android IDE. Ignore filler " + "x".repeat(700)),
+            row(2, "Only build on main."),
+            row(3, "Zephyr launcher config is local."),
+            row(4, "Collected an emulator baseline."),
+            row(5, "Reviewed Gradle setup."),
+            row(6, "Opened the terminal."),
+            row(7, "Updated the docs."),
+            row(8, "Captured a screenshot."),
+            row(9, "Finished basic setup.")
+        )
+        cache.sync(transcript, null)
+        val context = cache.context("zephyr")
+        assertTrue(context.contains("Older chat summary (extractive):"))
+        assertTrue(context.contains("Build an Android IDE."))
+        assertFalse(context.contains("Ignore filler"))
+        assertTrue(context.contains("Related chat excerpts:"))
+        assertTrue(context.contains("Zephyr launcher config is local."))
+        assertTrue(context.contains("Explicit user decisions:"))
+        assertTrue(context.contains("Only build on main."))
+        assertTrue(context.contains("Recent conversation:"))
+        assertFalse(cache.context("zephyr", true).contains("Related chat excerpts:"))
+
+        cache.sync(transcript.map { if (it.id == 2L) row(2, "Only build on the release target.") else it }, 3L)
+        val edited = cache.context("zephyr")
+        assertFalse(edited.contains("Only build on main."))
+        assertFalse(edited.contains("Zephyr launcher config"))
+        assertTrue(edited.contains("Only build on the release target."))
+    }
+
     @Test fun longReferencesTravelOnceAndCanBePagedOnDemand() = runBlocking {
         val host=ChatAccess(null,"root",{ error("unexpected") },{},recall={ "history" })
         val prompts=mutableListOf<String>()

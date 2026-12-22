@@ -17,10 +17,9 @@ internal class ThreadMemory(private val thread: String) {
         val old = entries.associateBy { it.id }
         entries = messages.takeLast(200)
             .filter { it.threadId == thread && it.id != retry }.map { row ->
-                old[row.id] ?: run {
-                    val clean = AiSecretRedactor.redact(row.content).content
-                    Entry(row.id, row.role, clean, terms(clean.take(12000), 256))
-                }
+                val clean = AiSecretRedactor.redact(row.content).content
+                old[row.id]?.takeIf { it.role == row.role && it.text == clean }
+                    ?: Entry(row.id, row.role, clean, terms(clean.take(12000), 256))
             }
     }
 
@@ -67,36 +66,68 @@ internal class ThreadMemory(private val thread: String) {
             .joinToString("\n") { line(it.first,it.second) }.ifEmpty { "No matching messages in this chat." }
     }
 
+    private enum class Layer(val label: String) {
+        Older("Older chat summary (extractive)"),
+        Related("Related chat excerpts"),
+        Decisions("Explicit user decisions"),
+        Recent("Recent conversation")
+    }
+
+    private data class Selected(val entry: Entry, val value: String, val layer: Layer)
+    private val decisionCue = Regex("""\b(always|never|must|only|do not|don't|going forward|from now on)\b""", RegexOption.IGNORE_CASE)
+    private val sentenceBreak = Regex("""(?<=[.!?])\s+|[\r\n]+""")
+
+    private fun digest(entry: Entry): String {
+        // Extract only from the source; never turn an inference into a user decision.
+        val first = sentenceBreak.split(entry.text.trim(), limit = 2).first()
+        return excerpt(first, 180)
+    }
+
     fun context(query: String, followUp: Boolean = false): String {
         if (entries.isEmpty()) return ""
         val recent = entries.takeLast(if (followUp) 2 else 4)
-        val chosen = linkedMapOf<Long,String>()
+        val chosen = linkedMapOf<Long, Selected>()
         val earlier = entries.dropLast(recent.size)
-        earlier.firstOrNull { it.role == AiConversationRole.USER }?.let {
-            chosen[it.id] = excerpt(it.text, if (followUp) 160 else 360)
+        fun select(entry: Entry, value: String, layer: Layer) {
+            if (value.isNotBlank()) chosen.putIfAbsent(entry.id, Selected(entry, value, layer))
         }
         if (!followUp) {
-            matches(earlier,query,3,520).forEach { (e,text) -> chosen[e.id] = text }
-            val decision = Regex("""\b(always|never|must|only|do not|don't|going forward|from now on)\b""", RegexOption.IGNORE_CASE)
-            earlier.asReversed().asSequence()
-                .filter { it.role == AiConversationRole.USER && decision.containsMatchIn(it.text) }
-                .filter { it.id !in chosen }
-                .distinctBy { it.text }
-                .take(3).forEach { e ->
-                    chosen[e.id] = excerpt(e.text, 320, decision.find(e.text)?.range?.first ?: -1)
-                }
+            earlier.asReversed().asSequence().filter { it.role == AiConversationRole.USER }
+                .mapNotNull { entry ->
+                    decisionCue.find(entry.text)?.let { cue -> entry to excerpt(entry.text, 320, cue.range.first) }
+                }.distinctBy { it.second }.take(3)
+                .forEach { (entry, value) -> select(entry, value, Layer.Decisions) }
+
+            matches(earlier.filter { it.id !in chosen }, query, 3, 520)
+                .forEach { (entry, value) -> select(entry, value, Layer.Related) }
+
+            val initial = earlier.firstOrNull { it.role == AiConversationRole.USER }
+            val older = earlier.asReversed().asSequence()
+                .filter { it.role == AiConversationRole.USER && it.id !in chosen && it.id != initial?.id }
+                .map { it to digest(it) }.filter { it.second.isNotBlank() }.distinctBy { it.second }.take(2).toList()
+            initial?.let { select(it, digest(it), Layer.Older) }
+            older.forEach { (entry, value) -> select(entry, value, Layer.Older) }
+        } else {
+            earlier.firstOrNull { it.role == AiConversationRole.USER }
+                ?.let { select(it, excerpt(it.text, 160), Layer.Older) }
         }
-        recent.forEachIndexed { i,e ->
-            chosen[e.id] = excerpt(e.text, when {
+        recent.forEachIndexed { i, entry ->
+            select(entry, excerpt(entry.text, when {
                 followUp -> 360
                 i >= recent.size - 2 -> 1650
                 else -> 540
-            })
+            }), Layer.Recent)
         }
+        val emitted = mutableSetOf<String>()
         return buildString {
             appendLine("Earlier chat excerpts for reference only. Current request takes priority.")
-            entries.filter { it.id in chosen }.distinctBy { chosen[it.id] }.forEach {
-                appendLine(line(it,chosen.getValue(it.id)))
+            Layer.entries.forEach { layer ->
+                val selected = chosen.values.asSequence()
+                    .filter { it.layer == layer }.sortedBy { it.entry.id }.filter { emitted.add(it.value) }.toList()
+                if (selected.isNotEmpty()) {
+                    appendLine(layer.label + ":")
+                    selected.forEach { appendLine(line(it.entry, it.value)) }
+                }
             }
         }
     }
