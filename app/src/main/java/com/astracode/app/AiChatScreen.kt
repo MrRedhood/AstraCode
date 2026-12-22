@@ -1172,6 +1172,22 @@ internal fun AiChatScreen(
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 AstraBot(Expression.Waving, Modifier.size(49.dp), accentColor = robotAccent.color,
                     pose = MascotPose.TapWake, announce = false)
+                BotSuggestionPanel(suggestAstraBotAction(
+                    busy = isSending || opening || gate.pending != null,
+                    lastToolFailed = messages.lastOrNull { it.role == AiConversationRole.ASSISTANT }
+                        ?.activity?.lastOrNull { it.kind != ActivityKind.SUMMARY }?.succeeded == false,
+                    fileOpen = !access?.editor.isNullOrBlank(),
+                    draftEmpty = draft.isBlank(),
+                    inProject = !access?.directory.isNullOrBlank(),
+                )) { next ->
+                    showBotActions = false
+                    when (next) {
+                        BotSuggestion.ReviewFailedAction -> lookup = true
+                        BotSuggestion.DraftFileReview -> if (draft.isBlank() && !isSending && !opening)
+                            updateDraft("Review the active file and suggest improvements. Do not make any edits.")
+                        BotSuggestion.OpenProjectTasks -> showWorkspaceTasks = true
+                    }
+                }
                 TextButton(onClick = { showBotActions = false; showTools = true }) { Text("Choose tools") }
                 TextButton(onClick = { showBotActions = false; showPermissions = true }) { Text("Review permissions") }
                 TextButton(onClick = { showBotActions = false; showModelSheet = true }) { Text("Choose a model") }

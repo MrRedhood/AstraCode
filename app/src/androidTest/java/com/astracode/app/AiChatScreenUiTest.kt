@@ -8,6 +8,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -46,6 +47,31 @@ import org.junit.Test
 class AiChatScreenUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun astraBotSuggestsAnOfflineReviewWithoutSendingOrEditing() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("bot-suggest-fixture",Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val store = AiConversationStore(context)
+        val assistant = WorkspaceAiAssistant(context)
+        try {
+            composeRule.setContent {
+                AstraCodeTheme {
+                    AiChatScreen("bot-suggest-project", assistant = assistant, conversationStore = store,
+                        preferences = prefs, access = ChatAccess("Main.kt","project",{ error("No tool should run") },{}))
+                }
+            }
+            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
+            composeRule.onNodeWithTag("astrabot-suggested-action").performClick()
+            composeRule.onNodeWithTag("ai-chat-composer")
+                .assertTextContains("Review the active file and suggest improvements. Do not make any edits.")
+            composeRule.onNodeWithText("What’s on your mind?").assertIsDisplayed()
+        } finally {
+            store.close()
+            prefs.edit().clear().commit()
+        }
+    }
 
     @Test
     fun astraBotActivityAnnouncesEachExpressionAndModel() {
