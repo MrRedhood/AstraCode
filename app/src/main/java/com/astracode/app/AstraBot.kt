@@ -46,6 +46,29 @@ internal fun expression(status: String, streaming: Boolean, code: Boolean, revie
     }
 }
 
+internal enum class UserBotActivity { Idle, Browse, Edit, Chat }
+
+internal fun userBotExpression(activeAi: Expression?, activity: UserBotActivity): Expression =
+    activeAi ?: when (activity) {
+        UserBotActivity.Browse -> Expression.Scanning
+        UserBotActivity.Edit -> Expression.Coding
+        UserBotActivity.Chat -> Expression.Reading
+        UserBotActivity.Idle -> Expression.Blink
+    }
+
+@Composable
+internal fun rememberUserBotActivity(activity: UserBotActivity, stamp: Any?): UserBotActivity {
+    var current by remember { mutableStateOf(UserBotActivity.Idle) }
+    LaunchedEffect(activity, stamp) {
+        current = activity
+        if (activity != UserBotActivity.Idle) {
+            kotlinx.coroutines.delay(3_200)
+            current = UserBotActivity.Idle
+        }
+    }
+    return current
+}
+
 internal enum class Motion {
     Orbit, Ripple, Wave, Pulse, Chase, Equalizer, Helix, Radar, Diamond, Spinner,
     Bounce, Comet, Tunnel, Rain, Pendulum
@@ -88,9 +111,9 @@ private fun clock(active: Boolean, duration: Int): State<Float> {
 }
 
 @Composable
-internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = true, accentColor: Color = ice) {
+internal fun AstraBot(face: Expression, modifier: Modifier, active: Boolean = true, accentColor: Color = ice, announce: Boolean = true) {
     val time = clock(active,3200)
-    Canvas(modifier.semantics { contentDescription = "AstraBot, ${face.name}" }) {
+    Canvas(if (announce) modifier.semantics { contentDescription = "AstraBot, ${face.name}" } else modifier) {
         val f = time.value
         val a = f * 2f * PI.toFloat()
         val beat = sin(a*2)

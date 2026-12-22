@@ -9,6 +9,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AstraBotTest {
+    @Test fun activeAiOverridesUserActivityAndIdleNeverCelebrates() {
+        assertEquals(Expression.Blink, userBotExpression(null, UserBotActivity.Idle))
+        assertEquals(Expression.Scanning, userBotExpression(null, UserBotActivity.Browse))
+        assertEquals(Expression.Coding, userBotExpression(null, UserBotActivity.Edit))
+        assertEquals(Expression.Reading, userBotExpression(null, UserBotActivity.Chat))
+        assertEquals(Expression.Terminal, userBotExpression(Expression.Terminal, UserBotActivity.Edit))
+    }
+
     @Test fun robotAccentFallsBackForMissingOrUnknownPreference() {
         assertEquals(RobotAccent.Mint, RobotAccent.read(null))
         assertEquals(RobotAccent.Mint, RobotAccent.read("unknown"))

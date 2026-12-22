@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -35,9 +32,14 @@ internal fun FloatingAiAssistantButton(
     preferences: SharedPreferences,
     homeMark: androidx.compose.ui.geometry.Rect? = null,
     modifier: Modifier = Modifier,
+    activity: UserBotActivity = UserBotActivity.Idle,
+    activityStamp: Any? = null,
+    activeAi: Expression? = null,
     onOpenChat: (TransformOrigin) -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier) {
+        val recentActivity = rememberUserBotActivity(activity, activityStamp)
+        val face = userBotExpression(activeAi, recentActivity)
         val density = LocalDensity.current
         var moved by remember { mutableStateOf(preferences.contains(KEY_X)) }
         val docked = !moved && homeMark != null
@@ -105,21 +107,17 @@ internal fun FloatingAiAssistantButton(
                 .testTag("ai-floating-button"),
             contentAlignment = Alignment.Center,
         ) {
-            if (!docked) Surface(
+            Surface(
                 modifier = Modifier.fillMaxSize(),
                 shape = CircleShape,
-                color = androidx.compose.ui.graphics.Color(0xFF8C43E5),
+                color = if (docked) androidx.compose.ui.graphics.Color(0xFF322150)
+                    else androidx.compose.ui.graphics.Color(0xFF8C43E5),
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shadowElevation = 12.dp,
                 tonalElevation = 5.dp,
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Filled.AutoAwesome,
-                        contentDescription = null,
-                        tint = androidx.compose.ui.graphics.Color.White,
-                        modifier = Modifier.size(27.dp),
-                    )
+                    AstraBot(face, Modifier.size(42.dp), announce = false)
                 }
             }
         }

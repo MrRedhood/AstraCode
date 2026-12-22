@@ -297,6 +297,10 @@ internal fun AiChatScreen(
     var robotAccent by remember(activeWorkspaceId) { mutableStateOf(RobotAccent.read(preferences.getString(robotColorKey, null))) }
     var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var contextReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatContextReceipt?>(null) }
+    val decisionMemory = remember(context, activeWorkspaceId) { ProjectDecisionMemory(context, activeWorkspaceId) }
+    val decisionKey = "chat-use-project-decisions-$activeWorkspaceId"
+    var includeDecisions by remember(activeWorkspaceId) { mutableStateOf(preferences.getBoolean(decisionKey, false)) }
+    var showProjectDecisions by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showWorkspaceTasks by remember(activeWorkspaceId) { mutableStateOf(false) }
     var taskRevision by remember(activeWorkspaceId) { mutableStateOf(0) }
     val memory = remember(activeWorkspaceId, currentThread?.id) { currentThread?.let { ThreadMemory(it.id) } }
@@ -309,6 +313,11 @@ internal fun AiChatScreen(
     }
     val disk = remember(activeWorkspaceId, preferences) { DraftRecovery(context, preferences, activeWorkspaceId) }
     val draft by drafts.text
+    // This value stays inside Compose. Typing is never recorded or sent as an activity signal.
+    val draftActivity = rememberUserBotActivity(
+        if (draft.isBlank()) UserBotActivity.Idle else UserBotActivity.Chat,
+        draft,
+    )
     val files = drafts.attachments[drafts.current].orEmpty()
     var confirmingFiles by remember(drafts.current) { mutableStateOf(false) }
     var pickingFor by remember { mutableStateOf<String?>(null) }
@@ -659,9 +668,13 @@ internal fun AiChatScreen(
             }
             val cache = memory ?: ThreadMemory(thread.id)
             val transcript = messages
+            val projectDecisions = if (includeDecisions) withContext(Dispatchers.IO) {
+                runCatching { decisionMemory.list() }.getOrDefault(emptyList())
+            } else emptyList()
             val (historyContext, continuation) = withContext(Dispatchers.Default) {
                 cache.sync(transcript, retry?.id)
-                cache.context(safePrompt) to cache.context(safePrompt, followUp = true)
+                (cache.context(safePrompt) + projectDecisionContext(projectDecisions, safePrompt)) to
+                    cache.context(safePrompt, followUp = true)
             }
             val userMessage = retry ?: withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
@@ -919,7 +932,7 @@ internal fun AiChatScreen(
                     item {
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AstraBot(Expression.Waving, Modifier.size(92.dp).testTag("astrabot-quick-actions")
+                            AstraBot(userBotExpression(null, draftActivity), Modifier.size(92.dp).testTag("astrabot-quick-actions")
                                 .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color)
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -939,6 +952,7 @@ internal fun AiChatScreen(
                         latest = !isSending && message.id == messages.lastOrNull()?.id,
                         onBotActions = { if (!opening && !isSending) showBotActions = true },
                         robotAccent = robotAccent.color,
+                        userActivity = draftActivity,
                         openFile = access?.openFile?.takeUnless { isSending || opening },
                         typing = typing.takeIf { it.finalId == message.id },
                         providerName = message.providerId?.let {
@@ -1143,17 +1157,23 @@ internal fun AiChatScreen(
         onDismissRequest = { showBotActions = false },
         title = { Text("AstraBot actions") },
         text = {
-            Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 TextButton(onClick = { showBotActions = false; showTools = true }) { Text("Choose tools") }
                 TextButton(onClick = { showBotActions = false; showPermissions = true }) { Text("Review permissions") }
                 TextButton(onClick = { showBotActions = false; showModelSheet = true }) { Text("Choose a model") }
                 TextButton(onClick = { showBotActions = false; showContextInspector = true }) { Text("Inspect chat context") }
                 TextButton(onClick = { showBotActions = false; showRobotColors = true }) { Text("Customize AstraBot") }
                 TextButton(onClick = { showBotActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
+                TextButton(onClick = { showBotActions = false; showProjectDecisions = true }) { Text("Project decisions") }
             }
         },
         confirmButton = { TextButton(onClick = { showBotActions = false }) { Text("Close") } },
     )
+
+    if (showProjectDecisions) ProjectDecisionDialog(decisionMemory, includeDecisions, onInclude = {
+        includeDecisions = it
+        preferences.edit().putBoolean(decisionKey, it).apply()
+    }, close = { showProjectDecisions = false })
 
     if (showWorkspaceTasks) WorkspaceTaskDialog(
         workspaceId = activeWorkspaceId,
@@ -1197,7 +1217,7 @@ internal fun AiChatScreen(
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (receipt == null) Text("Send a message in this chat to inspect its context.")
                     else {
-                        Text("Earlier chat excerpts prepared for the latest completed turn. Provider formatting can differ. Current request, file contents, tools, and skill instructions are not shown.")
+                        Text("Earlier chat excerpts and enabled project decisions prepared for the latest completed turn. Provider formatting can differ. Current request, file contents, tools, and skill instructions are not shown.")
                         if (receipt.attachmentCount > 0) Text("Attached files: ${receipt.attachmentCount}")
                         Text(receipt.initial.ifBlank { "No earlier chat excerpts." })
                         receipt.followUp?.let { history ->
@@ -1465,6 +1485,7 @@ private fun ChatMessageItem(
     providerName: String,
     onBotActions: () -> Unit,
     robotAccent: Color,
+    userActivity: UserBotActivity,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onEdit: () -> Unit,
@@ -1496,10 +1517,19 @@ private fun ChatMessageItem(
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                var showOutcome by remember(message.id, latest) { mutableStateOf(latest) }
+                LaunchedEffect(message.id, latest, typing != null) {
+                    if (latest && typing == null) {
+                        kotlinx.coroutines.delay(2_400)
+                        showOutcome = false
+                    }
+                }
                 val face = when {
+                    typing != null -> Expression.Speaking
+                    latest && userActivity != UserBotActivity.Idle -> userBotExpression(null, userActivity)
+                    !showOutcome -> Expression.Blink
                     message.activity.any { !it.succeeded } || message.content.startsWith("Response interrupted") ||
                         message.content.startsWith("**Action not run**") -> Expression.Confused
-                    typing != null -> Expression.Speaking
                     message.durationMillis != null && !ChatProtocol.hasRequest(message.content) -> Expression.Happy
                     else -> Expression.Blink
                 }

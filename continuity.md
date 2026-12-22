@@ -342,7 +342,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | # | Item | Status | Evidence and limits |
 |---:|---|---|---|
 | 1 | Interactive AstraBot | Implemented, verification pending | Chat robot opens current model, tools and permissions; UiTest change in this batch. |
-| 2 | Emotion engine | Partial | AstraBot.kt and AiChatScreen.kt render run states; some active labels still derive from status text. |
+| 2 | Emotion engine | Partial | AstraBot uses local browsing, edit, composing and idle signals; active AI takes priority. Some active task labels still derive from status text. |
 | 3 | Voice conversations | Partial | AiChatScreen speech input; no bidirectional session. |
 | 4 | Floating AstraBot | Partial | FloatingAiAssistantButton.kt is draggable; not the configurable chat character. |
 | 5 | Robot customization | Partial | Per-workspace robot accent themes persist; accessories, expression editing and animation studio remain open. |
@@ -357,7 +357,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 14 | AI confidence estimation | Partial | Mission evidence and benchmark probe scores; no calibrated per-change result. |
 | 15 | Autonomous test generation | Partial | Mission.kt can request proposed checks; suite and device support are bounded. |
 | 16 | Smart context compression | Partial | ThreadMemory.kt now groups extractive history, related excerpts, decisions and recent text; no semantic compression. |
-| 17 | Long-term project knowledge | Partial | AgentWorkbench.kt opt-in lessons and ProjectLens.kt project analysis, not a unified persistent memory index. |
+| 17 | Long-term project knowledge | Partial | Encrypted project decisions reopen across chats and are retrieved locally when explicitly enabled; automatic architecture indexing and synthesis remain separate. |
 | 18 | Multi-model consensus | Partial | AgentWorkbench.kt debate, ChatTeams.kt comparison; no generalized consensus protocol. |
 | 19 | Automatic agent specialization | Partial | MissionRunner.kt assigns configured roles; no generalized capability-aware specialization. |
 | 20 | Autonomous task resumption | Partial | MissionRunner.kt records and restores selected phases; live interruption matrix remains unverified. |
@@ -415,3 +415,7 @@ Chat branches copy an earlier transcript prefix into a new conversation, leaving
 The chat task shelf stores redacted, bounded text per workspace, independent of conversation branching. Drafting a task does not send it or start a mission.
 
 AstraBot’s avatar, local animation, accent settings, quick actions, and saved workspace tasks do not require a model API. Model-powered requests still need a configured supported provider or local CLI. Agent versioning rejects stale writes and resets routine approval after edits and restores. Android 8 Mission fixtures now match current assignment role headers before returning deterministic proposals.
+
+Project decisions are stored in the existing project-scoped encrypted records. Relevant excerpts are added to initial prompts only when the user opts in for that workspace. The chat context inspector lists those excerpts without exposing attachments or raw tool results.
+
+AstraBot now uses offline coarse UI events for browsing, editor activity, and composing. It returns to blinking after a brief local inactivity period; actual AI, build and terminal work have priority. No activity signal is sent to a provider.

@@ -1219,6 +1219,7 @@ private fun FileManagementScreen(
     var lspDocumentPath by remember(storage) { mutableStateOf<String?>(null) }
     var lspDocumentVersion by remember(storage) { mutableStateOf(1) }
     var editorCaretTextIndex by remember(storage) { mutableStateOf(0) }
+    var botEditorActivity by remember(storage) { mutableStateOf(0) }
     var lspReferenceLocations by remember(storage) { mutableStateOf(emptyList<String>()) }
     var showLspReferencesDialog by remember(storage) { mutableStateOf(false) }
     var lspHoverText by remember(storage) { mutableStateOf("") }
@@ -4471,7 +4472,9 @@ private fun FileManagementScreen(
                                 } else {
                                     selectedDocument == null && openedFile == panelPath
                                 }
-                                if (sameDocument) updateCurrentEditorText(panelPath, newText) else false
+                                if (sameDocument) updateCurrentEditorText(panelPath, newText).also { changed ->
+                                    if (changed) botEditorActivity++
+                                } else false
                             },
                             onTextEdit = { start, end, replacement ->
                                 val sameDocument = if (panelDocumentId != null) {
@@ -4941,6 +4944,19 @@ private fun FileManagementScreen(
             homeMark = if (home) markBounds else null,
             preferences = aiPreferences,
             modifier = Modifier.fillMaxSize(),
+            activity = when {
+                activeMainScreen == Screen.Files -> UserBotActivity.Browse
+                openedFile != null || selectedDocument != null -> UserBotActivity.Edit
+                else -> UserBotActivity.Idle
+            },
+            activityStamp = listOf(currentDirectory, expandedFolders, openedFile, editorCaretTextIndex, botEditorActivity),
+            activeAi = when {
+                buildBusy -> Expression.Building
+                terminalBusy -> Expression.Terminal
+                development.job != null -> Expression.Team
+                aiBusy -> Expression.Thinking
+                else -> null
+            },
             onOpenChat = { origin ->
                 aiChatTransformOrigin = origin
                 aiMessage = null

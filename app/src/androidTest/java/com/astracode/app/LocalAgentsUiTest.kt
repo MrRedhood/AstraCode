@@ -48,6 +48,22 @@ class LocalAgentsUiTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun projectDecisionsReopenOnlyInTheirOwnWorkspace() {
+        val id = java.util.UUID.randomUUID().toString()
+        val memory = ProjectDecisionMemory(context, id)
+        val note = memory.save("Keep Kotlin and Gradle pinned")
+        try {
+            assertEquals(listOf(note), ProjectDecisionMemory(context, id).list())
+            assertTrue(ProjectDecisionMemory(context, id + "-other").list().isEmpty())
+            assertEquals(note, memory.save(note.text))
+            assertEquals(listOf(note.text), matchingProjectDecisions(memory.list(), "Gradle configuration"))
+            memory.remove(note.id)
+            assertTrue(ProjectDecisionMemory(context, id).list().isEmpty())
+        } finally {
+            memory.remove(note.id)
+        }
+    }
+
     @Test fun editedAndRestoredAgentRevisionsRequireFreshTrustInEveryWorkspace() {
         val id = "Test " + java.util.UUID.randomUUID()
         val first = AgentLibrary(context, id)
