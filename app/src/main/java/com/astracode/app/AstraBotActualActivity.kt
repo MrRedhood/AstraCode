@@ -17,8 +17,8 @@ internal fun mascotForTool(tool: ChatTool): Expression = when (tool) {
 }
 
 internal fun mascotForProviderTool(name: String): Expression? = when (name.trim().lowercase()) {
-    "read_file", "get_file", "read" -> Expression.Reading
-    "search", "web_search", "search_files", "list_files", "browse" -> Expression.Scanning
+    "read_file", "get_file", "read_workspace_file", "outline_workspace_file", "read" -> Expression.Reading
+    "search", "web_search", "search_files", "search_workspace_files", "list_files", "list_workspace_files", "list_workspace_dependencies", "browse" -> Expression.Scanning
     "write_file", "create_file", "edit_file", "apply_patch" -> Expression.Coding
     "terminal", "run_command", "exec", "shell", "code_interpreter" -> Expression.Terminal
     "build_apk", "assemble_apk" -> Expression.Building

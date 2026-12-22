@@ -67,28 +67,33 @@ data class MessageActivity(
     }
 }
 
+internal fun activityFromEvent(event: AiStreamEvent): MessageActivity? = when (event) {
+    is AiStreamEvent.Status -> if (event.publicSummary && event.message.isNotBlank())
+        MessageActivity(ActivityKind.SUMMARY,event.message).safe() else null
+    is AiStreamEvent.ToolFinished -> {
+        val kind = when (event.name) {
+            "read_workspace_file" -> ActivityKind.READ
+            "outline_workspace_file" -> ActivityKind.OUTLINE
+            "search_workspace_files" -> ActivityKind.SEARCH
+            "list_workspace_files" -> ActivityKind.LIST
+            "list_workspace_dependencies" -> ActivityKind.DEPENDENCIES
+            else -> ActivityKind.OTHER
+        }
+        MessageActivity(kind, event.target, event.elapsedMs, event.succeeded, operationLabel = event.name).safe()
+    }
+    else -> null
+}
+
 class ActivityRecorder {
     private val entries = ArrayDeque<MessageActivity>()
 
-    @Synchronized fun accept(event: AiStreamEvent) {
-        val entry = when (event) {
-            is AiStreamEvent.Status -> if (event.publicSummary && event.message.isNotBlank())
-                MessageActivity(ActivityKind.SUMMARY,event.message) else return
-            is AiStreamEvent.ToolFinished -> {
-                val kind = when (event.name) {
-                    "read_workspace_file" -> ActivityKind.READ
-                    "outline_workspace_file" -> ActivityKind.OUTLINE
-                    "search_workspace_files" -> ActivityKind.SEARCH
-                    "list_workspace_files" -> ActivityKind.LIST
-                    "list_workspace_dependencies" -> ActivityKind.DEPENDENCIES
-                    else -> ActivityKind.OTHER
-                }
-                MessageActivity(kind, event.target, event.elapsedMs, event.succeeded, operationLabel = event.name)
-            }
-            else -> return
-        }
+    fun accept(event: AiStreamEvent) { acceptAndRecord(event) }
+
+    @Synchronized fun acceptAndRecord(event: AiStreamEvent): MessageActivity? {
+        val entry = activityFromEvent(event) ?: return null
         if (entries.size == 40) entries.removeFirst()
-        entries.addLast(entry.safe())
+        entries.addLast(entry)
+        return entry
     }
 
     @Synchronized fun snapshot(): List<MessageActivity> = entries.toList()

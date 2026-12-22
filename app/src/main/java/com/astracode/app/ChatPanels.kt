@@ -102,7 +102,7 @@ private fun Foldout(title: String, icon: ImageVector, tag: String, caption: Stri
 }
 
 @Composable
-internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, openFile: ((String) -> Unit)? = null) {
+internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, openFile: ((String) -> Unit)? = null, live: Boolean = false) {
     if (files) {
         val changes = remember(events) {
             val latest = linkedMapOf<String, MessageActivity>()
@@ -145,8 +145,9 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
             Text(item.detail, Modifier.padding(horizontal = 13.dp, vertical = 6.dp), fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
-    if (actions.isNotEmpty()) Foldout("Actions",Icons.Outlined.Bolt,"work-timeline",
-        if (actions.size == 1) "1 action " else "${actions.size} actions ") {
+    if (actions.isNotEmpty()) Foldout(if (live) "Live actions" else "Actions",Icons.Outlined.Bolt,
+        if (live) "live-work-timeline" else "work-timeline",
+        if (actions.size == 1) "1 action " else "${actions.size} actions ", initial = !live) {
         var limit by rememberSaveable { mutableIntStateOf(30) }
         var expandedAction by rememberSaveable { mutableIntStateOf(-1) }
         actions.take(limit).forEachIndexed { index, item ->

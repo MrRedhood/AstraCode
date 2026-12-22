@@ -549,9 +549,12 @@ internal fun AiChatScreen(
     }
 
 
-    LaunchedEffect(messages.size, streamedText.length / 128, isSending, route.web) {
+    val hasLiveTimeline = isSending && liveActions.any { it.kind != ActivityKind.SUMMARY }
+    val hasActivityMetrics = isSending && (activityEvents.isNotEmpty() || usage != null)
+    LaunchedEffect(messages.size, streamedText.length / 128, hasLiveTimeline, hasActivityMetrics, route.web) {
         if (route.web != null) return@LaunchedEffect
-        val count = messages.size + if (streamedText.isNotBlank() || isSending) 1 else 0
+        val count = messages.size + (if (streamedText.isNotBlank()) 1 else 0) +
+            (if (hasLiveTimeline) 2 else 0) + (if (hasActivityMetrics) 1 else 0)
         if (count > 0) listState.animateScrollToItem(count - 1)
     }
 
@@ -747,6 +750,15 @@ internal fun AiChatScreen(
 
             recordingThread = thread.id
             val trace = ActivityRecorder()
+            fun recordLive(event: MessageActivity) {
+                if (completed.size >= 100) {
+                    val summary = completed.indexOfFirst { it.kind == ActivityKind.SUMMARY }
+                    if (summary >= 0) completed.removeAt(summary)
+                    else if (event.kind == ActivityKind.SUMMARY) return
+                    else completed.removeAt(0)
+                }
+                completed.add(event)
+            }
             var estimatedIn = 0L
             val comparedUsage = mutableListOf<AiAgentUsage>()
             val linux = preferences.getBoolean("cli_debian", false)
@@ -780,13 +792,13 @@ internal fun AiChatScreen(
                     gate.review(title, body, action)
                 }, { item ->
                     host?.history?.invoke("Chat · "+item.kind.name+" · "+item.detail+" · "+if (item.succeeded) "done" else "failed")
-                    completed += item
+                    recordLive(item)
                     activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
                 }, onMascotTool = { signal -> if (comparisonRole == null) mascotTool = signal },
                     directives = (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),
                     readOnlyReason = if (comparisonRole != null) "Comparison agents are limited to read-only tools." else null,
                     recordPolicy = { event ->
-                        completed += event
+                        recordLive(event)
                         activityEvents = (activityEvents + event.detail).takeLast(8)
                         host?.history?.invoke("Chat policy · " + event.operationLabel + " · " + event.detail)
                     },
@@ -819,7 +831,7 @@ internal fun AiChatScreen(
                         val channel = Channel<AiStreamEvent>(64)
                         val collector = launch {
                             for (event in channel) {
-                                trace.accept(event)
+                                trace.acceptAndRecord(event)?.let(::recordLive)
                                 when (event) {
                                     is AiStreamEvent.TextDelta -> {
                                     streamedText += event.text
@@ -902,7 +914,7 @@ internal fun AiChatScreen(
                     content = response,
                     usage = usage,
                     agentUsage = comparedUsage.toList(),
-                    activity = trace.snapshot() + completed + if (team.isEmpty()) emptyList() else agentProgress.map {
+                    activity = completed.toList() + if (team.isEmpty()) emptyList() else agentProgress.map {
                         MessageActivity(ActivityKind.TASK, it.wireLine(),
                             succeeded = it.stage == ComparisonAgentStage.Replied, operationLabel = "Comparison agent")
                     },
@@ -1157,10 +1169,12 @@ internal fun AiChatScreen(
                 if (streamedText.isNotBlank()) {
                     item(key = "streaming-response") { TypedBody(typing) }
                 }
-                if (isSending && liveActions.isNotEmpty()) {
-                    item(key = "live-files") { ChatTrace(liveActions.toList(), files = true) }
+                if (hasLiveTimeline) {
+                    val actions = liveActions.toList().filterNot { it.kind == ActivityKind.SUMMARY }
+                    item(key = "live-tool-timeline") { ChatTrace(actions, live = true) }
+                    item(key = "live-files") { ChatTrace(actions, files = true) }
                 }
-                if (isSending && (activityEvents.isNotEmpty() || usage != null)) {
+                if (hasActivityMetrics) {
                     item(key = "activity-metrics") { ActivityTray("", activityEvents, usage) }
                 }
             }
@@ -1182,7 +1196,7 @@ internal fun AiChatScreen(
                 }
                 LiveAction(activeChatMascot(mascotTool,mascotProvider,awaitingApproval = gate.pending != null,
                     comparing = agentProgress.isNotEmpty(),draftingCode = code,speaking = streaming && !drafting),
-                    motion,status,if (compare) "Team" else route.modelLabel,liveActions.lastOrNull(), robotAccent.color, robotAccessory)
+                    motion,status,if (compare) "Team" else route.modelLabel,liveActions.lastOrNull { it.kind != ActivityKind.SUMMARY }, robotAccent.color, robotAccessory)
                 if (agentProgress.isNotEmpty()) AstraBotTeamStrip(agentProgress,robotAccent.color,robotAccessory)
             }
 
