@@ -58,6 +58,48 @@ class AiConversationStoreTest {
         assertEquals("workspace-one", saved.workspaceId)
     }
 
+    @Test fun aSavedWorkspaceTaskStaysPrivateAndHasReversibleCompletion() {
+        val task = store.saveWorkspaceTask("one", "Check CI")
+        assertEquals(listOf(task), store.loadWorkspaceTasks("one"))
+        assertTrue(store.loadWorkspaceTasks("two").isEmpty())
+        assertFalse(store.setWorkspaceTaskCompleted("two", task.id, true))
+        assertTrue(store.setWorkspaceTaskCompleted("one", task.id, true))
+        assertTrue(store.loadWorkspaceTasks("one").single().completed)
+        assertTrue(store.setWorkspaceTaskCompleted("one", task.id, false))
+        assertFalse(store.deleteWorkspaceTask("two", task.id))
+        assertFalse(store.loadWorkspaceTasks("one").single().completed)
+        assertTrue(store.deleteWorkspaceTask("one", task.id))
+        assertTrue(store.loadWorkspaceTasks("one").isEmpty())
+    }
+
+    @Test fun forkCopiesOnlyTheChosenPrefixWithoutBillingOrReplayingActions() {
+        val source = store.createThread("project", "Source")
+        val id = source.id
+        store.appendMessage(id, AiConversationRole.USER, "original goal", nowEpochMillis = 100)
+        val point = store.appendMessage(
+            id, AiConversationRole.ASSISTANT, "original answer", providerId = "sample",
+            nowEpochMillis = 100, durationMillis = 750, estimatedInputTokens = 10,
+            activity = listOf(MessageActivity(ActivityKind.EDITED, "Source.kt")),
+        )
+        store.appendMessage(id, AiConversationRole.USER, "later turn", nowEpochMillis = 100)
+        val originalUsage = store.usageReport("project")
+        assertTrue(runCatching { store.forkThread("different", id, point.id) }.isFailure)
+        assertTrue(runCatching { store.forkThread("project", id, Long.MAX_VALUE) }.isFailure)
+        val fork = store.forkThread("project", id, point.id)
+        assertEquals("Branch: Source", fork.title)
+        assertEquals(2, fork.messageCount)
+        val copied = store.loadMessages(fork.id)
+        assertEquals(listOf("original goal", "original answer"), copied.map { it.content })
+        assertTrue(copied.none { it.id == point.id })
+        assertTrue(copied.all { it.inherited && it.activity.isEmpty() && it.durationMillis == null })
+        assertEquals(originalUsage, store.usageReport("project"))
+        store.appendMessage(fork.id, AiConversationRole.USER, "independent")
+        assertEquals(listOf("original goal", "original answer", "later turn"), store.loadMessages(id).map { it.content })
+        store.deleteThread(id)
+        assertEquals(3, store.loadMessages(fork.id).size)
+        assertFalse(store.loadMessages(fork.id).last().inherited)
+    }
+
     @Test fun compactHistoryKeepsRecentDecisionsAndUsageIsScoped() {
         val id = store.createThread("project").id
         repeat(11) { store.appendMessage(id,AiConversationRole.USER,"older text ".repeat(520)) }
@@ -259,7 +301,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(6, store.readableDatabase.version)
+        assertEquals(8, store.readableDatabase.version)
         assertEquals(original,store.loadMessages(thread.id).single())
         val usage = AiTokenUsage(inputTokens = 41L,outputTokens = 23L)
         store.writableDatabase.execSQL("UPDATE messages SET input_tokens=41, output_tokens=23")
@@ -303,7 +345,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(6, store.readableDatabase.version)
+        assertEquals(8, store.readableDatabase.version)
         assertEquals(original, store.loadMessages(thread.id).single())
         assertEquals("old", store.getThread(thread.id)?.workspaceId)
         assertNull(AiRecovery(store).load("old"))

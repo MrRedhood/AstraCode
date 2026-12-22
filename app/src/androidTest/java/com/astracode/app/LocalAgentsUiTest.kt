@@ -48,6 +48,32 @@ class LocalAgentsUiTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun editedAndRestoredAgentRevisionsRequireFreshTrustInEveryWorkspace() {
+        val id = "Test " + java.util.UUID.randomUUID()
+        val first = AgentLibrary(context, id)
+        try {
+            first.save(id, "Original\nLIST")
+            val original = first.agents.single { it.name == id }
+            val second = AgentLibrary(context, id + " Other")
+            first.trust(original, true)
+            second.trust(original, true)
+            assertTrue(second.automatic(original))
+            first.save(id, "Changed\nREAD {input}", replace = original)
+            val changed = first.agents.single { it.name == id }
+            assertFalse(first.automatic(changed))
+            assertFalse(second.automatic(original))
+            assertEquals(listOf(original), first.history(changed))
+            first.restore(changed, original)
+            val reopened = AgentLibrary(context, id)
+            assertEquals(original, reopened.agents.single { it.name == id })
+            assertFalse(reopened.automatic(original))
+            assertFalse(second.automatic(original))
+            assertEquals(listOf(changed), reopened.history(original))
+        } finally {
+            first.agents.firstOrNull { it.name == id }?.let { first.remove(it) }
+        }
+    }
+
     @Test fun assistantCanSaveReadAndRunRecipesAfterReopening() {
         val id = "Test " + java.util.UUID.randomUUID()
         val shelf = ExtensionShelf(context,id)

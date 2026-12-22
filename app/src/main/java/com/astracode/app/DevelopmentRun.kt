@@ -444,11 +444,13 @@ $task"""))
                 for ((index, group) in waves.withIndex()) {
                     if (index < done) continue
                     event("Group ${index+1}/${waves.size} · " + group.joinToString { it.paths.joinToString() })
-                    val shared = completed.joinToString("\n") { it.diff().take(750) }.take(3600)
+                    val stagedBeforeWave = completed.toList()
                     val edits = coroutineScope {
                         group.map { part -> async {
                             status = part.role + " · " + part.paths.joinToString()
                             event("Started " + status)
+                            val shared = dependencyChanges(assignments, part, stagedBeforeWave)
+                                .joinToString("\n") { AiSecretRedactor.redact(it.diff()).content.take(750) }.take(3600)
                             val source = part.paths.map { path ->
                                 val content = sources[path]
                                 if (content == null) check(withContext(Dispatchers.IO) { !storage.exists(path) }) { "Cannot overwrite protected source $path" }
@@ -457,15 +459,9 @@ $task"""))
                             }.joinToString("\n")
                             require(source.length <= 44000) { "Split this assignment into smaller files" }
                             val reply = jsonReply(workerReply((part.role + " · " + part.paths.joinToString()).take(140)) { respond("Implement only your assigned files. Return JSON {\"files\":{\"relative path\":\"full new text\"},\"report\":\"...\"}. No shell commands. Omit unchanged files.\nGoal\n$goal\nPlan\n$strategy\nAssigned\n" +
-                                "Temporary role · " + part.role + "\n" + part.task + "\nOther agents' changes\n$shared\nError\n$failure\nCurrent files\n$source") })
+                                "Temporary role · " + part.role + "\n" + part.task + "\nDeclared prerequisites’ changes\n$shared\nError\n$failure\nCurrent files\n$source") })
                             event(part.role + " · " + reply.optString("report").take(700))
-                            val proposed = reply.getJSONObject("files")
-                            proposed.keys().asSequence().map { path ->
-                                require(path in part.paths) { "Unexpected path $path" }
-                                val text = proposed.get(path) as String
-                                require(text.isNotBlank() && "[REDACTED" !in text)
-                                Revision(path,sources[path],text)
-                            }.filter { it.before != it.after }.toList()
+                            stageAssignment(part, sources, reply.getJSONObject("files"))
                         } }.awaitAll().flatten()
                     }
                     completed.addAll(edits)

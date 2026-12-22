@@ -21,6 +21,8 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<AgentRecipe?>(null) }
     var create by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<AgentRecipe?>(null) }
+    var versions by remember { mutableStateOf<AgentRecipe?>(null) }
     var expanded by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
@@ -45,6 +47,8 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
         }
     }
     if (create) AgentEditor(library) { create = false }
+    editing?.let { edit -> AgentEditor(library, edit) { editing = null } }
+    versions?.let { agent -> AgentVersions(library, agent) { versions = null } }
     selected?.let { agent ->
         val close = { if (job == null) selected = null }
         AlertDialog(onDismissRequest = close,title = { Text(agent.name) },text = {
@@ -60,12 +64,20 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
                     var trusted by remember(agent) { mutableStateOf(library.automatic(agent)) }
                     Note("Only trust reviewed recipes. Otherwise every step asks for approval.")
                     Row {
-                        Checkbox(trusted, { trusted = it; library.trust(agent,it) })
+                        Checkbox(trusted, { value ->
+                            runCatching { library.trust(agent, value) }.onSuccess { trusted = value }
+                                .onFailure { status = it.message ?: "Could not change approval" }
+                        })
                         Text("Use project permissions for this revision")
                     }
+                    TextButton({ selected = null; editing = agent }) { Text("Edit agent") }
+                    TextButton({ selected = null; versions = agent }) { Text("Version history") }
                     var confirming by remember(agent) { mutableStateOf(false) }
                     TextButton({
-                        if (confirming) { library.remove(agent); selected = null } else confirming = true
+                        if (confirming) {
+                            runCatching { library.remove(agent) }.onSuccess { selected = null }
+                                .onFailure { status = it.message ?: "Could not remove agent" }
+                        } else confirming = true
                     }) { Text(if (confirming) "Confirm removal" else "Remove agent") }
                 }
                 if (job != null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -105,14 +117,14 @@ internal fun AgentPanel(workspace: String, prefs: SharedPreferences, shelf: Exte
 }
 
 @Composable
-private fun AgentEditor(library: AgentLibrary, close: () -> Unit) {
-    var title by remember { mutableStateOf("") }
-    var purpose by remember { mutableStateOf("") }
-    var steps by remember { mutableStateOf("") }
+private fun AgentEditor(library: AgentLibrary, edit: AgentRecipe? = null, close: () -> Unit) {
+    var title by remember(edit) { mutableStateOf(edit?.name.orEmpty()) }
+    var purpose by remember(edit) { mutableStateOf(edit?.purpose.orEmpty()) }
+    var steps by remember(edit) { mutableStateOf(edit?.recipe.orEmpty()) }
     var error by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = close,title = { Text("Create agent") },text = {
+    AlertDialog(onDismissRequest = close,title = { Text(if (edit == null) "Create agent" else "Edit agent") },text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(title,{ title = it.take(48) },label = { Text("Agent name") },singleLine = true)
+            OutlinedTextField(title,{ title = it.take(48) },label = { Text("Agent name") },singleLine = true,enabled = edit == null)
             OutlinedTextField(purpose,{ purpose = it.take(160) },label = { Text("Description") },singleLine = true)
             OutlinedTextField(steps,{ steps = it.take(4000) },label = { Text("Steps") },minLines = 3,
                 placeholder = { Text("LIST\nREAD {input}") })
@@ -123,8 +135,44 @@ private fun AgentEditor(library: AgentLibrary, close: () -> Unit) {
         }
     },confirmButton = {
         TextButton({
-            runCatching { library.save(title,purpose + "\n" + steps) }
+            runCatching { library.save(title,purpose + "\n" + steps,replace = edit) }
                 .onSuccess { close() }.onFailure { error = it.message ?: "Invalid agent" }
         },enabled = title.isNotBlank() && purpose.isNotBlank() && steps.isNotBlank()) { Text("Save agent") }
     },dismissButton = { TextButton(close) { Text("Cancel") } })
+}
+
+@Composable
+private fun AgentVersions(library: AgentLibrary, agent: AgentRecipe, close: () -> Unit) {
+    val versions = remember(agent) { library.history(agent) }
+    var picked by remember(agent) { mutableStateOf<AgentRecipe?>(null) }
+    var error by remember(agent) { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Agent version history") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (versions.isEmpty()) Text("No earlier versions saved.")
+                versions.forEachIndexed { i, version ->
+                    TextButton(onClick = { picked = version }) { Text("Previous version ${i + 1}: ${version.purpose}") }
+                }
+                picked?.let {
+                    Text("Current", style = MaterialTheme.typography.labelLarge)
+                    Text(agent.purpose + "\n" + agent.recipe, fontFamily = FontFamily.Monospace)
+                    Text("Selected version", style = MaterialTheme.typography.labelLarge)
+                    Text(it.purpose + "\n" + it.recipe, fontFamily = FontFamily.Monospace)
+                    Note("Restoring does not run tools or reinstate old approvals.")
+                }
+                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            picked?.let { version ->
+                TextButton(onClick = {
+                    runCatching { library.restore(agent, version) }.onSuccess { close() }
+                        .onFailure { error = it.message ?: "Could not restore version" }
+                }) { Text("Restore version") }
+            }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Close") } },
+    )
 }

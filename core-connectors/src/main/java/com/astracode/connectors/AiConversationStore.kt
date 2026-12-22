@@ -41,7 +41,10 @@ data class AiConversationMessage(
     val activity: List<MessageActivity> = emptyList(),
     val inputTokens: Long? = null,
     val outputTokens: Long? = null,
+    val inherited: Boolean = false,
 )
+
+data class AiWorkspaceTask(val id: String, val body: String, val completed: Boolean)
 
 /**
  * Workspace-scoped local conversation storage.
@@ -104,6 +107,76 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX messages_thread_created ON messages(thread_id, created_at, id)")
         AiRecovery.create(db)
         createActivityPages(db)
+        createForks(db)
+        createWorkspaceTasks(db)
+    }
+
+    private fun createForks(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS conversation_forks (
+            thread_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+            source_thread_id TEXT NOT NULL,
+            source_message_id INTEGER NOT NULL,
+            last_inherited_id INTEGER NOT NULL
+        )""")
+    }
+
+    private fun createWorkspaceTasks(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS chat_workspace_tasks (
+            id TEXT PRIMARY KEY NOT NULL, workspace_id TEXT NOT NULL, body TEXT NOT NULL,
+            completed INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL
+        )""")
+        db.execSQL("""CREATE INDEX IF NOT EXISTS chat_tasks_workspace ON chat_workspace_tasks
+            (workspace_id, completed, updated_at)""")
+    }
+
+    fun saveWorkspaceTask(workspaceId: String, content: String): AiWorkspaceTask {
+        validateWorkspaceId(workspaceId)
+        val body = AiSecretRedactor.redact(content).content.trim().take(6_000)
+        require(body.isNotBlank()) { "Task cannot be empty" }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val count = db.rawQuery("SELECT COUNT(*) FROM chat_workspace_tasks WHERE workspace_id=?",
+                arrayOf(workspaceId)).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+            require(count < 100) { "Remove a task before saving another" }
+            val id = UUID.randomUUID().toString()
+            db.insertOrThrow("chat_workspace_tasks", null, ContentValues().apply {
+                put("id", id)
+                put("workspace_id", workspaceId)
+                put("body", body)
+                put("updated_at", System.currentTimeMillis())
+            })
+            db.setTransactionSuccessful()
+            return AiWorkspaceTask(id, body, false)
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun loadWorkspaceTasks(workspaceId: String): List<AiWorkspaceTask> {
+        validateWorkspaceId(workspaceId)
+        return readableDatabase.query("chat_workspace_tasks", arrayOf("id", "body", "completed"),
+            "workspace_id=?", arrayOf(workspaceId), null, null, "completed, updated_at DESC, id",
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(AiWorkspaceTask(cursor.getString(0),
+                    cursor.getString(1), cursor.getInt(2) != 0))
+            }
+        }
+    }
+
+    fun setWorkspaceTaskCompleted(workspaceId: String, id: String, completed: Boolean): Boolean {
+        validateWorkspaceId(workspaceId)
+        return writableDatabase.update("chat_workspace_tasks", ContentValues().apply {
+            put("completed", if (completed) 1 else 0)
+            put("updated_at", System.currentTimeMillis())
+        }, "workspace_id=? AND id=?", arrayOf(workspaceId, id)) == 1
+    }
+
+    fun deleteWorkspaceTask(workspaceId: String, id: String): Boolean {
+        validateWorkspaceId(workspaceId)
+        return writableDatabase.delete("chat_workspace_tasks", "workspace_id=? AND id=?",
+            arrayOf(workspaceId, id)) == 1
     }
 
     // Keep each SQLite cursor row small even when one command generates hundreds of files.
@@ -138,7 +211,9 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..5 && newVersion == 6)
+        require(oldVersion in 1..7 && newVersion == 8)
+        createForks(db)
+        createWorkspaceTasks(db)
         createActivityPages(db)
         if (oldVersion == 1) AiRecovery.create(db)
         val missing = db.rawQuery("SELECT * FROM messages LIMIT 0", null).use { it.getColumnIndex("activity") == -1 }
@@ -169,6 +244,52 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         }
         writableDatabase.insertOrThrow("conversations", null, values)
         return AiConversationThread(id, workspaceId, normalizedTitle, nowEpochMillis, nowEpochMillis, 0)
+    }
+
+    /** Duplicate a local transcript prefix without replaying tools, copying usage or changing files. */
+    fun forkThread(
+        workspaceId: String,
+        sourceThreadId: String,
+        throughMessageId: Long,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): AiConversationThread {
+        validateWorkspaceId(workspaceId)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val source = getThread(sourceThreadId)?.takeIf { it.workspaceId == workspaceId }
+                ?: throw IllegalArgumentException("Conversation not found in this workspace")
+            val cutoff = db.rawQuery(
+                "SELECT created_at FROM messages WHERE thread_id=? AND id=?",
+                arrayOf(sourceThreadId, throughMessageId.toString()),
+            ).use { cursor ->
+                require(cursor.moveToFirst()) { "Message is no longer available" }
+                cursor.getLong(0)
+            }
+            val fork = createThread(workspaceId, "Branch: " + source.title, nowEpochMillis)
+            db.execSQL("""
+                INSERT INTO messages (thread_id,role,content,provider_id,model_id,created_at)
+                SELECT ?,role,content,provider_id,model_id,created_at FROM messages
+                WHERE thread_id=? AND (created_at < ? OR (created_at = ? AND id <= ?))
+                ORDER BY created_at,id
+            """.trimIndent(), arrayOf<Any>(fork.id, sourceThreadId, cutoff, cutoff, throughMessageId))
+            val (count, maxId) = db.rawQuery(
+                "SELECT COUNT(*),MAX(id) FROM messages WHERE thread_id=?", arrayOf(fork.id),
+            ).use { cursor ->
+                check(cursor.moveToFirst() && cursor.getInt(0) > 0) { "No messages to branch" }
+                cursor.getInt(0) to cursor.getLong(1)
+            }
+            db.insertOrThrow("conversation_forks", null, ContentValues().apply {
+                put("thread_id", fork.id)
+                put("source_thread_id", sourceThreadId)
+                put("source_message_id", throughMessageId)
+                put("last_inherited_id", maxId)
+            })
+            db.setTransactionSuccessful()
+            return fork.copy(messageCount = count)
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun getThread(threadId: String): AiConversationThread? {
@@ -417,7 +538,8 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 SUM(COALESCE(output_tokens,(length(content)+3)/4)),COUNT(input_tokens),COUNT(output_tokens),
                 SUM(cost_usd),COUNT(cost_usd)
             FROM messages m JOIN conversations c ON c.id=m.thread_id
-            WHERE c.workspace_id=? AND m.role='assistant'
+            LEFT JOIN conversation_forks f ON f.thread_id=m.thread_id
+            WHERE c.workspace_id=? AND m.role='assistant' AND (f.last_inherited_id IS NULL OR m.id > f.last_inherited_id)
             GROUP BY provider_id,model_id ORDER BY COUNT(*) DESC LIMIT 50
         """.trimIndent(),arrayOf(workspaceId)).use { rows ->
             while (rows.moveToNext()) {
@@ -434,6 +556,9 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
 
     fun loadMessages(threadId: String, limit: Int = MAX_MESSAGES_PER_THREAD): List<AiConversationMessage> {
         require(limit in 1..MAX_MESSAGES_PER_THREAD)
+        val inheritedThrough = readableDatabase.rawQuery(
+            "SELECT last_inherited_id FROM conversation_forks WHERE thread_id=?", arrayOf(threadId),
+        ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
         val results = mutableListOf<AiConversationMessage>()
         readableDatabase.query(
             "messages",
@@ -445,7 +570,10 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             "created_at DESC, id DESC",
             limit.toString(),
         ).use { cursor ->
-            while (cursor.moveToNext()) results += cursor.toMessage()
+            while (cursor.moveToNext()) {
+                val message = cursor.toMessage()
+                results += if (message.id <= inheritedThrough) message.copy(inherited = true) else message
+            }
         }
         return results.asReversed()
     }
@@ -579,7 +707,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "astracode_ai_conversations.db"
-        const val DATABASE_VERSION = 6
+        const val DATABASE_VERSION = 8
         const val PAGED = "pages"
         const val PAGE_SIZE = 80
         const val DEFAULT_TITLE = "New conversation"

@@ -148,6 +148,54 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun branchesFromOneMessageWithoutCopyingLaterTurns() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("chat-fork-ui", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val store = AiConversationStore(context)
+        val workspace = "branch-ui-" + java.util.UUID.randomUUID()
+        val assistant = WorkspaceAiAssistant(context)
+        try {
+            val source = store.createThread(workspace, "Original")
+            store.appendMessage(source.id, AiConversationRole.USER, "Start here")
+            store.appendMessage(source.id, AiConversationRole.ASSISTANT, "Branch at this answer")
+            store.appendMessage(source.id, AiConversationRole.USER, "Do not copy this later turn")
+            prefs.edit().putString("active_ai_thread_" + workspace, source.id).commit()
+            composeRule.setContent {
+                AstraCodeTheme {
+                    AiChatScreen(activeWorkspaceId = workspace, assistant = assistant,
+                        conversationStore = store, preferences = prefs)
+                }
+            }
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText("Branch at this answer").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithContentDescription("Message options").performClick()
+            composeRule.onNodeWithText("Branch from here").performClick()
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText("From parent conversation").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Do not copy this later turn").assertDoesNotExist()
+            assertTrue(store.loadMessages(source.id).any { it.content == "Do not copy this later turn" })
+            composeRule.onNodeWithContentDescription("Message options").performClick()
+            composeRule.onNodeWithText("Save as project task").performClick()
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText("Done").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Done").performClick()
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText("Reopen").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Draft").performClick()
+            assertTrue(store.loadWorkspaceTasks(workspace).single().completed)
+        } finally {
+            store.loadWorkspaceTasks(workspace).forEach { store.deleteWorkspaceTask(workspace, it.id) }
+            store.listThreads(workspace).forEach { store.deleteThread(it.id) }
+            store.close()
+        }
+    }
+
+    @Test
     fun chatOpensBothWebProvidersWithoutClipboardOrModelSetup() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("ui-web-routes",Context.MODE_PRIVATE)

@@ -94,7 +94,7 @@ class DevelopmentUiTest {
                                 peak = maxOf(peak,workers)
                                 delay(50)
                                 workers--
-                                if ("\nAssigned\nverify" in prompt) """{"files":{"Check.kt":"// test"}}"""
+                                if ("\nAssigned\nTemporary role · Developer\nverify" in prompt) """{"files":{"Check.kt":"// test"}}"""
                                 else if (plans == 1) """{"files":{"Demo.kt":"// broken"}}"""
                                 else """{"files":{"Demo.kt":"// fixed"}}"""
                             }
@@ -145,7 +145,7 @@ class DevelopmentUiTest {
                             when {
                                 prompt.startsWith("Plan this") ->
                                     """{"summary":"demo","tasks":[{"task":"implement","files":["Demo.kt"]},{"task":"verify","files":["Check.kt"],"after":[1]}]}"""
-                                "\nAssigned\nimplement" in prompt -> """{"files":{"Demo.kt":"// ready"}}"""
+                                "\nAssigned\nTemporary role · Developer\nimplement" in prompt -> """{"files":{"Demo.kt":"// ready"}}"""
                                 else -> throw CancellationException("Simulated interruption")
                             }
                         }
@@ -160,7 +160,7 @@ class DevelopmentUiTest {
                     assertEquals(1,second.mission!!.wave)
                     second.startMission(true) { prompt ->
                         when {
-                            "\nAssigned\nverify" in prompt -> {
+                            "\nAssigned\nTemporary role · Developer\nverify" in prompt -> {
                                 assertTrue("ready" in prompt)
                                 """{"files":{"Check.kt":"// tested"}}"""
                             }
@@ -172,6 +172,46 @@ class DevelopmentUiTest {
                     assertEquals("// ready",storage.readText("Demo.kt").text)
                     assertEquals(MissionPhase.DONE,second.mission!!.phase)
                     assertFalse(second.mission!!.running)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun workerCannotWriteOutsideItsAssignmentOrReachBuild() {
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "worker-boundary").toFile()
+        val id = UUID.randomUUID().toString()
+        try {
+            FileManagementSystem(root.toPath()).use { storage ->
+                val prefs = context.getSharedPreferences("development-test", Context.MODE_PRIVATE)
+                ChatPermissions(AccessLevel.FULL).save(prefs, id)
+                val run = DevelopmentRun(context, id, storage, prefs, ExtensionShelf(context, id), Mutex())
+                var commands = 0
+                run.latest = {
+                    ChatAccess(null, root.path, { error("unexpected tool") }, {}, command = { _, _ ->
+                        commands++
+                        "Exit 0"
+                    })
+                }
+                runBlocking {
+                    run.load()
+                    run.lowPower = false
+                    run.goal = "Write exactly one assigned file"
+                    run.build = "test -f Owned.kt"
+                    run.tests = "test -f Owned.kt"
+                    val failure = runCatching {
+                        run.develop { prompt ->
+                            if (prompt.startsWith("Plan this"))
+                                """{"summary":"bounded","tasks":[{"task":"implement","files":["Owned.kt"]}]}"""
+                            else {
+                                assertTrue("\nAssigned\nTemporary role · Developer\nimplement" in prompt)
+                                """{"files":{"Outside.kt":"// rejected"}}"""
+                            }
+                        }
+                    }.exceptionOrNull()
+                    assertTrue(failure is IllegalArgumentException && failure.message == "Unexpected path Outside.kt")
+                    assertFalse(storage.exists("Owned.kt"))
+                    assertFalse(storage.exists("Outside.kt"))
+                    assertEquals(0, commands)
                 }
             }
         } finally { root.deleteRecursively() }

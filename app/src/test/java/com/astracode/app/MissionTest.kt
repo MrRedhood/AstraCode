@@ -12,6 +12,32 @@ import org.junit.rules.TemporaryFolder
 class MissionTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun workerSharesOnlyTransitiveDependenciesFromPriorWaves() {
+        val first = Assignment("base", listOf("Base.kt"))
+        val unrelated = Assignment("unrelated", listOf("Unrelated.kt"))
+        val second = Assignment("depends on base", listOf("Second.kt"), setOf(1))
+        val third = Assignment("depends on second", listOf("Third.kt"), setOf(3))
+        val plan = listOf(first, unrelated, second, third)
+        val edits = listOf(Revision("Base.kt", null, "base"), Revision("Unrelated.kt", null, "hidden"),
+            Revision("Second.kt", null, "second"))
+        assertEquals(listOf("Base.kt", "Second.kt"), dependencyChanges(plan, third, edits).map { it.path })
+        assertTrue(dependencyChanges(plan, unrelated, edits).isEmpty())
+    }
+
+    @Test fun workerOverlayRejectsUnownedAndOversizedOutput() {
+        val task = Assignment("base", listOf("Base.kt"))
+        val sources = mapOf("Base.kt" to "old")
+        val overlay = stageAssignment(task, sources, org.json.JSONObject().put("Base.kt", "new"))
+        assertEquals(listOf(Revision("Base.kt", "old", "new")), overlay)
+        assertEquals("old", sources["Base.kt"])
+        assertTrue(runCatching {
+            stageAssignment(task, sources, org.json.JSONObject().put("Other.kt", "refused"))
+        }.isFailure)
+        assertTrue(runCatching {
+            stageAssignment(task, sources, org.json.JSONObject().put("Base.kt", "界".repeat(24_000)))
+        }.isFailure)
+    }
+
     @Test fun checkpointRetainsQueueDecisionsEvidenceAndBudgets() {
         val state = MissionState(MissionSpec(GoalTarget.BUNDLE,true,true,true,"Tap Next\nExpect Done","demo","works offline"),
             "Create a store","project",MissionPhase.IMPLEMENT,1,"{}",1,mapOf("a/File.kt" to "one\ntwo"),

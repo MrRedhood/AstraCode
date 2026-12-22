@@ -297,6 +297,8 @@ internal fun AiChatScreen(
     var robotAccent by remember(activeWorkspaceId) { mutableStateOf(RobotAccent.read(preferences.getString(robotColorKey, null))) }
     var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var contextReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatContextReceipt?>(null) }
+    var showWorkspaceTasks by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var taskRevision by remember(activeWorkspaceId) { mutableStateOf(0) }
     val memory = remember(activeWorkspaceId, currentThread?.id) { currentThread?.let { ThreadMemory(it.id) } }
     var messages by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationMessage>()) }
     var history by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationThread>()) }
@@ -398,6 +400,29 @@ internal fun AiChatScreen(
                 result.onSuccess { history = it }
                     .onFailure { chatError = it.message ?: "Conversation history could not be loaded." }
                 historyLoading = false
+            }
+        }
+    }
+
+    fun branchConversation(message: AiConversationMessage) {
+        val source = currentThread ?: return
+        if (isSending || opening || message.threadId != source.id) return
+        val branchRoute = route
+        opening = true
+        scope.launch {
+            try {
+                val fork = withContext(Dispatchers.IO) {
+                    conversationStore.forkThread(activeWorkspaceId, source.id, message.id)
+                }
+                branchRoute.persist(preferences, fork.id)
+                openThread(fork)
+                refreshHistory()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                chatError = "Couldn’t branch this conversation."
+            } finally {
+                opening = false
             }
         }
     }
@@ -924,7 +949,7 @@ internal fun AiChatScreen(
                             chatError = "Message copied."
                         },
                         onShare = { shareText(context, message.displayText()) },
-                        review = onReviewCommand?.takeIf { !planning && !isSending && !opening }?.let { open ->
+                        review = onReviewCommand?.takeIf { !message.inherited && !planning && !isSending && !opening }?.let { open ->
                             { code ->
                                 val host = latestAccess
                                 when {
@@ -965,6 +990,24 @@ internal fun AiChatScreen(
                         },
                         onDelete = {
                             if (!isSending) deleting = message
+                        },
+                        onBranch = { branchConversation(message) },
+                        onSaveTask = {
+                            scope.launch {
+                                try {
+                                    val task = withContext(Dispatchers.IO) {
+                                        conversationStore.saveWorkspaceTask(activeWorkspaceId, message.content)
+                                    }
+                                    taskRevision++
+                                    showWorkspaceTasks = true
+                                    if (message.content.length > task.body.length && message.content.length > 6_000)
+                                        chatError = "Saved a shortened task (up to 6,000 characters)."
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    chatError = error.message ?: "Couldn’t save the task."
+                                }
+                            }
                         },
                     )
                 }
@@ -1106,9 +1149,23 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showModelSheet = true }) { Text("Choose a model") }
                 TextButton(onClick = { showBotActions = false; showContextInspector = true }) { Text("Inspect chat context") }
                 TextButton(onClick = { showBotActions = false; showRobotColors = true }) { Text("Customize AstraBot") }
+                TextButton(onClick = { showBotActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
             }
         },
         confirmButton = { TextButton(onClick = { showBotActions = false }) { Text("Close") } },
+    )
+
+    if (showWorkspaceTasks) WorkspaceTaskDialog(
+        workspaceId = activeWorkspaceId,
+        store = conversationStore,
+        revision = taskRevision,
+        onDismiss = { showWorkspaceTasks = false },
+        onDraft = { task ->
+            if (!isSending && !opening) {
+                updateDraft(if (draft.isBlank()) task else "$draft\n\n$task")
+                showWorkspaceTasks = false
+            }
+        },
     )
 
     if (showRobotColors) AlertDialog(
@@ -1412,6 +1469,8 @@ private fun ChatMessageItem(
     onShare: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onBranch: () -> Unit,
+    onSaveTask: () -> Unit,
     review: ((String) -> Unit)?,
 ) {
     var menuExpanded by remember(message.id) { mutableStateOf(false) }
@@ -1426,6 +1485,8 @@ private fun ChatMessageItem(
                     DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) }, onClick = { menuExpanded = false; onEdit() })
                     DropdownMenuItem(text = { Text("Copy") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) }, onClick = { menuExpanded = false; onCopy() })
                     DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) }, onClick = { menuExpanded = false; onShare() })
+                    DropdownMenuItem(text = { Text("Branch from here") }, onClick = { menuExpanded = false; onBranch() })
+                    DropdownMenuItem(text = { Text("Save as project task") }, onClick = { menuExpanded = false; onSaveTask() })
                     DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) }, onClick = { menuExpanded = false; onDelete() })
                 }
             }
@@ -1460,6 +1521,8 @@ private fun ChatMessageItem(
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                         DropdownMenuItem(text = { Text("Copy message") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) }, onClick = { menuExpanded = false; onCopy() })
                         DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) }, onClick = { menuExpanded = false; onShare() })
+                    DropdownMenuItem(text = { Text("Branch from here") }, onClick = { menuExpanded = false; onBranch() })
+                    DropdownMenuItem(text = { Text("Save as project task") }, onClick = { menuExpanded = false; onSaveTask() })
                     }
                 }
             }
@@ -1469,7 +1532,8 @@ private fun ChatMessageItem(
             ChatTrace(message.activity, files = true, openFile = openFile)
             val input = message.inputTokens?.toString() ?: message.estimatedInputTokens?.let { "~$it" } ?: "—"
             val output = message.outputTokens?.toString() ?: ("~" + (message.content.toByteArray().size + 3) / 4)
-            Text("Input $input  ·  Output $output tokens", color = Lilac, style = MaterialTheme.typography.labelSmall)
+            Text(if (message.inherited) "From parent conversation" else "Input $input  ·  Output $output tokens",
+                color = Lilac, style = MaterialTheme.typography.labelSmall)
         }
     }
 }

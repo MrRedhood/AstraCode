@@ -364,13 +364,13 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 21 | Interactive tool timeline | Partial | ChatTrace and live actions expose results; not every operation has duration, diff and per-agent grouping. |
 | 22 | Live code diff streaming | Partial | LiveReply.kt streaming and ChatWorkspace.kt post-action diffs; not real-time patch streaming. |
 | 23 | Chat checkpoints | Partial | ChatWorkspace.kt snapshots and ProjectRevisions.kt; no atomic thread-plus-project restore. |
-| 24 | Branching conversations | Open | Independent saved conversations do not preserve branching ancestry. |
+| 24 | Branching conversations | Implemented, verification pending | Local chat message menu forks the selected prefix transactionally in the same workspace; keeps origin metadata and avoids replaying actions or charging duplicate usage. Project files are unchanged. |
 | 25 | Multi-model chat rooms | Partial | ChatTeams.kt receives parallel replies; not persistent interactive rooms. |
 | 26 | AI response comparison | Partial | ChatTeams.kt and Workbench debate; no normalized patch/test side-by-side. |
-| 27 | Chat-to-task conversion | Partial | TaskQueue.kt persistent tasks; no message conversion found. |
+| 27 | Chat-to-task conversion | Implemented, verification pending | Save as project task persists redacted message text per workspace; list, toggle completion, remove, or add to a draft. Nothing executes automatically. |
 | 28 | Intelligent error cards | Partial | BuildProblems.kt and ChatPanels.kt expose bounded error details; no unified stack trace navigation. |
 | 29 | Context inspector | Partial | AstraBot actions displays redacted earlier chat excerpts supplied to the latest turn, scoped to the current conversation; provider wire, project/tool context and cross-session history are out of scope. |
-| 30 | Token and cost dashboard | Partial | ChatPanels.kt records usage; no verified provider/project pricing dashboard. |
+| 30 | Token and cost dashboard | Partial | AiConversationStore usage report groups saved replies by workspace/provider/model and labels estimates; no normalized agent-level pricing view. |
 | 31 | Project-wide symbol index | Partial | ProjectLens.kt indexes bounded sources; no exhaustive language-aware references. |
 | 32 | Intelligent code completion | Partial | CodeCompletion.kt provides editor suggestions; no full language-server parity. |
 | 33 | Real-time error detection | Partial | BuildProblems.kt reports compiler diagnostics; no comprehensive real-time LSP. |
@@ -387,9 +387,9 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 44 | Agent capability registry | Partial | AgentLibrary.kt recipes and provider routing, no runtime capability negotiation. |
 | 45 | Agent recovery manager | Partial | AgentRecovery.kt and MissionRunner.kt resume checkpoints; no device lifecycle proof. |
 | 46 | Agent evaluation engine | Partial | AgentWorkbench.kt benchmarks and Mission.kt check evidence; no acceptance framework across tasks. |
-| 47 | Agent versioning | Partial | Agent recipe import/export exists; no audited version comparison/restore. |
+| 47 | Agent versioning | Implemented, verification pending | Local Agent editor keeps five prior revisions, compares steps, and restores through a new revision that does not inherit approval. Built-ins remain read-only. |
 | 48 | Agent workflow templates | Partial | AgentWorkbench.kt flow recipes; broader reusable starter collection unverified. |
-| 49 | Agent execution isolation | Partial | Disjoint assignments and coordinated writes; not separate checked-out worker directories. |
+| 49 | Agent execution isolation | Partial | Workers stage bounded immutable overlays and receive only redacted prerequisite diffs before coordinated guarded writes; independent executable worktrees remain open. |
 | 50 | Agent activity dashboard | Partial | AgentPanel.kt and AgentBenchPanel.kt provide scoped timelines; no unified live dashboard. |
 | 51 | AI app factory | Partial | ProjectStarter.kt and MissionRunner.kt can scaffold and run a bounded mission; no multi-app pipeline. |
 | 52 | Screenshot-to-app engine | Partial | VisualStudio.kt and PreviewJourney.kt provide device/visual checks; screenshot-to-source fidelity unverified. |
@@ -407,3 +407,11 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | — | Hierarchical AI memory | Partial | Chat history layers implemented in ThreadMemory.kt; standalone project knowledge and inspector still missing. |
 
 Verify each batch against the exact commit's CI and list limitations in this file. Do not treat a debug APK as a signed-update replacement without package, version and certificate checks.
+
+Mission workers no longer receive source diffs for unrelated earlier assignments. Staging validates ownership and UTF-8 byte limits before proposals enter the coordinator’s checkpoint.
+
+Chat branches copy an earlier transcript prefix into a new conversation, leaving the source and project files intact. Copied messages carry no tool history, commands, or duplicate usage charges. This is not a project checkpoint restore.
+
+The chat task shelf stores redacted, bounded text per workspace, independent of conversation branching. Drafting a task does not send it or start a mission.
+
+AstraBot’s avatar, local animation, accent settings, quick actions, and saved workspace tasks do not require a model API. Model-powered requests still need a configured supported provider or local CLI. Agent versioning rejects stale writes and resets routine approval after edits and restores. Android 8 Mission fixtures now match current assignment role headers before returning deterministic proposals.
