@@ -49,7 +49,8 @@ class AstraWorkspaceSettingsTest {
         assertEquals(listOf("find", "source"), reopened[DesignScreen.Editor].visibleOrder)
         assertEquals(110, reopened[DesignScreen.Editor].zoom)
         assertTrue(reopened.canUndo(DesignScreen.Editor))
-        reopened.undo(DesignScreen.Editor)
+        assertTrue(reopened.undo(DesignScreen.Editor))
+        assertFalse(reopened.undo(DesignScreen.Editor))
         assertEquals(initial, AstraDesignStore(prefs, "first")[DesignScreen.Editor])
         assertEquals(ScreenDesign(DesignScreen.Chat), reopened[DesignScreen.Chat])
     }

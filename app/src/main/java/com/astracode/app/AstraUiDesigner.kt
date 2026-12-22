@@ -125,17 +125,13 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                 TextButton(onClick = { applyProposal { ScreenDesign.decode(json, screen) } },
                     enabled = json.isNotBlank()) { Text("Preview JSON") }
             }
-            if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
+            if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("astra-designer-status"))
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 TextButton(onClick = {
                     preview = ScreenDesign(screen)
                     message = "Default layout previewed. Apply to reset this screen."
                 }) { Text("Reset preview") }
-                TextButton(enabled = store.canUndo(screen), modifier = Modifier.testTag("astra-designer-undo"), onClick = {
-                    store.undo(screen)
-                    preview = store[screen]
-                    message = "Previous layout restored."
-                }) { Text("Undo last apply") }
+
             }
         }
     }, confirmButton = {
@@ -143,5 +139,20 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
             store.apply(preview)
             message = "Applied to " + screen.title.lowercase() + "."
         }, enabled = preview != store[screen]) { Text("Apply to screen") }
-    }, dismissButton = { TextButton(onClick = close, modifier = Modifier.testTag("astra-designer-close")) { Text("Close") } })
+    }, dismissButton = {
+        Row {
+            val selected = screen
+            TextButton(
+                enabled = store.canUndo(selected),
+                modifier = Modifier.testTag("astra-designer-undo").semantics { contentDescription = "Undo last applied design" },
+                onClick = {
+                    if (store.undo(selected)) {
+                        preview = store[selected]
+                        message = "Previous layout restored."
+                    }
+                },
+            ) { Text("Undo") }
+            TextButton(onClick = close, modifier = Modifier.testTag("astra-designer-close")) { Text("Close") }
+        }
+    })
 }

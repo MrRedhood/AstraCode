@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -204,7 +205,8 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("design-chat-action-search").performClick()
             composeRule.onNodeWithTag("chat-lookup-close").performClick()
             openDesigner()
-            composeRule.onNodeWithTag("astra-designer-undo").performScrollTo().performClick()
+            composeRule.onNodeWithTag("astra-designer-undo").assertIsDisplayed().assertIsEnabled().performClick()
+            composeRule.onNodeWithTag("astra-designer-status").assertExists()
             composeRule.runOnIdle {
                 assertEquals(ScreenDesign(DesignScreen.Chat), designs[DesignScreen.Chat])
                 assertEquals(ScreenDesign(DesignScreen.Chat), AstraDesignStore(preferences, workspace)[DesignScreen.Chat])

@@ -114,11 +114,12 @@ internal class AstraDesignStore(private val preferences: SharedPreferences, priv
         active[screen] = design
     }
 
-    fun undo(screen: DesignScreen) {
-        val back = previous[screen] ?: return
+    fun undo(screen: DesignScreen): Boolean {
+        val back = previous[screen] ?: return false
         preferences.edit().putString(key(screen), back.encode()).remove(key(screen) + ":undo").apply()
         active[screen] = back
         previous.remove(screen)
+        return true
     }
 }
 
