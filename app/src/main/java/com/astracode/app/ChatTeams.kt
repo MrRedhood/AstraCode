@@ -12,6 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.astracode.connectors.AiSecretRedactor
+import com.astracode.connectors.AiAgentUsage
+import com.astracode.connectors.AiStreamEvent
+import com.astracode.connectors.AiTokenUsage
+import com.astracode.connectors.WorkspaceAiAssistant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -111,4 +117,21 @@ internal suspend fun compareAgents(
     }.awaitAll()
     check(replies.any { it.first }) { replies.joinToString("\n") { it.second } }
     replies.joinToString("\n\n") { it.second }
+}
+
+/** Capture provider-reported billing evidence without streaming comparison text into the main composer. */
+internal suspend fun askComparisonAgent(
+    assistant: WorkspaceAiAssistant, route: ChatRoute, endpoint: String, history: String, prompt: String,
+    role: String, inputEstimate: Long, record: (AiAgentUsage) -> Unit,
+): String {
+    var metered: AiTokenUsage? = null
+    return try {
+        withContext(Dispatchers.IO) {
+            assistant.sendChatMessage(route.provider, route.model, endpoint, history, prompt) { event ->
+                if (event is AiStreamEvent.Usage) metered = event.usage
+            }
+        }
+    } finally {
+        record(AiAgentUsage(role,route.id,route.modelLabel,metered,inputEstimate))
+    }
 }

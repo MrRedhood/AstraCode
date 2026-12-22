@@ -48,6 +48,10 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                 Text(state.request.take(300),maxLines = 4)
                 LinearProgressIndicator(progress = { state.phase.ordinal.toFloat()/MissionPhase.DONE.ordinal },modifier = Modifier.fillMaxWidth())
                 Note("Pass ${state.pass+1} · ${state.calls} model calls · ${state.commands} commands · ≈${state.tokens} text tokens")
+                Column(Modifier.testTag("mission-verified-checks")) {
+                    Text("Verification evidence",style = MaterialTheme.typography.labelLarge)
+                    state.verificationLabels().forEach { Note(it) }
+                }
                 SelectionContainer {
                     Text(state.evidence.takeLast(if (expanded) 48 else 2).joinToString("\n\n"),style = MaterialTheme.typography.bodySmall)
                 }

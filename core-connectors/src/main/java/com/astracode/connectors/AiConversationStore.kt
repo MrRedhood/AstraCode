@@ -44,6 +44,12 @@ data class AiConversationMessage(
     val inherited: Boolean = false,
 )
 
+/** Usage evidence for one request made on behalf of a comparison agent. */
+data class AiAgentUsage(
+    val agent: String, val providerId: String, val modelId: String,
+    val metered: AiTokenUsage?, val estimatedInputTokens: Long,
+)
+
 data class AiWorkspaceTask(val id: String, val body: String, val completed: Boolean)
 
 /**
@@ -109,6 +115,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         createActivityPages(db)
         createForks(db)
         createWorkspaceTasks(db)
+        createAgentUsage(db)
     }
 
     private fun createForks(db: SQLiteDatabase) {
@@ -210,8 +217,37 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    private fun createAgentUsage(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS agent_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL,
+            agent TEXT NOT NULL, provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
+            input_tokens INTEGER, output_tokens INTEGER, input_estimate INTEGER NOT NULL, cost_usd REAL,
+            FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+        )""".trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS agent_usage_message ON agent_usage(message_id)")
+    }
+
+    private fun saveAgentUsage(db: SQLiteDatabase, id: Long, usage: List<AiAgentUsage>) {
+        fun clean(text: String, limit: Int): String = AiSecretRedactor.redact(text.take(1024)).content
+            .filterNot { it.isISOControl() }.trim().take(limit).ifBlank { "Unknown" }
+        for (item in usage.take(64)) {
+            db.insertOrThrow("agent_usage",null,ContentValues().apply {
+                put("message_id",id)
+                put("agent",clean(item.agent,80))
+                put("provider_id",clean(item.providerId,80))
+                put("model_id",clean(item.modelId,120))
+                putNullable("input_tokens",item.metered?.inputTokens?.takeIf { it in 0..1_000_000_000L })
+                putNullable("output_tokens",item.metered?.outputTokens?.takeIf { it in 0..1_000_000_000L })
+                put("input_estimate",item.estimatedInputTokens.coerceIn(0L,1_000_000_000L))
+                item.metered?.estimatedCostUsd?.takeIf { it.isFinite() && it in 0.0..1_000_000.0 }?.let { put("cost_usd",it) }
+            })
+        }
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..7 && newVersion == 8)
+        require(oldVersion in 1..8 && newVersion == 9)
+        createAgentUsage(db)
+        if (oldVersion == 8) return
         createForks(db)
         createWorkspaceTasks(db)
         createActivityPages(db)
@@ -436,6 +472,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         nowEpochMillis: Long = System.currentTimeMillis(),
         activity: List<MessageActivity> = emptyList(),
         usage: AiTokenUsage? = null,
+        agentUsage: List<AiAgentUsage> = emptyList(),
     ): AiConversationMessage {
         require(content.isNotBlank()) { "Conversation messages cannot be empty" }
         require(content.length <= MAX_MESSAGE_CHARS) { "Conversation message is too large" }
@@ -464,6 +501,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 if (activity.isNotEmpty() && activity.size <= PAGE_SIZE) put("activity", MessageActivity.encode(activity))
             }
             id = db.insertOrThrow("messages", null, values)
+            if (role == AiConversationRole.ASSISTANT && agentUsage.isNotEmpty()) saveAgentUsage(db,id,agentUsage)
             if (activity.size > PAGE_SIZE) writeActivity(db, id, activity)
             val title = if (
                 role == AiConversationRole.USER &&
@@ -552,6 +590,34 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                     " for " + rows.getLong(8) + " replies")
             }
         }
+        val agentLines = readableDatabase.rawQuery("""
+            SELECT a.agent,a.provider_id,a.model_id,COUNT(*),
+                SUM(COALESCE(a.input_tokens,a.input_estimate)),COUNT(a.input_tokens),
+                SUM(a.output_tokens),COUNT(a.output_tokens),SUM(a.cost_usd),COUNT(a.cost_usd)
+            FROM agent_usage a JOIN messages m ON m.id=a.message_id
+            JOIN conversations c ON c.id=m.thread_id
+            WHERE c.workspace_id=? AND m.role='assistant'
+            GROUP BY a.agent,a.provider_id,a.model_id
+            ORDER BY COUNT(*) DESC,a.agent,a.provider_id,a.model_id LIMIT 50
+        """.trimIndent(), arrayOf(workspaceId)).use { rows ->
+            buildString {
+                while (rows.moveToNext()) {
+                    val count = rows.getLong(3)
+                    appendLine(rows.getString(0) + " · " + rows.getString(1) + " / " + rows.getString(2) + " · " + count + " requests")
+                    append(if (rows.getLong(5) < count) "~" else "").append(rows.getLong(4)).append(" in · ")
+                    if (rows.isNull(6)) append("output unreported")
+                    else append(rows.getLong(6)).append(" out").apply {
+                        if (rows.getLong(7) != count) append(" for " + rows.getLong(7) + "/" + count + " requests")
+                    }
+                    if (rows.isNull(8)) appendLine(" · no price data")
+                    else appendLine(" · USD " + String.format(java.util.Locale.US,"%.5f",rows.getDouble(8)) +
+                        " for " + rows.getLong(9) + "/" + count + " requests")
+                }
+            }
+        }
+        if (agentLines.isNotEmpty()) appendLine()
+            .appendLine("Comparison agents for saved replies · shown separately; not additional totals")
+            .append(agentLines)
     }
 
     fun loadMessages(threadId: String, limit: Int = MAX_MESSAGES_PER_THREAD): List<AiConversationMessage> {
@@ -707,7 +773,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "astracode_ai_conversations.db"
-        const val DATABASE_VERSION = 8
+        const val DATABASE_VERSION = 9
         const val PAGED = "pages"
         const val PAGE_SIZE = 80
         const val DEFAULT_TITLE = "New conversation"

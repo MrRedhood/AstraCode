@@ -141,6 +141,7 @@ import com.astracode.connectors.AiProvider
 import com.astracode.connectors.AiSecretRedactor
 import com.astracode.connectors.AiStreamEvent
 import com.astracode.connectors.AiTokenUsage
+import com.astracode.connectors.AiAgentUsage
 import com.astracode.connectors.WorkspaceAiAssistant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -699,10 +700,12 @@ internal fun AiChatScreen(
             recordingThread = thread.id
             val trace = ActivityRecorder()
             var estimatedIn = 0L
+            val comparedUsage = mutableListOf<AiAgentUsage>()
             val linux = preferences.getBoolean("cli_debian", false)
             val turnId = java.util.UUID.randomUUID().toString()
             var includedFollowUp = false
-            suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean): String {
+            suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean,
+                comparisonRole: String? = null): String {
                 val label = destination.label + " · " + destination.modelLabel
                 val tools = toolsForTurn(enabledTools,readOnly)
                 val host = latestAccess?.let { original ->
@@ -740,16 +743,21 @@ internal fun AiChatScreen(
                     if (!firstCall) includedFollowUp = true
                     val history = if (firstCall) historyContext else continuation
                     firstCall = false
-                    estimatedIn += withContext(Dispatchers.Default) {
+                    val inputEstimate = withContext(Dispatchers.Default) {
                         (history.toByteArray().size + prompt.toByteArray().size + 3L) / 4L
                     }
+                    estimatedIn += inputEstimate
                     val cli = destination.cli
                     check(destination.web == null) { "Use the web conversation directly" }
                     if (cli != null) {
                         activityStatus = "Waiting for " + cli.title
-                        PhoneRuntime.ask(context, cli, linux, destination.model, cliPrompt(history, prompt))
-                    } else if (!stream) withContext(Dispatchers.IO) {
-                        assistant.sendChatMessage(destination.provider, destination.model, endpoint, history, prompt)
+                        val response = PhoneRuntime.ask(context, cli, linux, destination.model, cliPrompt(history, prompt))
+                        if (comparisonRole != null)
+                            comparedUsage.add(AiAgentUsage(comparisonRole,destination.id,destination.modelLabel,null,inputEstimate))
+                        response
+                    } else if (!stream) {
+                        askComparisonAgent(assistant,destination,endpoint,history,prompt,
+                            requireNotNull(comparisonRole),inputEstimate) { comparedUsage.add(it) }
                     } else kotlinx.coroutines.coroutineScope {
                         typing.reset(); streamedText = ""
                         val channel = Channel<AiStreamEvent>(64)
@@ -790,7 +798,7 @@ internal fun AiChatScreen(
             val response = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
                 activityStatus = "Comparing " + team.size + " agents"
                 compareAgents(team, { activityEvents = it }) { worker ->
-                    reply(worker.route, worker.baseUrl, "Respond as " + worker.role + ".\n" + question, false)
+                    reply(worker.route, worker.baseUrl, "Respond as " + worker.role + ".\n" + question, false, worker.role)
                 }
             }
             val assistantMessage = withContext(Dispatchers.IO) {
@@ -799,6 +807,7 @@ internal fun AiChatScreen(
                     role = AiConversationRole.ASSISTANT,
                     content = response,
                     usage = usage,
+                    agentUsage = comparedUsage.toList(),
                     activity = trace.snapshot() + completed + if (team.isEmpty()) emptyList() else activityEvents.map {
                         MessageActivity(ActivityKind.TASK, it, succeeded = it.endsWith(" · done"))
                     },

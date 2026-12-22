@@ -66,7 +66,8 @@ internal data class MissionState(
     val sourceId: String = "", val failure: String = "", val evidence: List<String> = emptyList(),
     val running: Boolean = true, val calls: Int = 0, val commands: Int = 0, val tokens: Long = 0,
     val recovery: Boolean = false, val build: String = "", val tests: String = "",
-    val artifacts: Map<String,String> = emptyMap()
+    val artifacts: Map<String,String> = emptyMap(),
+    val checks: MissionCheckEvidence = MissionCheckEvidence(),
 ) {
     val canResumeAutomatically get() = running && spec.resume && phase in setOf(
         MissionPhase.PLAN, MissionPhase.IMPLEMENT)
@@ -78,7 +79,9 @@ internal data class MissionState(
         "source" to sourceId,"failure" to failure,"evidence" to org.json.JSONArray(evidence).toString(),
         "running" to running.toString(),"calls" to calls.toString(),"commands" to commands.toString(),
         "tokens" to tokens.toString(),"recovered" to recovery.toString(),"build" to build,"tests" to tests,
-        "artifacts" to JSONObject(artifacts).toString())
+        "artifacts" to JSONObject(artifacts).toString(),
+        "checkBuild" to checks.buildExited.toString(),"checkTests" to checks.testsExited.toString(),
+        "checkUnitCount" to (checks.unitCount?.toString() ?: ""),"checkDevice" to checks.device.name)
     companion object {
         fun restore(map: Map<String,String>): MissionState? {
             if (map.isEmpty()) return null
@@ -93,7 +96,10 @@ internal data class MissionState(
                 get("plan"),get("wave").toInt(),files.keys().asSequence().associateWith(files::getString),
                 get("source"),get("failure"),List(proof.length()) { proof.getString(it) },get("running").toBoolean(),
                 get("calls").toInt(),get("commands").toInt(),get("tokens").toLong(),get("recovered").toBoolean(),get("build"),get("tests"),
-                artifacts.keys().asSequence().associateWith(artifacts::getString))
+                artifacts.keys().asSequence().associateWith(artifacts::getString),
+                MissionCheckEvidence(map["checkBuild"] == "true",map["checkTests"] == "true",
+                    map["checkUnitCount"]?.toIntOrNull()?.takeIf { it > 0 },
+                    MissionDeviceEvidence.entries.firstOrNull { it.name == map["checkDevice"] } ?: MissionDeviceEvidence.NotRecorded))
         }
     }
 }

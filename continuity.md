@@ -354,7 +354,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 11 | Autonomous goal engine | Partial | MissionPanel.kt, MissionRunner.kt scope missions and verify selected outcomes; live phone/provider runs remain unverified. |
 | 12 | AI task dependency graph | Partial | AgentWorkbench.kt workflow DAG and dependent mission workers; no live cross-run dependency graph. |
 | 13 | Self-correction engine | Partial | MissionRunner.kt dependency fallback and repairs, bounded to supported failures. |
-| 14 | AI confidence estimation | Partial | Mission evidence and benchmark probe scores; no calibrated per-change result. |
+| 14 | AI confidence estimation | Partial | Mission cards record command success, parsed fresh tests, artifact digests and matching-APK device launches or journeys separately. No calibrated probability or per-change coverage. |
 | 15 | Autonomous test generation | Partial | Mission.kt can request proposed checks; suite and device support are bounded. |
 | 16 | Smart context compression | Partial | ThreadMemory.kt now groups extractive history, related excerpts, decisions and recent text; no semantic compression. |
 | 17 | Long-term project knowledge | Partial | Encrypted project decisions reopen across chats and are retrieved locally when explicitly enabled; automatic architecture indexing and synthesis remain separate. |
@@ -370,7 +370,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 27 | Chat-to-task conversion | Implemented | Save as project task persists redacted message text per workspace; list, toggle completion, remove, or add to a draft. Nothing executes automatically. |
 | 28 | Intelligent error cards | Partial | BuildProblems.kt and ChatPanels.kt expose bounded error details; no unified stack trace navigation. |
 | 29 | Context inspector | Partial | AstraBot actions displays redacted earlier chat excerpts supplied to the latest turn, scoped to the current conversation; provider wire, project/tool context and cross-session history are out of scope. |
-| 30 | Token and cost dashboard | Partial | AiConversationStore usage report groups saved replies by workspace/provider/model and labels estimates; no normalized agent-level pricing view. |
+| 30 | Token and cost dashboard | Partial | Workspace Resources & usage shows model/provider and saved comparison-agent usage, distinguishing estimated input, reported output and priced requests. Missions, other agents and failed unsaved turns still lack durable coverage. |
 | 31 | Project-wide symbol index | Partial | ProjectLens.kt indexes bounded sources; no exhaustive language-aware references. |
 | 32 | Intelligent code completion | Partial | CodeCompletion.kt provides editor suggestions; no full language-server parity. |
 | 33 | Real-time error detection | Partial | BuildProblems.kt reports compiler diagnostics; no comprehensive real-time LSP. |

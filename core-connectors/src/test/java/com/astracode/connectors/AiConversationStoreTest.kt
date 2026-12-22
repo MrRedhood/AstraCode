@@ -58,6 +58,38 @@ class AiConversationStoreTest {
         assertEquals("workspace-one", saved.workspaceId)
     }
 
+    @Test fun teamChargesAreScopedAndNotCopiedToForks() {
+        val thread = store.createThread("primary")
+        val reply = store.appendMessage(thread.id, AiConversationRole.ASSISTANT, "Compare UI",
+            providerId = "team", modelId = "Review", agentUsage = listOf(
+                AiAgentUsage("Review","openai","sample",AiTokenUsage(100,20,estimatedCostUsd = .025),95),
+                AiAgentUsage("Review","openai","sample",null,25),
+                AiAgentUsage("Design","local","other",null,40),
+            ))
+        val report = store.usageReport("primary")
+        assertTrue(report.contains("Review · openai / sample · 2 requests"))
+        assertTrue(report.contains("~125 in · 20 out for 1/2 requests · USD 0.02500 for 1/2 requests"))
+        assertTrue(report.contains("~40 in · output unreported · no price data"))
+        assertFalse(store.usageReport("different").contains("Comparison agents"))
+        store.forkThread("primary",thread.id,reply.id)
+        assertEquals(report,store.usageReport("primary"))
+        store.deleteThread(thread.id)
+        assertFalse(store.usageReport("primary").contains("Comparison agents"))
+    }
+
+    @Test fun versionEightConversationsOpenWithoutLosingMessagesWhenUsageTableIsAdded() {
+        val thread = store.createThread("migration")
+        store.appendMessage(thread.id,AiConversationRole.USER,"Preserve this")
+        store.writableDatabase.execSQL("DROP TABLE agent_usage")
+        store.writableDatabase.version = 8
+        store.close()
+        store = AiConversationStore(context)
+        assertEquals("Preserve this",store.loadMessages(thread.id).single().content)
+        store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"Saved",agentUsage = listOf(
+            AiAgentUsage("Reviewer","test","test",null,3)))
+        assertTrue(store.usageReport("migration").contains("Reviewer · test / test"))
+    }
+
     @Test fun aSavedWorkspaceTaskStaysPrivateAndHasReversibleCompletion() {
         val task = store.saveWorkspaceTask("one", "Check CI")
         assertEquals(listOf(task), store.loadWorkspaceTasks("one"))
