@@ -10,13 +10,25 @@ for package in com.astracode com.astracode.preview com.astracode.standalone; do
 done
 
 launch() {
-  local variant="$1" package="$2"
+  local variant="$1" package="$2" start_log
+  start_log="$RUNNER_TEMP/start-$variant"
   echo "Installing $variant as $package"
-  adb install "dist/AstraCode-$variant.apk"
-  adb shell am start -W -n "$package/com.astracode.app.MainActivity" | tee "$RUNNER_TEMP/start-$variant"
-  grep -q 'Status: ok' "$RUNNER_TEMP/start-$variant"
+  # Install the entire artifact before measuring launch, not just the initial APK pages.
+  adb install --no-incremental "dist/AstraCode-$variant.apk"
+  adb shell pm path "$package" | grep -q '^package:'
+  if ! adb shell am start -W -n "$package/com.astracode.app.MainActivity" | tee "$start_log" ||
+     ! grep -q '^Status: ok' "$start_log"; then
+    echo "::error::$variant did not report a successful cold launch"
+    adb shell dumpsys activity top | tail -n 120 || true
+    adb logcat -d -t 250 || true
+    return 1
+  fi
   sleep 3
-  adb shell pidof "$package"
+  if ! adb shell pidof "$package"; then
+    echo "::error::$variant process exited after opening the app"
+    adb logcat -d -t 250 || true
+    return 1
+  fi
   adb shell am force-stop "$package"
 }
 
