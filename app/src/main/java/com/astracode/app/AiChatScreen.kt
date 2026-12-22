@@ -372,6 +372,13 @@ internal fun AiChatScreen(
     val typing = remember(activeWorkspaceId) { ReplyTyping() }
     AnimateReply(typing)
     var streamedText by remember { mutableStateOf("") }
+    var mascotTool by remember(activeWorkspaceId) { mutableStateOf<MascotToolSignal?>(null) }
+    var mascotProvider by remember(activeWorkspaceId) { mutableStateOf<Expression?>(null) }
+    LaunchedEffect(mascotTool) {
+        val completed = mascotTool as? MascotToolSignal.Finished ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(if (completed.succeeded) 450 else 1_200)
+        if (mascotTool == completed) mascotTool = null
+    }
     val shuffle = remember { MotionDeck() }
     var motion by remember { mutableStateOf(Motion.Orbit) }
     var activityStatus by remember { mutableStateOf("") }
@@ -655,6 +662,8 @@ internal fun AiChatScreen(
         isSending = true
         chatError = null
         typing.reset(); streamedText = ""
+        mascotTool = null
+        mascotProvider = null
         activityStatus = "Preparing request…"
         motion = shuffle.draw()
         activityEvents = emptyList()
@@ -773,7 +782,8 @@ internal fun AiChatScreen(
                     host?.history?.invoke("Chat · "+item.kind.name+" · "+item.detail+" · "+if (item.succeeded) "done" else "failed")
                     completed += item
                     activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
-                }, directives = (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),
+                }, onMascotTool = { signal -> if (comparisonRole == null) mascotTool = signal },
+                    directives = (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),
                     readOnlyReason = if (comparisonRole != null) "Comparison agents are limited to read-only tools." else null,
                     recordPolicy = { event ->
                         completed += event
@@ -805,6 +815,7 @@ internal fun AiChatScreen(
                             requireNotNull(comparisonRole),inputEstimate) { comparedUsage.add(it) }
                     } else kotlinx.coroutines.coroutineScope {
                         typing.reset(); streamedText = ""
+                        mascotProvider = null
                         val channel = Channel<AiStreamEvent>(64)
                         val collector = launch {
                             for (event in channel) {
@@ -816,10 +827,14 @@ internal fun AiChatScreen(
                                 }
                                     is AiStreamEvent.Status -> activityStatus = event.message
                                     is AiStreamEvent.ToolStarted -> {
+                                        mascotProvider = mascotForProviderTool(event.name) ?: Expression.Thinking
                                         activityStatus = "Using " + AiSecretRedactor.redact(event.name).content.take(60)
                                         activityEvents = (activityEvents + activityStatus).takeLast(8)
                                     }
-                                    is AiStreamEvent.ToolFinished -> activityStatus = "Reading result"
+                                    is AiStreamEvent.ToolFinished -> {
+                                        mascotProvider = null
+                                        activityStatus = "Reading result"
+                                    }
                                     is AiStreamEvent.Usage -> usage = usage?.plus(event.usage) ?: event.usage
                                 }
                             }
@@ -1157,7 +1172,7 @@ internal fun AiChatScreen(
                     drafting && listOf("CREATE","WRITE","REPLACE").any { it in streamedText.take(1300) })
                 val status = when {
                     gate.pending != null -> "Waiting for permission"
-                    code -> "Writing code…"
+                    code -> "Drafting code…"
                     drafting -> "Preparing tool call…"
                     streaming -> "Replying…"
                     else -> activityStatus.ifBlank { "Thinking…" }
@@ -1165,7 +1180,8 @@ internal fun AiChatScreen(
                 LaunchedEffect(status) {
                     if (status != "Preparing request…") motion = shuffle.draw()
                 }
-                LiveAction(expression(status,streaming && !drafting,code,gate.pending != null),
+                LiveAction(activeChatMascot(mascotTool,mascotProvider,awaitingApproval = gate.pending != null,
+                    comparing = agentProgress.isNotEmpty(),draftingCode = code,speaking = streaming && !drafting),
                     motion,status,if (compare) "Team" else route.modelLabel,liveActions.lastOrNull(), robotAccent.color, robotAccessory)
                 if (agentProgress.isNotEmpty()) AstraBotTeamStrip(agentProgress,robotAccent.color,robotAccessory)
             }

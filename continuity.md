@@ -342,7 +342,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | # | Item | Status | Evidence and limits |
 |---:|---|---|---|
 | 1 | Interactive AstraBot | Implemented | Chat robot opens current model, tools and permissions, validated by Android CI on 8114674. |
-| 2 | Emotion engine | Partial | AstraBot uses local browsing, edit, composing and idle signals; active AI takes priority. Some active task labels still derive from status text. |
+| 2 | Emotion engine | Implemented | AstraBot reacts to typed admitted tool execution and actual results, local browse/edit/chat and idle signals, genuine team and build work, and permission waiting. Captions/model text cannot trigger celebration; successful build or completed evidenced Mission remains required. |
 | 3 | Voice conversations | Partial | Chat dictates the draft using Android speech recognition, and assistant messages can be read aloud with an installed offline text-to-speech voice. Manual turns, no automatic two-way session; speech volume and voice data are device-dependent. |
 | 4 | Floating AstraBot | Implemented | The character shares workspace accent and idle sequences with chat, supports clamped long-press drag, restores its position across recreation, and exposes accessible move and reset actions. |
 | 5 | Robot customization | Implemented | Workspace accent, explicit accessories, and editable expression sequences persist across chat, floating and mini-editor AstraBot. No arbitrary drawing or script execution. |
@@ -474,7 +474,7 @@ Agent workflow editing can now load guarded read-only templates and reorder inde
 Status labels are summarized in this document’s feature ledger. This map explains the current supported route for each feature and where a requested capability is still partial.
 
 1. **Interactive AstraBot** (Implemented): Chat → tap AstraBot to open quick actions; the avatar works offline.
-2. **Emotion engine** (Partial): Use Explorer, editor and Chat normally; active tools override local idle and user signals. Some active expressions still come from captions.
+2. **Emotion engine** (Implemented): Use Explorer, editor and Chat normally. Typed active read, edit, search, shell and team signals take precedence while work is underway; approved operations and verified outcomes govern the expressions.
 3. **Voice conversations** (Partial): In Chat, Dictate inserts Android speech recognition into the draft. Send it, then open the assistant reply’s Message options → Read aloud offline. Requires an installed offline Android voice, with manual turns and no continuous session.
 4. **Floating AstraBot** (Implemented): Long-press and drag the floating AstraBot. Accessibility actions move to corners or reset position.
 5. **Robot customization** (Implemented): Chat → AstraBot → Customize AstraBot. Pick accent and an accessory; idle sequence editing is in Animation studio.
