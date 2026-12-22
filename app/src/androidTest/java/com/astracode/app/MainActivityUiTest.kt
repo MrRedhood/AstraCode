@@ -1862,6 +1862,14 @@ class MainActivityUiTest {
         val restored = button.fetchSemanticsNode().boundsInRoot
         assertEquals(dragged.left, restored.left, 3f)
         assertEquals(dragged.top, restored.top, 3f)
+        val reset = button.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .single { it.label == "Reset AstraBot position" }
+        composeRule.runOnIdle { assertTrue(reset.action()) }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            !preferences.contains("ai_floating_button_x_dp") && !preferences.contains("ai_floating_button_y_dp")
+        }
+        button.assertIsDisplayed()
+
     }
 
     @Test

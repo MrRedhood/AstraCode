@@ -303,8 +303,7 @@ internal fun AiChatScreen(
     var showBotActions by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var showRobotColors by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showMascotStudio by remember(activeWorkspaceId) { mutableStateOf(false) }
-    val robotColorKey = "chat-robot-accent-$activeWorkspaceId"
-    var robotAccent by remember(activeWorkspaceId) { mutableStateOf(RobotAccent.read(preferences.getString(robotColorKey, null))) }
+    val robotAccent = ui.mascotAccent
     var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var contextReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatContextReceipt?>(null) }
     val decisionMemory = remember(context, activeWorkspaceId) { ProjectDecisionMemory(context, activeWorkspaceId) }
@@ -1266,8 +1265,7 @@ internal fun AiChatScreen(
                 AstraBot(Expression.Blink, Modifier.size(54.dp), accentColor = robotAccent.color)
                 RobotAccent.entries.forEach { option ->
                     TextButton(onClick = {
-                        robotAccent = option
-                        preferences.edit().putString(robotColorKey, option.name).apply()
+                        settings.save(settings.options.copy(mascotAccent = option))
                         showRobotColors = false
                     }) { Text(option.label + if (robotAccent == option) " (selected)" else "") }
                 }

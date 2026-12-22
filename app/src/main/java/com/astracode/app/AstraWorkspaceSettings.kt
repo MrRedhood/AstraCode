@@ -23,11 +23,13 @@ internal data class AstraWorkspaceOptions(
     val terminalQuickKeys: Boolean = true,
     val chatTokens: Boolean = true,
     val idleGestures: Boolean = true,
+    val mascotAccent: RobotAccent = RobotAccent.Mint,
     val idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
 )
 
 internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, workspace: String) {
     private val key = "astra-workspace-ui:$workspace:"
+    private val accentKey = "chat-robot-accent-$workspace"
     var options by mutableStateOf(AstraWorkspaceOptions(
         tabSpaces = prefs.getInt(key + "tab",0).takeIf { it in listOf(0,2,4,8) } ?: 0,
         compactMinimap = prefs.getBoolean(key + "compact-minimap",false),
@@ -38,6 +40,7 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
         terminalQuickKeys = prefs.getBoolean(key + "keys",true),
         chatTokens = prefs.getBoolean(key + "tokens",true),
         idleGestures = prefs.getBoolean(key + "idle",true),
+        mascotAccent = RobotAccent.read(prefs.getString(accentKey,null)),
         idleSequence = idlePoseSequenceDecode(prefs.getString(key + "idle-sequence",null)),
     ))
         private set
@@ -50,7 +53,8 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
             .putBoolean(key + "dotfiles",value.explorerDotfiles).putInt(key + "font",value.terminalFont)
             .putInt(key + "scrollback",value.terminalScrollback).putBoolean(key + "keys",value.terminalQuickKeys)
             .putBoolean(key + "tokens",value.chatTokens).putBoolean(key + "idle",value.idleGestures)
-            .putString(key + "idle-sequence",idlePoseSequenceEncode(value.idleSequence)).apply()
+            .putString(key + "idle-sequence",idlePoseSequenceEncode(value.idleSequence))
+            .putString(accentKey,value.mascotAccent.name).apply()
         options = value
     }
 }

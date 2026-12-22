@@ -4963,6 +4963,7 @@ private fun FileManagementScreen(
                 activityStamp = listOf(currentDirectory, expandedFolders, openedFile, editorCaretTextIndex, botEditorActivity),
                 idleGestures = uiOptions.idleGestures,
                 idleSequence = uiOptions.idleSequence,
+                accentColor = uiOptions.mascotAccent.color,
                 activeAi = when {
                     buildBusy -> Expression.Building
                     terminalBusy -> Expression.Terminal

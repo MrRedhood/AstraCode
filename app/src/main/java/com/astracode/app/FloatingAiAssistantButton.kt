@@ -19,10 +19,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -37,6 +40,7 @@ internal fun FloatingAiAssistantButton(
     activeAi: Expression? = null,
     idleGestures: Boolean = true,
     idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
+    accentColor: Color = RobotAccent.Mint.color,
     onOpenChat: (TransformOrigin) -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier) {
@@ -55,16 +59,26 @@ internal fun FloatingAiAssistantButton(
 
         var savedX by remember {
             mutableStateOf(
-                if (preferences.contains(KEY_X)) preferences.getFloat(KEY_X, defaultX) else defaultX,
+                if (preferences.contains(KEY_X)) preferences.getFloat(KEY_X, defaultX).takeIf { it.isFinite() } ?: defaultX else defaultX,
             )
         }
         var savedY by remember {
             mutableStateOf(
-                if (preferences.contains(KEY_Y)) preferences.getFloat(KEY_Y, defaultY) else defaultY,
+                if (preferences.contains(KEY_Y)) preferences.getFloat(KEY_Y, defaultY).takeIf { it.isFinite() } ?: defaultY else defaultY,
             )
         }
         val x = (if (docked) homeMark!!.left / density.density else savedX).coerceIn(0f, maxX)
         val y = (if (docked) homeMark!!.top / density.density else savedY).coerceIn(0f, maxY)
+        fun persistPosition() {
+            preferences.edit().putFloat(KEY_X,savedX).putFloat(KEY_Y,savedY).apply()
+        }
+        fun moveTo(x: Float, y: Float): Boolean {
+            moved = true
+            savedX = x.coerceIn(0f,maxX)
+            savedY = y.coerceIn(0f,maxY)
+            persistPosition()
+            return true
+        }
         val anchorX by androidx.compose.runtime.rememberUpdatedState(x)
         val anchorY by androidx.compose.runtime.rememberUpdatedState(y)
 
@@ -78,7 +92,14 @@ internal fun FloatingAiAssistantButton(
                 }
                 .size(buttonSize)
                 .pointerInput(maxWidth, maxHeight) {
-                    detectDragGesturesAfterLongPress { change, dragAmount ->
+                    var previous: Triple<Boolean,Float,Float>? = null
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { previous = Triple(moved,savedX,savedY) },
+                        onDragEnd = { if (moved) persistPosition(); previous = null },
+                        onDragCancel = { previous?.let { (oldMoved,oldX,oldY) ->
+                            moved = oldMoved; savedX = oldX; savedY = oldY
+                        }; previous = null },
+                    ) { change, dragAmount ->
                         change.consume()
                         if (!moved) {
                             savedX = anchorX
@@ -89,10 +110,6 @@ internal fun FloatingAiAssistantButton(
                         val dy = with(density) { dragAmount.y.toDp().value }
                         savedX = (savedX + dx).coerceIn(0f, maxX)
                         savedY = (savedY + dy).coerceIn(0f, maxY)
-                        preferences.edit()
-                            .putFloat(KEY_X, savedX)
-                            .putFloat(KEY_Y, savedY)
-                            .apply()
                     }
                 }
                 .clickable {
@@ -105,7 +122,18 @@ internal fun FloatingAiAssistantButton(
                         ),
                     )
                 }
-                .semantics { contentDescription = "Open AstraCode AI assistant" }
+                .semantics {
+                    contentDescription = "Open AstraCode AI assistant"
+                    customActions = listOf(
+                        CustomAccessibilityAction("Move AstraBot to top left") { moveTo(8f,8f) },
+                        CustomAccessibilityAction("Move AstraBot to bottom right") { moveTo(defaultX,defaultY) },
+                        CustomAccessibilityAction("Reset AstraBot position") {
+                            preferences.edit().remove(KEY_X).remove(KEY_Y).apply()
+                            savedX = defaultX; savedY = defaultY; moved = false
+                            true
+                        },
+                    )
+                }
                 .testTag("ai-floating-button"),
             contentAlignment = Alignment.Center,
         ) {
@@ -119,7 +147,8 @@ internal fun FloatingAiAssistantButton(
                 tonalElevation = 5.dp,
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AstraBot(face, Modifier.size(42.dp), announce = false, idle = idleGestures, idleSequence = idleSequence)
+                    AstraBot(face, Modifier.size(42.dp), announce = false, idle = idleGestures, idleSequence = idleSequence,
+                        accentColor = accentColor)
                 }
             }
         }
