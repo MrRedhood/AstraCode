@@ -345,7 +345,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 2 | Emotion engine | Partial | AstraBot uses local browsing, edit, composing and idle signals; active AI takes priority. Some active task labels still derive from status text. |
 | 3 | Voice conversations | Partial | AiChatScreen speech input; no bidirectional session. |
 | 4 | Floating AstraBot | Implemented | The character shares workspace accent and idle sequences with chat, supports clamped long-press drag, restores its position across recreation, and exposes accessible move and reset actions. |
-| 5 | Robot customization | Partial | Workspace accent and editable idle sequences persist across chat and floating robot. Accessory and custom geometry editing are not implemented. |
+| 5 | Robot customization | Implemented | Workspace accent, explicit accessories, and editable expression sequences persist across chat, floating and mini-editor AstraBot. No arbitrary drawing or script execution. |
 | 6 | Robot-to-agent interaction | Partial | AstraBot Team expression and ChatTeams.kt role state; no agent message animation. |
 | 7 | Mini robot mode | Implemented | An opt-in workspace editor setting docks a compact animated AstraBot, shows local editing and active work states, respects reduced motion, and opens the real chat without a provider requirement. |
 | 8 | Achievement animations | Partial | AstraBot celebrates completed saved replies; no build achievement feed. |

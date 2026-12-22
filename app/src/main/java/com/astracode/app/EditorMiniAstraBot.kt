@@ -31,6 +31,7 @@ internal fun EditorMiniAstraBot(state: EditorMascotState, open: () -> Unit) {
         .semantics { contentDescription = "Mini AstraBot" }.testTag("editor-mini-astrabot"),
         contentAlignment = Alignment.Center) {
         AstraBot(face,Modifier.size(32.dp),announce = false,accentColor = state.settings.mascotAccent.color,
-            idle = state.settings.idleGestures,idleSequence = state.settings.idleSequence)
+            idle = state.settings.idleGestures,idleSequence = state.settings.idleSequence,
+            accessory = state.settings.mascotAccessory)
     }
 }

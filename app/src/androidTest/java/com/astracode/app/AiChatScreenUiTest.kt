@@ -122,6 +122,15 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithText("Orchid").performClick()
             assertEquals("Orchid", preferences.getString("chat-robot-accent-ui-test-workspace", null))
             composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
+            composeRule.onNodeWithText("Customize AstraBot").performScrollTo().performClick()
+            composeRule.onNodeWithTag("mascot-accessory-Bow").performScrollTo().performClick()
+            composeRule.onNodeWithTag("mascot-style-preview-Bow").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("close-mascot-style").performClick()
+            composeRule.runOnIdle {
+                assertEquals(RobotAccessory.Bow,AstraWorkspaceSettings(preferences,"ui-test-workspace").options.mascotAccessory)
+            }
+
+            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
             composeRule.onNodeWithText("Choose tools").performClick()
             composeRule.onNodeWithText("Web search").assertExists()
             composeRule.onNodeWithText("Save").performClick()

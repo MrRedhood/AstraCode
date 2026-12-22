@@ -99,6 +99,14 @@ internal enum class RobotAccent(val label: String, val color: Color) {
 
 private val ice = Color(0xFF7FFFE6)
 private val violet = Color(0xFFA391FF)
+internal enum class RobotAccessory(val label: String) {
+    None("No accessory"), Headphones("Headphones"), Bow("Tiny bow"), Glasses("Round glasses");
+
+    companion object {
+        fun read(name: String?) = entries.firstOrNull { it.name == name } ?: None
+    }
+}
+
 private val shell = Color(0xFFECEBFF)
 private val night = Color(0xFF10132D)
 private val screen = Color(0xFF203354)
@@ -120,6 +128,7 @@ internal fun AstraBot(
     pose: MascotPose? = null,
     idle: Boolean = false,
     idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
+    accessory: RobotAccessory = RobotAccessory.None,
 ) {
     var idlePose by remember { mutableStateOf(MascotPose.Blink) }
     val motionEnabled = ValueAnimator.areAnimatorsEnabled()
@@ -225,6 +234,23 @@ internal fun AstraBot(
                     pill(16f,26f,68f,40f,18f,night)
                     pill(19f,28f,62f,34f,16f,screen)
                     pill(20f,32f,60f,30f,14f,night)
+                    when (accessory) {
+                        RobotAccessory.None, RobotAccessory.Glasses -> Unit
+                        RobotAccessory.Headphones -> {
+                            drawArc(violet,190f,160f,false,point(10f,5f),Size(80f,57f),style = Stroke(4f,cap = StrokeCap.Round))
+                            pill(4f,35f,8f,22f,4f,accentColor)
+                            pill(88f,35f,8f,22f,4f,accentColor)
+                        }
+                        RobotAccessory.Bow -> {
+                            val bow = Path().apply {
+                                moveTo(42f,22f); lineTo(31f,15f); lineTo(31f,29f); close()
+                                moveTo(42f,22f); lineTo(53f,15f); lineTo(53f,29f); close()
+                            }
+                            drawPath(bow,rose)
+                            drawCircle(violet,3.5f,point(42f,22f))
+                        }
+                    }
+
                     val dx = when {
                         chosen in setOf(MascotPose.LookAround, MascotPose.Curious, MascotPose.Search) -> sin(a * 2) * 7
                         chosen == MascotPose.Blush -> -4f
@@ -299,6 +325,11 @@ internal fun AstraBot(
                         Expression.Waiting -> repeat(3) { drawCircle(accent,1.7f+sin(a*2-it)*.7f,point(44f+6*it,55f)) }
                         else -> drawArc(accent,10f,160f,false,point(44f,48f),Size(12f,9f),style=Stroke(2.8f,cap=StrokeCap.Round))
                     }
+                    }
+                    if (accessory == RobotAccessory.Glasses) {
+                        ring(36f,42f,10f,accentColor,2f)
+                        ring(64f,42f,10f,accentColor,2f)
+                        stroke(46f,42f,54f,42f,2f,accentColor)
                     }
                     if(renderFace==Expression.Scanning || chosen == MascotPose.Browse) stroke(24f,45f+12*beat,76f,45f+12*beat,2f,accent.copy(.5f))
                 }
@@ -401,7 +432,8 @@ internal fun AstraBot(
 }
 
 @Composable
-internal fun LiveAction(face: Expression, motion: Motion, status: String, model: String, last: MessageActivity?, accentColor: Color = ice) {
+internal fun LiveAction(face: Expression, motion: Motion, status: String, model: String, last: MessageActivity?,
+    accentColor: Color = ice, accessory: RobotAccessory = RobotAccessory.None) {
     val time = clock(true,1600)
     val activityPose = when {
         status.contains("List files", ignoreCase = true) -> MascotPose.Browse
@@ -412,7 +444,7 @@ internal fun LiveAction(face: Expression, motion: Motion, status: String, model:
         color=Color(0xFF201F2B),shape=MaterialTheme.shapes.large) {
         Row(Modifier.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            AstraBot(face,Modifier.size(48.dp), accentColor = accentColor, pose = activityPose)
+            AstraBot(face,Modifier.size(48.dp), accentColor = accentColor, pose = activityPose, accessory = accessory)
             Column(Modifier.weight(1f)) {
                 Text("AstraBot · $model",fontSize=12.sp,color=violet,maxLines=1,overflow=TextOverflow.Ellipsis)
                 AnimatedContent(status,label="Current action") { caption ->

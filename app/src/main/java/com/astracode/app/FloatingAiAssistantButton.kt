@@ -41,6 +41,7 @@ internal fun FloatingAiAssistantButton(
     idleGestures: Boolean = true,
     idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
     accentColor: Color = RobotAccent.Mint.color,
+    accessory: RobotAccessory = RobotAccessory.None,
     onOpenChat: (TransformOrigin) -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier) {
@@ -148,7 +149,7 @@ internal fun FloatingAiAssistantButton(
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     AstraBot(face, Modifier.size(42.dp), announce = false, idle = idleGestures, idleSequence = idleSequence,
-                        accentColor = accentColor)
+                        accentColor = accentColor,accessory = accessory)
                 }
             }
         }

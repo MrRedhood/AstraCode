@@ -304,6 +304,7 @@ internal fun AiChatScreen(
     var showRobotColors by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showMascotStudio by remember(activeWorkspaceId) { mutableStateOf(false) }
     val robotAccent = ui.mascotAccent
+    val robotAccessory = ui.mascotAccessory
     var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var contextReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatContextReceipt?>(null) }
     val decisionMemory = remember(context, activeWorkspaceId) { ProjectDecisionMemory(context, activeWorkspaceId) }
@@ -976,7 +977,7 @@ internal fun AiChatScreen(
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             AstraBot(userBotExpression(null, draftActivity), Modifier.size(92.dp).testTag("astrabot-quick-actions")
-                                 .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color, idle = ui.idleGestures, idleSequence = ui.idleSequence)
+                                 .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color, idle = ui.idleGestures, idleSequence = ui.idleSequence, accessory = robotAccessory)
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 WebChat.entries.forEach { site ->
@@ -995,6 +996,8 @@ internal fun AiChatScreen(
                         latest = !isSending && message.id == messages.lastOrNull()?.id,
                         onBotActions = { if (!opening && !isSending) showBotActions = true },
                         robotAccent = robotAccent.color,
+                        robotAccessory = robotAccessory,
+                        idleSequence = ui.idleSequence,
                         userActivity = draftActivity,
                         idleGestures = ui.idleGestures,
                         showTokens = ui.chatTokens,
@@ -1097,14 +1100,14 @@ internal fun AiChatScreen(
                     if (status != "Preparing request…") motion = shuffle.draw()
                 }
                 LiveAction(expression(status,streaming && !drafting,code,gate.pending != null),
-                    motion,status,if (compare) "Team" else route.modelLabel,liveActions.lastOrNull(), robotAccent.color)
+                    motion,status,if (compare) "Team" else route.modelLabel,liveActions.lastOrNull(), robotAccent.color, robotAccessory)
             }
 
             chatError?.let { message ->
                 Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (activityStatus == "Request failed") AstraBot(Expression.Confused,Modifier.size(40.dp))
+                        if (activityStatus == "Request failed") AstraBot(Expression.Confused,Modifier.size(40.dp),accessory = robotAccessory)
                         Text(message, color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f).heightIn(max = 96.dp)
@@ -1205,7 +1208,7 @@ internal fun AiChatScreen(
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 AstraBot(Expression.Waving, Modifier.size(49.dp), accentColor = robotAccent.color,
-                    pose = MascotPose.TapWake, announce = false)
+                    pose = MascotPose.TapWake, announce = false, accessory = robotAccessory)
                 BotSuggestionPanel(suggestAstraBotAction(
                     busy = isSending || opening || gate.pending != null,
                     lastToolFailed = messages.lastOrNull { it.role == AiConversationRole.ASSISTANT }
@@ -1254,24 +1257,33 @@ internal fun AiChatScreen(
         },
     )
 
-    if (showMascotStudio) MascotStudio(robotAccent.color,ui.idleSequence,
+    if (showMascotStudio) MascotStudio(robotAccent.color,ui.idleSequence,robotAccessory,
         save = { sequence -> settings.save(settings.options.copy(idleSequence = sequence)) }) { showMascotStudio = false }
 
     if (showRobotColors) AlertDialog(
         onDismissRequest = { showRobotColors = false },
         title = { Text("AstraBot accent") },
         text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AstraBot(Expression.Blink, Modifier.size(54.dp), accentColor = robotAccent.color)
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AstraBot(Expression.Blink, Modifier.size(54.dp).testTag("mascot-style-preview-" + robotAccessory.name),
+                    accentColor = robotAccent.color,accessory = robotAccessory)
                 RobotAccent.entries.forEach { option ->
                     TextButton(onClick = {
                         settings.save(settings.options.copy(mascotAccent = option))
                         showRobotColors = false
                     }) { Text(option.label + if (robotAccent == option) " (selected)" else "") }
                 }
+                Text("Accessories",style = MaterialTheme.typography.labelLarge)
+                RobotAccessory.entries.forEach { option ->
+                    TextButton(onClick = { settings.save(settings.options.copy(mascotAccessory = option)) },
+                        modifier = Modifier.testTag("mascot-accessory-" + option.name)) {
+                        Text(option.label + if (robotAccessory == option) " (selected)" else "")
+                    }
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { showRobotColors = false }) { Text("Close") } },
+        confirmButton = { TextButton(onClick = { showRobotColors = false },
+            modifier = Modifier.testTag("close-mascot-style")) { Text("Close") } },
     )
 
     if (showContextInspector) {
@@ -1554,6 +1566,8 @@ private fun ChatMessageItem(
     providerName: String,
     onBotActions: () -> Unit,
     robotAccent: Color,
+    robotAccessory: RobotAccessory,
+    idleSequence: List<IdlePoseBeat>,
     userActivity: UserBotActivity,
     idleGestures: Boolean,
     showTokens: Boolean,
@@ -1606,6 +1620,7 @@ private fun ChatMessageItem(
                 }
                 AstraBot(face, Modifier.size(41.dp).clickable(onClickLabel = "Open AstraBot actions", onClick = onBotActions),
                     active = latest, accentColor = robotAccent, idle = latest && idleGestures,
+                    accessory = robotAccessory, idleSequence = idleSequence,
                     pose = if (face == Expression.Happy) verifiedCelebration(true, message.id.toInt()) else null)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text("AstraBot", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)

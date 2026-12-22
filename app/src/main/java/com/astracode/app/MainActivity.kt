@@ -4973,6 +4973,7 @@ private fun FileManagementScreen(
                 idleGestures = uiOptions.idleGestures,
                 idleSequence = uiOptions.idleSequence,
                 accentColor = uiOptions.mascotAccent.color,
+                accessory = uiOptions.mascotAccessory,
                 activeAi = workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy),
                 onOpenChat = { origin ->
                     aiChatTransformOrigin = origin

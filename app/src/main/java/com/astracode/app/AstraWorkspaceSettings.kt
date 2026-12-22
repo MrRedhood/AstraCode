@@ -25,6 +25,7 @@ internal data class AstraWorkspaceOptions(
     val chatTokens: Boolean = true,
     val idleGestures: Boolean = true,
     val mascotAccent: RobotAccent = RobotAccent.Mint,
+    val mascotAccessory: RobotAccessory = RobotAccessory.None,
     val idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
 )
 
@@ -43,6 +44,7 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
         chatTokens = prefs.getBoolean(key + "tokens",true),
         idleGestures = prefs.getBoolean(key + "idle",true),
         mascotAccent = RobotAccent.read(prefs.getString(accentKey,null)),
+        mascotAccessory = RobotAccessory.read(prefs.getString(key + "accessory",null)),
         idleSequence = idlePoseSequenceDecode(prefs.getString(key + "idle-sequence",null)),
     ))
         private set
@@ -57,7 +59,8 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
             .putInt(key + "scrollback",value.terminalScrollback).putBoolean(key + "keys",value.terminalQuickKeys)
             .putBoolean(key + "tokens",value.chatTokens).putBoolean(key + "idle",value.idleGestures)
             .putString(key + "idle-sequence",idlePoseSequenceEncode(value.idleSequence))
-            .putString(accentKey,value.mascotAccent.name).apply()
+            .putString(accentKey,value.mascotAccent.name)
+            .putString(key + "accessory",value.mascotAccessory.name).apply()
         options = value
     }
 }

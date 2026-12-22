@@ -24,7 +24,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun MascotStudio(accent: Color, saved: List<IdlePoseBeat>, save: (List<IdlePoseBeat>) -> Unit, close: () -> Unit) {
+internal fun MascotStudio(accent: Color, saved: List<IdlePoseBeat>, accessory: RobotAccessory,
+    save: (List<IdlePoseBeat>) -> Unit, close: () -> Unit) {
     var selected by remember { mutableStateOf(MascotPose.TapWake) }
     var playing by remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
     var editing by remember { mutableStateOf(false) }
@@ -51,7 +52,7 @@ internal fun MascotStudio(accent: Color, saved: List<IdlePoseBeat>, save: (List<
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AstraBot(Expression.Blink, Modifier.size(72.dp).testTag("mascot-preview"),
                     active = (if (editing) playingSequence else playing) && !reducedMotion,
-                    accentColor = accent, pose = shown, announce = false)
+                    accentColor = accent, pose = shown, announce = false, accessory = accessory)
                 Column {
                     Text(shown.label, style = MaterialTheme.typography.titleSmall)
                     Text("Preview only. No AI or tools run.")
