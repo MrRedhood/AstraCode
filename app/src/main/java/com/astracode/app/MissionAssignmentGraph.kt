@@ -25,7 +25,7 @@ internal fun missionAssignmentGraph(assignments: List<Assignment>, waves: List<L
         val wave = waves.indexOfFirst { assignment in it }
         check(wave >= 0)
         MissionGraphTask(index,cleaned(assignment.task).filterNot(Char::isISOControl).take(160),
-            cleaned(assignment.role).take(48),assignment.after.sorted(),wave,assignment.paths.size)
+            cleaned(assignment.specialistLabel).take(48),assignment.after.sorted(),wave,assignment.paths.size)
     }
 
 internal fun encodeMissionGraph(tasks: List<MissionGraphTask>): String = JSONArray().apply {

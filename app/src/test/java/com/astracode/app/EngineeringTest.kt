@@ -17,7 +17,10 @@ class EngineeringTest {
 
     @Test fun missionRolesAreBoundedAndOldPlansStillLoad() {
         val plan=org.json.JSONObject("""{"tasks":[{"task":"design","files":["Main.kt"],"role":"Visual designer"},{"task":"test","files":["Test.kt"]}]}""")
-        assertEquals(listOf("Visual designer","Developer"),assignments(plan).map { it.role })
+        val parsed = assignments(plan)
+        assertEquals(listOf("Visual designer","Developer"),parsed.map { it.role })
+        assertEquals(ProjectSpecialty.Tests,parsed[1].specialty)
+        assertEquals("Test specialist",parsed[1].specialistLabel)
     }
 
     @Test fun buildsXmlInDropOrderWithoutInjectingAttributes() {

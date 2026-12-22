@@ -55,7 +55,9 @@ class DevelopmentService : Service() {
 internal data class Assignment(
     val task: String, val paths: List<String>, val after: Set<Int> = emptySet(), val role: String = "Developer",
     val specialty: ProjectSpecialty = ProjectSpecialty.General,
-)
+) {
+    val specialistLabel: String get() = if (specialty == ProjectSpecialty.General) role else specialty.label
+}
 internal fun jsonReply(raw: String) = JSONObject(raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
 internal fun assignments(plan: JSONObject): List<Assignment> {
     val list = plan.getJSONArray("tasks")
@@ -74,7 +76,8 @@ internal fun assignments(plan: JSONObject): List<Assignment> {
         }
         val specialty = assignmentSpecialty(validatedPaths)
         val planRole = row.optString("role").trim().takeIf { it.matches(Regex("""[\p{L}\d][\p{L}\d ._-]{0,47}""")) }
-        val title = if (specialty == ProjectSpecialty.General) planRole ?: specialty.label else specialty.label
+        val title = if (planRole == null) ProjectSpecialty.General.label
+            else if (specialty == ProjectSpecialty.General) planRole else specialty.label
         Assignment(row.getString("task").take(2000), validatedPaths, dependencies, title, specialty)
     }
 }
@@ -463,7 +466,7 @@ $task"""))
                     val pendingWorkers = group.filterNot { assignments.indexOf(it) in validated }
                     val edits = coroutineScope {
                         pendingWorkers.map { part -> async {
-                            status = part.role + " · " + part.paths.joinToString()
+                            status = part.specialistLabel + " · " + part.paths.joinToString()
                             event("Started " + status)
                             val shared = dependencyChanges(assignments, part, stagedBeforeWave)
                                 .joinToString("\n") { AiSecretRedactor.redact(it.diff()).content.take(750) }.take(3600)
@@ -475,11 +478,11 @@ $task"""))
                             }.joinToString("\n")
                             require(source.length <= 44000) { "Split this assignment into smaller files" }
                             val raw = withContext(SpecialistRouting(part.specialty)) {
-                                workerReply((part.role + " · " + part.paths.joinToString()).take(140)) { respond("Implement only your assigned files. Return JSON {\"files\":{\"relative path\":\"full new text\"},\"report\":\"...\"}. No shell commands. Omit unchanged files.\nGoal\n$goal\nPlan\n$strategy\nAssigned\n" +
-                                "Temporary role · " + part.role + "\n" + part.task + "\nDeclared prerequisites’ changes\n$shared\nError\n$failure\nCurrent files\n$source") }
+                                workerReply((part.specialistLabel + " · " + part.paths.joinToString()).take(140)) { respond("Implement only your assigned files. Return JSON {\"files\":{\"relative path\":\"full new text\"},\"report\":\"...\"}. No shell commands. Omit unchanged files.\nGoal\n$goal\nPlan\n$strategy\nAssigned\n" +
+                                "Temporary role · " + part.specialistLabel + "\n" + part.task + "\nDeclared prerequisites’ changes\n$shared\nError\n$failure\nCurrent files\n$source") }
                             }
                             val reply = jsonReply(raw)
-                            event(part.role + " · " + reply.optString("report").take(700))
+                            event(part.specialistLabel + " · " + reply.optString("report").take(700))
                             val proposed = stageAssignment(part, sources, reply.getJSONObject("files"))
                             if (session != null) withContext(NonCancellable) {
                                 workerCheckpoint.withLock {
@@ -488,7 +491,7 @@ $task"""))
                                     saveMission(requireNotNull(mission).copy(
                                         staged = completed.associate { it.path to requireNotNull(it.after) },
                                         validatedWorkers = validated.toSet(),
-                                    ),"Validated worker checkpoint · " + part.role)
+                                    ),"Validated worker checkpoint · " + part.specialistLabel)
                                 }
                             }
                             proposed
