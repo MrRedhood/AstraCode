@@ -49,6 +49,7 @@ internal fun EditorFrame(
         val wide = maxWidth >= 680.dp && !standalone
         val room = maxHeight >= 460.dp
         val canSplit = !standalone && maxWidth >= 900.dp
+        val referenceWidth = (maxWidth * .30f).coerceIn(240.dp, 410.dp)
         val referenceOptions = if (canSplit) splitEditorTabs(comparisonTabs, path) else emptyList()
         val reference = referenceOptions.firstOrNull { it.path == referencePath }
         val showMinimap = reference == null && (wide || (compactMinimap && maxWidth >= 320.dp))
@@ -81,7 +82,7 @@ internal fun EditorFrame(
                                     referencePath = old
                                 },
                                 close = { referencePath = null },
-                                modifier = Modifier.width((maxWidth * .30f).coerceIn(240.dp, 410.dp)).fillMaxHeight(),
+                                modifier = Modifier.width(referenceWidth).fillMaxHeight(),
                             )
                         }
                     }
