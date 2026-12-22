@@ -107,7 +107,10 @@ internal fun metrics(text:String):Map<String,String> {
         "RSS · KiB" to """TOTAL RSS:\s*(\d+)""","Frames" to """Total frames rendered:\s*(\d+)""",
         "Janky" to """Janky frames:\s*([^\n]+)""","P90" to """90th percentile:\s*(\d+ms)""",
         "Start · ms" to """TotalTime:\s*(\d+)""","Crashes in log" to """Crashes-in-buffer\s+(\d+)""")
-    return rules.mapNotNull { (key,pattern) -> Regex(pattern).find(text)?.groupValues?.get(1)?.let { key to it.trim() } }.toMap()
+    val launched = Regex("""(?m)^Status:\s*ok\s*$""",RegexOption.IGNORE_CASE).containsMatchIn(text)
+    return rules.mapNotNull { (key,pattern) ->
+        if (key == "Start · ms" && !launched) null else Regex(pattern).find(text)?.groupValues?.get(1)?.let { key to it.trim() }
+    }.toMap()
 }
 
 internal suspend fun MainActivity.reviewImport(report:String):Boolean = withContext(Dispatchers.Main) {

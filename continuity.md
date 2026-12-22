@@ -379,7 +379,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 36 | Visual Git history | Implemented | Offline local commit graph shows bounded HEAD and existing branch topology, real parent edges and selected commit changes against each parent. Does not fetch or mutate refs. |
 | 37 | Dependency conflict resolver | Partial | BuildProblems.kt and Mission.kt selected dependency diagnosis/retry; no general resolver. |
 | 38 | Automatic project migration | Partial | BuildProfiles.kt and ProjectChecks.kt existing setup/compatibility; no verified migration workflow. |
-| 39 | Integrated performance profiler | Partial | DeviceInspection.kt and Workbench provide device metrics; no full integrated profiler. |
+| 39 | Integrated performance profiler | Partial | The authorized ADB benchmark captures measured memory, CPU, frames and successful launch duration. Local comparisons and explicitly pinned encrypted baselines are isolated by device and app; no streaming tracing or physical device verification. |
 | 40 | Visual debugger | Partial | DeviceInspection.kt and TestBench.kt inspect output; breakpoint/step/locals integration unverified. |
 | 41 | Agent supervisor | Partial | DevelopmentRun.kt and MissionRunner.kt coordinate tasks and limits; not isolated supervision. |
 | 42 | Agent resource manager | Partial | Mission command/token/time limits and dependency waves; chat comparisons enforce a per-workspace concurrency cap and throttle to one request during Battery Saver or low memory. No system-wide CPU reservation or provider cost quota. |

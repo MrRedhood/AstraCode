@@ -197,12 +197,19 @@ internal fun Bench.devicesPage() {
     var labels by remember { mutableStateOf(emptyList<String>()) }
     var files by remember { mutableStateOf(emptyList<String>()) }
     var tab by remember { mutableStateOf("Recorder") }
-    var samples by remember { mutableStateOf(emptyList<Map<String,String>>()) }
     val pkg=get("pkg")
     val serial=get("serial")
+    val target = if (serial.isBlank() || pkg.isBlank()) "" else profileTargetIdentity(serial,pkg)
+    var samples by remember(target) { mutableStateOf(emptyList<Map<String,String>>()) }
+    var baseline by remember(target) { mutableStateOf<ProfileBaseline?>(null) }
+    LaunchedEffect(target) {
+        if (target.isNotBlank()) baseline = withContext(Dispatchers.IO) {
+            runCatching { ProfileBaseline.restore(run.records.read(ProfileBaselineSlot),target) }.getOrNull()
+        }
+    }
     val ready=serial in devices && pkg.isNotBlank()
     LaunchedEffect(Unit) { set("pkg",cfg["pkg"].orEmpty());set("journey",cfg["journey"].orEmpty()) }
-    LaunchedEffect(serial,pkg) { samples=emptyList();labels=emptyList();files=emptyList();report="" }
+    LaunchedEffect(serial,pkg) { labels=emptyList();files=emptyList();report="" }
     Note("Pair test devices in Analyze. Use installed debug apps and test accounts.")
     task("Discover ADB devices") {
         val result=command("adb devices")
@@ -261,7 +268,29 @@ internal fun Bench.devicesPage() {
                         LinearProgressIndicator(progress={ (n/100).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
                     }
                 }
-                Note("CPU can exceed 100% across cores. Crash counts cover recent log entries.")
+                val current = samples.last()
+                val reference = baseline?.values ?: samples.getOrNull(samples.lastIndex-1)
+                if (reference != null) {
+                    SectionHeading(if (baseline == null) "Change from previous sample" else "Change from pinned baseline")
+                    val deltas = profileDeltas(reference,current)
+                    if (deltas.isEmpty()) Note("No comparable reported measurements for this sample.")
+                    deltas.forEach { (name,delta) -> Row { Text(name,Modifier.weight(1f)); Text(delta) } }
+                }
+                task("Pin this sample as baseline",target.isNotBlank() && profileDeltas(current,current).isNotEmpty()) {
+                    val pinned = ProfileBaseline(target,current,System.currentTimeMillis())
+                    withContext(Dispatchers.IO) { records.save(ProfileBaselineSlot,pinned.record()) }
+                    baseline = pinned
+                    "Saved a private baseline for this device and app. Nothing was sent."
+                }
+                if (baseline != null) task("Forget baseline") {
+                    withContext(Dispatchers.IO) {
+                        if (ProfileBaseline.restore(records.read(ProfileBaselineSlot),target) != null)
+                            records.save(ProfileBaselineSlot,emptyMap())
+                    }
+                    baseline = null
+                    "Baseline removed"
+                }
+                Note("CPU can exceed 100% across cores. pp means percentage points. Crash counts cover recent log entries. Comparisons are observations, not diagnoses.")
                 task("Analyze samples with AI") {
                     val stats = samples.joinToString("\n")
                     check(gate.review("Send metrics to ${route.label}?",stats,"Analyze"))
