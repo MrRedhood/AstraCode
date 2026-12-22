@@ -2,6 +2,7 @@ package com.astracode.app
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -14,6 +15,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astracode.buildengine.BuildDiagnostic
@@ -108,20 +115,48 @@ internal fun EditorFrame(
     }
 }
 
+internal fun minimapLineAt(y: Float, height: Float, lines: Int): Int {
+    if (lines <= 1 || !y.isFinite() || !height.isFinite() || height <= 0f) return 1
+    return ((y / height).coerceIn(0f, 1f) * lines).toInt().coerceIn(0, lines - 1) + 1
+}
+
 @Composable
-private fun CodeMap(text: String, caret: Int, jump: (Int) -> Unit) {
+internal fun CodeMap(text: String, caret: Int, jump: (Int) -> Unit) {
     val lines = remember(text) { text.split('\n') }
     val current = remember(text,caret) { text.take(caret.coerceIn(0,text.length)).count { it == '\n' } }
+    var preview by remember(text) { mutableStateOf<Int?>(null) }
     val action by rememberUpdatedState(jump)
-    Canvas(Modifier.width(44.dp).fillMaxHeight().background(Iris.copy(.04f)).testTag("editor-map")
+    Canvas(Modifier.width(48.dp).fillMaxHeight().background(Iris.copy(.04f)).testTag("editor-map")
+        .semantics {
+            contentDescription = "Code minimap"
+            stateDescription = "Line ${current + 1} of ${lines.size}"
+            if (lines.size > 1) {
+                progressBarRangeInfo = ProgressBarRangeInfo((current + 1).toFloat(), 1f..lines.size.toFloat(),
+                    (lines.size - 2).coerceAtMost(10_000))
+                setProgress { position ->
+                    if (!position.isFinite()) false else {
+                        action(kotlin.math.round(position).toInt().coerceIn(1, lines.size))
+                        true
+                    }
+                }
+            }
+        }
         .pointerInput(lines.size) {
-            detectTapGestures { at ->
-                val step = minOf(4.dp.toPx(),size.height.toFloat() / lines.size)
-                action((at.y / step).toInt().coerceIn(0,lines.lastIndex) + 1)
+            detectTapGestures { at -> action(minimapLineAt(at.y, size.height.toFloat(), lines.size)) }
+        }
+        .pointerInput(lines.size) {
+            detectDragGestures(
+                onDragStart = { at -> preview = minimapLineAt(at.y, size.height.toFloat(), lines.size) },
+                onDragEnd = { val selected = preview; preview = null; selected?.let(action) },
+                onDragCancel = { preview = null },
+            ) { change, _ ->
+                change.consume()
+                preview = minimapLineAt(change.position.y, size.height.toFloat(), lines.size)
             }
         }) {
-        val step = minOf(4.dp.toPx(),size.height / lines.size)
-        val stride = (1f / step).toInt().coerceAtLeast(1)
+        if (size.height <= 0f) return@Canvas
+        val step = size.height / lines.size
+        val stride = kotlin.math.ceil(1f / step).toInt().coerceAtLeast(1)
         for (i in lines.indices step stride) {
             val line = lines[i]
             val code = line.trimStart()
@@ -133,9 +168,11 @@ private fun CodeMap(text: String, caret: Int, jump: (Int) -> Unit) {
                 else -> Lilac
             }
             val start = minOf(line.length - code.length,26) * size.width / 84f
-            drawLine(tint.copy(.7f),Offset(start,i*step),
-                Offset(minOf(size.width - 2,start + code.length * size.width / 84f),i*step),1.2f)
+            val y = (i + .5f) * step
+            drawLine(tint.copy(.7f), Offset(start,y),
+                Offset(minOf(size.width - 2,start + code.length * size.width / 84f),y), 1.2f)
         }
-        drawLine(Color.White,Offset(0f,current*step),Offset(size.width,current*step),2f)
+        val markerY = ((preview?.minus(1) ?: current) + .5f) * step
+        drawLine(Color.White, Offset(0f,markerY), Offset(size.width,markerY), 2f)
     }
 }
