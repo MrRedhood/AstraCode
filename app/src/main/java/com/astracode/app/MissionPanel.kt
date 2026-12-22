@@ -37,20 +37,16 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     }
     SectionHeading("Mission")
     if (state != null) {
-        val completed = state.phase == MissionPhase.DONE
-        val label = when {
-            completed -> "Verified"
-            run.missionRunning -> state.phase.title
-            else -> "Paused · " + state.phase.title
-        }
+        val verified = missionCompletionVerified(state)
+        val label = missionPanelLabel(state,run.missionRunning)
         Surface(shape = MaterialTheme.shapes.medium,color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Column(Modifier.padding(14.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("$label · ${state.spec.target.title}",style = MaterialTheme.typography.titleMedium)
                 Text(state.request.take(300),maxLines = 4)
                 LinearProgressIndicator(progress = { state.phase.ordinal.toFloat()/MissionPhase.DONE.ordinal },modifier = Modifier.fillMaxWidth())
                 Note("Pass ${state.pass+1} · ${state.calls} model calls · ${state.commands} commands · ≈${state.tokens} text tokens")
-                MissionAssignmentGraphPanel(state,run.missionRunning)
-                if (missionCompletionVerified(state)) run.missionVerifiedAt?.let { at ->
+                MissionAssignmentGraphPanel(state,run.missionRunning,mascotOptions)
+                if (verified) run.missionVerifiedAt?.let { at ->
                     VerifiedAstraBotBadge("Mission checks completed",at,mascotOptions)
                 }
                 Column(Modifier.testTag("mission-verified-checks")) {
@@ -61,7 +57,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                     Text(state.evidence.takeLast(if (expanded) 48 else 2).joinToString("\n\n"),style = MaterialTheme.typography.bodySmall)
                 }
                 if (state.evidence.size > 2) TextButton({ expanded = !expanded }) { Text(if (expanded) "Collapse" else "Show evidence") }
-                if (completed && state.spec.android) {
+                if (verified && state.spec.android) {
                     Note("Preview or export the verified debug output here. Release signing is separate.")
                     state.artifacts.forEach { (path,sha) -> key(path,sha) {
                         ArtifactExport(run,owner,path,sha,idle)
@@ -179,4 +175,11 @@ private fun ArtifactExport(run: DevelopmentRun, owner: CoroutineScope, path: Str
             },
             confirmButton = { TextButton({ preview = null }) { Text("Close") } })
     }
+}
+
+internal fun missionPanelLabel(state: MissionState, live: Boolean): String = when {
+    missionCompletionVerified(state) -> "Verified"
+    state.phase == MissionPhase.DONE -> "Completed · review evidence"
+    live -> state.phase.title
+    else -> "Paused · " + state.phase.title
 }

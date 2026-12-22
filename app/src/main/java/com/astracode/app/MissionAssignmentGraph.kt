@@ -2,13 +2,17 @@ package com.astracode.app
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.astracode.ui.theme.LocalAppearance
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -56,9 +60,39 @@ internal fun missionGraphStatus(task: MissionGraphTask, state: MissionState, liv
     else -> "Queued"
 }
 
+internal data class MissionAgentActivity(val expression: Expression, val label: String)
+
+internal fun missionAgentActivity(state: MissionState, live: Boolean): MissionAgentActivity? {
+    if (state.assignmentGraph.isEmpty()) return null
+    val validated = state.assignmentGraph.count { it.ordinal in state.validatedWorkers }
+    val all = state.assignmentGraph.size
+    val current = state.assignmentGraph.count { task ->
+        task.ordinal !in state.validatedWorkers && task.wave == state.wave &&
+            task.after.all { (it - 1) in state.validatedWorkers }
+    }
+    val inWave = state.phase == MissionPhase.IMPLEMENT && current > 0
+    return when {
+        inWave && live -> MissionAgentActivity(Expression.Team, "$validated / $all proposals validated · current wave: $current")
+        inWave -> MissionAgentActivity(Expression.Waiting, "$validated / $all proposals validated · waiting to resume")
+        else -> MissionAgentActivity(Expression.Reading, "$validated / $all proposals validated · separate from build verification")
+    }
+}
+
 @Composable
-internal fun MissionAssignmentGraphPanel(state: MissionState, live: Boolean) {
+internal fun MissionAssignmentGraphPanel(
+    state: MissionState, live: Boolean, workspaceUi: AstraWorkspaceOptions = AstraWorkspaceOptions(),
+) {
     if (state.assignmentGraph.isEmpty()) return
+    missionAgentActivity(state, live)?.let { activity ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (LocalAppearance.current.assistant) AstraBot(
+                activity.expression, Modifier.size(35.dp), active = live && activity.expression == Expression.Team,
+                accentColor = workspaceUi.mascotAccent.color, announce = false,
+                accessory = workspaceUi.mascotAccessory,
+            )
+            Text(activity.label, style = MaterialTheme.typography.bodySmall)
+        }
+    }
     var open by remember(state.identity,state.pass) { mutableStateOf(false) }
     TextButton(onClick = { open = !open },modifier = Modifier.testTag("mission-dependency-graph")) {
         Text((if (open) "Hide" else "Show") + " task dependencies (" + state.assignmentGraph.size + ")")

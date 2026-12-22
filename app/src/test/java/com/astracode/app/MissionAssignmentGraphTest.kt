@@ -17,4 +17,16 @@ class MissionAssignmentGraphTest {
         assertEquals("Ready to resume",missionGraphStatus(graph[1],restored,false))
         assertTrue(requireNotNull(MissionState.restore(initial.snapshot() - "assignmentGraph")).assignmentGraph.isEmpty())
     }
+
+    @Test fun mascotDescribesReadinessAndDoesNotTreatProposalsAsVerifiedBuild() {
+        val tasks = listOf(Assignment("Build data", listOf("Data.kt")), Assignment("Build UI", listOf("Ui.kt"), setOf(1)))
+        val graph = missionAssignmentGraph(tasks, assignmentWaves(tasks, 2))
+        val initial = MissionState(MissionSpec(), "Goal", "id", phase = MissionPhase.IMPLEMENT, assignmentGraph = graph)
+        assertEquals(MissionAgentActivity(Expression.Team, "0 / 2 proposals validated · current wave: 1"), missionAgentActivity(initial, true))
+        val paused = initial.copy(wave = 1, validatedWorkers = setOf(0))
+        assertEquals(Expression.Waiting, missionAgentActivity(paused, false)?.expression)
+        val legacy = initial.copy(phase = MissionPhase.DONE, validatedWorkers = setOf(0, 1))
+        assertEquals(Expression.Reading, missionAgentActivity(legacy, false)?.expression)
+        assertEquals("Completed · review evidence", missionPanelLabel(legacy, false))
+    }
 }

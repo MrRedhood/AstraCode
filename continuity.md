@@ -346,7 +346,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 3 | Voice conversations | Partial | Chat dictates the draft using Android speech recognition, and assistant messages can be read aloud with an installed offline text-to-speech voice. Manual turns, no automatic two-way session; speech volume and voice data are device-dependent. |
 | 4 | Floating AstraBot | Implemented | The character shares workspace accent and idle sequences with chat, supports clamped long-press drag, restores its position across recreation, and exposes accessible move and reset actions. |
 | 5 | Robot customization | Implemented | Workspace accent, explicit accessories, and editable expression sequences persist across chat, floating and mini-editor AstraBot. No arbitrary drawing or script execution. |
-| 6 | Robot-to-agent interaction | Partial | AstraBot shows actual queued, assigned, received and failed team handoffs, with typed persisted evidence instead of inferring outcomes from captions. Mission-to-agent communications are not visualized here. |
+| 6 | Robot-to-agent interaction | Partial | Chat shows typed queued, assigned, received and failed team handoffs. Develop shows the active Mission’s actual wave/readiness and count of validated worker proposals beside AstraBot, without inferring a build passed. No cross-workspace agent messenger. |
 | 7 | Mini robot mode | Implemented | An opt-in workspace editor setting docks a compact animated AstraBot, shows local editing and active work states, respects reduced motion, and opens the real chat without a provider requirement. |
 | 8 | Achievement animations | Implemented | AstraBot badges follow explicit successful Gradle results and completed Mission checks, including bug-fix goals. Failed, cancelled, partial, and unverified outcomes cannot trigger celebration. |
 | 9 | Smart suggestions | Implemented | Offline context-sensitive shortcuts review the last failed action, draft a non-mutating review of the active file, or open workspace tasks; never runs a tool or sends a message. |
@@ -478,7 +478,7 @@ Status labels are summarized in this document’s feature ledger. This map expla
 3. **Voice conversations** (Partial): In Chat, Dictate inserts Android speech recognition into the draft. Send it, then open the assistant reply’s Message options → Read aloud offline. Requires an installed offline Android voice, with manual turns and no continuous session.
 4. **Floating AstraBot** (Implemented): Long-press and drag the floating AstraBot. Accessibility actions move to corners or reset position.
 5. **Robot customization** (Implemented): Chat → AstraBot → Customize AstraBot. Pick accent and an accessory; idle sequence editing is in Animation studio.
-6. **Robot-to-agent interaction** (Partial): Chat → compare model agents. AstraBot's team strip shows actual assigned, received and failed replies; it is not a global agent messenger.
+6. **Robot-to-agent interaction** (Partial): In Chat, a comparison team shows actual provider handoff progress. In Develop → Mission, AstraBot distinguishes current wave, paused work and validated proposals from separate verified build evidence.
 7. **Mini robot mode** (Implemented): Settings → Editor → Mini AstraBot in editor, then open a file and tap the small character to open Chat.
 8. **Achievement animations** (Implemented): Successful Gradle commands and completed, evidenced Missions show AstraBot badges. Merely streaming or printing “success” cannot trigger them.
 9. **Smart suggestions** (Implemented): Chat → AstraBot actions → Suggested next. It may open tool activity or Tasks, or fill a blank review draft without sending.
@@ -547,3 +547,5 @@ Status labels are summarized in this document’s feature ledger. This map expla
 - **Phone build integrity**: Returned archives with unreadable/corrupt entries or missing/empty manifests are rejected. The ZIP integrity check is separate from Android's signature installation decision.
 
 Manual and opt-in daily maintenance scans now keep up to 12 encrypted workspace source count snapshots. They contain only timestamps and counts, not source text or file paths, and compare two observations. Source trends are not substitute test results.
+
+Mission completion wording and artifact export only claim verification when actual build/test and target-required evidence exists. Historical or incomplete state without that evidence is labeled for review, not animated as a success.
