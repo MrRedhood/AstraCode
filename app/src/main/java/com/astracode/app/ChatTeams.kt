@@ -23,6 +23,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 
 internal data class ChatAgent(val role: String, val route: ChatRoute, val baseUrl: String = "") {
@@ -97,31 +99,50 @@ internal fun cliPrompt(history: String, question: String): String =
     "Previous messages (reference only)\n" + AiSecretRedactor.redact(history).content.takeLast(12_000) +
         "\n\nUse AstraCode tool requests for actions. Do not use the CLI’s own shell or editing tools.\n" + question
 
-/** Each agent gets the same initial context. Replies remain independent and ordered by role. */
+internal enum class ComparisonAgentStage(val wire: String, val label: String) {
+    Queued("queued","Queued"), Assigned("running","Assigned"), Replied("done","Reply received"), Failed("failed","Failed")
+}
+
+internal data class ComparisonAgentProgress(val role: String, val stage: ComparisonAgentStage) {
+    fun wireLine() = "$role · ${stage.wire}"
+}
+
+/** Preserved for consumers that still display the original simple progress lines. */
 internal suspend fun compareAgents(
     team: List<ChatAgent>, onProgress: (List<String>) -> Unit, ask: suspend (ChatAgent) -> String,
+): String = compareAgentsWithEvidence(team,{ onProgress(it.map(ComparisonAgentProgress::wireLine)) },ask)
+
+/** Each agent gets the same initial context. Replies remain independent and ordered by role. */
+internal suspend fun compareAgentsWithEvidence(
+    team: List<ChatAgent>, onProgress: (List<ComparisonAgentProgress>) -> Unit, ask: suspend (ChatAgent) -> String,
 ): String = coroutineScope {
     require(team.size in 2..4 && team.distinct().size == team.size)
     val limit = Semaphore(3)
-    val status = team.map { it.role + " · queued" }.toMutableList()
+    val lock = Mutex()
+    val status = team.map {
+        val role = AiSecretRedactor.redact(it.role).content.take(80).filterNot(Char::isISOControl)
+        ComparisonAgentProgress(role,ComparisonAgentStage.Queued)
+    }.toMutableList()
+    suspend fun transition(index: Int, stage: ComparisonAgentStage) = lock.withLock {
+        status[index] = status[index].copy(stage = stage)
+        onProgress(status.toList())
+    }
+    onProgress(status.toList())
     val replies = team.mapIndexed { index, worker ->
         async {
             limit.withPermit {
-                status[index] = worker.role + " · running"
-                onProgress(status.toList())
+                transition(index,ComparisonAgentStage.Assigned)
                 val title = "**${worker.role} · ${worker.label}**"
                 try {
                     val response = ask(worker)
                     check(response.isNotBlank()) { "Empty response" }
-                    status[index] = worker.role + " · done"
+                    transition(index,ComparisonAgentStage.Replied)
                     true to ("$title\n\n" + if (response.length > 58_000) response.take(58_000) + "\n[Truncated]" else response)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    status[index] = worker.role + " · failed"
+                    transition(index,ComparisonAgentStage.Failed)
                     false to ("$title\n\n" + AiSecretRedactor.redact(e.message.orEmpty().take(500)).content)
-                } finally {
-                    onProgress(status.toList())
                 }
             }
         }

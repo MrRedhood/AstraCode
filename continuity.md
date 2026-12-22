@@ -346,7 +346,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 3 | Voice conversations | Partial | AiChatScreen speech input; no bidirectional session. |
 | 4 | Floating AstraBot | Implemented | The character shares workspace accent and idle sequences with chat, supports clamped long-press drag, restores its position across recreation, and exposes accessible move and reset actions. |
 | 5 | Robot customization | Implemented | Workspace accent, explicit accessories, and editable expression sequences persist across chat, floating and mini-editor AstraBot. No arbitrary drawing or script execution. |
-| 6 | Robot-to-agent interaction | Partial | AstraBot Team expression and ChatTeams.kt role state; no agent message animation. |
+| 6 | Robot-to-agent interaction | Partial | AstraBot shows actual queued, assigned, received and failed team handoffs, with typed persisted evidence instead of inferring outcomes from captions. Mission-to-agent communications are not visualized here. |
 | 7 | Mini robot mode | Implemented | An opt-in workspace editor setting docks a compact animated AstraBot, shows local editing and active work states, respects reduced motion, and opens the real chat without a provider requirement. |
 | 8 | Achievement animations | Implemented | AstraBot badges follow explicit successful Gradle results and completed Mission checks, including bug-fix goals. Failed, cancelled, partial, and unverified outcomes cannot trigger celebration. |
 | 9 | Smart suggestions | Implemented | Offline context-sensitive shortcuts review the last failed action, draft a non-mutating review of the active file, or open workspace tasks; never runs a tool or sends a message. |

@@ -358,6 +358,7 @@ internal fun AiChatScreen(
     var activityStatus by remember { mutableStateOf("") }
     val liveActions = remember(activeWorkspaceId) { androidx.compose.runtime.mutableStateListOf<MessageActivity>() }
     var activityEvents by remember { mutableStateOf(emptyList<String>()) }
+    var agentProgress by remember(activeWorkspaceId) { mutableStateOf(emptyList<ComparisonAgentProgress>()) }
     var usage by remember { mutableStateOf<AiTokenUsage?>(null) }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -401,6 +402,7 @@ internal fun AiChatScreen(
         workers = emptyList()
         usage = null
         activityEvents = emptyList()
+        agentProgress = emptyList()
         activityStatus = ""
         currentThread = thread
         contextReceipt = null
@@ -466,6 +468,7 @@ internal fun AiChatScreen(
         activityStatus = ""
         workers = emptyList()
         activityEvents = emptyList()
+        agentProgress = emptyList()
         preferences.edit().remove("active_ai_thread_" + activeWorkspaceId).apply()
         scope.launch { drawerState.close() }
     }
@@ -635,6 +638,7 @@ internal fun AiChatScreen(
         activityStatus = "Preparing request…"
         motion = shuffle.draw()
         activityEvents = emptyList()
+        agentProgress = emptyList()
         usage = null
         updateDraft("")
         liveActions.clear()
@@ -805,7 +809,10 @@ internal fun AiChatScreen(
             val teamReplies = mutableMapOf<ChatAgent,String>()
             val comparison = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
                 activityStatus = "Comparing " + team.size + " agents"
-                compareAgents(team, { activityEvents = it }) { worker ->
+                compareAgentsWithEvidence(team, { changed ->
+                    agentProgress = changed
+                    activityEvents = changed.map(ComparisonAgentProgress::wireLine)
+                }) { worker ->
                     reply(worker.route, worker.baseUrl, "Respond independently as " + worker.role +
                         ". Inspect read-only. Propose changes without applying them, running commands or delegating.\n" + question,
                         false, worker.role)
@@ -841,8 +848,9 @@ internal fun AiChatScreen(
                     content = response,
                     usage = usage,
                     agentUsage = comparedUsage.toList(),
-                    activity = trace.snapshot() + completed + if (team.isEmpty()) emptyList() else activityEvents.map {
-                        MessageActivity(ActivityKind.TASK, it, succeeded = it.endsWith(" · done"))
+                    activity = trace.snapshot() + completed + if (team.isEmpty()) emptyList() else agentProgress.map {
+                        MessageActivity(ActivityKind.TASK, it.wireLine(),
+                            succeeded = it.stage == ComparisonAgentStage.Replied, operationLabel = "Comparison agent")
                     },
                     providerId = actualId,
                     modelId = actualModel,
@@ -1108,6 +1116,7 @@ internal fun AiChatScreen(
                 }
                 LiveAction(expression(status,streaming && !drafting,code,gate.pending != null),
                     motion,status,if (compare) "Team" else route.modelLabel,liveActions.lastOrNull(), robotAccent.color, robotAccessory)
+                if (agentProgress.isNotEmpty()) AstraBotTeamStrip(agentProgress,robotAccent.color,robotAccessory)
             }
 
             chatError?.let { message ->
