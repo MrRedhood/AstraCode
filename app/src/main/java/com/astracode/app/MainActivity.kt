@@ -4397,891 +4397,899 @@ private fun FileManagementScreen(
         if (!aiBusy) showAiChat = false
     }
 
-    Box(Modifier.fillMaxSize()) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.systemBars,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        // Reserve the tab bar's measured height so notices never intercept its taps.
-        bottomBar = {
-            if (openedFile == null && selectedDocument == null) {
-                AstraCodeBottomNav(activeMainScreen, ::navigate,
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+    val workspaceContent: @Composable () -> Unit = {
+        Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.systemBars,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            // Reserve the tab bar's measured height so notices never intercept its taps.
+            bottomBar = {
+                if (openedFile == null && selectedDocument == null) {
+                    AstraCodeBottomNav(activeMainScreen, ::navigate,
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                    )
+                }
+            },
+        ) { padding ->
+            Sky(Modifier.fillMaxWidth().height(if (home) 203.dp else 98.dp), planet = home)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                AppTopBar(
+                    navigate = ::navigate,
+                    openedFile = selectedDocument?.name ?: openedFile,
+                    dirty = !standaloneDocumentLoading &&
+                        (openedFile != null || selectedDocument != null) && editorText != savedText,
+                    canSave = !standaloneDocumentLoading && selectedDocument?.writable != false,
+                    onBack = {
+                        if (selectedDocument != null) {
+                            requestNavigation(onCloseStandaloneDocument)
+                        } else if (openedFile != null) {
+                            openedFile = null
+                        } else if (currentDirectory.isNotEmpty()) {
+                            currentDirectory = parentPath(currentDirectory)
+                            refreshKey++
+                        }
+                    },
+                    onSave = ::saveFile,
+                    onOpenEditorDrawer = {
+                        showWorkspaceTree = false
+                        homeMenu()
+                    },
+                    onSearch = { navigate(Destination.SEARCH) },
+                    onOpenWorkspaceTree = {
+                        showEditorDrawer = false
+                        showWorkspaceTree = true
+                    },
                 )
-            }
-        },
-    ) { padding ->
-        Sky(Modifier.fillMaxWidth().height(if (home) 203.dp else 98.dp), planet = home)
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            AppTopBar(
-                navigate = ::navigate,
-                openedFile = selectedDocument?.name ?: openedFile,
-                dirty = !standaloneDocumentLoading &&
-                    (openedFile != null || selectedDocument != null) && editorText != savedText,
-                canSave = !standaloneDocumentLoading && selectedDocument?.writable != false,
-                onBack = {
-                    if (selectedDocument != null) {
-                        requestNavigation(onCloseStandaloneDocument)
-                    } else if (openedFile != null) {
-                        openedFile = null
-                    } else if (currentDirectory.isNotEmpty()) {
-                        currentDirectory = parentPath(currentDirectory)
-                        refreshKey++
-                    }
-                },
-                onSave = ::saveFile,
-                onOpenEditorDrawer = {
-                    showWorkspaceTree = false
-                    homeMenu()
-                },
-                onSearch = { navigate(Destination.SEARCH) },
-                onOpenWorkspaceTree = {
-                    showEditorDrawer = false
-                    showWorkspaceTree = true
-                },
-            )
-            if (!home) Divider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+                if (!home) Divider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
 
-            if (openedFile != null || selectedDocument != null) {
-                if (selectedDocument != null && standaloneDocumentLoading) {
-                    StandaloneDocumentLoadingPanel(selectedDocument.name)
-                } else if (selectedDocument == null && activeEditorTab?.isLoading == true) {
-                    StandaloneDocumentLoadingPanel(fileName(openedFile.orEmpty()))
-                } else {
-                    val panelDocumentId = selectedDocument?.id
-                    val panelPath = selectedDocument?.name ?: openedFile.orEmpty()
-                    val panelKey = panelDocumentId?.let { "document:$it" } ?: "workspace:$panelPath"
-                    EditorFrame(panelPath, editorText, editorCaretTextIndex, selectedDocument != null,
-                        terminalOutput, buildOutput, buildDiagnostics, ::openBuildProblem, ::navigate,
-                        jump = { goToLineRequest = SourceJump(panelPath, it, documentId = panelDocumentId) },
-                        sourceTools = { studioPage = StudioPage.SOURCE },
-                        explorer = { key(refreshKey) { renderTree(true) } }) {
-                        key(panelKey) {
-                        AstraScreenDesign(designStore[DesignScreen.Editor]) { EditorPanel(
-                            shelf = shelf,
-                            design = designStore[DesignScreen.Editor],
-                            tabSpaces = uiOptions.tabSpaces,
+                if (openedFile != null || selectedDocument != null) {
+                    if (selectedDocument != null && standaloneDocumentLoading) {
+                        StandaloneDocumentLoadingPanel(selectedDocument.name)
+                    } else if (selectedDocument == null && activeEditorTab?.isLoading == true) {
+                        StandaloneDocumentLoadingPanel(fileName(openedFile.orEmpty()))
+                    } else {
+                        val panelDocumentId = selectedDocument?.id
+                        val panelPath = selectedDocument?.name ?: openedFile.orEmpty()
+                        val panelKey = panelDocumentId?.let { "document:$it" } ?: "workspace:$panelPath"
+                        EditorFrame(panelPath, editorText, editorCaretTextIndex, selectedDocument != null,
+                            terminalOutput, buildOutput, buildDiagnostics, ::openBuildProblem, ::navigate,
+                            jump = { goToLineRequest = SourceJump(panelPath, it, documentId = panelDocumentId) },
                             sourceTools = { studioPage = StudioPage.SOURCE },
-                            path = panelPath,
-                            text = editorText,
-                            readOnly = replacingOldestTab || selectedDocument?.writable == false,
-                            tabs = if (selectedDocument == null) editorTabs else emptyList(),
-                            onSelectTab = { path -> openFile(path) },
-                            onCloseTab = ::requestCloseEditorTab,
-                            onTextChange = { newText ->
-                                val sameDocument = if (panelDocumentId != null) {
-                                    selectedDocument?.id == panelDocumentId
+                            explorer = { key(refreshKey) { renderTree(true) } }) {
+                            key(panelKey) {
+                            AstraScreenDesign(designStore[DesignScreen.Editor]) { EditorPanel(
+                                shelf = shelf,
+                                design = designStore[DesignScreen.Editor],
+                                tabSpaces = uiOptions.tabSpaces,
+                                sourceTools = { studioPage = StudioPage.SOURCE },
+                                path = panelPath,
+                                text = editorText,
+                                readOnly = replacingOldestTab || selectedDocument?.writable == false,
+                                tabs = if (selectedDocument == null) editorTabs else emptyList(),
+                                onSelectTab = { path -> openFile(path) },
+                                onCloseTab = ::requestCloseEditorTab,
+                                onTextChange = { newText ->
+                                    val sameDocument = if (panelDocumentId != null) {
+                                        selectedDocument?.id == panelDocumentId
+                                    } else {
+                                        selectedDocument == null && openedFile == panelPath
+                                    }
+                                    if (sameDocument) updateCurrentEditorText(panelPath, newText).also { changed ->
+                                        if (changed) botEditorActivity++
+                                    } else false
+                                },
+                                onTextEdit = { start, end, replacement ->
+                                    val sameDocument = if (panelDocumentId != null) {
+                                        selectedDocument?.id == panelDocumentId
+                                    } else {
+                                        selectedDocument == null && openedFile == panelPath
+                                    }
+                                    if (sameDocument) {
+                                        updateCurrentEditorRange(panelPath, start, end, replacement)
+                                    } else {
+                                        null
+                                    }
+                                },
+                                onHistoryAction = { redo ->
+                                    val sameDocument = if (panelDocumentId != null) {
+                                        selectedDocument?.id == panelDocumentId
+                                    } else {
+                                        selectedDocument == null && openedFile == panelPath
+                                    }
+                                    if (sameDocument) updateCurrentEditorHistory(panelPath, redo) else null
+                                },
+                                onCaretChanged = { textIndex -> editorCaretTextIndex = textIndex },
+                                onLspAction = { findReferences ->
+                                    if (findReferences) requestLspReferences() else requestLspDefinition()
+                                },
+                                lspCompletionSuggestions = if (
+                                    selectedDocument == null && panelPath == lspDocumentPath
+                                ) {
+                                    lspCompletionSuggestions
                                 } else {
-                                    selectedDocument == null && openedFile == panelPath
-                                }
-                                if (sameDocument) updateCurrentEditorText(panelPath, newText).also { changed ->
-                                    if (changed) botEditorActivity++
-                                } else false
-                            },
-                            onTextEdit = { start, end, replacement ->
-                                val sameDocument = if (panelDocumentId != null) {
-                                    selectedDocument?.id == panelDocumentId
-                                } else {
-                                    selectedDocument == null && openedFile == panelPath
-                                }
-                                if (sameDocument) {
-                                    updateCurrentEditorRange(panelPath, start, end, replacement)
-                                } else {
-                                    null
-                                }
-                            },
-                            onHistoryAction = { redo ->
-                                val sameDocument = if (panelDocumentId != null) {
-                                    selectedDocument?.id == panelDocumentId
-                                } else {
-                                    selectedDocument == null && openedFile == panelPath
-                                }
-                                if (sameDocument) updateCurrentEditorHistory(panelPath, redo) else null
-                            },
-                            onCaretChanged = { textIndex -> editorCaretTextIndex = textIndex },
-                            onLspAction = { findReferences ->
-                                if (findReferences) requestLspReferences() else requestLspDefinition()
-                            },
-                            lspCompletionSuggestions = if (
-                                selectedDocument == null && panelPath == lspDocumentPath
-                            ) {
-                                lspCompletionSuggestions
-                            } else {
-                                emptyList()
-                            },
-                            onSave = ::saveFile,
-                            fontSizeSp = editorFontSize,
-                            wordWrapEnabled = editorWordWrap,
-                            onWordWrapChanged = { enabled ->
-                                editorPreferences.edit().putBoolean("word_wrap", enabled).apply()
-                            },
-                            goToLineRequest = goToLineRequest?.takeIf {
-                                it.path == panelPath && it.documentId == panelDocumentId
-                            },
-                            onGoToLineConsumed = { goToLineRequest = null },
-                        ) }
+                                    emptyList()
+                                },
+                                onSave = ::saveFile,
+                                fontSizeSp = editorFontSize,
+                                wordWrapEnabled = editorWordWrap,
+                                onWordWrapChanged = { enabled ->
+                                    editorPreferences.edit().putBoolean("word_wrap", enabled).apply()
+                                },
+                                goToLineRequest = goToLineRequest?.takeIf {
+                                    it.path == panelPath && it.documentId == panelDocumentId
+                                },
+                                onGoToLineConsumed = { goToLineRequest = null },
+                            ) }
+                            }
                         }
                     }
+                } else {
+                    when (activeMainScreen) {
+                        Screen.Editor -> EditorWelcomeScreen(
+                            markPosition = { markBounds = it },
+                            recent = editorTabs.asReversed().filterNot { it.isLoading }.map { it.path },
+                            onResume = { openWorkspaceEditorPath(it) },
+                            onNewFile = {
+                                newItemParentDirectory = currentDirectory
+                                newFileName = ""
+                                showNewFileDialog = true
+                            },
+                            onNewProject = {
+                                projectStarter = ProjectStarter.EMPTY
+                                newWorkspaceName = ""
+                                showCreateWorkspaceDialog = true
+                            },
+                            modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
+                            displayName = displayName, webChat = homeRoute.web != null, model = if (homeRoute.model.isBlank()) homeRoute.label else homeRoute.model,
+                            prompt = homeText, onPrompt = { homeText = it.take(96_000) },
+                            onAttach = { homeAttachment.launch(arrayOf("*/*")) },
+                            onContinue = ::continueInChat,
+                            navigate = ::navigate, projects = drawerWorkspaces,
+                            onSelectProject = { item ->
+                                if (item.isActive) navigate(Destination.PROJECTS)
+                                else requestWorkspaceSwitch {
+                                    when (item.kind) {
+                                        WorkspaceKind.Private -> onSelectPrivateWorkspace()
+                                        WorkspaceKind.Managed -> managedWorkspaceFolders.firstOrNull { it.id == item.id }?.let(onSelectManagedWorkspace)
+                                        WorkspaceKind.RemoteBookmark -> savedWorkspaceFolders.firstOrNull { it.id == item.id }?.let(onSelectSavedWorkspace)
+                                        WorkspaceKind.Active -> Unit
+                                    }
+                                }
+                            },
+                            onOpenExternalFile = { requestNavigation(onOpenStandaloneFile) },
+                            onWorkspaces = { showWorkspaceManager = true },
+                        )
+                        Screen.Files -> AstraScreenDesign(designStore[DesignScreen.Explorer]) { FilesScreen(
+                            navigate = ::navigate,
+                            design = designStore[DesignScreen.Explorer],
+                            defaultOrder = uiOptions.explorerSort,
+                            showDotfiles = uiOptions.explorerDotfiles,
+                            modifier = Modifier.weight(1f),
+                            rootName = workspaceDisplayName,
+                            currentDirectory = currentDirectory,
+                            storageLabel = when {
+                                storage.storageType == WorkspaceStorageType.DOCUMENT_TREE ->
+                                    "External storage · provider-managed"
+                                activeWorkspaceId.startsWith("managed-") -> "App-managed workspace"
+                                else -> "Private app workspace"
+                            },
+                            items = entries.map { it.toAtelierFileItem(folderCounts[it.path]) },
+                            expanded = expandedFolders,
+                            setExpanded = { expandedFolders = it },
+                            revision = activeWorkspaceId to refreshKey,
+                            loadBranch = { directory ->
+                                storage.listDirectory(directory).filterNot { WorkspaceSafety.isReservedPath(it.path) }
+                                    .map { it.toAtelierFileItem(null) }
+                            },
+                            selectedPaths = selectedPaths,
+                            selectionMode = selectionMode,
+                            savedWorkspaceCount = savedWorkspaceFolders.size,
+                            onAddWorkspace = { requestWorkspaceSwitch(onAddWorkspace) },
+                            onManageWorkspaces = { showWorkspaceManager = true },
+                            onNewFile = {
+                                newItemParentDirectory = currentDirectory
+                                newFileName = ""
+                                showNewFileDialog = true
+                            },
+                            onNewFolder = {
+                                newItemParentDirectory = currentDirectory
+                                newFolderName = ""
+                                showNewFolderDialog = true
+                            },
+                            onOpenStandaloneFile = { requestNavigation(onOpenStandaloneFile) },
+                            onManageSavedDocuments = { showSavedDocuments = true },
+                            onOpenSafetyTools = {
+                                recoveryOnly = false
+                                showWorkspaceSafety = true
+                            },
+                            onSelectionModeChanged = { enabled ->
+                                selectionMode = enabled
+                                if (!enabled) selectedPaths = emptySet()
+                            },
+                            onToggleSelection = { path, checked ->
+                                selectedPaths = if (checked) selectedPaths + path else selectedPaths - path
+                            },
+                            onBulkAction = { kind ->
+                                bulkActionKind = kind
+                                bulkInput = when (kind) {
+                                    "zip" -> "archive.zip"
+                                    "copy", "move" -> parentPath(currentDirectory)
+                                    else -> ""
+                                }
+                            },
+                            onOpenEntry = ::openWorkspaceEntry,
+                            onInspectEntry = { inspectExplorerItem(it, false) },
+                            onLongPressEntry = { inspectExplorerItem(it, true) },
+                            onGoUp = {
+                                requestNavigation {
+                                    selectionMode = false
+                                    selectedPaths = emptySet()
+                                    currentDirectory = parentPath(currentDirectory)
+                                    refreshKey++
+                                }
+                            },
+                        ) }
+
+                        Screen.Search -> SearchScreen(
+                            modifier = Modifier.weight(1f),
+                            hits = searchResults,
+                            busy = searchBusy,
+                            statusMessage = searchMessage,
+                            duplicates = duplicateGroups,
+                            duplicatesScanned = duplicatesScanned,
+                            skippedDuplicateFiles = skippedDuplicateFiles,
+                            preview = searchPreview,
+                            onSearch = { query, extension, minimumBytes, maximumBytes, includeHidden ->
+                                val requestedStorage = storage
+                                searchBusy = true
+                                searchMessage = "Searching workspace…"
+                                searchPreview = null
+                                scope.launch {
+                                    val result = runCatchingCancellable {
+                                        withContext(Dispatchers.IO) {
+                                            WorkspaceSafety.search(
+                                                requestedStorage,
+                                                com.astracode.app.storage.WorkspaceSearchOptions(
+                                                    query = query,
+                                                    extension = extension.trim().takeIf { it.isNotEmpty() },
+                                                    minSizeBytes = minimumBytes.toLongOrNull(),
+                                                    maxSizeBytes = maximumBytes.toLongOrNull(),
+                                                    includeHidden = includeHidden,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                    if (storage === requestedStorage) {
+                                        result.onSuccess { hits ->
+                                            searchResults = hits.map { it.toAtelierSearchResult() }
+                                            searchMessage = if (hits.isEmpty()) "No matching workspace items." else "Found ${hits.size} matching item(s)."
+                                        }.onFailure { error ->
+                                            searchResults = emptyList()
+                                            searchMessage = "Search failed: " + (error.message ?: "storage error")
+                                        }
+                                        searchBusy = false
+                                    }
+                                }
+                            },
+                            onFindDuplicates = {
+                                val requestedStorage = storage
+                                searchBusy = true
+                                searchMessage = "Scanning file contents for exact duplicates…"
+                                scope.launch {
+                                    val result = runCatchingCancellable {
+                                        withContext(Dispatchers.IO) { WorkspaceSafety.findDuplicates(requestedStorage) }
+                                    }
+                                    if (storage === requestedStorage) {
+                                        result.onSuccess { scan ->
+                                            duplicateGroups = scan.groups.map {
+                                                AtelierDuplicateGroup(it.sha256, it.sizeBytes, it.paths)
+                                            }
+                                            skippedDuplicateFiles = scan.skippedFiles
+                                            duplicatesScanned = true
+                                            searchMessage = if (scan.groups.isEmpty()) {
+                                                "No exact duplicate groups found. Files skipped: ${scan.skippedFiles}."
+                                            } else {
+                                                "Found ${scan.groups.size} duplicate group(s). Nothing was deleted."
+                                            }
+                                        }.onFailure { error ->
+                                            searchMessage = "Duplicate scan failed: " + (error.message ?: "storage error")
+                                        }
+                                        searchBusy = false
+                                    }
+                                }
+                            },
+                            onOpenPath = ::openWorkspaceEntry,
+                            onPreviewPath = { path ->
+                                val requestedStorage = storage
+                                searchBusy = true
+                                searchMessage = "Reading a bounded, read-only preview…"
+                                scope.launch {
+                                    val result = runCatchingCancellable {
+                                        withContext(Dispatchers.IO) { WorkspaceSafety.preview(requestedStorage, path) }
+                                    }
+                                    if (storage === requestedStorage) {
+                                        result.onSuccess { item ->
+                                            searchPreview = AtelierPreview(
+                                                path = item.path,
+                                                sizeBytes = item.sizeBytes,
+                                                message = item.message,
+                                                text = item.text,
+                                                imageBytes = item.imageBytes,
+                                            )
+                                            searchMessage = "Preview is read-only. The original file was not changed."
+                                        }.onFailure { error ->
+                                            searchMessage = "Preview failed: " + (error.message ?: "storage error")
+                                        }
+                                        searchBusy = false
+                                    }
+                                }
+                            },
+                            onClosePreview = { searchPreview = null },
+                        )
+
+                    }
                 }
-            } else {
-                when (activeMainScreen) {
-                    Screen.Editor -> EditorWelcomeScreen(
-                        markPosition = { markBounds = it },
-                        recent = editorTabs.asReversed().filterNot { it.isLoading }.map { it.path },
-                        onResume = { openWorkspaceEditorPath(it) },
-                        onNewFile = {
-                            newItemParentDirectory = currentDirectory
-                            newFileName = ""
-                            showNewFileDialog = true
-                        },
-                        onNewProject = {
-                            projectStarter = ProjectStarter.EMPTY
-                            newWorkspaceName = ""
-                            showCreateWorkspaceDialog = true
-                        },
-                        modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
-                        displayName = displayName, webChat = homeRoute.web != null, model = if (homeRoute.model.isBlank()) homeRoute.label else homeRoute.model,
-                        prompt = homeText, onPrompt = { homeText = it.take(96_000) },
-                        onAttach = { homeAttachment.launch(arrayOf("*/*")) },
-                        onContinue = ::continueInChat,
-                        navigate = ::navigate, projects = drawerWorkspaces,
-                        onSelectProject = { item ->
-                            if (item.isActive) navigate(Destination.PROJECTS)
-                            else requestWorkspaceSwitch {
-                                when (item.kind) {
+            }
+        }
+
+        fun refreshChatFiles(changes: Map<String, ActivityKind>) {
+            refreshKey++
+            if (changes.isEmpty()) return
+            editorTabs = editorTabs.mapNotNull { tab ->
+                val change = changes[tab.path] ?: return@mapNotNull tab
+                if (tab.text != tab.savedText || tab.path == savingEditorPath) return@mapNotNull tab
+                clearEditorAutosaveSchedule(tab.path)
+                editorBuffers.remove(tab.path)
+                if (change == ActivityKind.DELETED) null else EditorTab(path = tab.path, isLoading = true)
+            }
+            if (editorTabs.none { it.path == openedFile }) openedFile = null
+        }
+
+        suspend fun runChatCommand(script: String, record: (MessageActivity) -> Unit): String = commandQueue.withLock {
+            check(!terminalBusy && !aiBusy) { "Workspace is busy" }
+            val runner = terminalRunner.getOrThrow()
+            val directory = File(terminalWorkingDirectory)
+            terminalBusy = true
+            try {
+                val before = if (storage is FileManagementSystem) withContext(Dispatchers.IO) { chatSnapshot(storage) } else null
+                try {
+                    val result = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                        runner.execute(script, directory, timeoutMillis = 900_000L)
+                    }
+                    val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
+                    val log = status + "\n" + result.standardOutput + "\n" + result.standardError
+                    if (result.outputTruncated && "exec-out uiautomator dump" in script) error("Screen hierarchy truncated")
+                    terminalOutput = (terminalOutput + "\n$ " + (if ("| adb pair " in script) "adb pair" else cleaned(script)) + "\n" + (if ("exec-out uiautomator dump" in script || "exec-out run-as " in script) status else cleaned(log))).takeLast(96 * 1024)
+                    log
+                } finally {
+                    if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {
+                        val changes = withContext(Dispatchers.IO) {
+                            chatChanges(before, chatSnapshot(storage)).map { it.safe() }
+                        }
+                        refreshChatFiles(changes.filter { it.succeeded }.associate { it.detail to it.kind })
+                        changes.forEach(record)
+                    }
+                }
+            } finally { terminalBusy = false }
+        }
+
+        fun currentChatAccess() = ChatAccess(
+            shelf = shelf,
+            jump = { path,line -> studioPage = null; showAiChat = false; activeMainScreen = Screen.Editor; pendingSourceJump = SourceJump(path,line) },
+            checkpoint = development::saveAutomaticCheckpoint,
+            develop = { goal ->
+                if (!development.active && goal.isNotBlank()) development.goal = goal
+                showAiChat = false
+                returnToChat = true
+                studioPage = StudioPage.AUTO
+            },
+            editor = selectedDocument?.name ?: openedFile,
+            directory = terminalWorkingDirectory,
+            privateProject = storage is FileManagementSystem,
+            command = ::runChatCommand,
+            history = { entry ->
+                development.event(entry)
+                if (!development.active && development.loaded) scope.launch { development.persist(false) }
+            },
+            openFile = { path ->
+                showAiChat = false
+                returnToChat = false
+                studioPage = null
+                activeMainScreen = Screen.Editor
+                showWorkspaceTree = false
+                if (selectedDocument?.name != path) openWorkspaceEditorPath(path)
+            },
+            developer = runCatching { TermuxShell.get(context).developer }.getOrDefault(false),
+            openTerminal = {
+                showAiChat = false
+                returnToChat = true
+                terminalSource = null
+                showTerminalPanel = true
+            },
+            execute = { call ->
+                val path = call.input
+                when (call.tool) {
+                    ChatTool.FIND, ChatTool.MANIFESTS, ChatTool.INSPECT -> withContext(Dispatchers.IO) {
+                        agentWorkspaceTool(storage, call)
+                    }
+                    ChatTool.SANDBOX -> SnippetSandbox.evaluate(context, call.input)
+                    ChatTool.BUILD -> buildOutput.takeLast(5200).ifEmpty { "No build output yet" }
+                    ChatTool.LIST, ChatTool.READ -> withContext(Dispatchers.IO) {
+                        require(isSafeWorkspaceRelativePath(path, allowEmpty = call.tool == ChatTool.LIST))
+                        if (call.tool == ChatTool.LIST) {
+                            storage.listDirectory(path).asSequence().filter {
+                                !WorkspaceSafety.isReservedPath(it.path) &&
+                                    (it.type == FileEntryType.DIRECTORY || isAiWorkspaceTextFile(it.path))
+                            }.take(100).joinToString("\n") {
+                                it.path + if (it.type == FileEntryType.DIRECTORY) "/" else ""
+                            }
+                        } else {
+                            require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
+                            val entry = findWorkspaceEntry(storage, path)
+                            require(entry != null && entry.readable && entry.type == FileEntryType.FILE &&
+                                entry.sizeBytes in 0L..98304L) { "Choose a readable file under 96 KiB" }
+                            storage.readText(path).text
+                        }
+                    }
+                    ChatTool.EDITOR, ChatTool.REPLACE -> {
+                        val active = selectedDocument?.name ?: openedFile ?: error("Open an editor file first")
+                        require(isAiWorkspaceTextFile(active) && !containsLikelyEmbeddedSecret(editorText))
+                        if (selectedDocument == null) require(activeEditorTab?.isLoading == false)
+                        if (call.tool == ChatTool.EDITOR) {
+                            "$active\n$editorText"
+                        } else {
+                            require(selectedDocument?.writable != false && editorText.length <= 100000)
+                            val latest = if (selectedDocument != null) standaloneEditorText else
+                                editorTabs.firstOrNull { it.path == active }?.text
+                            check(latest == editorText) { "The editor changed. Read it again." }
+                            check(updateCurrentEditorText(active, replaceUnique(editorText, path, call.replacement)))
+                            "Updated editor buffer for $active"
+                        }
+                    }
+                    ChatTool.CREATE, ChatTool.WRITE, ChatTool.MOVE, ChatTool.DELETE -> commandQueue.withLock {
+                        check(!terminalBusy && !aiBusy) { "Workspace is busy" }
+                        val paths = if (call.tool == ChatTool.MOVE) setOf(path, call.replacement) else setOf(path)
+                        check(editorTabs.none { it.path in paths && (it.isLoading || it.text != it.savedText) } &&
+                            savingEditorPath?.let { it in paths } != true) { "Save the open draft before changing this file." }
+                        val response = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                            changeChatFile(storage, call)
+                        }
+                        val removed = call.tool == ChatTool.MOVE || call.tool == ChatTool.DELETE
+                        refreshChatFiles(mapOf(path to if (removed) ActivityKind.DELETED else call.tool.kind))
+                        response
+                    }
+                    else -> error("Unsupported workspace operation")
+                }
+            },
+        )
+
+        SideEffect {
+            development.latest = ::currentChatAccess
+            development.dirty = { editorTabs.any { !it.isLoading && it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy }
+            development.refresh = ::refreshChatFiles
+            development.caret = { editorCaretTextIndex }
+            development.editorSource = { if (selectedDocument == null) editorTabs.find { it.path == openedFile && !it.isLoading }?.text else null }
+            development.inline = { before, after ->
+                val path = openedFile
+                path != null && development.editorSource?.invoke() == before && updateCurrentEditorText(path,after)
+            }
+            development.rename = if (storage is FileManagementSystem && lspBridge != null && lspDocumentPath == openedFile) {
+                { name ->
+                    lspSyncMutex.withLock {
+                        symbolEdits(storage,requireNotNull(lspBridge),requireNotNull(lspDocumentUri),
+                            lspDocumentVersion,editorText,editorCaretTextIndex,name)
+                    }
+                }
+            } else null
+        }
+        if (development.drafts.isNotEmpty() && !development.active && home && studioPage == null && !showAiChat) {
+            androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.SOURCE },
+                Modifier.padding(12.dp).zIndex(15f)) { Text("Recover editor drafts") }
+        }
+        if (development.active && studioPage == null && !showAiChat) {
+            androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.AUTO },
+                Modifier.padding(12.dp).zIndex(15f)) { Text("Project task · " + development.status.take(32)) }
+        }
+        studioPage?.let { page ->
+            StudioPanel(
+                initial = page, run = development, owner = scope, access = currentChatAccess(), workspaceId = activeWorkspaceId, storage = storage, shelf = shelf,
+                preferences = aiPreferences, assistant = workspaceAiAssistant, dirty = dirtyWorkspaceBufferCount > 0,
+                target = activeEditorTab?.takeIf { selectedDocument == null && !it.isLoading && it.text == it.savedText }
+                    ?.let { CopyTarget(it.path, it.text) },
+                onApplyCopy = { change ->
+                    val file = change.original
+                    val current = editorTabs.firstOrNull { it.path == file.path }
+                    if (selectedDocument == null && openedFile == file.path && current != null &&
+                        !current.isLoading && current.text == file.text && current.savedText == file.text &&
+                        savingEditorPath != file.path && updateCurrentEditorText(file.path, change.edited)
+                    ) {
+                        editorTabs = editorTabs.map { if (it.path == file.path) it.copy(imported = change) else it }
+                        studioPage = null
+                        returnToChat = false
+                        true
+                    } else false
+                },
+                diagnostics = buildDiagnostics, onProblem = ::openBuildProblem,
+                onBuildLog = { output ->
+                    buildOutput = output
+                    buildDiagnostics = emptyList()
+                    buildArtifacts = emptyList()
+                    scope.launch {
+                        val parsed = withContext(Dispatchers.IO) {
+                            com.astracode.buildengine.BuildDiagnosticParser().parse(output, terminalWorkspaceRoot)
+                        }
+                        if (buildOutput == output) buildDiagnostics = parsed
+                    }
+                },
+                onOpenPlanner = { returnToChat = false; continueInChat("Build") },
+                onAdvanced = { returnToChat = false; studioPage = null; showBuildPanel = true },
+                onLocalBuild = { task ->
+                    if (!buildBusy) {
+                        buildTaskInput = task
+                        buildMessage = null
+                    }
+                    returnToChat = false
+                    studioPage = null
+                    showBuildPanel = true
+                },
+                openShell = { studioPage = null; interactiveTerminal = true; showTerminalPanel = true },
+                onDismiss = {
+                    studioPage = null
+                    if (returnToChat) showAiChat = true
+                    returnToChat = false
+                },
+            )
+        }
+        development.gate.pending?.let { key(it) { ReviewTool(it) } }
+        val display = androidx.compose.ui.platform.LocalConfiguration.current
+        val hasEditorRail = openedFile != null && selectedDocument == null &&
+            display.screenWidthDp >= 680 && display.screenHeightDp >= 560
+        if (!hasModalUi && !hasEditorRail && LocalAppearance.current.assistant) {
+            FloatingAiAssistantButton(
+                homeMark = if (home) markBounds else null,
+                preferences = aiPreferences,
+                modifier = Modifier.fillMaxSize(),
+                activity = when {
+                    activeMainScreen == Screen.Files -> UserBotActivity.Browse
+                    openedFile != null || selectedDocument != null -> UserBotActivity.Edit
+                    else -> UserBotActivity.Idle
+                },
+                activityStamp = listOf(currentDirectory, expandedFolders, openedFile, editorCaretTextIndex, botEditorActivity),
+                idleGestures = uiOptions.idleGestures,
+                activeAi = when {
+                    buildBusy -> Expression.Building
+                    terminalBusy -> Expression.Terminal
+                    development.job != null -> Expression.Team
+                    aiBusy -> Expression.Thinking
+                    else -> null
+                },
+                onOpenChat = { origin ->
+                    aiChatTransformOrigin = origin
+                    aiMessage = null
+                    showAiChat = true
+                },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showAiChat,
+            modifier = Modifier.fillMaxSize().zIndex(10f),
+            enter = fadeIn(animationSpec = tween(170)) +
+                scaleIn(
+                    initialScale = 0.06f,
+                    transformOrigin = aiChatTransformOrigin,
+                    animationSpec = tween(340, easing = FastOutSlowInEasing),
+                ),
+            exit = fadeOut(animationSpec = tween(130)) +
+                scaleOut(
+                    targetScale = 0.06f,
+                    transformOrigin = aiChatTransformOrigin,
+                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                ),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                key(planRevision) { AiChatScreen(
+                    activeWorkspaceId = activeWorkspaceId,
+                    assistant = workspaceAiAssistant,
+                    conversationStore = aiConversationStore,
+                    preferences = aiPreferences,
+                    designer = designStore,
+                    workspaceUi = workspaceSettings,
+                    draftStore = chatDrafts,
+                    access = currentChatAccess(),
+                    onReviewCommand = { turn, code ->
+                        terminalCommand = code
+                        interactiveTerminal = false
+                        terminalSource = turn
+                        showAiChat = false
+                        returnToChat = true
+                        showTerminalPanel = true
+                    },
+                    onClose = { if (!aiBusy) showAiChat = false },
+                    shelf = shelf,
+                    onManageAgents = { showAiChat = false; returnToChat = true; studioPage = StudioPage.AGENTS },
+                    onExport = ::exportAiConversation,
+                ) }
+            }
+        }
+        }
+    }
+    workspaceContent()
+
+
+    // Isolate overlay rendering from the workspace compositor’s JVM method size.
+    val workspaceOverlays: @Composable () -> Unit = {
+        when (homeOverlay) {
+            Destination.MORE -> MainMenu(displayName, workspaceDisplayName, activeMainScreen, ::navigate,
+                { homeOverlay = null; showWorkspaceManager = true },
+                { homeOverlay = null; drawerSelectedSection = DrawerSection.Commands; showEditorDrawer = true },
+                { homeOverlay = null })
+            Destination.SETTINGS -> StudioSettings(displayName, { displayName = it; aiPreferences.edit().putString("display_name", it).apply() },
+                autoSave, { autoSave = it; aiPreferences.edit().putBoolean("editor_auto_save", it).apply() },
+                homeRoute, workspaceDisplayName, ::navigate, { homeOverlay = null; showWorkspaceManager = true },
+                { homeOverlay = null; recoveryOnly = true; showWorkspaceSafety = true }, { homeOverlay = null },
+                workspaceSettings = workspaceSettings, openDesigner = { showUiDesigner = true })
+            Destination.MODELS -> ChatModels(homeRoute, aiPreferences, workspaceAiAssistant, false,
+                { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null; if (chosen.web != null) showAiChat = true }, { homeOverlay = null })
+            Destination.SKILLS -> ProjectSkillPicker(shelf) { homeOverlay = null }
+            Destination.GUIDE -> com.astracode.app.ui.drawer.WorkspaceGuide({ homeOverlay = null }) { action ->
+                homeOverlay = null
+                when (action) {
+                    DrawerAction.Chat -> showAiChat = true
+                    DrawerAction.Agents -> studioPage = StudioPage.AGENTS
+                    DrawerAction.Toolchains -> studioPage = StudioPage.TOOLS
+                    DrawerAction.Extensions -> studioPage = StudioPage.EXTENSIONS
+                    DrawerAction.Recovery -> { recoveryOnly = true; showWorkspaceSafety = true }
+                    DrawerAction.Preview -> studioPage = StudioPage.PREVIEW
+                    DrawerAction.CreateWorkspace -> { newWorkspaceName = ""; projectStarter = ProjectStarter.EMPTY; showCreateWorkspaceDialog = true }
+                    else -> showWorkspaceTree = true
+                }
+            }
+            else -> Unit
+        }
+        if (showUiDesigner) AstraUiDesigner(designStore) { showUiDesigner = false }
+        if (showEditorDrawer) {
+            AstraEditorDrawer(
+                state = drawerUiState,
+                onEvent = { event ->
+                    when (event) {
+                        is DrawerEvent.SectionSelected -> drawerSelectedSection = event.section
+                        is DrawerEvent.WorkspaceClicked -> {
+                            val target = drawerWorkspaces.firstOrNull { it.id == event.id }
+                            if (target == null || target.isActive) showEditorDrawer = false
+                            else requestWorkspaceTreeNavigation {
+                                when (target.kind) {
                                     WorkspaceKind.Private -> onSelectPrivateWorkspace()
-                                    WorkspaceKind.Managed -> managedWorkspaceFolders.firstOrNull { it.id == item.id }?.let(onSelectManagedWorkspace)
-                                    WorkspaceKind.RemoteBookmark -> savedWorkspaceFolders.firstOrNull { it.id == item.id }?.let(onSelectSavedWorkspace)
+                                    WorkspaceKind.Managed -> managedWorkspaceFolders.firstOrNull { it.id == target.id }?.let(onSelectManagedWorkspace)
+                                    WorkspaceKind.RemoteBookmark -> savedWorkspaceFolders.firstOrNull { it.id == target.id }?.let(onSelectSavedWorkspace)
                                     WorkspaceKind.Active -> Unit
                                 }
                             }
-                        },
-                        onOpenExternalFile = { requestNavigation(onOpenStandaloneFile) },
-                        onWorkspaces = { showWorkspaceManager = true },
-                    )
-                    Screen.Files -> AstraScreenDesign(designStore[DesignScreen.Explorer]) { FilesScreen(
-                        navigate = ::navigate,
-                        design = designStore[DesignScreen.Explorer],
-                        defaultOrder = uiOptions.explorerSort,
-                        showDotfiles = uiOptions.explorerDotfiles,
-                        modifier = Modifier.weight(1f),
-                        rootName = workspaceDisplayName,
-                        currentDirectory = currentDirectory,
-                        storageLabel = when {
-                            storage.storageType == WorkspaceStorageType.DOCUMENT_TREE ->
-                                "External storage · provider-managed"
-                            activeWorkspaceId.startsWith("managed-") -> "App-managed workspace"
-                            else -> "Private app workspace"
-                        },
-                        items = entries.map { it.toAtelierFileItem(folderCounts[it.path]) },
-                        expanded = expandedFolders,
-                        setExpanded = { expandedFolders = it },
-                        revision = activeWorkspaceId to refreshKey,
-                        loadBranch = { directory ->
-                            storage.listDirectory(directory).filterNot { WorkspaceSafety.isReservedPath(it.path) }
-                                .map { it.toAtelierFileItem(null) }
-                        },
-                        selectedPaths = selectedPaths,
-                        selectionMode = selectionMode,
-                        savedWorkspaceCount = savedWorkspaceFolders.size,
-                        onAddWorkspace = { requestWorkspaceSwitch(onAddWorkspace) },
-                        onManageWorkspaces = { showWorkspaceManager = true },
-                        onNewFile = {
-                            newItemParentDirectory = currentDirectory
-                            newFileName = ""
-                            showNewFileDialog = true
-                        },
-                        onNewFolder = {
-                            newItemParentDirectory = currentDirectory
-                            newFolderName = ""
-                            showNewFolderDialog = true
-                        },
-                        onOpenStandaloneFile = { requestNavigation(onOpenStandaloneFile) },
-                        onManageSavedDocuments = { showSavedDocuments = true },
-                        onOpenSafetyTools = {
-                            recoveryOnly = false
-                            showWorkspaceSafety = true
-                        },
-                        onSelectionModeChanged = { enabled ->
-                            selectionMode = enabled
-                            if (!enabled) selectedPaths = emptySet()
-                        },
-                        onToggleSelection = { path, checked ->
-                            selectedPaths = if (checked) selectedPaths + path else selectedPaths - path
-                        },
-                        onBulkAction = { kind ->
-                            bulkActionKind = kind
-                            bulkInput = when (kind) {
-                                "zip" -> "archive.zip"
-                                "copy", "move" -> parentPath(currentDirectory)
-                                else -> ""
-                            }
-                        },
-                        onOpenEntry = ::openWorkspaceEntry,
-                        onInspectEntry = { inspectExplorerItem(it, false) },
-                        onLongPressEntry = { inspectExplorerItem(it, true) },
-                        onGoUp = {
-                            requestNavigation {
-                                selectionMode = false
-                                selectedPaths = emptySet()
-                                currentDirectory = parentPath(currentDirectory)
-                                refreshKey++
-                            }
-                        },
-                    ) }
-
-                    Screen.Search -> SearchScreen(
-                        modifier = Modifier.weight(1f),
-                        hits = searchResults,
-                        busy = searchBusy,
-                        statusMessage = searchMessage,
-                        duplicates = duplicateGroups,
-                        duplicatesScanned = duplicatesScanned,
-                        skippedDuplicateFiles = skippedDuplicateFiles,
-                        preview = searchPreview,
-                        onSearch = { query, extension, minimumBytes, maximumBytes, includeHidden ->
-                            val requestedStorage = storage
-                            searchBusy = true
-                            searchMessage = "Searching workspace…"
-                            searchPreview = null
-                            scope.launch {
-                                val result = runCatchingCancellable {
-                                    withContext(Dispatchers.IO) {
-                                        WorkspaceSafety.search(
-                                            requestedStorage,
-                                            com.astracode.app.storage.WorkspaceSearchOptions(
-                                                query = query,
-                                                extension = extension.trim().takeIf { it.isNotEmpty() },
-                                                minSizeBytes = minimumBytes.toLongOrNull(),
-                                                maxSizeBytes = maximumBytes.toLongOrNull(),
-                                                includeHidden = includeHidden,
-                                            ),
-                                        )
-                                    }
-                                }
-                                if (storage === requestedStorage) {
-                                    result.onSuccess { hits ->
-                                        searchResults = hits.map { it.toAtelierSearchResult() }
-                                        searchMessage = if (hits.isEmpty()) "No matching workspace items." else "Found ${hits.size} matching item(s)."
-                                    }.onFailure { error ->
-                                        searchResults = emptyList()
-                                        searchMessage = "Search failed: " + (error.message ?: "storage error")
-                                    }
-                                    searchBusy = false
-                                }
-                            }
-                        },
-                        onFindDuplicates = {
-                            val requestedStorage = storage
-                            searchBusy = true
-                            searchMessage = "Scanning file contents for exact duplicates…"
-                            scope.launch {
-                                val result = runCatchingCancellable {
-                                    withContext(Dispatchers.IO) { WorkspaceSafety.findDuplicates(requestedStorage) }
-                                }
-                                if (storage === requestedStorage) {
-                                    result.onSuccess { scan ->
-                                        duplicateGroups = scan.groups.map {
-                                            AtelierDuplicateGroup(it.sha256, it.sizeBytes, it.paths)
-                                        }
-                                        skippedDuplicateFiles = scan.skippedFiles
-                                        duplicatesScanned = true
-                                        searchMessage = if (scan.groups.isEmpty()) {
-                                            "No exact duplicate groups found. Files skipped: ${scan.skippedFiles}."
-                                        } else {
-                                            "Found ${scan.groups.size} duplicate group(s). Nothing was deleted."
-                                        }
-                                    }.onFailure { error ->
-                                        searchMessage = "Duplicate scan failed: " + (error.message ?: "storage error")
-                                    }
-                                    searchBusy = false
-                                }
-                            }
-                        },
-                        onOpenPath = ::openWorkspaceEntry,
-                        onPreviewPath = { path ->
-                            val requestedStorage = storage
-                            searchBusy = true
-                            searchMessage = "Reading a bounded, read-only preview…"
-                            scope.launch {
-                                val result = runCatchingCancellable {
-                                    withContext(Dispatchers.IO) { WorkspaceSafety.preview(requestedStorage, path) }
-                                }
-                                if (storage === requestedStorage) {
-                                    result.onSuccess { item ->
-                                        searchPreview = AtelierPreview(
-                                            path = item.path,
-                                            sizeBytes = item.sizeBytes,
-                                            message = item.message,
-                                            text = item.text,
-                                            imageBytes = item.imageBytes,
-                                        )
-                                        searchMessage = "Preview is read-only. The original file was not changed."
-                                    }.onFailure { error ->
-                                        searchMessage = "Preview failed: " + (error.message ?: "storage error")
-                                    }
-                                    searchBusy = false
-                                }
-                            }
-                        },
-                        onClosePreview = { searchPreview = null },
-                    )
-
-                }
-            }
-        }
-    }
-
-    fun refreshChatFiles(changes: Map<String, ActivityKind>) {
-        refreshKey++
-        if (changes.isEmpty()) return
-        editorTabs = editorTabs.mapNotNull { tab ->
-            val change = changes[tab.path] ?: return@mapNotNull tab
-            if (tab.text != tab.savedText || tab.path == savingEditorPath) return@mapNotNull tab
-            clearEditorAutosaveSchedule(tab.path)
-            editorBuffers.remove(tab.path)
-            if (change == ActivityKind.DELETED) null else EditorTab(path = tab.path, isLoading = true)
-        }
-        if (editorTabs.none { it.path == openedFile }) openedFile = null
-    }
-
-    suspend fun runChatCommand(script: String, record: (MessageActivity) -> Unit): String = commandQueue.withLock {
-        check(!terminalBusy && !aiBusy) { "Workspace is busy" }
-        val runner = terminalRunner.getOrThrow()
-        val directory = File(terminalWorkingDirectory)
-        terminalBusy = true
-        try {
-            val before = if (storage is FileManagementSystem) withContext(Dispatchers.IO) { chatSnapshot(storage) } else null
-            try {
-                val result = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-                    runner.execute(script, directory, timeoutMillis = 900_000L)
-                }
-                val status = if (result.timedOut) "Timed out" else "Exit " + result.exitCode
-                val log = status + "\n" + result.standardOutput + "\n" + result.standardError
-                if (result.outputTruncated && "exec-out uiautomator dump" in script) error("Screen hierarchy truncated")
-                terminalOutput = (terminalOutput + "\n$ " + (if ("| adb pair " in script) "adb pair" else cleaned(script)) + "\n" + (if ("exec-out uiautomator dump" in script || "exec-out run-as " in script) status else cleaned(log))).takeLast(96 * 1024)
-                log
-            } finally {
-                if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {
-                    val changes = withContext(Dispatchers.IO) {
-                        chatChanges(before, chatSnapshot(storage)).map { it.safe() }
-                    }
-                    refreshChatFiles(changes.filter { it.succeeded }.associate { it.detail to it.kind })
-                    changes.forEach(record)
-                }
-            }
-        } finally { terminalBusy = false }
-    }
-
-    fun currentChatAccess() = ChatAccess(
-        shelf = shelf,
-        jump = { path,line -> studioPage = null; showAiChat = false; activeMainScreen = Screen.Editor; pendingSourceJump = SourceJump(path,line) },
-        checkpoint = development::saveAutomaticCheckpoint,
-        develop = { goal ->
-            if (!development.active && goal.isNotBlank()) development.goal = goal
-            showAiChat = false
-            returnToChat = true
-            studioPage = StudioPage.AUTO
-        },
-        editor = selectedDocument?.name ?: openedFile,
-        directory = terminalWorkingDirectory,
-        privateProject = storage is FileManagementSystem,
-        command = ::runChatCommand,
-        history = { entry ->
-            development.event(entry)
-            if (!development.active && development.loaded) scope.launch { development.persist(false) }
-        },
-        openFile = { path ->
-            showAiChat = false
-            returnToChat = false
-            studioPage = null
-            activeMainScreen = Screen.Editor
-            showWorkspaceTree = false
-            if (selectedDocument?.name != path) openWorkspaceEditorPath(path)
-        },
-        developer = runCatching { TermuxShell.get(context).developer }.getOrDefault(false),
-        openTerminal = {
-            showAiChat = false
-            returnToChat = true
-            terminalSource = null
-            showTerminalPanel = true
-        },
-        execute = { call ->
-            val path = call.input
-            when (call.tool) {
-                ChatTool.FIND, ChatTool.MANIFESTS, ChatTool.INSPECT -> withContext(Dispatchers.IO) {
-                    agentWorkspaceTool(storage, call)
-                }
-                ChatTool.SANDBOX -> SnippetSandbox.evaluate(context, call.input)
-                ChatTool.BUILD -> buildOutput.takeLast(5200).ifEmpty { "No build output yet" }
-                ChatTool.LIST, ChatTool.READ -> withContext(Dispatchers.IO) {
-                    require(isSafeWorkspaceRelativePath(path, allowEmpty = call.tool == ChatTool.LIST))
-                    if (call.tool == ChatTool.LIST) {
-                        storage.listDirectory(path).asSequence().filter {
-                            !WorkspaceSafety.isReservedPath(it.path) &&
-                                (it.type == FileEntryType.DIRECTORY || isAiWorkspaceTextFile(it.path))
-                        }.take(100).joinToString("\n") {
-                            it.path + if (it.type == FileEntryType.DIRECTORY) "/" else ""
                         }
-                    } else {
-                        require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
-                        val entry = findWorkspaceEntry(storage, path)
-                        require(entry != null && entry.readable && entry.type == FileEntryType.FILE &&
-                            entry.sizeBytes in 0L..98304L) { "Choose a readable file under 96 KiB" }
-                        storage.readText(path).text
-                    }
-                }
-                ChatTool.EDITOR, ChatTool.REPLACE -> {
-                    val active = selectedDocument?.name ?: openedFile ?: error("Open an editor file first")
-                    require(isAiWorkspaceTextFile(active) && !containsLikelyEmbeddedSecret(editorText))
-                    if (selectedDocument == null) require(activeEditorTab?.isLoading == false)
-                    if (call.tool == ChatTool.EDITOR) {
-                        "$active\n$editorText"
-                    } else {
-                        require(selectedDocument?.writable != false && editorText.length <= 100000)
-                        val latest = if (selectedDocument != null) standaloneEditorText else
-                            editorTabs.firstOrNull { it.path == active }?.text
-                        check(latest == editorText) { "The editor changed. Read it again." }
-                        check(updateCurrentEditorText(active, replaceUnique(editorText, path, call.replacement)))
-                        "Updated editor buffer for $active"
-                    }
-                }
-                ChatTool.CREATE, ChatTool.WRITE, ChatTool.MOVE, ChatTool.DELETE -> commandQueue.withLock {
-                    check(!terminalBusy && !aiBusy) { "Workspace is busy" }
-                    val paths = if (call.tool == ChatTool.MOVE) setOf(path, call.replacement) else setOf(path)
-                    check(editorTabs.none { it.path in paths && (it.isLoading || it.text != it.savedText) } &&
-                        savingEditorPath?.let { it in paths } != true) { "Save the open draft before changing this file." }
-                    val response = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                        changeChatFile(storage, call)
-                    }
-                    val removed = call.tool == ChatTool.MOVE || call.tool == ChatTool.DELETE
-                    refreshChatFiles(mapOf(path to if (removed) ActivityKind.DELETED else call.tool.kind))
-                    response
-                }
-                else -> error("Unsupported workspace operation")
-            }
-        },
-    )
-
-    SideEffect {
-        development.latest = ::currentChatAccess
-        development.dirty = { editorTabs.any { !it.isLoading && it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy }
-        development.refresh = ::refreshChatFiles
-        development.caret = { editorCaretTextIndex }
-        development.editorSource = { if (selectedDocument == null) editorTabs.find { it.path == openedFile && !it.isLoading }?.text else null }
-        development.inline = { before, after ->
-            val path = openedFile
-            path != null && development.editorSource?.invoke() == before && updateCurrentEditorText(path,after)
-        }
-        development.rename = if (storage is FileManagementSystem && lspBridge != null && lspDocumentPath == openedFile) {
-            { name ->
-                lspSyncMutex.withLock {
-                    symbolEdits(storage,requireNotNull(lspBridge),requireNotNull(lspDocumentUri),
-                        lspDocumentVersion,editorText,editorCaretTextIndex,name)
-                }
-            }
-        } else null
-    }
-    if (development.drafts.isNotEmpty() && !development.active && home && studioPage == null && !showAiChat) {
-        androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.SOURCE },
-            Modifier.padding(12.dp).zIndex(15f)) { Text("Recover editor drafts") }
-    }
-    if (development.active && studioPage == null && !showAiChat) {
-        androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.AUTO },
-            Modifier.padding(12.dp).zIndex(15f)) { Text("Project task · " + development.status.take(32)) }
-    }
-    studioPage?.let { page ->
-        StudioPanel(
-            initial = page, run = development, owner = scope, access = currentChatAccess(), workspaceId = activeWorkspaceId, storage = storage, shelf = shelf,
-            preferences = aiPreferences, assistant = workspaceAiAssistant, dirty = dirtyWorkspaceBufferCount > 0,
-            target = activeEditorTab?.takeIf { selectedDocument == null && !it.isLoading && it.text == it.savedText }
-                ?.let { CopyTarget(it.path, it.text) },
-            onApplyCopy = { change ->
-                val file = change.original
-                val current = editorTabs.firstOrNull { it.path == file.path }
-                if (selectedDocument == null && openedFile == file.path && current != null &&
-                    !current.isLoading && current.text == file.text && current.savedText == file.text &&
-                    savingEditorPath != file.path && updateCurrentEditorText(file.path, change.edited)
-                ) {
-                    editorTabs = editorTabs.map { if (it.path == file.path) it.copy(imported = change) else it }
-                    studioPage = null
-                    returnToChat = false
-                    true
-                } else false
-            },
-            diagnostics = buildDiagnostics, onProblem = ::openBuildProblem,
-            onBuildLog = { output ->
-                buildOutput = output
-                buildDiagnostics = emptyList()
-                buildArtifacts = emptyList()
-                scope.launch {
-                    val parsed = withContext(Dispatchers.IO) {
-                        com.astracode.buildengine.BuildDiagnosticParser().parse(output, terminalWorkspaceRoot)
-                    }
-                    if (buildOutput == output) buildDiagnostics = parsed
-                }
-            },
-            onOpenPlanner = { returnToChat = false; continueInChat("Build") },
-            onAdvanced = { returnToChat = false; studioPage = null; showBuildPanel = true },
-            onLocalBuild = { task ->
-                if (!buildBusy) {
-                    buildTaskInput = task
-                    buildMessage = null
-                }
-                returnToChat = false
-                studioPage = null
-                showBuildPanel = true
-            },
-            openShell = { studioPage = null; interactiveTerminal = true; showTerminalPanel = true },
-            onDismiss = {
-                studioPage = null
-                if (returnToChat) showAiChat = true
-                returnToChat = false
-            },
-        )
-    }
-    development.gate.pending?.let { key(it) { ReviewTool(it) } }
-    val display = androidx.compose.ui.platform.LocalConfiguration.current
-    val hasEditorRail = openedFile != null && selectedDocument == null &&
-        display.screenWidthDp >= 680 && display.screenHeightDp >= 560
-    if (!hasModalUi && !hasEditorRail && LocalAppearance.current.assistant) {
-        FloatingAiAssistantButton(
-            homeMark = if (home) markBounds else null,
-            preferences = aiPreferences,
-            modifier = Modifier.fillMaxSize(),
-            activity = when {
-                activeMainScreen == Screen.Files -> UserBotActivity.Browse
-                openedFile != null || selectedDocument != null -> UserBotActivity.Edit
-                else -> UserBotActivity.Idle
-            },
-            activityStamp = listOf(currentDirectory, expandedFolders, openedFile, editorCaretTextIndex, botEditorActivity),
-            idleGestures = uiOptions.idleGestures,
-            activeAi = when {
-                buildBusy -> Expression.Building
-                terminalBusy -> Expression.Terminal
-                development.job != null -> Expression.Team
-                aiBusy -> Expression.Thinking
-                else -> null
-            },
-            onOpenChat = { origin ->
-                aiChatTransformOrigin = origin
-                aiMessage = null
-                showAiChat = true
-            },
-        )
-    }
-
-    AnimatedVisibility(
-        visible = showAiChat,
-        modifier = Modifier.fillMaxSize().zIndex(10f),
-        enter = fadeIn(animationSpec = tween(170)) +
-            scaleIn(
-                initialScale = 0.06f,
-                transformOrigin = aiChatTransformOrigin,
-                animationSpec = tween(340, easing = FastOutSlowInEasing),
-            ),
-        exit = fadeOut(animationSpec = tween(130)) +
-            scaleOut(
-                targetScale = 0.06f,
-                transformOrigin = aiChatTransformOrigin,
-                animationSpec = tween(260, easing = FastOutSlowInEasing),
-            ),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background,
-        ) {
-            key(planRevision) { AiChatScreen(
-                activeWorkspaceId = activeWorkspaceId,
-                assistant = workspaceAiAssistant,
-                conversationStore = aiConversationStore,
-                preferences = aiPreferences,
-                designer = designStore,
-                workspaceUi = workspaceSettings,
-                draftStore = chatDrafts,
-                access = currentChatAccess(),
-                onReviewCommand = { turn, code ->
-                    terminalCommand = code
-                    interactiveTerminal = false
-                    terminalSource = turn
-                    showAiChat = false
-                    returnToChat = true
-                    showTerminalPanel = true
-                },
-                onClose = { if (!aiBusy) showAiChat = false },
-                shelf = shelf,
-                onManageAgents = { showAiChat = false; returnToChat = true; studioPage = StudioPage.AGENTS },
-                onExport = ::exportAiConversation,
-            ) }
-        }
-    }
-    }
-
-
-    when (homeOverlay) {
-        Destination.MORE -> MainMenu(displayName, workspaceDisplayName, activeMainScreen, ::navigate,
-            { homeOverlay = null; showWorkspaceManager = true },
-            { homeOverlay = null; drawerSelectedSection = DrawerSection.Commands; showEditorDrawer = true },
-            { homeOverlay = null })
-        Destination.SETTINGS -> StudioSettings(displayName, { displayName = it; aiPreferences.edit().putString("display_name", it).apply() },
-            autoSave, { autoSave = it; aiPreferences.edit().putBoolean("editor_auto_save", it).apply() },
-            homeRoute, workspaceDisplayName, ::navigate, { homeOverlay = null; showWorkspaceManager = true },
-            { homeOverlay = null; recoveryOnly = true; showWorkspaceSafety = true }, { homeOverlay = null },
-            workspaceSettings = workspaceSettings, openDesigner = { showUiDesigner = true })
-        Destination.MODELS -> ChatModels(homeRoute, aiPreferences, workspaceAiAssistant, false,
-            { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null; if (chosen.web != null) showAiChat = true }, { homeOverlay = null })
-        Destination.SKILLS -> ProjectSkillPicker(shelf) { homeOverlay = null }
-        Destination.GUIDE -> com.astracode.app.ui.drawer.WorkspaceGuide({ homeOverlay = null }) { action ->
-            homeOverlay = null
-            when (action) {
-                DrawerAction.Chat -> showAiChat = true
-                DrawerAction.Agents -> studioPage = StudioPage.AGENTS
-                DrawerAction.Toolchains -> studioPage = StudioPage.TOOLS
-                DrawerAction.Extensions -> studioPage = StudioPage.EXTENSIONS
-                DrawerAction.Recovery -> { recoveryOnly = true; showWorkspaceSafety = true }
-                DrawerAction.Preview -> studioPage = StudioPage.PREVIEW
-                DrawerAction.CreateWorkspace -> { newWorkspaceName = ""; projectStarter = ProjectStarter.EMPTY; showCreateWorkspaceDialog = true }
-                else -> showWorkspaceTree = true
-            }
-        }
-        else -> Unit
-    }
-    if (showUiDesigner) AstraUiDesigner(designStore) { showUiDesigner = false }
-    if (showEditorDrawer) {
-        AstraEditorDrawer(
-            state = drawerUiState,
-            onEvent = { event ->
-                when (event) {
-                    is DrawerEvent.SectionSelected -> drawerSelectedSection = event.section
-                    is DrawerEvent.WorkspaceClicked -> {
-                        val target = drawerWorkspaces.firstOrNull { it.id == event.id }
-                        if (target == null || target.isActive) showEditorDrawer = false
-                        else requestWorkspaceTreeNavigation {
-                            when (target.kind) {
-                                WorkspaceKind.Private -> onSelectPrivateWorkspace()
-                                WorkspaceKind.Managed -> managedWorkspaceFolders.firstOrNull { it.id == target.id }?.let(onSelectManagedWorkspace)
-                                WorkspaceKind.RemoteBookmark -> savedWorkspaceFolders.firstOrNull { it.id == target.id }?.let(onSelectSavedWorkspace)
-                                WorkspaceKind.Active -> Unit
+                        is DrawerEvent.WorkspaceLongPressed -> drawerOptionsTargetId = event.id
+                        DrawerEvent.WorkspaceOptionsDismissed -> drawerOptionsTargetId = null
+                        is DrawerEvent.WorkspaceOptionSelected -> {
+                            drawerOptionsTargetId = null
+                            val target = drawerWorkspaces.firstOrNull { it.id == event.workspaceId }
+                            val treeEntry = when {
+                                target == null -> null
+                                target.id == PRIVATE_WORKSPACE_ID -> WorkspaceTreeWorkspace(target.id, target.name, WorkspaceTreeWorkspaceKind.PRIVATE)
+                                managedWorkspaceFolders.any { it.id == target.id } -> WorkspaceTreeWorkspace(target.id, target.name, WorkspaceTreeWorkspaceKind.MANAGED)
+                                savedWorkspaceFolders.any { it.id == target.id } -> WorkspaceTreeWorkspace(target.id, target.name, WorkspaceTreeWorkspaceKind.EXTERNAL)
+                                else -> null
                             }
-                        }
-                    }
-                    is DrawerEvent.WorkspaceLongPressed -> drawerOptionsTargetId = event.id
-                    DrawerEvent.WorkspaceOptionsDismissed -> drawerOptionsTargetId = null
-                    is DrawerEvent.WorkspaceOptionSelected -> {
-                        drawerOptionsTargetId = null
-                        val target = drawerWorkspaces.firstOrNull { it.id == event.workspaceId }
-                        val treeEntry = when {
-                            target == null -> null
-                            target.id == PRIVATE_WORKSPACE_ID -> WorkspaceTreeWorkspace(target.id, target.name, WorkspaceTreeWorkspaceKind.PRIVATE)
-                            managedWorkspaceFolders.any { it.id == target.id } -> WorkspaceTreeWorkspace(target.id, target.name, WorkspaceTreeWorkspaceKind.MANAGED)
-                            savedWorkspaceFolders.any { it.id == target.id } -> WorkspaceTreeWorkspace(target.id, target.name, WorkspaceTreeWorkspaceKind.EXTERNAL)
-                            else -> null
-                        }
-                        when (event.action) {
-                            WorkspaceAction.Rename -> {
-                                if (treeEntry == null) notify("This workspace is no longer available.")
-                                else {
+                            when (event.action) {
+                                WorkspaceAction.Rename -> {
+                                    if (treeEntry == null) notify("This workspace is no longer available.")
+                                    else {
+                                        showEditorDrawer = false
+                                        renameWorkspaceEntry = treeEntry
+                                        renameWorkspaceName = treeEntry.name
+                                    }
+                                }
+                                WorkspaceAction.DeleteWorkspace -> {
+                                    if (treeEntry == null) notify("This workspace is no longer available.")
+                                    else {
+                                        showEditorDrawer = false
+                                        pendingDeleteWorkspaceEntry = treeEntry
+                                    }
+                                }
+                                WorkspaceAction.CreateFile -> {
                                     showEditorDrawer = false
-                                    renameWorkspaceEntry = treeEntry
-                                    renameWorkspaceName = treeEntry.name
+                                    newItemParentDirectory = currentDirectory
+                                    newFileName = ""
+                                    showNewFileDialog = true
                                 }
-                            }
-                            WorkspaceAction.DeleteWorkspace -> {
-                                if (treeEntry == null) notify("This workspace is no longer available.")
-                                else {
+                                WorkspaceAction.CreateFolder -> {
                                     showEditorDrawer = false
-                                    pendingDeleteWorkspaceEntry = treeEntry
+                                    newItemParentDirectory = currentDirectory
+                                    newFolderName = ""
+                                    showNewFolderDialog = true
+                                }
+                                WorkspaceAction.Cancel -> Unit
+                            }
+                        }
+                        is DrawerEvent.BufferClicked -> {
+                            if (selectedDocument != null && event.path == selectedDocument.id) showEditorDrawer = false
+                            else openWorkspaceEditorPath(event.path)
+                        }
+                        is DrawerEvent.BufferClosed -> {
+                            showEditorDrawer = false
+                            if (selectedDocument != null && event.path == selectedDocument.id) requestNavigation(onCloseStandaloneDocument)
+                            else requestCloseEditorTab(event.path)
+                        }
+                        is DrawerEvent.Action -> when (event.action) {
+                            DrawerAction.Chat -> {
+                                showEditorDrawer = false
+                                showAiChat = true
+                            }
+                            DrawerAction.Recovery -> {
+                                showEditorDrawer = false
+                                recoveryOnly = true
+                                showWorkspaceSafety = true
+                            }
+                            DrawerAction.Build, DrawerAction.Toolchains, DrawerAction.Agents,
+                            DrawerAction.Extensions, DrawerAction.Preview -> {
+                                showEditorDrawer = false
+                                studioPage = when (event.action) {
+                                    DrawerAction.Build -> StudioPage.BUILD
+                                    DrawerAction.Toolchains -> StudioPage.TOOLS
+                                    DrawerAction.Agents -> StudioPage.AGENTS
+                                    DrawerAction.Preview -> StudioPage.PREVIEW
+                                    else -> StudioPage.EXTENSIONS
                                 }
                             }
-                            WorkspaceAction.CreateFile -> {
+                            DrawerAction.CreateWorkspace -> {
+                                showEditorDrawer = false
+                                projectStarter = ProjectStarter.EMPTY
+                                newWorkspaceName = ""
+                                showCreateWorkspaceDialog = true
+                            }
+                            DrawerAction.NewFile -> {
                                 showEditorDrawer = false
                                 newItemParentDirectory = currentDirectory
                                 newFileName = ""
                                 showNewFileDialog = true
                             }
-                            WorkspaceAction.CreateFolder -> {
+                            DrawerAction.NewFolder -> {
                                 showEditorDrawer = false
                                 newItemParentDirectory = currentDirectory
                                 newFolderName = ""
                                 showNewFolderDialog = true
                             }
-                            WorkspaceAction.Cancel -> Unit
-                        }
-                    }
-                    is DrawerEvent.BufferClicked -> {
-                        if (selectedDocument != null && event.path == selectedDocument.id) showEditorDrawer = false
-                        else openWorkspaceEditorPath(event.path)
-                    }
-                    is DrawerEvent.BufferClosed -> {
-                        showEditorDrawer = false
-                        if (selectedDocument != null && event.path == selectedDocument.id) requestNavigation(onCloseStandaloneDocument)
-                        else requestCloseEditorTab(event.path)
-                    }
-                    is DrawerEvent.Action -> when (event.action) {
-                        DrawerAction.Chat -> {
-                            showEditorDrawer = false
-                            showAiChat = true
-                        }
-                        DrawerAction.Recovery -> {
-                            showEditorDrawer = false
-                            recoveryOnly = true
-                            showWorkspaceSafety = true
-                        }
-                        DrawerAction.Build, DrawerAction.Toolchains, DrawerAction.Agents,
-                        DrawerAction.Extensions, DrawerAction.Preview -> {
-                            showEditorDrawer = false
-                            studioPage = when (event.action) {
-                                DrawerAction.Build -> StudioPage.BUILD
-                                DrawerAction.Toolchains -> StudioPage.TOOLS
-                                DrawerAction.Agents -> StudioPage.AGENTS
-                                DrawerAction.Preview -> StudioPage.PREVIEW
-                                else -> StudioPage.EXTENSIONS
+                            DrawerAction.Save -> {
+                                showEditorDrawer = false
+                                saveFile()
                             }
-                        }
-                        DrawerAction.CreateWorkspace -> {
-                            showEditorDrawer = false
-                            projectStarter = ProjectStarter.EMPTY
-                            newWorkspaceName = ""
-                            showCreateWorkspaceDialog = true
-                        }
-                        DrawerAction.NewFile -> {
-                            showEditorDrawer = false
-                            newItemParentDirectory = currentDirectory
-                            newFileName = ""
-                            showNewFileDialog = true
-                        }
-                        DrawerAction.NewFolder -> {
-                            showEditorDrawer = false
-                            newItemParentDirectory = currentDirectory
-                            newFolderName = ""
-                            showNewFolderDialog = true
-                        }
-                        DrawerAction.Save -> {
-                            showEditorDrawer = false
-                            saveFile()
-                        }
-                        DrawerAction.SaveAll -> {
-                            showEditorDrawer = false
-                            if (selectedDocument != null) saveFile()
-                            else {
-                                val dirtyTabs = editorTabs.filter { !it.isLoading && it.text != it.savedText }
-                                if (dirtyTabs.isEmpty()) notify("All open editor files are already saved.")
+                            DrawerAction.SaveAll -> {
+                                showEditorDrawer = false
+                                if (selectedDocument != null) saveFile()
                                 else {
-                                    val workspaceAtStart = storage
-                                    scope.launch {
-                                        var savedCount = 0
-                                        val failures = mutableListOf<String>()
-                                        for (tab in dirtyTabs) {
-                                            if (storage !== workspaceAtStart) {
-                                                failures.add("Workspace changed before every file could be saved.")
-                                                break
+                                    val dirtyTabs = editorTabs.filter { !it.isLoading && it.text != it.savedText }
+                                    if (dirtyTabs.isEmpty()) notify("All open editor files are already saved.")
+                                    else {
+                                        val workspaceAtStart = storage
+                                        scope.launch {
+                                            var savedCount = 0
+                                            val failures = mutableListOf<String>()
+                                            for (tab in dirtyTabs) {
+                                                if (storage !== workspaceAtStart) {
+                                                    failures.add("Workspace changed before every file could be saved.")
+                                                    break
+                                                }
+                                                val result = saveWorkspaceEditorTab(tab.path, tab.text)
+                                                if (result.isSuccess) savedCount++
+                                                else failures.add(fileName(tab.path) + ": " + (result.exceptionOrNull()?.message ?: "save failed"))
                                             }
-                                            val result = saveWorkspaceEditorTab(tab.path, tab.text)
-                                            if (result.isSuccess) savedCount++
-                                            else failures.add(fileName(tab.path) + ": " + (result.exceptionOrNull()?.message ?: "save failed"))
+                                            if (failures.isEmpty()) notify("Saved " + savedCount + " editor file(s).")
+                                            else notify("Saved " + savedCount + " file(s); failed: " + failures.joinToString("; "))
                                         }
-                                        if (failures.isEmpty()) notify("Saved " + savedCount + " editor file(s).")
-                                        else notify("Saved " + savedCount + " file(s); failed: " + failures.joinToString("; "))
                                     }
                                 }
                             }
-                        }
-                        DrawerAction.RecentFiles -> {
-                            showEditorDrawer = false
-                            showRecentFilesDialog = true
-                        }
-                        DrawerAction.FindInFiles -> {
-                            showEditorDrawer = false
-                            if (selectedDocument != null) requestNavigation {
-                                onCloseStandaloneDocument()
+                            DrawerAction.RecentFiles -> {
+                                showEditorDrawer = false
+                                showRecentFilesDialog = true
+                            }
+                            DrawerAction.FindInFiles -> {
+                                showEditorDrawer = false
+                                if (selectedDocument != null) requestNavigation {
+                                    onCloseStandaloneDocument()
+                                    scope.launch {
+                                        withFrameNanos { }
+                                        withFrameNanos { }
+                                        navigateToSearchScreen()
+                                    }
+                                } else navigateToSearchScreen()
+                            }
+                            DrawerAction.GoToLine -> {
+                                showEditorDrawer = false
+                                if (openedFile == null && selectedDocument == null) notify("Open a file before using Go to Line.")
+                                else if (standaloneDocumentLoading || activeEditorTab?.isLoading == true) notify("Wait for the current file to finish loading.")
+                                else {
+                                    goToLineInput = ""
+                                    goToLineError = null
+                                    showGoToLineDialog = true
+                                }
+                            }
+                            DrawerAction.OpenExplorer -> {
+                                showEditorDrawer = false
+                                showWorkspaceTree = true
+                            }
+                            DrawerAction.OpenConfig -> {
+                                showEditorDrawer = false
                                 scope.launch {
-                                    withFrameNanos { }
-                                    withFrameNanos { }
-                                    navigateToSearchScreen()
-                                }
-                            } else navigateToSearchScreen()
-                        }
-                        DrawerAction.GoToLine -> {
-                            showEditorDrawer = false
-                            if (openedFile == null && selectedDocument == null) notify("Open a file before using Go to Line.")
-                            else if (standaloneDocumentLoading || activeEditorTab?.isLoading == true) notify("Wait for the current file to finish loading.")
-                            else {
-                                goToLineInput = ""
-                                goToLineError = null
-                                showGoToLineDialog = true
-                            }
-                        }
-                        DrawerAction.OpenExplorer -> {
-                            showEditorDrawer = false
-                            showWorkspaceTree = true
-                        }
-                        DrawerAction.OpenConfig -> {
-                            showEditorDrawer = false
-                            scope.launch {
-                                val requestedStorage = storage
-                                val candidates = listOf(
-                                    "settings.gradle.kts", "build.gradle.kts", "app/build.gradle.kts",
-                                    "gradle/libs.versions.toml", "Cargo.toml", "package.json",
-                                    "pyproject.toml", "pom.xml", "AndroidManifest.xml", ".editorconfig",
-                                )
-                                val found = withContext(Dispatchers.IO) {
-                                    candidates.firstOrNull { candidate ->
-                                        runCatching { findWorkspaceEntry(requestedStorage, candidate)?.type == FileEntryType.FILE }.getOrDefault(false)
+                                    val requestedStorage = storage
+                                    val candidates = listOf(
+                                        "settings.gradle.kts", "build.gradle.kts", "app/build.gradle.kts",
+                                        "gradle/libs.versions.toml", "Cargo.toml", "package.json",
+                                        "pyproject.toml", "pom.xml", "AndroidManifest.xml", ".editorconfig",
+                                    )
+                                    val found = withContext(Dispatchers.IO) {
+                                        candidates.firstOrNull { candidate ->
+                                            runCatching { findWorkspaceEntry(requestedStorage, candidate)?.type == FileEntryType.FILE }.getOrDefault(false)
+                                        }
                                     }
+                                    if (storage !== requestedStorage) return@launch
+                                    if (found == null) notify("No supported project configuration file was found in this workspace.")
+                                    else openWorkspaceEditorPath(found)
                                 }
-                                if (storage !== requestedStorage) return@launch
-                                if (found == null) notify("No supported project configuration file was found in this workspace.")
-                                else openWorkspaceEditorPath(found)
+                            }
+                            DrawerAction.ConfigureLanguageServer -> {
+                                lspConfigureError = null
+                                showLspConfigureDialog = true
+                            }
+                            DrawerAction.ConnectLanguageServer -> connectLanguageServer()
+                            DrawerAction.DisconnectLanguageServer -> disconnectLanguageServer()
+                            DrawerAction.GoToDefinition -> requestLspDefinition()
+                            DrawerAction.FindReferences -> requestLspReferences()
+                            DrawerAction.Hover -> requestLspHover()
+                            DrawerAction.OpenTerminal -> {
+                                showEditorDrawer = false
+                                showTerminalPanel = true
+                            }
+                            DrawerAction.OpenGitChanges -> {
+                                showEditorDrawer = false
+                                studioPage = StudioPage.GIT
+                            }
+                            DrawerAction.RunTests -> {
+                                showEditorDrawer = false
+                                buildOutput = ""
+                                buildDiagnostics = emptyList()
+                                buildArtifacts = emptyList()
+                                buildMessage = null
+                                showBuildPanel = true
                             }
                         }
-                        DrawerAction.ConfigureLanguageServer -> {
-                            lspConfigureError = null
-                            showLspConfigureDialog = true
+                        DrawerEvent.ToggleFileOps -> drawerFileOpsExpanded = !drawerFileOpsExpanded
+                        DrawerEvent.ToggleLsp -> drawerLspExpanded = !drawerLspExpanded
+                        DrawerEvent.TogglePrefs -> drawerPrefsExpanded = !drawerPrefsExpanded
+                        is DrawerEvent.FontSizeStep -> {
+                            val size = (editorFontSize + event.delta).coerceIn(8, 32)
+                            editorPreferences.edit().putInt("font_size_sp", size).apply()
                         }
-                        DrawerAction.ConnectLanguageServer -> connectLanguageServer()
-                        DrawerAction.DisconnectLanguageServer -> disconnectLanguageServer()
-                        DrawerAction.GoToDefinition -> requestLspDefinition()
-                        DrawerAction.FindReferences -> requestLspReferences()
-                        DrawerAction.Hover -> requestLspHover()
-                        DrawerAction.OpenTerminal -> {
-                            showEditorDrawer = false
-                            showTerminalPanel = true
-                        }
-                        DrawerAction.OpenGitChanges -> {
-                            showEditorDrawer = false
-                            studioPage = StudioPage.GIT
-                        }
-                        DrawerAction.RunTests -> {
-                            showEditorDrawer = false
-                            buildOutput = ""
-                            buildDiagnostics = emptyList()
-                            buildArtifacts = emptyList()
-                            buildMessage = null
-                            showBuildPanel = true
+                        DrawerEvent.WordWrapToggled -> {
+                            editorPreferences.edit().putBoolean("word_wrap", !editorWordWrap).apply()
                         }
                     }
-                    DrawerEvent.ToggleFileOps -> drawerFileOpsExpanded = !drawerFileOpsExpanded
-                    DrawerEvent.ToggleLsp -> drawerLspExpanded = !drawerLspExpanded
-                    DrawerEvent.TogglePrefs -> drawerPrefsExpanded = !drawerPrefsExpanded
-                    is DrawerEvent.FontSizeStep -> {
-                        val size = (editorFontSize + event.delta).coerceIn(8, 32)
-                        editorPreferences.edit().putInt("font_size_sp", size).apply()
-                    }
-                    DrawerEvent.WordWrapToggled -> {
-                        editorPreferences.edit().putBoolean("word_wrap", !editorWordWrap).apply()
-                    }
-                }
-            },
-            onClose = {
-                showEditorDrawer = false
-                drawerOptionsTargetId = null
-            },
-        )
+                },
+                onClose = {
+                    showEditorDrawer = false
+                    drawerOptionsTargetId = null
+                },
+            )
+        }
+
     }
+    workspaceOverlays()
 
     // Keep dialog composition outside the already large workspace method's JVM bytecode.
     val editorDialogs: @Composable () -> Unit = {
@@ -6705,25 +6713,29 @@ private fun FileManagementScreen(
         )
     }
 
-    if (showTerminalPanel) {
-        fun closeTerminal() {
-            if (terminalBusy) return
-            terminalSource = null
-            showTerminalPanel = false
-            interactiveTerminal = true
-            if (returnToChat) {
-                showAiChat = true
-                terminalCommand = ""
-                returnToChat = false
+    val terminalOverlay: @Composable () -> Unit = {
+        if (showTerminalPanel) {
+            fun closeTerminal() {
+                if (terminalBusy) return
+                terminalSource = null
+                showTerminalPanel = false
+                interactiveTerminal = true
+                if (returnToChat) {
+                    showAiChat = true
+                    terminalCommand = ""
+                    returnToChat = false
+                }
             }
+            AstraScreenDesign(designStore[DesignScreen.Terminal]) { TerminalWindow(workspaceDisplayName, terminalWorkingDirectory,
+                terminalRunner.getOrNull()?.shellDescription ?: "unavailable", storage is FileManagementSystem,
+                terminalCommand, { terminalSource = null; terminalCommand = it },
+                terminalOutput, { terminalOutput = "" }, terminalBusy, terminalSource != null,
+                ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
+                design = designStore[DesignScreen.Terminal], options = uiOptions) }
         }
-        AstraScreenDesign(designStore[DesignScreen.Terminal]) { TerminalWindow(workspaceDisplayName, terminalWorkingDirectory,
-            terminalRunner.getOrNull()?.shellDescription ?: "unavailable", storage is FileManagementSystem,
-            terminalCommand, { terminalSource = null; terminalCommand = it },
-            terminalOutput, { terminalOutput = "" }, terminalBusy, terminalSource != null,
-            ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
-            design = designStore[DesignScreen.Terminal], options = uiOptions) }
+
     }
+    terminalOverlay()
 
     if (confirmPlan) {
         var checked by remember { mutableStateOf(false) }
