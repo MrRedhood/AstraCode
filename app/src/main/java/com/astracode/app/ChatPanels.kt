@@ -36,6 +36,7 @@ internal fun ChatBar(
     history: () -> Unit, search: () -> Unit, inbox: () -> Unit, connection: () -> Unit,
     settings: () -> Unit, browser: () -> Unit, close: () -> Unit, providers: () -> Unit, models: () -> Unit,
     newChat: () -> Unit,
+    design: ScreenDesign = ScreenDesign(DesignScreen.Chat),
 ) {
     var more by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 6.dp),
@@ -61,15 +62,19 @@ internal fun ChatBar(
         Box {
             IconButton({ more = true }) { Icon(Icons.Outlined.MoreVert, "Chat menu") }
             DropdownMenu(more, { more = false }) {
-                @Composable fun action(label: String, click: () -> Unit, available: Boolean = enabled) {
-                    DropdownMenuItem({ Text(label) }, { more = false; click() }, enabled = available)
+                design.visibleOrder.forEach { id ->
+                    val action = when (id) {
+                        "search" -> search
+                        "activity" -> inbox
+                        "connection" -> connection
+                        "settings" -> settings
+                        "browser" -> browser
+                        else -> close
+                    }
+                    DropdownMenuItem({ Text(design.label(id) + if (notices && id == "activity") " •" else "") },
+                        { more = false; action() }, enabled = enabled || id in setOf("search", "activity", "close"),
+                        modifier = Modifier.testTag("design-chat-action-" + id))
                 }
-                action("Search messages",search,true)
-                action(if (notices) "Chat activity •" else "Chat activity",inbox,true)
-                action("Provider connection",connection)
-                action("AI settings",settings)
-                action("Browser",browser)
-                action("Close AI chat",close,true)
             }
         }
     }

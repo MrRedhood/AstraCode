@@ -20,6 +20,20 @@ internal fun visibleTarget(tree: String, pkg: String, label: String): TapPoint? 
     }.distinct().singleOrNull()
 }
 
+internal fun installedDeviceApkPath(pmOutput: String): String? {
+    val lines = pmOutput.lines().drop(1).map { it.trim() }.filter { it.isNotEmpty() }
+    val single = lines.singleOrNull()?.takeIf { it.startsWith("package:") }?.removePrefix("package:") ?: return null
+    return single.takeIf {
+        it.matches(Regex("""/data/app/[A-Za-z0-9_./~+=-]+/base[.]apk""")) &&
+            it.split('/').none { part -> part == ".." || part == "." }
+    }
+}
+
+internal fun deviceApkDigest(output: String): String? {
+    val line = output.lines().drop(1).map { it.trim() }.filter { it.isNotEmpty() }.singleOrNull() ?: return null
+    return line.substringBefore(' ').takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+}
+
 /** Only interact with labels explicitly listed in the mission on the selected test device. */
 internal suspend fun DevelopmentRun.deviceJourney(apk: PreviewPackage, root: File, journey: String): ToolOutcome {
     val id = apk.packageName
@@ -36,9 +50,20 @@ internal suspend fun DevelopmentRun.deviceJourney(apk: PreviewPackage, root: Fil
     }
     val adb = "adb -s $serial"
     val focus = """$adb shell dumpsys window windows | grep -F 'mCurrentFocus' | grep -F ' $id/' >/dev/null"""
-    val launch = command("""set -e
+    val install = command("""set -e
 echo '${apk.digest}  $relative' | sha256sum -c -
-$adb install -r '$relative'
+$adb install -r '$relative'""")
+    if (!install.ok) return ToolOutcome("Install failed for $id · " + install.text.takeLast(450), false)
+
+    val packagePath = command("$adb shell pm path $id", privateOutput = true)
+    val remoteApk = installedDeviceApkPath(packagePath.text)
+    if (!packagePath.ok || remoteApk == null)
+        return ToolOutcome("Could not verify the installed standalone APK for $id.", false)
+    val verified = command("$adb shell sha256sum '$remoteApk'", privateOutput = true)
+    if (!verified.ok || deviceApkDigest(verified.text) != apk.digest)
+        return ToolOutcome("Installed APK does not match the built artifact, or this device cannot verify its bytes.", false)
+
+    val launch = command("""set -e
 $adb shell monkey -p $id -c android.intent.category.LAUNCHER 1
 sleep 3
 $adb shell pidof -s $id""")
@@ -72,5 +97,5 @@ $adb exec-out screencap -p > "${'$'}file"
 test -s "${'$'}file"
 echo "${'$'}file" """)
     if (!final.ok) return failure("Launch verification failed or app stopped")
-    return ToolOutcome("$id stayed in foreground · ${steps.size} UI steps passed · " + final.text.trim().lines().last().take(150),true)
+    return ToolOutcome("$id installed artifact matched SHA-256 and stayed in foreground · ${steps.size} UI steps passed · " + final.text.trim().lines().last().take(150),true)
 }

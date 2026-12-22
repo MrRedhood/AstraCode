@@ -50,6 +50,16 @@ internal fun AppearanceSettings() {
     SettingToggle("Shortcut row", current.keys) { current.copy(keys = it).write(prefs) }
     SettingToggle("Floating editor tools", current.tools) { current.copy(tools = it).write(prefs) }
     SettingToggle("Floating chat button", current.assistant) { current.copy(assistant = it).write(prefs) }
+    SectionHeading("Editor text")
+    Text("Base font: ${current.fontSize} sp")
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        TextButton(onClick = { current.copy(fontSize = current.fontSize - 1).write(prefs) },
+            enabled = current.fontSize > 8) { Text("Smaller") }
+        TextButton(onClick = { current.copy(fontSize = current.fontSize + 1).write(prefs) },
+            enabled = current.fontSize < 32) { Text("Larger") }
+        TextButton(onClick = { current.copy(fontSize = 14).write(prefs) },
+            enabled = current.fontSize != 14) { Text("Reset") }
+    }
     SectionHeading("Theme")
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Palette.entries.forEach { choice ->

@@ -108,6 +108,18 @@ class MissionTest {
         assertTrue(runCatching { MissionSpec().proposedChecks("""{"steps":["Expect OK"]}""") }.isFailure)
     }
 
+    @Test fun installedArtifactEvidenceRequiresOneSafeStandalonePathAndOneDigest() {
+        val path = "/data/app/~~base==/org.test-r2/base.apk"
+        val hash = "a".repeat(64)
+        assertEquals(path, installedDeviceApkPath("Exit 0\npackage:$path\n"))
+        assertEquals(hash, deviceApkDigest("Exit 0\n$hash  $path\n"))
+        assertNull(installedDeviceApkPath("Exit 0\npackage:$path\npackage:/data/app/org.test/split.apk"))
+        assertNull(installedDeviceApkPath("Exit 0\npackage:/data/app/../../private/base.apk"))
+        assertNull(installedDeviceApkPath("Exit 0\npackage:/sdcard/app/base.apk"))
+        assertNull(deviceApkDigest("Exit 0\n$hash  $path\n$hash  unexpected"))
+        assertNull(deviceApkDigest("Exit 0\nnot a digest"))
+    }
+
     @Test fun deviceMatchRequiresUniqueEnabledTargetInTestedApp() {
         val node = """<node text="Next" package="org.test" enabled="true" password="false" bounds="[10,20][30,40]"/>"""
         fun find(tree: String) = visibleTarget(tree,"org.test","Next")
@@ -133,6 +145,20 @@ class MissionTest {
             file.writeText(bad)
             assertTrue(runCatching { report() }.isFailure)
         }
+    }
+
+    @Test fun exportStagesOnlyExactBytesBeforeDestinationIsNeeded() = runBlocking {
+        val root = temp.newFolder("artifact-project")
+        val cache = temp.newFolder("artifact-cache")
+        val relative = "app/build/outputs/apk/debug/app-debug.apk"
+        val artifact = File(root, relative).apply { parentFile.mkdirs(); writeText("artifact v1") }
+        val expected = artifact.inputStream().use { digestStream(it) }
+        val staged = stageVerifiedArtifact(root, relative, expected, cache)
+        artifact.writeText("changed after staging")
+        assertEquals("artifact v1", staged.readText())
+        assertTrue(staged.delete())
+        assertTrue(runCatching { stageVerifiedArtifact(root, relative, expected, cache) }.isFailure)
+        assertEquals(0, cache.listFiles().orEmpty().size)
     }
 
     @Test fun bundleAndExportChecksRejectChangedFiles() {

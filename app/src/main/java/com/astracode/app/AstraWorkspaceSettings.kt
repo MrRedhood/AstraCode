@@ -1,0 +1,104 @@
+package com.astracode.app
+
+import android.content.SharedPreferences
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.astracode.ui.screens.FileOrder
+
+internal data class AstraWorkspaceOptions(
+    val tabSpaces: Int = 0,
+    val explorerSort: FileOrder = FileOrder.DEFAULT,
+    val explorerDotfiles: Boolean = true,
+    val terminalFont: Int = 14,
+    val terminalScrollback: Int = 3_000,
+    val terminalQuickKeys: Boolean = true,
+    val chatTokens: Boolean = true,
+    val idleGestures: Boolean = true,
+)
+
+internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, workspace: String) {
+    private val key = "astra-workspace-ui:$workspace:"
+    var options by mutableStateOf(AstraWorkspaceOptions(
+        tabSpaces = prefs.getInt(key + "tab",0).takeIf { it in listOf(0,2,4,8) } ?: 0,
+        explorerSort = FileOrder.entries.firstOrNull { it.name == prefs.getString(key + "sort",null) } ?: FileOrder.DEFAULT,
+        explorerDotfiles = prefs.getBoolean(key + "dotfiles",true),
+        terminalFont = prefs.getInt(key + "font",14).coerceIn(10,24),
+        terminalScrollback = prefs.getInt(key + "scrollback",3000).takeIf { it in listOf(1000,3000,5000) } ?: 3000,
+        terminalQuickKeys = prefs.getBoolean(key + "keys",true),
+        chatTokens = prefs.getBoolean(key + "tokens",true),
+        idleGestures = prefs.getBoolean(key + "idle",true),
+    ))
+        private set
+
+    fun save(value: AstraWorkspaceOptions) {
+        require(value.tabSpaces in listOf(0,2,4,8) && value.terminalFont in 10..24 &&
+            value.terminalScrollback in listOf(1000,3000,5000))
+        prefs.edit().putInt(key + "tab",value.tabSpaces).putString(key + "sort",value.explorerSort.name)
+            .putBoolean(key + "dotfiles",value.explorerDotfiles).putInt(key + "font",value.terminalFont)
+            .putInt(key + "scrollback",value.terminalScrollback).putBoolean(key + "keys",value.terminalQuickKeys)
+            .putBoolean(key + "tokens",value.chatTokens).putBoolean(key + "idle",value.idleGestures).apply()
+        options = value
+    }
+}
+
+@Composable
+internal fun AstraWorkspaceOptionsPanel(settings: AstraWorkspaceSettings, openDesigner: () -> Unit) {
+    val options = settings.options
+    fun save(value: AstraWorkspaceOptions) = settings.save(value)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Editor", style = MaterialTheme.typography.titleSmall)
+        Text("Editor toolbar Tab inserts", style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(0,2,4,8).forEach { count ->
+                FilterChip(options.tabSpaces == count, { save(options.copy(tabSpaces = count)) },
+                    { Text(if (count == 0) "Tab" else "$count spaces") })
+            }
+        }
+        Text("File explorer", style = MaterialTheme.typography.titleSmall)
+        Text("Default sort", style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FileOrder.entries.forEach { sort ->
+                FilterChip(options.explorerSort == sort, { save(options.copy(explorerSort = sort)) }, { Text(sort.label) })
+            }
+        }
+        WorkspaceOptionToggle("Show dotfiles in Explorer", options.explorerDotfiles, "settings-dotfiles") {
+            save(options.copy(explorerDotfiles = it))
+        }
+        Text("Terminal", style = MaterialTheme.typography.titleSmall)
+        Text("Interactive terminal font: ${options.terminalFont} sp", style = MaterialTheme.typography.bodySmall)
+        Row {
+            TextButton(enabled = options.terminalFont > 10, onClick = { save(options.copy(terminalFont = options.terminalFont - 1)) }) { Text("Smaller") }
+            TextButton(enabled = options.terminalFont < 24, onClick = { save(options.copy(terminalFont = options.terminalFont + 1)) }) { Text("Larger") }
+        }
+        Text("Scrollback for new sessions", style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(1000,3000,5000).forEach { count ->
+                FilterChip(options.terminalScrollback == count, { save(options.copy(terminalScrollback = count)) }, { Text("$count lines") })
+            }
+        }
+        WorkspaceOptionToggle("Interactive terminal quick keys", options.terminalQuickKeys, "settings-terminal-keys") {
+            save(options.copy(terminalQuickKeys = it))
+        }
+        Text("Chat and AstraBot", style = MaterialTheme.typography.titleSmall)
+        WorkspaceOptionToggle("Show reply token counts", options.chatTokens, "settings-chat-tokens") { save(options.copy(chatTokens = it)) }
+        WorkspaceOptionToggle("AstraBot idle gestures", options.idleGestures, "settings-bot-idle") { save(options.copy(idleGestures = it)) }
+        Text("Accessibility and layout", style = MaterialTheme.typography.titleSmall)
+        TextButton(onClick = openDesigner) { Text("AstraBot UI Designer") }
+    }
+}
+
+@Composable
+private fun WorkspaceOptionToggle(title: String, checked: Boolean, tag: String, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked, change, Modifier.testTag(tag))
+    }
+}

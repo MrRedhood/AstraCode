@@ -137,7 +137,7 @@ internal suspend fun matchingLaunch(context: Context, preview: PreviewPackage): 
 
 @Suppress("DEPRECATION")
 @Composable
-internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expanded: Boolean = false) {
+internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expanded: Boolean = false, onlyArtifact: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var show by remember { mutableStateOf(expanded) }
@@ -148,6 +148,10 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var installing by remember { mutableStateOf(false) }
+    DisposableEffect(app) {
+        val staged = app?.file
+        onDispose { staged?.delete() }
+    }
     fun work(action: suspend () -> Unit) {
         if (busy || installing) return
         busy = true
@@ -195,7 +199,15 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
         Text("Preview built app")
     }
     if (!show) return
-    LaunchedEffect(storage,refresh,artifact) {
+    LaunchedEffect(onlyArtifact, artifact) {
+        if (onlyArtifact && artifact != null) choose {
+            val expected = File(context.cacheDir.canonicalFile, artifact.name)
+            require(artifact.canonicalFile == expected) { "Verified preview is no longer available." }
+            Files.newInputStream(expected.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        }
+    }
+    LaunchedEffect(storage,refresh,artifact,onlyArtifact) {
+        if (onlyArtifact) return@LaunchedEffect
         results = withContext(Dispatchers.IO) {
             val root = (storage as? FileManagementSystem)?.rootDirectory?.toFile()
             val cache = artifact?.takeIf { it.isFile && it.extension == "apk" }
@@ -206,11 +218,11 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
         }
     }
     Note("Runs the real app through Android. A new installation or update stays on this device. Only install builds you trust.")
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    if (!onlyArtifact) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         TextButton({ picker.launch(arrayOf("*/*")) },enabled = !busy && !installing) { Text("Choose APK") }
         TextButton({ refresh++ },enabled = !busy && !installing) { Text("Rescan builds") }
     }
-    if (results.isEmpty()) Note("Build a debug APK or choose a signed APK from storage.")
+    if (!onlyArtifact && results.isEmpty()) Note("Build a debug APK or choose a signed APK from storage.")
     val root = (storage as? FileManagementSystem)?.rootDirectory?.toFile()
     results.forEach { file ->
         ActionRow(if (file == artifact) "Last successful build" else file.name,

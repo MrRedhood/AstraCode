@@ -205,15 +205,22 @@ internal fun ConsoleText(output: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun TerminalWindow(workspace: String, directory: String, shell: String, privateWorkspace: Boolean,
     command: String, edit: (String) -> Unit, output: String, clear: () -> Unit,
-    busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit, terminal: EmbeddedTerminal, interactive: Boolean) {
+    busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit, terminal: EmbeddedTerminal, interactive: Boolean,
+    design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions()) {
     var page by remember { mutableIntStateOf(if (interactive) 3 else 0) }
     var history by remember { mutableStateOf(emptyList<String>()) }
     var index by remember { mutableIntStateOf(0) }
     var help by remember { mutableStateOf(false) }
     StudioWindow("Terminal","Run commands, build, and manage your project",Icons.Outlined.Terminal,close) {
         val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-        if (!typing) SegmentBar(listOf("Quick Run","Tasks","Logs","Termux"),page) { page = it }
-        Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = 10.dp).glass()) {
+        val availableTabs = design.visibleOrder
+        val ids = design.screen.controls.keys.toList()
+        val activeId = ids.getOrElse(page) { "quick" }
+        LaunchedEffect(availableTabs) { if (activeId !in availableTabs) page = 0 }
+        if (!typing) SegmentBar(availableTabs.map(design::label), availableTabs.indexOf(activeId).coerceAtLeast(0)) {
+            page = ids.indexOf(availableTabs[it])
+        }
+        Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = (design.spacing.gap + 2).dp).glass()) {
             Row(Modifier.fillMaxWidth().background(Iris.copy(.08f)).padding(start = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("●  ",color = if (busy) Lilac else Mint)
@@ -238,8 +245,8 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                     }
                 }
                 3 -> {
-                    LaunchedEffect(terminal) { if (terminal.session == null) terminal.start(directory) }
-                    TerminalPane(terminal, directory, Modifier.fillMaxWidth().weight(1f))
+                    LaunchedEffect(terminal) { if (terminal.session == null) terminal.start(directory, options.terminalScrollback) }
+                    TerminalPane(terminal, directory, Modifier.fillMaxWidth().weight(1f), options)
                 }
                 2 -> ConsoleText(buildLog.ifBlank { "No build output yet" },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                 else -> {

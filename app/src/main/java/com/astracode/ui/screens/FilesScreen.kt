@@ -1,5 +1,7 @@
 package com.astracode.ui.screens
 
+import com.astracode.app.DesignScreen
+import com.astracode.app.ScreenDesign
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -124,21 +126,26 @@ internal fun FilesScreen(
     onInspectEntry: (String) -> Unit,
     onLongPressEntry: (String) -> Unit,
     onGoUp: () -> Unit,
+    design: ScreenDesign = ScreenDesign(DesignScreen.Explorer),
+    defaultOrder: FileOrder = FileOrder.DEFAULT,
+    showDotfiles: Boolean = true,
 ) {
-    var order by remember { mutableStateOf(FileOrder.DEFAULT) }
+    var order by remember(revision.first, defaultOrder) { mutableStateOf(defaultOrder) }
     var orderMenu by remember { mutableStateOf(false) }
     var searching by remember(currentDirectory, rootName) { mutableStateOf(false) }
     var filter by remember(currentDirectory, rootName) { mutableStateOf("") }
-    val visible = remember(items, filter, order) { folderView(items, filter, order) }
-    var folders by remember(revision,currentDirectory) { mutableStateOf(emptyMap<String,FolderContents>()) }
+    val visible = remember(items, filter, order, showDotfiles) {
+        folderView(if (showDotfiles) items else items.filterNot { it.name.startsWith('.') }, filter, order)
+    }
+    var folders by remember(revision,currentDirectory,showDotfiles) { mutableStateOf(emptyMap<String,FolderContents>()) }
     val open = if (selectionMode || filter.isNotBlank()) emptySet() else expanded
     val rows = remember(visible,open,folders,order) { fileBranches(visible,open,folders,order) }
     rows.filter { it.open && it.item.path !in folders }.forEach { branch ->
         val path = branch.item.path
         key(path) {
-            LaunchedEffect(revision,currentDirectory,path) {
+            LaunchedEffect(revision,currentDirectory,path,showDotfiles) {
                 val result = try {
-                    withContext(Dispatchers.IO) { FolderContents(loadBranch(path)) }
+                    withContext(Dispatchers.IO) { FolderContents(loadBranch(path).filter { showDotfiles || !it.name.startsWith('.') }) }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { FolderContents(emptyList(),failed=true) }
                 folders = folders + (path to result)
@@ -150,7 +157,7 @@ internal fun FilesScreen(
         modifier = modifier.fillMaxSize(),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 13.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 13.dp, end = 8.dp, top = design.spacing.gap.dp, bottom = design.spacing.gap.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StudioTitle("Explorer",Icons.Outlined.FolderOpen,
@@ -175,16 +182,13 @@ internal fun FilesScreen(
                     expanded = createMenuExpanded,
                     onDismissRequest = { createMenuExpanded = false },
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("New file") },
-                        onClick = { createMenuExpanded = false; onNewFile() },
-                        modifier = Modifier.testTag("new-file-button"),
-                    )
-                    DropdownMenuItem(
-                        text = { Text("New folder") },
-                        onClick = { createMenuExpanded = false; onNewFolder() },
-                        modifier = Modifier.testTag("new-folder-button"),
-                    )
+                    design.visibleOrder.forEach { id ->
+                        DropdownMenuItem(
+                            text = { Text(design.label(id)) },
+                            onClick = { createMenuExpanded = false; if (id == "new_file") onNewFile() else onNewFolder() },
+                            modifier = Modifier.testTag(if (id == "new_file") "new-file-button" else "new-folder-button"),
+                        )
+                    }
                 }
             }
         }

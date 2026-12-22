@@ -228,6 +228,8 @@ internal fun AiChatScreen(
     assistant: WorkspaceAiAssistant,
     conversationStore: AiConversationStore,
     preferences: android.content.SharedPreferences,
+    designer: AstraDesignStore? = null,
+    workspaceUi: AstraWorkspaceSettings? = null,
     onExport: ((AiConversationThread) -> Unit)? = null,
     shelf: ExtensionShelf? = null,
     onManageAgents: (() -> Unit)? = null,
@@ -237,6 +239,11 @@ internal fun AiChatScreen(
     onClose: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val designs = designer ?: remember(preferences, activeWorkspaceId) { AstraDesignStore(preferences, activeWorkspaceId) }
+    val settings = workspaceUi ?: remember(preferences, activeWorkspaceId) { AstraWorkspaceSettings(preferences, activeWorkspaceId) }
+    val design = designs[DesignScreen.Chat]
+    val ui = settings.options
+    var showDesigner by remember(activeWorkspaceId) { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -906,8 +913,8 @@ internal fun AiChatScreen(
                         backEnabled = drawerState.isClosed)
                 }
             }
-        } else Column(
-            modifier = Modifier.fillMaxSize().background(Color(0xFF101016)).statusBarsPadding().navigationBarsPadding().imePadding(),
+        } else AstraScreenDesign(design) { Column(
+            modifier = Modifier.fillMaxSize().background(if (design.palette == DesignPalette.HighContrast) Color.Black else Color(0xFF101016)).statusBarsPadding().navigationBarsPadding().imePadding(),
         ) {
             Box {
                 ChatBar(
@@ -921,20 +928,21 @@ internal fun AiChatScreen(
                     connection = { showKeyDialog = true }, settings = { showPermissions = true }, browser = { context.openBrowser() }, close = onClose,
                     providers = { showProviders = true }, models = { showModelSheet = true },
                     newChat = ::createNewConversation,
+                    design = design,
                 )
             }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy((design.spacing.gap + 2).dp),
             ) {
                 if (messages.isEmpty() && !isSending && chatError == null) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             AstraBot(userBotExpression(null, draftActivity), Modifier.size(92.dp).testTag("astrabot-quick-actions")
-                                 .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color, idle = true)
+                                 .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color, idle = ui.idleGestures)
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 WebChat.entries.forEach { site ->
@@ -954,6 +962,8 @@ internal fun AiChatScreen(
                         onBotActions = { if (!opening && !isSending) showBotActions = true },
                         robotAccent = robotAccent.color,
                         userActivity = draftActivity,
+                        idleGestures = ui.idleGestures,
+                        showTokens = ui.chatTokens,
                         openFile = access?.openFile?.takeUnless { isSending || opening },
                         typing = typing.takeIf { it.finalId == message.id },
                         providerName = message.providerId?.let {
@@ -1150,9 +1160,10 @@ internal fun AiChatScreen(
                 onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },
                 sending = isSending,
             )
-        }
+        } }
     }
 
+    if (showDesigner) AstraUiDesigner(designs) { showDesigner = false }
     gate.pending?.let { androidx.compose.runtime.key(it) { ReviewTool(it) } }
     if (showBotActions) AlertDialog(
         onDismissRequest = { showBotActions = false },
@@ -1167,6 +1178,7 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showContextInspector = true }) { Text("Inspect chat context") }
                 TextButton(onClick = { showBotActions = false; showRobotColors = true }) { Text("Customize AstraBot") }
                 TextButton(onClick = { showBotActions = false; showMascotStudio = true }) { Text("Animation studio") }
+                TextButton(onClick = { showBotActions = false; showDesigner = true }) { Text("AstraBot UI Designer") }
                 TextButton(onClick = { showBotActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
                 TextButton(onClick = { showBotActions = false; showProjectDecisions = true }) { Text("Project decisions") }
             }
@@ -1492,6 +1504,8 @@ private fun ChatMessageItem(
     onBotActions: () -> Unit,
     robotAccent: Color,
     userActivity: UserBotActivity,
+    idleGestures: Boolean,
+    showTokens: Boolean,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onEdit: () -> Unit,
@@ -1540,7 +1554,7 @@ private fun ChatMessageItem(
                     else -> Expression.Blink
                 }
                 AstraBot(face, Modifier.size(41.dp).clickable(onClickLabel = "Open AstraBot actions", onClick = onBotActions),
-                    active = latest, accentColor = robotAccent, idle = latest,
+                    active = latest, accentColor = robotAccent, idle = latest && idleGestures,
                     pose = if (face == Expression.Happy) verifiedCelebration(true, message.id.toInt()) else null)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text("AstraBot", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
@@ -1570,7 +1584,7 @@ private fun ChatMessageItem(
             ChatTrace(message.activity, files = true, openFile = openFile)
             val input = message.inputTokens?.toString() ?: message.estimatedInputTokens?.let { "~$it" } ?: "—"
             val output = message.outputTokens?.toString() ?: ("~" + (message.content.toByteArray().size + 3) / 4)
-            Text(if (message.inherited) "From parent conversation" else "Input $input  ·  Output $output tokens",
+            if (message.inherited || showTokens) Text(if (message.inherited) "From parent conversation" else "Input $input  ·  Output $output tokens",
                 color = Lilac, style = MaterialTheme.typography.labelSmall)
         }
     }

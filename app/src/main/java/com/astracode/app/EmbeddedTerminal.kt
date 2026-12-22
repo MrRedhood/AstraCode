@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -28,6 +30,7 @@ internal class EmbeddedTerminal(context: Context, root: File) :
     private val workspace = root.canonicalFile
     private val app = context.applicationContext
     private var fontPixels = 0
+    private var preferencePixels = 0
     private var view: TerminalView? = null
     var session by mutableStateOf<TerminalSession?>(null)
         private set
@@ -36,7 +39,7 @@ internal class EmbeddedTerminal(context: Context, root: File) :
     var failure by mutableStateOf<String?>(null)
         private set
 
-    fun start(directory: String) {
+    fun start(directory: String, scrollback: Int = 3_000) {
         if (session?.isRunning == true) return
         failure = null
         try {
@@ -46,7 +49,7 @@ internal class EmbeddedTerminal(context: Context, root: File) :
             val env = runtime.environment(workspace).map { (key,value) -> "$key=$value" }
             ended = false
             val next = TerminalSession(runtime.bash,cwd.path,
-                arrayOf("bash","--noprofile","--rcfile",runtime.init,"-i"),env.toTypedArray(),3000,this)
+                arrayOf("bash","--noprofile","--rcfile",runtime.init,"-i"),env.toTypedArray(),scrollback.coerceIn(1_000,5_000),this)
             next.updateSize(80,24,9,18)
             session = next
         } catch (e: Exception) { failure = e.message ?: "Could not prepare terminal" }
@@ -60,6 +63,12 @@ internal class EmbeddedTerminal(context: Context, root: File) :
         target.attachSession(active)
         target.isFocusableInTouchMode = true
         target.requestFocus()
+    }
+    fun applyTextPreference(target: TerminalView, pixels: Int) {
+        if (preferencePixels == pixels) return
+        preferencePixels = pixels
+        fontPixels = pixels
+        target.setTextSize(fontPixels)
     }
     fun detach() { view = null }
     fun close() {
@@ -118,23 +127,26 @@ internal class EmbeddedTerminal(context: Context, root: File) :
 }
 
 @Composable
-internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifier: Modifier = Modifier) {
+internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifier: Modifier = Modifier,
+    options: AstraWorkspaceOptions = AstraWorkspaceOptions()) {
+    val textPixels = with(LocalDensity.current) { options.terminalFont.sp.roundToPx() }
     val active = terminal.session
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Column(modifier.padding(6.dp)) {
         if (active == null) {
             Note("Termux Bash runs inside AstraCode. Use pkg list-all for the offline catalog.")
             terminal.failure?.let { Text(it) }
-            Button({ terminal.start(directory) },Modifier.testTag("start-pty")) { Text("Start shell") }
+            Button({ terminal.start(directory, options.terminalScrollback) },Modifier.testTag("start-pty")) { Text("Start shell") }
         } else {
             key(active) {
                 AndroidView(factory = { ctx -> TerminalView(ctx, null).also { terminal.attach(it,active) } },
-                    modifier = Modifier.fillMaxWidth().weight(1f).background(Color.Black).testTag("embedded-terminal"))
+                    modifier = Modifier.fillMaxWidth().weight(1f).background(Color.Black).testTag("embedded-terminal"),
+                    update = { terminal.applyTextPreference(it, textPixels) })
                 DisposableEffect(active) { onDispose { terminal.detach() } }
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 if (terminal.ended) TextButton({ terminal.start(directory) }) { Text("Restart") }
-                else {
+                else if (options.terminalQuickKeys) {
                     listOf("Ctrl+C" to "\u0003","Tab" to "\t","Esc" to "\u001b","↑" to "\u001b[A",
                         "↓" to "\u001b[B","←" to "\u001b[D","→" to "\u001b[C","Enter" to "\r").forEach { (name, keys) ->
                         TextButton({ active.write(keys) }) { Text(name) }

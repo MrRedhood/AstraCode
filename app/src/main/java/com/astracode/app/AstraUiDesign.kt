@@ -1,0 +1,205 @@
+package com.astracode.app
+
+import android.content.SharedPreferences
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+
+internal enum class DesignScreen(val title: String, val controls: Map<String, String>, val essential: Set<String>) {
+    Editor("Editor", linkedMapOf("snippets" to "Snippets", "source" to "Source tools", "find" to "Find or replace"), setOf("find")),
+    Explorer("File explorer", linkedMapOf("new_file" to "New file", "new_folder" to "New folder"), setOf("new_file")),
+    Terminal("Terminal", linkedMapOf("quick" to "Quick Run", "tasks" to "Tasks", "logs" to "Logs", "termux" to "Termux"), setOf("quick", "termux")),
+    Chat("Chat", linkedMapOf("search" to "Search messages", "activity" to "Chat activity", "connection" to "Provider connection",
+        "settings" to "AI settings", "browser" to "Browser", "close" to "Close AI chat"), setOf("settings", "close")),
+}
+
+internal enum class DesignPalette { Original, Mint, Lavender, Amber, HighContrast }
+internal enum class DesignSpacing(val gap: Int) { Compact(4), Standard(8), Roomy(14) }
+
+internal data class ScreenDesign(
+    val screen: DesignScreen,
+    val order: List<String> = screen.controls.keys.toList(),
+    val labels: Map<String, String> = emptyMap(),
+    val zoom: Int = 100,
+    val palette: DesignPalette = DesignPalette.Original,
+    val spacing: DesignSpacing = DesignSpacing.Standard,
+    val hidden: Set<String> = emptySet(),
+) {
+    init {
+        require(order.size == screen.controls.size && order.toSet() == screen.controls.keys) { "Keep every supported control exactly once" }
+        require(labels.all { (id, text) -> id in screen.controls && text.length in 1..24 && text.isNotBlank() &&
+            text.none { it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' } }) { "Use short, plain control labels" }
+        require(hidden.all { it in screen.controls && it !in screen.essential }) { "Essential controls must stay visible" }
+        require(zoom in 80..125) { "Text zoom must be 80–125%" }
+    }
+
+    val visibleOrder get() = order.filterNot { it in hidden }
+
+    fun visible(id: String, on: Boolean) = copy(hidden = if (on) hidden - id else hidden + id)
+
+    fun label(id: String) = labels[id] ?: screen.controls.getValue(id)
+    fun move(id: String, offset: Int): ScreenDesign {
+        val from = order.indexOf(id)
+        if (from < 0 || offset == 0) return this
+        val to = (from + offset.coerceIn(-order.size, order.size)).coerceIn(order.indices)
+        return copy(order = order.toMutableList().apply { add(to, removeAt(from)) })
+    }
+
+    fun relabel(id: String, text: String): ScreenDesign = copy(labels = if (text.isBlank()) labels - id
+        else labels + (id to text))
+
+    fun encode(): String = JSONObject()
+        .put("version", 1).put("screen", screen.name).put("zoom", zoom)
+        .put("spacing", spacing.name).put("palette", palette.name)
+        .put("order", JSONArray(order)).put("labels", JSONObject(labels)).put("hidden", JSONArray(hidden.toList())).toString()
+
+    companion object {
+        fun decode(raw: String, expected: DesignScreen): ScreenDesign {
+            require(raw.length <= 2_400) { "The design proposal is too long" }
+            val s = raw.trim().removePrefix("```json").removeSuffix("```").trim()
+            val tokener = JSONTokener(s)
+            val data = tokener.nextValue() as? JSONObject ?: error("Paste one JSON object")
+            require(tokener.nextClean() == '\u0000') { "Paste only the design JSON object" }
+            require(data.keys().asSequence().toSet() == setOf("version", "screen", "zoom", "spacing", "palette", "order", "labels", "hidden")) {
+                "Unexpected design fields"
+            }
+            require(data.get("version") == 1 && data.get("screen") == expected.name) { "Proposal belongs to a different screen or format" }
+            val rawOrder = data.getJSONArray("order")
+            require(rawOrder.length() == expected.controls.size)
+            val order = List(rawOrder.length()) { rawOrder.get(it) as? String ?: error("Invalid control ID") }
+            val rawLabels = data.getJSONObject("labels")
+            val labels = rawLabels.keys().asSequence().associateWith { rawLabels.get(it) as? String ?: error("Invalid label") }
+            val hidden = data.getJSONArray("hidden")
+            require(hidden.length() <= expected.controls.size)
+            val hiddenIds = List(hidden.length()) { hidden.get(it) as? String ?: error("Invalid control ID") }.toSet()
+            return ScreenDesign(expected, order, labels, data.get("zoom") as? Int ?: error("Zoom must be an integer"),
+                DesignPalette.valueOf(data.getString("palette")), DesignSpacing.valueOf(data.getString("spacing")), hiddenIds)
+        }
+    }
+}
+
+internal class AstraDesignStore(private val preferences: SharedPreferences, private val workspace: String) {
+    private val active = mutableStateMapOf<DesignScreen, ScreenDesign>()
+    private val previous = mutableStateMapOf<DesignScreen, ScreenDesign>()
+    private fun key(screen: DesignScreen) = "astra-design:${workspace}:${screen.name}"
+    init {
+        DesignScreen.entries.forEach { screen ->
+            active[screen] = read(key(screen), screen) ?: ScreenDesign(screen)
+            read(key(screen) + ":undo", screen)?.let { previous[screen] = it }
+        }
+    }
+
+    private fun read(key: String, screen: DesignScreen) = preferences.getString(key,null)?.let {
+        runCatching { ScreenDesign.decode(it, screen) }.getOrNull()
+    }
+
+    operator fun get(screen: DesignScreen): ScreenDesign = active.getValue(screen)
+    fun canUndo(screen: DesignScreen): Boolean = screen in previous
+
+    fun apply(design: ScreenDesign) {
+        val screen = design.screen
+        val before = get(screen)
+        if (before == design) return
+        preferences.edit().putString(key(screen), design.encode())
+            .putString(key(screen) + ":undo", before.encode()).apply()
+        previous[screen] = before
+        active[screen] = design
+    }
+
+    fun undo(screen: DesignScreen) {
+        val back = previous[screen] ?: return
+        preferences.edit().putString(key(screen), back.encode()).remove(key(screen) + ":undo").apply()
+        active[screen] = back
+        previous.remove(screen)
+    }
+}
+
+internal fun designerFontScale(androidFontScale: Float, zoom: Int): Float {
+    val relative = zoom.coerceIn(80,125) / 100f
+    return androidFontScale * if (androidFontScale > 1f) relative.coerceAtLeast(1f) else relative
+}
+
+@Composable
+internal fun AstraScreenDesign(spec: ScreenDesign, content: @Composable () -> Unit) {
+    val existing = LocalDensity.current
+    val palette = MaterialTheme.colorScheme
+    val tint = when (spec.palette) {
+        DesignPalette.Original, DesignPalette.HighContrast -> null
+        DesignPalette.Mint -> if (palette.surface.red < .5f) Color(0xFFA0EED2) else Color(0xFF006B55)
+        DesignPalette.Lavender -> if (palette.surface.red < .5f) Color(0xFFD9C6FF) else Color(0xFF5D4092)
+        DesignPalette.Amber -> if (palette.surface.red < .5f) Color(0xFFFFD88B) else Color(0xFF714C00)
+    }
+    CompositionLocalProvider(LocalDensity provides Density(existing.density, designerFontScale(existing.fontScale, spec.zoom))) {
+        if (spec.palette == DesignPalette.HighContrast) MaterialTheme(colorScheme = darkColorScheme(
+            primary = Color(0xFFFFFF75), onPrimary = Color.Black, background = Color.Black, onBackground = Color.White,
+            surface = Color(0xFF101014), onSurface = Color.White, surfaceVariant = Color(0xFF2A2930),
+            onSurfaceVariant = Color(0xFFF1EFF7), outline = Color(0xFFE0DFE6),
+        ), content = content)
+        else if (tint == null) content()
+        else MaterialTheme(colorScheme = palette.copy(primary = tint,
+            onPrimary = if (palette.surface.red < .5f) Color(0xFF141119) else Color.White), content = content)
+    }
+}
+
+internal const val DESIGN_HELP = "Offline: try ‘make text bigger’, ‘compact layout’, ‘dark high contrast’, ‘move Find or replace before Snippets’, or ‘hide Snippets’. Only listed shortcuts can be shown or hidden."
+
+internal fun localDesignRequest(base: ScreenDesign, raw: String): ScreenDesign {
+    require(raw.length in 1..160) { DESIGN_HELP }
+    val request = raw.trim().lowercase().replace(Regex("\\s+"), " ").trimEnd('.', '!', '?')
+    val named = listOf(
+        DesignScreen.Editor to "editor", DesignScreen.Explorer to "file explorer",
+        DesignScreen.Terminal to "terminal", DesignScreen.Chat to "chat",
+    ).filter { (_, word) -> Regex("\\b" + word + "\\b").containsMatchIn(request) }
+    fun resolve(input: String): String {
+            val key = input.trim().trim('"', '\'')
+            return base.screen.controls.keys.singleOrNull { id ->
+                id.lowercase() == key || base.label(id).lowercase() == key ||
+                    base.screen.controls.getValue(id).lowercase() == key
+            } ?: error("Use the name of a reorderable control on this screen.")
+    }
+    val visibility = Regex("""(add|show|hide|remove) (.+)""").matchEntire(request)
+    if (visibility != null) {
+        val (action, control) = visibility.destructured
+        val id = resolve(control.removePrefix("the ").removeSuffix(" button").removeSuffix(" shortcut"))
+        return base.visible(id, action == "add" || action == "show")
+    }
+    val move = Regex("""move (.+?) (before|after) (.+)""").matchEntire(request)
+    if (move != null) {
+        val from = resolve(move.groupValues[1])
+        val target = resolve(move.groupValues[3])
+        require(from != target) { "Choose two different controls." }
+        val order = base.order.filterNot { it == from }.toMutableList()
+        val targetIndex = order.indexOf(target)
+        order.add(targetIndex + if (move.groupValues[2] == "after") 1 else 0, from)
+        return base.copy(order = order)
+    }
+    require(named.all { it.first == base.screen }) { "Select the requested screen first." }
+    val words = request.split(' ').toSet()
+    val larger = words.any { it in setOf("bigger", "larger", "increase") } || "zoom in" in request
+    val smaller = words.any { it in setOf("smaller", "decrease") } || "zoom out" in request
+    val compact = "compact" in words
+    val roomy = words.any { it in setOf("roomy", "spacious") }
+    val highContrast = "high contrast" in request || "dark" in words
+    val font = Regex("""(?:zoom|text|font) (?:to )?(\d{2,3})%""").find(request)?.groupValues?.get(1)?.toInt()
+    val safeWords = setOf("make", "the", "my", "a", "more", "text", "font", "screen", "appearance", "layout",
+        "editor", "chat", "terminal", "file", "explorer", "ui", "please", "to", "use", "set", "and",
+        "larger", "bigger", "increase", "smaller", "decrease", "zoom", "in", "out", "compact", "roomy", "spacious",
+        "dark", "high", "contrast", "mode")
+    require(words.all { it in safeWords || it.matches(Regex("""\d{2,3}%""")) } &&
+        !(larger && smaller) && !(compact && roomy) && !(font != null && (larger || smaller)) &&
+        (larger || smaller || compact || roomy || highContrast || font != null)) { DESIGN_HELP }
+    if (font != null) require(font in 80..125) { "Text zoom must be 80–125%." }
+    return base.copy(
+        zoom = font ?: when { larger -> (base.zoom + 10).coerceAtMost(125); smaller -> (base.zoom - 10).coerceAtLeast(80); else -> base.zoom },
+        spacing = when { compact -> DesignSpacing.Compact; roomy -> DesignSpacing.Roomy; else -> base.spacing },
+        palette = if (highContrast) DesignPalette.HighContrast else base.palette,
+    )
+}

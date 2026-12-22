@@ -1154,6 +1154,10 @@ private fun FileManagementScreen(
     val aiPreferences = remember(context) {
         context.getSharedPreferences("astracode_ai_preferences", Context.MODE_PRIVATE)
     }
+    val designStore = remember(aiPreferences, activeWorkspaceId) { AstraDesignStore(aiPreferences, activeWorkspaceId) }
+    val workspaceSettings = remember(aiPreferences, activeWorkspaceId) { AstraWorkspaceSettings(aiPreferences, activeWorkspaceId) }
+    val uiOptions = workspaceSettings.options
+    var showUiDesigner by remember(activeWorkspaceId) { mutableStateOf(false) }
     val terminalWorkspaceRoot = remember(storage, context, activeWorkspaceId) {
         val existingRoot = (storage as? FileManagementSystem)?.rootDirectory?.toFile()
         val root = existingRoot ?: File(
@@ -4457,8 +4461,10 @@ private fun FileManagementScreen(
                         sourceTools = { studioPage = StudioPage.SOURCE },
                         explorer = { key(refreshKey) { renderTree(true) } }) {
                         key(panelKey) {
-                        EditorPanel(
+                        AstraScreenDesign(designStore[DesignScreen.Editor]) { EditorPanel(
                             shelf = shelf,
+                            design = designStore[DesignScreen.Editor],
+                            tabSpaces = uiOptions.tabSpaces,
                             sourceTools = { studioPage = StudioPage.SOURCE },
                             path = panelPath,
                             text = editorText,
@@ -4517,7 +4523,7 @@ private fun FileManagementScreen(
                                 it.path == panelPath && it.documentId == panelDocumentId
                             },
                             onGoToLineConsumed = { goToLineRequest = null },
-                        )
+                        ) }
                         }
                     }
                 }
@@ -4557,8 +4563,11 @@ private fun FileManagementScreen(
                         onOpenExternalFile = { requestNavigation(onOpenStandaloneFile) },
                         onWorkspaces = { showWorkspaceManager = true },
                     )
-                    Screen.Files -> FilesScreen(
+                    Screen.Files -> AstraScreenDesign(designStore[DesignScreen.Explorer]) { FilesScreen(
                         navigate = ::navigate,
+                        design = designStore[DesignScreen.Explorer],
+                        defaultOrder = uiOptions.explorerSort,
+                        showDotfiles = uiOptions.explorerDotfiles,
                         modifier = Modifier.weight(1f),
                         rootName = workspaceDisplayName,
                         currentDirectory = currentDirectory,
@@ -4623,7 +4632,7 @@ private fun FileManagementScreen(
                                 refreshKey++
                             }
                         },
-                    )
+                    ) }
 
                     Screen.Search -> SearchScreen(
                         modifier = Modifier.weight(1f),
@@ -4950,6 +4959,7 @@ private fun FileManagementScreen(
                 else -> UserBotActivity.Idle
             },
             activityStamp = listOf(currentDirectory, expandedFolders, openedFile, editorCaretTextIndex, botEditorActivity),
+            idleGestures = uiOptions.idleGestures,
             activeAi = when {
                 buildBusy -> Expression.Building
                 terminalBusy -> Expression.Terminal
@@ -4990,6 +5000,8 @@ private fun FileManagementScreen(
                 assistant = workspaceAiAssistant,
                 conversationStore = aiConversationStore,
                 preferences = aiPreferences,
+                designer = designStore,
+                workspaceUi = workspaceSettings,
                 draftStore = chatDrafts,
                 access = currentChatAccess(),
                 onReviewCommand = { turn, code ->
@@ -5018,7 +5030,8 @@ private fun FileManagementScreen(
         Destination.SETTINGS -> StudioSettings(displayName, { displayName = it; aiPreferences.edit().putString("display_name", it).apply() },
             autoSave, { autoSave = it; aiPreferences.edit().putBoolean("editor_auto_save", it).apply() },
             homeRoute, workspaceDisplayName, ::navigate, { homeOverlay = null; showWorkspaceManager = true },
-            { homeOverlay = null; recoveryOnly = true; showWorkspaceSafety = true }, { homeOverlay = null })
+            { homeOverlay = null; recoveryOnly = true; showWorkspaceSafety = true }, { homeOverlay = null },
+            workspaceSettings = workspaceSettings, openDesigner = { showUiDesigner = true })
         Destination.MODELS -> ChatModels(homeRoute, aiPreferences, workspaceAiAssistant, false,
             { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null; if (chosen.web != null) showAiChat = true }, { homeOverlay = null })
         Destination.SKILLS -> ProjectSkillPicker(shelf) { homeOverlay = null }
@@ -5037,6 +5050,7 @@ private fun FileManagementScreen(
         }
         else -> Unit
     }
+    if (showUiDesigner) AstraUiDesigner(designStore) { showUiDesigner = false }
     if (showEditorDrawer) {
         AstraEditorDrawer(
             state = drawerUiState,
@@ -6703,11 +6717,12 @@ private fun FileManagementScreen(
                 returnToChat = false
             }
         }
-        TerminalWindow(workspaceDisplayName, terminalWorkingDirectory,
+        AstraScreenDesign(designStore[DesignScreen.Terminal]) { TerminalWindow(workspaceDisplayName, terminalWorkingDirectory,
             terminalRunner.getOrNull()?.shellDescription ?: "unavailable", storage is FileManagementSystem,
             terminalCommand, { terminalSource = null; terminalCommand = it },
             terminalOutput, { terminalOutput = "" }, terminalBusy, terminalSource != null,
-            ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal)
+            ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
+            design = designStore[DesignScreen.Terminal], options = uiOptions) }
     }
 
     if (confirmPlan) {
@@ -8396,6 +8411,8 @@ private fun EditorPanel(
     onWordWrapChanged: (Boolean) -> Unit = {},
     goToLineRequest: SourceJump? = null,
     onGoToLineConsumed: () -> Unit = {},
+    design: ScreenDesign = ScreenDesign(DesignScreen.Editor),
+    tabSpaces: Int = 0,
 ) {
     var editorFieldValue by remember(path) { mutableStateOf(TextFieldValue(text)) }
     val useVirtualizedEditor = shouldUseVirtualizedEditor(editorFieldValue.text.length)
@@ -8529,7 +8546,7 @@ private fun EditorPanel(
         }
         if (!readOnly && !showFindReplace && LocalAppearance.current.keys) {
             EditorKeys(path, editorFieldValue, shelf, ::commitEditorValue, sourceTools = sourceTools,
-                onFind = { showFindReplace = true }, onError = { editorToolMessage = it })
+                onFind = { showFindReplace = true }, onError = { editorToolMessage = it }, design = design, tabSpaces = tabSpaces)
         }
         Spacer(Modifier.height(2.dp))
         if (showFindReplace) {

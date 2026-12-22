@@ -170,6 +170,47 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun offlineDesignerAppliesAndUndoesActualChatMenuVisibility() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val preferences = context.getSharedPreferences("design-chat-ui-test", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        val store = AiConversationStore(context)
+        val assistant = WorkspaceAiAssistant(context)
+        val workspace = "design-chat-ui"
+        val designs = AstraDesignStore(preferences, workspace)
+        try {
+            composeRule.setContent {
+                AstraCodeTheme {
+                    AiChatScreen(activeWorkspaceId = workspace, preferences = preferences, designer = designs,
+                        assistant = assistant, conversationStore = store)
+                }
+            }
+            fun openDesigner() {
+                composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
+                composeRule.onNodeWithText("AstraBot UI Designer").performScrollTo().performClick()
+                composeRule.onNodeWithTag("design-screen-Chat").performScrollTo().performClick()
+            }
+            openDesigner()
+            composeRule.onNodeWithTag("design-local-request").performScrollTo().performTextInput("hide Browser")
+            composeRule.onNodeWithText("Preview request").performScrollTo().performClick()
+            composeRule.onNodeWithText("Apply to screen").performClick()
+            composeRule.onNodeWithText("Close").performClick()
+            composeRule.onNodeWithContentDescription("Chat menu").performClick()
+            composeRule.onNodeWithTag("design-chat-action-browser").assertDoesNotExist()
+            composeRule.onNodeWithTag("design-chat-action-settings").assertExists()
+            composeRule.onNodeWithText("Search messages").performClick()
+            openDesigner()
+            composeRule.onNodeWithText("Undo last apply").performScrollTo().performClick()
+            composeRule.onNodeWithText("Close").performClick()
+            composeRule.onNodeWithContentDescription("Chat menu").performClick()
+            composeRule.onNodeWithTag("design-chat-action-browser").assertExists()
+            assertTrue(AstraDesignStore(preferences, workspace)[DesignScreen.Chat].hidden.isEmpty())
+        } finally {
+            store.close()
+        }
+    }
+
+    @Test
     fun branchesFromOneMessageWithoutCopyingLaterTurns() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("chat-fork-ui", Context.MODE_PRIVATE)

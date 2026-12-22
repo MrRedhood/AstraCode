@@ -117,6 +117,7 @@ internal fun StudioSettings(
     name: String, rename: (String) -> Unit, autoSave: Boolean, setAutoSave: (Boolean) -> Unit,
     route: ChatRoute, workspace: String, open: (Destination) -> Unit, manage: () -> Unit,
     recover: () -> Unit, close: () -> Unit,
+    workspaceSettings: AstraWorkspaceSettings? = null, openDesigner: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty() }
@@ -124,7 +125,8 @@ internal fun StudioSettings(
     val scope = rememberCoroutineScope()
     val pages = listOf("General" to Icons.Outlined.Settings, "AI & Models" to Icons.Outlined.Layers,
         "Agents" to Icons.Outlined.Hub, "Plugins" to Icons.Outlined.Extension, "Build & Run" to Icons.Outlined.PlayArrow,
-        "Workspace" to Icons.Outlined.Folder, "Appearance" to Icons.Outlined.Palette, "Account" to Icons.Outlined.Person)
+        "Workspace" to Icons.Outlined.Folder, "Appearance" to Icons.Outlined.Palette, "Account" to Icons.Outlined.Person) +
+        if (workspaceSettings != null) listOf("Workspace controls" to Icons.Outlined.Settings) else emptyList()
     var selected by remember { mutableIntStateOf(0) }
     StudioWindow("Settings","Customize AstraCode to your workflow",Icons.Outlined.Settings,close) {
         Row(Modifier.fillMaxSize().padding(bottom = 10.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,6 +175,7 @@ internal fun StudioSettings(
                             }
                             6 -> AppearanceSettings()
                             7 -> ActionRow("CLI accounts","Antigravity and more",{ open(Destination.AGENTS) })
+                            8 -> workspaceSettings?.let { AstraWorkspaceOptionsPanel(it, openDesigner) }
                         }
                     }
                 }

@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 internal fun EditorKeys(
     path: String, value: TextFieldValue, shelf: ExtensionShelf,
     onChange: (TextFieldValue) -> Boolean, sourceTools: () -> Unit, onFind: () -> Unit, onError: (String) -> Unit,
+    design: ScreenDesign = ScreenDesign(DesignScreen.Editor), tabSpaces: Int = 0,
 ) {
     var showSnippets by remember(path) { mutableStateOf(false) }
     val selection = value.selection
@@ -30,12 +31,18 @@ internal fun EditorKeys(
         }
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ showSnippets = true }, Modifier.testTag("insert-snippet")) { Icon(Icons.Filled.Extension, "Snippets") }
-            IconButton(sourceTools, Modifier.testTag("source-tools")) { Icon(Icons.Filled.AutoFixHigh, "Source tools and inline edit") }
-            IconButton(onFind) { Icon(Icons.Filled.Search, "Find or replace") }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy((design.spacing.gap - DesignSpacing.Standard.gap).coerceAtLeast(0).dp)) {
+            design.visibleOrder.forEach { id ->
+                val action: () -> Unit = when (id) { "snippets" -> ({ showSnippets = true }); "source" -> sourceTools; else -> onFind }
+                val icon = when (id) { "snippets" -> Icons.Filled.Extension; "source" -> Icons.Filled.AutoFixHigh; else -> Icons.Filled.Search }
+                val tag = when (id) { "snippets" -> "insert-snippet"; "source" -> "source-tools"; else -> "editor-find-action" }
+                val description = if (id == "source") "Source tools and inline edit" else design.screen.controls.getValue(id)
+                if (id in design.labels) TextButton(action, Modifier.testTag(tag)) { Text(design.label(id)) }
+                else IconButton(action, Modifier.testTag(tag)) { Icon(icon, description) }
+            }
             listOf("Tab", "{", "}", "(", ")", "[", "]", ";", "=", "/", "|", "\\", "\"", ":", "<", ">").forEach { key ->
-                TextButton({ insert(if (key == "Tab") "\t" else key) },
+                TextButton({ insert(if (key == "Tab") if (tabSpaces == 0) "\t" else " ".repeat(tabSpaces) else key) },
                     Modifier.width(46.dp).height(48.dp), contentPadding = PaddingValues(0.dp)) {
                     Text(key, fontFamily = FontFamily.Monospace)
                 }

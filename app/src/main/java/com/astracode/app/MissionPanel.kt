@@ -5,6 +5,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import java.io.File
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,7 +53,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                 }
                 if (state.evidence.size > 2) TextButton({ expanded = !expanded }) { Text(if (expanded) "Collapse" else "Show evidence") }
                 if (completed && state.spec.android) {
-                    Note("Open Preview → Built app to install the debug APK. Release signing is separate.")
+                    Note("Preview or export the verified debug output here. Release signing is separate.")
                     state.artifacts.forEach { (path,sha) -> key(path,sha) {
                         ArtifactExport(run,owner,path,sha,idle)
                     } }
@@ -119,21 +121,50 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
 
 @Composable
 private fun ArtifactExport(run: DevelopmentRun, owner: CoroutineScope, path: String, sha: String, idle: Boolean) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
+    var preview by remember { mutableStateOf<File?>(null) }
+    DisposableEffect(preview) {
+        val old = preview
+        onDispose { old?.delete() }
+    }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) run.launch(owner,"Export " + path.substringAfterLast('/')) {
             check(mission?.artifacts?.get(path) == sha) { "Mission changed. Select the output again." }
             withContext(Dispatchers.IO) {
-                val file = verifiedArtifact(projectRoot(),path,sha)
-                requireNotNull(resolver.openOutputStream(uri,"wt")).use { output ->
-                    file.inputStream().use { input ->
-                        check(digestStream(input,output) == sha) { "File changed during export. Discard this copy." }
+                val staged = stageVerifiedArtifact(projectRoot(), path, sha, context.cacheDir)
+                try {
+                    requireNotNull(resolver.openOutputStream(uri,"wt")).use { output ->
+                        staged.inputStream().use { input ->
+                            check(digestStream(input,output) == sha) { "File changed during export. Discard this copy." }
+                        }
                     }
+                } finally {
+                    staged.delete()
                 }
             }
         }
     }
-    OutlinedButton({ save.launch(path.substringAfterLast('/')) },enabled = idle) {
-        Text("Save " + path.substringAfterLast('/'))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton({ save.launch(path.substringAfterLast('/')) }, enabled = idle) {
+            Text("Save " + path.substringAfterLast('/'))
+        }
+        if (path.endsWith(".apk")) OutlinedButton(onClick = {
+            run.launch(owner, "Prepare verified preview") {
+                check(mission?.artifacts?.get(path) == sha) { "Mission changed. Select the output again." }
+                preview = withContext(Dispatchers.IO) {
+                    stageVerifiedArtifact(projectRoot(), path, sha, context.cacheDir)
+                }
+            }
+        }, enabled = idle) { Text("Preview verified APK") }
+    }
+    preview?.let { source ->
+        AlertDialog(onDismissRequest = { preview = null }, title = { Text("Verify and run built app") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    BuiltAppPreview(run.storage, source, expanded = true, onlyArtifact = true)
+                }
+            },
+            confirmButton = { TextButton({ preview = null }) { Text("Close") } })
     }
 }
