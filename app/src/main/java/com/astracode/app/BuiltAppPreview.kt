@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.PackageInfo
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -27,7 +29,52 @@ import java.security.MessageDigest
 
 class PreviewApkProvider : FileProvider()
 
-internal data class PreviewPackage(val file: File, val packageName: String, val version: String, val digest: String)
+internal data class PreviewIdentity(
+    val versionCode: Long, val signers: Set<String>, val signerHistory: Set<String> = signers,
+)
+internal data class PreviewPackage(
+    val file: File, val packageName: String, val version: String, val digest: String,
+    val identity: PreviewIdentity,
+)
+internal enum class PreviewUpdate(val explanation: String, val blocked: Boolean = false) {
+    NoVisibleInstall("No installed version found. Android will check this build."),
+    SameSigner("Matches the visible installed signing certificate. Android will check installation."),
+    PossibleRotation("Signing history includes the installed certificate. Android will verify the rotation."),
+    UnknownSigner("Signing compatibility could not be verified. Android will check installation."),
+    Older("This build has a lower version code. Keep the existing install and build a newer version.", true),
+    DifferentSigner("This build has a different signing certificate. Keep the existing install and use a compatible signing key or a different app ID.", true),
+}
+
+internal fun previewUpdate(candidate: PreviewIdentity, existing: PreviewIdentity?): PreviewUpdate {
+    if (existing == null) return PreviewUpdate.NoVisibleInstall
+    if (candidate.versionCode < existing.versionCode) return PreviewUpdate.Older
+    if (candidate.signers.isEmpty() || existing.signers.isEmpty()) return PreviewUpdate.UnknownSigner
+    if (candidate.signers == existing.signers) return PreviewUpdate.SameSigner
+    if (candidate.signers.size == 1 && existing.signers.size == 1 && existing.signers.single() in candidate.signerHistory)
+        return PreviewUpdate.PossibleRotation
+    return PreviewUpdate.DifferentSigner
+}
+
+private fun signerFingerprint(signature: Signature): String =
+    MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
+
+@Suppress("DEPRECATION")
+private fun packageIdentity(info: PackageInfo): PreviewIdentity {
+    val versionCode = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+    val current = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners
+        else info.signatures
+    val history = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.signingCertificateHistory else current
+    return PreviewIdentity(versionCode, current.orEmpty().map(::signerFingerprint).toSet(),
+        history.orEmpty().map(::signerFingerprint).toSet())
+}
+
+@Suppress("DEPRECATION")
+private fun installedPreviewIdentity(context: Context, packageName: String): PreviewIdentity? {
+    val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+    return try { packageIdentity(context.packageManager.getPackageInfo(packageName, flags)) }
+        catch (_: PackageManager.NameNotFoundException) { null }
+        catch (_: SecurityException) { null }
+}
 
 internal fun previewOutputs(root: File): List<File> {
     val base = root.canonicalFile
@@ -69,13 +116,12 @@ internal suspend fun stagePreview(context: Context, open: () -> InputStream): Pr
         val info = requireNotNull(context.packageManager.getPackageArchiveInfo(file.absolutePath,flags)) {
             "Select a valid, signed APK. Bundles and split APKs need a standalone build."
         }
-        val signed = if (Build.VERSION.SDK_INT >= 28) !info.signingInfo?.apkContentsSigners.isNullOrEmpty()
-            else !info.signatures.isNullOrEmpty()
-        require(signed) { "Sign the release APK or build a debug APK first." }
+        val identity = packageIdentity(info)
+        require(identity.signers.isNotEmpty()) { "Sign the release APK or build a debug APK first." }
         require(info.packageName != context.packageName) { "Use a different application ID to preview alongside AstraCode." }
         val minimum = info.applicationInfo?.minSdkVersion ?: 0
         require(minimum <= Build.VERSION.SDK_INT) { "This build requires Android API $minimum or later." }
-        return PreviewPackage(file,info.packageName,info.versionName.orEmpty(),digest)
+        return PreviewPackage(file,info.packageName,info.versionName.orEmpty(),digest,identity)
     } catch (error: Throwable) { file.delete(); throw error }
 }
 
@@ -97,6 +143,7 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
     var show by remember { mutableStateOf(expanded) }
     var results by remember(storage) { mutableStateOf(emptyList<File>()) }
     var app by remember(storage) { mutableStateOf<PreviewPackage?>(null) }
+    var update by remember(storage) { mutableStateOf(PreviewUpdate.NoVisibleInstall) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -116,7 +163,12 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
         val old = app
         app = null
         old?.file?.delete()
-        app = withContext(Dispatchers.IO) { stagePreview(context,open) }
+        val staged = withContext(Dispatchers.IO) {
+            val item = stagePreview(context, open)
+            item to previewUpdate(item.identity, installedPreviewIdentity(context, item.packageName))
+        }
+        app = staged.first
+        update = staged.second
         message = ""
     }
     fun launchVerified() = work {
@@ -177,7 +229,13 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
     app?.let { item ->
         Text(item.packageName + " · " + item.version,style = MaterialTheme.typography.titleMedium)
         Note("SHA-256 · " + item.digest)
-        Button({
+        Note("Version code · " + item.identity.versionCode)
+        Note(update.explanation)
+        Button({ work {
+            update = withContext(Dispatchers.IO) {
+                previewUpdate(item.identity, installedPreviewIdentity(context, item.packageName))
+            }
+            if (update.blocked) return@work
             runCatching {
                 if (!context.packageManager.canRequestPackageInstalls()) {
                     message = "Android requires permission to install from AstraCode."
@@ -190,7 +248,7 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
                     installer.launch(intent)
                 }
             }.onFailure { installing = false; message = "Android could not open the installer. Check device restrictions." }
-        },enabled = !busy && !installing) { Text("Install and launch") }
+        } }, enabled = !busy && !installing && !update.blocked) { Text("Install and launch") }
         TextButton({ launchVerified() },enabled = !busy && !installing) { Text("Launch build") }
     }
 }

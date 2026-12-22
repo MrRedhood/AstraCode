@@ -399,7 +399,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 56 | Visual workflow automation | Partial | AgentWorkbench.kt and ProjectAutomation.kt store workflows; no graph editor. |
 | 57 | Local environment manager | Partial | BuildProfiles.kt, PhoneRuntime.kt and optional configured workers; no per-project environment isolation proof. |
 | 58 | Smart build accelerator | Partial | Build history and input baselines exist; no verified reusable artifact cache for arbitrary projects. |
-| 59 | Autonomous release assistant | Partial | ReleaseDesk.kt and ReleaseProject.kt provide guarded signing/validation; no full automated handoff. |
+| 59 | Autonomous release assistant | Partial | ReleaseDesk.kt and ReleaseProject.kt provide guarded signing/validation. BuiltAppPreview checks visible installed version and signer before updating. Full automated release handoff remains open. |
 | 60 | AI project health monitor | Partial | ProjectChecks.kt and Workbench provide on-demand checks; no durable ongoing monitor. |
 | — | AstraCore | Partial | Chat, local agent and development gates share tool grant requirements and availability; independent build/browser/worker transports still need adapters. |
 | — | AstraForge | Partial | MissionRunner.kt and ProjectStarter.kt scaffold and verify supported local targets; remote/phone end-to-end remains open. |
@@ -421,3 +421,5 @@ Project decisions are stored in the existing project-scoped encrypted records. R
 AstraBot now uses offline coarse UI events for browsing, editor activity, and composing. It returns to blinking after a brief local inactivity period; actual AI, build and terminal work have priority. No activity signal is sent to a provider.
 
 Agent capability cards use the same compound project grants as ToolSession; for example, unattended skill import still needs both web and library grants. No new tools or permission defaults are enabled.
+
+Built-app preview now checks the selected APK’s public signing certificate and version code against any visible installed copy, rechecks before opening Android’s installer, and avoids uninstall recommendations. Compatibility does not prove installation or a physical-phone build.

@@ -39,6 +39,8 @@ class BuiltAppPreviewUiTest {
                 compose.onNodeWithText(apk.name).performScrollTo().performClick()
                 compose.waitUntil(30000) { compose.onAllNodesWithText("Install and launch").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(fixture.packageName,substring = true).assertExists()
+                compose.onNodeWithText("Version code", substring = true).assertExists()
+                compose.onNodeWithText("Matches the visible installed signing certificate", substring = true).assertExists()
                 compose.onNodeWithText("Install and launch").performScrollTo().assertIsEnabled()
                 compose.onNodeWithText("Launch build").assertIsEnabled()
             }
