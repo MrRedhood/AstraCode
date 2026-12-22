@@ -291,6 +291,7 @@ internal fun AiChatScreen(
     var deleteTarget by remember { mutableStateOf<AiConversationThread?>(null) }
 
     var currentThread by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
+    var showBotActions by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     val memory = remember(activeWorkspaceId, currentThread?.id) { currentThread?.let { ThreadMemory(it.id) } }
     var messages by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationMessage>()) }
     var history by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationThread>()) }
@@ -882,7 +883,8 @@ internal fun AiChatScreen(
                     item {
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AstraBot(Expression.Waving,Modifier.size(92.dp))
+                            AstraBot(Expression.Waving, Modifier.size(92.dp).testTag("astrabot-quick-actions")
+                                .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true })
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 WebChat.entries.forEach { site ->
@@ -899,6 +901,7 @@ internal fun AiChatScreen(
                     ChatMessageItem(
                         message = message,
                         latest = !isSending && message.id == messages.lastOrNull()?.id,
+                        onBotActions = { if (!opening && !isSending) showBotActions = true },
                         openFile = access?.openFile?.takeUnless { isSending || opening },
                         typing = typing.takeIf { it.finalId == message.id },
                         providerName = message.providerId?.let {
@@ -1081,6 +1084,19 @@ internal fun AiChatScreen(
     }
 
     gate.pending?.let { androidx.compose.runtime.key(it) { ReviewTool(it) } }
+    if (showBotActions) AlertDialog(
+        onDismissRequest = { showBotActions = false },
+        title = { Text("AstraBot actions") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                TextButton(onClick = { showBotActions = false; showTools = true }) { Text("Choose tools") }
+                TextButton(onClick = { showBotActions = false; showPermissions = true }) { Text("Review permissions") }
+                TextButton(onClick = { showBotActions = false; showModelSheet = true }) { Text("Choose a model") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showBotActions = false }) { Text("Close") } },
+    )
+
     if (showPermissions) PermissionDialog(permissions, { showPermissions = false }) { selected ->
         permissions = selected
         selected.save(preferences, activeWorkspaceId)
@@ -1325,6 +1341,7 @@ private fun ChatMessageItem(
     openFile: ((String) -> Unit)?,
     typing: ReplyTyping?,
     providerName: String,
+    onBotActions: () -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onEdit: () -> Unit,
@@ -1356,10 +1373,10 @@ private fun ChatMessageItem(
                     message.activity.any { !it.succeeded } || message.content.startsWith("Response interrupted") ||
                         message.content.startsWith("**Action not run**") -> Expression.Confused
                     typing != null -> Expression.Speaking
-                    message.activity.isNotEmpty() -> Expression.Happy
+                    message.durationMillis != null && !ChatProtocol.hasRequest(message.content) -> Expression.Happy
                     else -> Expression.Blink
                 }
-                AstraBot(face,Modifier.size(41.dp),active=latest)
+                AstraBot(face, Modifier.size(41.dp).clickable(onClickLabel = "Open AstraBot actions", onClick = onBotActions), active = latest)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text("AstraBot", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -83,6 +83,12 @@ class AiChatScreenUiTest {
 
             composeRule.onNodeWithText("What’s on your mind?").assertIsDisplayed()
             composeRule.onAllNodesWithText("Prompts").assertCountEquals(0)
+            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
+            composeRule.onNodeWithText("AstraBot actions").assertIsDisplayed()
+            composeRule.onNodeWithText("Review permissions").assertIsDisplayed()
+            composeRule.onNodeWithText("Choose tools").performClick()
+            composeRule.onNodeWithText("Web search").assertExists()
+            composeRule.onNodeWithText("Save").performClick()
             composeRule.onNodeWithContentDescription("Chat menu").performClick()
             composeRule.onNodeWithText("AI settings").assertIsDisplayed()
             composeRule.onNodeWithText("Close AI chat").assertIsDisplayed()

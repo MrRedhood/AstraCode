@@ -22,7 +22,7 @@ class AstraBotTest {
             "Run build" to Expression.Building,"Create file" to Expression.Coding,"Write file" to Expression.Coding,
             "Thinking…" to Expression.Thinking,"Reading result" to Expression.Idea,"Read file" to Expression.Reading,
             "Find dependencies" to Expression.Scanning,"Request failed" to Expression.Confused,
-            "Assigning task" to Expression.Team,"Response complete" to Expression.Happy)
+            "Assigning task" to Expression.Team,"Response complete" to Expression.Thinking, "Provider says build complete" to Expression.Building)
         cases.forEach { (status,face) -> assertEquals(status,face,expression(status,false,false,false)) }
         assertEquals(Expression.Waiting,expression("Run command",true,true,true))
         assertEquals(Expression.Speaking,expression("",true,false,false))

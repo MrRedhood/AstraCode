@@ -328,3 +328,7 @@ For repeatable local releases, supply a private keystore outside the checkout us
 - [325392c](https://github.com/MrRedhood/AstraCode/commit/325392c9064c1b2972ed37519787460ef16e8fe1): Build native AI chat interface and monochrome theme
 - [bd194f5](https://github.com/MrRedhood/AstraCode/commit/bd194f58fe0e71c000b90a99a9a7052b58b5cab6): Remove duplicated terminal runner closing brace
 - [292a1eb](https://github.com/MrRedhood/AstraCode/commit/292a1eba0ab43a784ae8454d3d2f64e821233d5e): Fix terminal supervisor script construction
+
+## Autonomous Development 2.0 roadmap
+
+See [ROADMAP_013.md](ROADMAP_013.md) for implementation and verification status by feature. Commit `6a156fd` grouped redacted chat context into recent messages, related excerpts, explicit user decisions and a bounded extractive digest; edited, deleted and retried rows do not persist in the prompt cache. This batch adds a robot quick-actions dialog and stops interpreting free-text status labels as success events. In both cases, use the exact commit’s Actions results for verification. Persistent project memory, a context inspector, and a physical ARM64 build/install/launch are still open.

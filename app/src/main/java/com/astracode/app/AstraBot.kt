@@ -42,7 +42,6 @@ internal fun expression(status: String, streaming: Boolean, code: Boolean, revie
         "read" in s || "preparing " in s && "request" !in s -> Expression.Reading
         "file" in s || "edit" in s || "writing" in s -> Expression.Coding
         "waiting" in s || "review" in s -> Expression.Waiting
-        "complete" in s -> Expression.Happy
         else -> Expression.Thinking
     }
 }
