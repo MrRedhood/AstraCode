@@ -111,6 +111,7 @@ internal class DevelopmentRun(
     var missionSpec by mutableStateOf(MissionSpec())
     var missionRunning by mutableStateOf(false)
     var missionProof = ""
+    var missionVerifiedAt by mutableStateOf<Long?>(null)
     var explicitStop = false
     var calls by mutableIntStateOf(0)
     var rollbackOnFailure by mutableStateOf(false)

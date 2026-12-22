@@ -25,6 +25,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     val spec = run.missionSpec
     val context = LocalContext.current
     val idle = run.loaded && !run.active && !run.pending
+    val mascotOptions = remember(run) { AstraWorkspaceSettings(run.prefs, run.workspace) }.options
     val pending = state != null && state.phase != MissionPhase.DONE
     var expanded by remember { mutableStateOf(false) }
     var forget by remember { mutableStateOf(false) }
@@ -48,6 +49,9 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                 Text(state.request.take(300),maxLines = 4)
                 LinearProgressIndicator(progress = { state.phase.ordinal.toFloat()/MissionPhase.DONE.ordinal },modifier = Modifier.fillMaxWidth())
                 Note("Pass ${state.pass+1} · ${state.calls} model calls · ${state.commands} commands · ≈${state.tokens} text tokens")
+                if (missionCompletionVerified(state)) run.missionVerifiedAt?.let { at ->
+                    VerifiedAstraBotBadge("Mission checks completed",at,mascotOptions)
+                }
                 Column(Modifier.testTag("mission-verified-checks")) {
                     Text("Verification evidence",style = MaterialTheme.typography.labelLarge)
                     state.verificationLabels().forEach { Note(it) }

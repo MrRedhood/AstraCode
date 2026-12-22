@@ -1370,6 +1370,7 @@ private fun FileManagementScreen(
     var buildOutput by remember(storage) { mutableStateOf("") }
     var buildMessage by remember(storage) { mutableStateOf<String?>(null) }
     var buildBusy by remember(storage) { mutableStateOf(false) }
+    var buildVerifiedAt by remember(storage) { mutableStateOf<Long?>(null) }
     var buildCancellation by remember(storage) { mutableStateOf<BuildCancellationToken?>(null) }
     var buildDiagnostics by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildDiagnostic>()) }
     var buildArtifacts by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildArtifact>()) }
@@ -2222,6 +2223,7 @@ private fun FileManagementScreen(
 
     fun executeBuildTasks() {
         if (buildBusy) return
+        buildVerifiedAt = null
         val requestedStorage = storage
         val workspace = (requestedStorage as? FileManagementSystem)?.rootDirectory?.toFile()
         if (workspace == null) {
@@ -2340,6 +2342,7 @@ private fun FileManagementScreen(
             }
             if (storage === requestedStorage) {
                 result.onSuccess { execution ->
+                    buildVerifiedAt = buildAchievementTimestamp(execution,android.os.SystemClock.elapsedRealtime())
                     buildDiagnostics = BuildDiagnosticParser().parse(execution.output, workspace)
                     val outputDirectories = listOf(
                         File(workspace, "app/build/outputs"),
@@ -6665,6 +6668,9 @@ private fun FileManagementScreen(
                             ) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
+                    }
+                    buildVerifiedAt?.let { at ->
+                        VerifiedAstraBotBadge("Gradle completed successfully",at,uiOptions)
                     }
                     BuildProblems(buildDiagnostics, ::openBuildProblem)
                     if (buildArtifacts.isNotEmpty()) {

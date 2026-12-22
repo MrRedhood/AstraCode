@@ -16,6 +16,9 @@ internal suspend fun DevelopmentRun.saveMission(next: MissionState, line: String
     val proof = if (line.isEmpty()) next.evidence else (next.evidence + cleaned(line).take(900)).takeLast(48)
     val state = next.copy(evidence = proof,calls = calls,commands = budget.commands,tokens = budget.estimatedTokens)
     withContext(Dispatchers.IO) { records.save("mission",state.snapshot()) }
+    if (missionCompletionVerified(state) && mission?.phase != MissionPhase.DONE)
+        missionVerifiedAt = android.os.SystemClock.elapsedRealtime()
+    else if (state.phase != MissionPhase.DONE) missionVerifiedAt = null
     mission = state
     if (line.isNotEmpty()) event(line)
     status = "Mission · pass ${state.pass+1} · ${state.phase.title}"
