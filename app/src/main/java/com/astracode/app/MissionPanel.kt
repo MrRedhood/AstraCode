@@ -51,6 +51,10 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                 }
                 Column(Modifier.testTag("mission-verified-checks")) {
                     Text("Verification evidence",style = MaterialTheme.typography.labelLarge)
+                    val coverage = state.verificationCoverage()
+                    Note("Evidence coverage · " + coverage.label)
+                    if (coverage.missing.isNotEmpty()) Note("Not verified: " + coverage.missing.joinToString(", "))
+                    Note("Coverage reflects recorded checks, not certainty about every code change.")
                     state.verificationLabels().forEach { Note(it) }
                 }
                 SelectionContainer {

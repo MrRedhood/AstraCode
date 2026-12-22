@@ -139,6 +139,7 @@ internal suspend fun stagePreview(context: Context, open: () -> InputStream): Pr
     val file = File.createTempFile("preview-",".apk",folder)
     try {
         val digest = open().use { src -> file.outputStream().use { dest -> digestStream(src,dest) } }
+        verifyReturnedBuildArchive(file, "apk")
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val info = requireNotNull(context.packageManager.getPackageArchiveInfo(file.absolutePath,flags)) {
             "Select a valid, signed APK. Bundles and split APKs need a standalone build."

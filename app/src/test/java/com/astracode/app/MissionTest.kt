@@ -176,9 +176,9 @@ class MissionTest {
             }
         }
         write("base/manifest/AndroidManifest.xml")
-        assertTrue(runCatching { checkBundle(file) }.isFailure)
+        runBlocking { assertTrue(runCatching { checkBundle(file) }.isFailure) }
         write("BundleConfig.pb","base/manifest/AndroidManifest.xml")
-        checkBundle(file)
+        runBlocking { checkBundle(file) }
         val digest = contentId(file.readBytes())
         runBlocking {
             assertEquals(file,verifiedArtifact(root,path,digest))

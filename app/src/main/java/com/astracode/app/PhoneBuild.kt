@@ -174,9 +174,9 @@ internal suspend fun assembleOnPhone(
 
 // This proves ZIP payload integrity only; the Android installer makes the signer/trust decision.
 internal suspend fun verifyReturnedBuildArchive(file: File, extension: String) {
-    val manifest = when (extension) {
-        "apk" -> "AndroidManifest.xml"
-        "aab" -> "base/manifest/AndroidManifest.xml"
+    val mandatory = when (extension) {
+        "apk" -> setOf("AndroidManifest.xml")
+        "aab" -> setOf("BundleConfig.pb", "base/manifest/AndroidManifest.xml")
         else -> error("Unsupported build artifact")
     }
     ZipFile(file).use { zip ->
@@ -184,7 +184,7 @@ internal suspend fun verifyReturnedBuildArchive(file: File, extension: String) {
         val names = HashSet<String>()
         val buffer = ByteArray(64 * 1024)
         var remaining = 512L * 1024 * 1024
-        var foundManifest = false
+        val foundMandatory = mutableSetOf<String>()
         val entries = zip.entries()
         while (entries.hasMoreElements()) {
             coroutineContext.ensureActive()
@@ -193,9 +193,9 @@ internal suspend fun verifyReturnedBuildArchive(file: File, extension: String) {
             check(entry.size in 0L..remaining && entry.crc in 0L..0xffffffffL) {
                 "Build artifact exceeds verification limits or has invalid ZIP metadata"
             }
-            if (entry.name == manifest) {
-                check(!entry.isDirectory && entry.size > 0L) { "Invalid build artifact manifest" }
-                foundManifest = true
+            if (entry.name in mandatory) {
+                check(!entry.isDirectory && entry.size > 0L) { "Invalid mandatory build artifact entry" }
+                foundMandatory += entry.name
             }
             val crc = CRC32()
             var count = 0L
@@ -214,6 +214,6 @@ internal suspend fun verifyReturnedBuildArchive(file: File, extension: String) {
             }
             check(count == entry.size && crc.value == entry.crc) { "Build artifact failed ZIP integrity verification" }
         }
-        check(foundManifest) { "Missing build artifact manifest" }
+        check(foundMandatory == mandatory) { "Missing required build artifact manifest or configuration" }
     }
 }

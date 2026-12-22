@@ -34,7 +34,7 @@ class PhoneBuildArchiveTest {
     @Test
     fun completeStandaloneAndBundlePayloadsPass() = runBlocking {
         verifyReturnedBuildArchive(write("AndroidManifest.xml" to "manifest", "classes.dex" to "dex"), "apk")
-        verifyReturnedBuildArchive(write("base/manifest/AndroidManifest.xml" to "manifest"), "aab")
+        verifyReturnedBuildArchive(write("base/manifest/AndroidManifest.xml" to "manifest", "BundleConfig.pb" to "config"), "aab")
     }
 
     @Test
@@ -59,5 +59,8 @@ class PhoneBuildArchiveTest {
         assertTrue(runCatching {
             verifyReturnedBuildArchive(write("AndroidManifest.xml" to ""), "apk")
         }.exceptionOrNull()?.message.orEmpty().contains("Invalid"))
+        assertTrue(runCatching {
+            verifyReturnedBuildArchive(write("base/manifest/AndroidManifest.xml" to "manifest"), "aab")
+        }.exceptionOrNull()?.message.orEmpty().contains("Missing"))
     }
 }

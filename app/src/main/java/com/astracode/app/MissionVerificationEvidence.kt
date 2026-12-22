@@ -31,3 +31,32 @@ internal fun MissionState.verificationLabels(): List<String> {
             add("An exit code does not prove how many tests ran")
     }
 }
+
+internal fun MissionState.requiresDeviceJourney(): Boolean =
+    spec.android && spec.device && (spec.journey.isNotBlank() || spec.suggestChecks)
+
+internal data class VerificationCoverage(val label: String, val missing: List<String>)
+
+internal fun MissionState.verificationCoverage(): VerificationCoverage {
+    val missing = buildList {
+        if (!checks.buildExited) add("Successful build command")
+        if (!checks.testsExited) add("Successful test command")
+        if (spec.android && (checks.unitCount ?: 0) < 1) add("Fresh passing unit-test report")
+        if (spec.android && artifacts.none { (path, _) -> path.endsWith(".apk") }) add("Debug APK evidence")
+        if (spec.target == GoalTarget.BUNDLE && artifacts.none { (path, _) -> path.endsWith(".aab") }) add("Bundle evidence")
+        if (spec.device) {
+            if (requiresDeviceJourney() && checks.device != MissionDeviceEvidence.SignedJourney) add("Matching-APK UI checks")
+            else if (checks.device == MissionDeviceEvidence.NotRecorded) add("Matching-APK launch")
+        }
+    }
+    val label = when {
+        missing.isNotEmpty() && !checks.buildExited && !checks.testsExited -> "No successful checks recorded"
+        missing.isNotEmpty() -> "Partial verification"
+        phase != MissionPhase.DONE || running -> "Checks recorded · mission not finished"
+        checks.device == MissionDeviceEvidence.SignedJourney -> "Configured checks and device journey passed"
+        checks.device == MissionDeviceEvidence.SignedLaunch -> "Configured checks and device launch passed"
+        checks.unitCount == null -> "Configured commands passed · test count unknown"
+        else -> "Configured checks passed"
+    }
+    return VerificationCoverage(label, missing)
+}

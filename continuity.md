@@ -354,7 +354,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 11 | Autonomous goal engine | Partial | MissionPanel.kt, MissionRunner.kt scope missions and verify selected outcomes; live phone/provider runs remain unverified. |
 | 12 | AI task dependency graph | Implemented | Actual Mission assignments retain prerequisite numbers, wave, and safe per-worker checkpoint status. Develop → Mission → Show task dependencies displays queued, ready or validated work. Cycles and invalid prerequisites are rejected. |
 | 13 | Self-correction engine | Partial | MissionRunner.kt dependency fallback and repairs, bounded to supported failures. |
-| 14 | AI confidence estimation | Partial | Mission cards record command success, parsed fresh tests, artifact digests and matching-APK device launches or journeys separately. No calibrated probability or per-change coverage. |
+| 14 | AI confidence estimation | Partial | Mission estimates verification coverage from structured build, explicit test/report, validated Android artifact and requested matching-device evidence. Shows missing evidence and distinguishes commands from known test count; no probability or per-change coverage. |
 | 15 | Autonomous test generation | Partial | Mission requests regression coverage. Analyze’s Focused test generation can propose a new unit, Android integration or UI Kotlin test against one approved source; paths and stale source are verified, previewed writes are not auto-run. No real provider/device results here. |
 | 16 | Smart context compression | Implemented | Bounded recent and extractive context; separately opt-in archive keeps up to 12 short older user excerpts, favors explicit cues, redacts recognized secrets, skips long messages and code blocks, and erases on opt-out. No semantic or full-transcript retention. |
 | 17 | Long-term project knowledge | Partial | Encrypted workspace decisions and an explicit local architecture metadata index survive restarts. Sharing each is separately opt-in; code/semantic index, automatic decisions and richer architecture remain open. |
@@ -486,7 +486,7 @@ Status labels are summarized in this document’s feature ledger. This map expla
 11. **Autonomous goal engine** (Partial): Develop → Mission. Enter a goal and acceptance criteria, choose a target and explicitly start. Review evidence and current device/provider availability.
 12. **AI task dependency graph** (Implemented): Develop → Mission → Show task dependencies. Read each task's prerequisites, wave and validated checkpoint state.
 13. **Self-correction engine** (Partial): Develop → Mission uses bounded retries, selected dependency refresh and source guards. Review the actual failure before retrying.
-14. **AI confidence estimation** (Partial): Develop → Mission → Verification evidence. Read command exits, fresh test count, artifact fingerprints and authorized device results separately; no probability score.
+14. **AI confidence estimation** (Partial): Develop → Mission → Verification evidence. Evidence coverage names passed checks and missing required artifacts or device journey; it does not estimate a probability of correctness.
 15. **Autonomous test generation** (Partial): Analyze → Focused test generation may propose a new Kotlin test from one reviewed source. Preview and save it, configure the project's tests and run separately from Develop.
 16. **Smart context compression** (Implemented): Chat → AstraBot → Older chat memory. Off by default; enable bounded excerpts explicitly. Turn off and erase to remove them.
 17. **Long-term project knowledge** (Partial): Project health & dependencies → Refresh architecture memory. Chat → AstraBot → Project architecture memory or Project decisions to review and separately opt in to model sharing.
@@ -549,3 +549,5 @@ Status labels are summarized in this document’s feature ledger. This map expla
 Manual and opt-in daily maintenance scans now keep up to 12 encrypted workspace source count snapshots. They contain only timestamps and counts, not source text or file paths, and compare two observations. Source trends are not substitute test results.
 
 Mission completion wording and artifact export only claim verification when actual build/test and target-required evidence exists. Historical or incomplete state without that evidence is labeled for review, not animated as a success.
+
+Phone builds, Mission bundles and selected APK previews now all verify complete bounded ZIP payloads and mandatory metadata before accepting them. Bundle validation requires both the nonempty manifest and BundleConfig.pb. This does not replace Android signing/trust checks. A requested matching-device UI journey cannot be satisfied by a launch-only result.

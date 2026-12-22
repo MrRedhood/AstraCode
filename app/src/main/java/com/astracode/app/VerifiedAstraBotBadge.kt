@@ -18,9 +18,7 @@ internal fun buildAchievementTimestamp(result: BuildExecutionResult, observedAt:
     observedAt.takeIf { result.succeeded }
 
 internal fun missionCompletionVerified(state: MissionState): Boolean =
-    state.phase == MissionPhase.DONE && !state.running && state.checks.buildExited && state.checks.testsExited &&
-        (!state.spec.android || (state.checks.unitCount ?: 0) > 0 && state.artifacts.isNotEmpty()) &&
-        (!state.spec.device || state.checks.device != MissionDeviceEvidence.NotRecorded)
+    state.phase == MissionPhase.DONE && !state.running && state.verificationCoverage().missing.isEmpty()
 
 @Composable
 internal fun VerifiedAstraBotBadge(label: String, verifiedAt: Long, options: AstraWorkspaceOptions) {

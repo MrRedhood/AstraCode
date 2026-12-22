@@ -1,7 +1,6 @@
 package com.astracode.app
 
 import java.io.File
-import java.util.zip.ZipFile
 import org.json.JSONObject
 
 internal enum class GoalTarget(val title: String) {
@@ -169,12 +168,8 @@ private fun java.io.Reader.readTextPrefix(size: Int): String {
     return String(chars,0,n)
 }
 
-internal fun checkBundle(file: File) {
-    ZipFile(file).use { zip ->
-        require(zip.getEntry("BundleConfig.pb") != null && zip.getEntry("base/manifest/AndroidManifest.xml") != null) {
-            "Missing app bundle metadata or manifest"
-        }
-    }
+internal suspend fun checkBundle(file: File) {
+    verifyReturnedBuildArchive(file, "aab")
 }
 
 internal fun MissionSpec.proposedChecks(reply: String): String {
