@@ -188,7 +188,10 @@ class AiChatScreenUiTest {
             fun openDesigner() {
                 composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
                 composeRule.onNodeWithText("AstraBot UI Designer").performScrollTo().performClick()
+                composeRule.onNodeWithTag("design-screen-Explorer").performScrollTo().performClick()
+                composeRule.onNodeWithTag("design-drag-new_file").assertExists()
                 composeRule.onNodeWithTag("design-screen-Chat").performScrollTo().performClick()
+                composeRule.onNodeWithTag("design-drag-activity").assertExists()
             }
             openDesigner()
             composeRule.onNodeWithTag("design-local-request").performScrollTo().performTextInput("hide Browser")

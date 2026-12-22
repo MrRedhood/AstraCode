@@ -66,18 +66,22 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
             }
             Text("Edit layout", style = MaterialTheme.typography.titleSmall)
             Note("Long-press a handle and drag up or down, or use the move buttons. Essential controls remain available.")
-            preview.order.forEachIndexed { index, id ->
-                key(id) {
-                    if (id !in screen.essential) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = id !in preview.hidden, onCheckedChange = { visible -> preview = preview.visible(id, visible) },
+            val displayed = preview
+            displayed.order.forEachIndexed { index, id ->
+                key(displayed.screen, id) {
+                    val originalLabel = displayed.screen.controls.getValue(id)
+                    if (id !in displayed.screen.essential) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = id !in displayed.hidden, onCheckedChange = { visible ->
+                            if (preview.screen == displayed.screen) preview = preview.visible(id, visible)
+                        },
                             modifier = Modifier.testTag("design-visible-" + id))
-                        Text((if (id in preview.hidden) "Hidden: " else "Visible: ") + screen.controls.getValue(id))
+                        Text((if (id in displayed.hidden) "Hidden: " else "Visible: ") + originalLabel)
                     }
                     Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val onMove by rememberUpdatedState<(Int) -> Unit>({ distance -> preview = preview.move(id, distance) })
+                        val onMove by rememberUpdatedState<(Int) -> Unit>({ distance -> if (preview.screen == displayed.screen) preview = preview.move(id, distance) })
                         var dragging by remember { mutableStateOf(false) }
                         Text(if (dragging) "↕" else "≡", Modifier.sizeIn(minWidth=40.dp,minHeight=48.dp)
-                            .semantics { contentDescription = "Drag " + screen.controls.getValue(id) }
+                            .semantics { contentDescription = "Drag " + originalLabel }
                             .pointerInput(id) {
                                 var distance = 0f
                                 detectDragGesturesAfterLongPress(onDragStart = { distance = 0f; dragging = true },
@@ -88,16 +92,16 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                                     }
                                 ) { event, step -> event.consume(); distance += step.y }
                             }.testTag("design-drag-" + id), style = MaterialTheme.typography.titleLarge)
-                        OutlinedTextField(preview.labels[id].orEmpty(), { label ->
-                            runCatching { preview.relabel(id, label.take(24)) }.onSuccess { preview = it }
-                                .onFailure { message = "Use a short, plain label." }
-                        }, placeholder = { Text(screen.controls.getValue(id)) }, singleLine = true,
+                        OutlinedTextField(displayed.labels[id].orEmpty(), { label ->
+                            if (preview.screen == displayed.screen) runCatching { preview.relabel(id, label.take(24)) }
+                                .onSuccess { preview = it }.onFailure { message = "Use a short, plain label." }
+                        }, placeholder = { Text(originalLabel) }, singleLine = true,
                             modifier = Modifier.weight(1f).testTag("design-label-" + id))
                         TextButton(onClick = { onMove(-1) }, enabled = index > 0, modifier = Modifier
-                            .semantics { contentDescription = "Move " + screen.controls.getValue(id) + " up" }
+                            .semantics { contentDescription = "Move " + originalLabel + " up" }
                             .testTag("design-up-" + id)) { Text("↑") }
-                        TextButton(onClick = { onMove(1) }, enabled = index < preview.order.lastIndex, modifier = Modifier
-                            .semantics { contentDescription = "Move " + screen.controls.getValue(id) + " down" }
+                        TextButton(onClick = { onMove(1) }, enabled = index < displayed.order.lastIndex, modifier = Modifier
+                            .semantics { contentDescription = "Move " + originalLabel + " down" }
                             .testTag("design-down-" + id)) { Text("↓") }
                     }
                 }
