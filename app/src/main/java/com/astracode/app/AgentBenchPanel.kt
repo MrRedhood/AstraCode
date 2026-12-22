@@ -112,6 +112,7 @@ internal fun Bench.agentPage() {
                 after=emptySet()
             }
             input("flowName","Workflow name",48)
+            WorkflowGraphDesigner(nodes, idle) { changed -> editGraph { changed } }
             nodes.forEachIndexed { i,n ->
                 Text("${i+1} · ${n.agent}"+(if (n.confirm) " · approval" else "")+(if (n.review) " · AI review" else ""))
                 val prerequisites = n.after.sorted().joinToString { id -> "$id · " + nodes[id-1].agent }.ifEmpty { "Start" }
