@@ -116,6 +116,7 @@ internal class DevelopmentRun(
 ) {
     val app = context.applicationContext
     val records = ProjectRecords(app,workspace)
+    val developmentUsage = DevelopmentUsageLedger(records)
     val agentLedger = WorkspaceAgentLedger()
     val gate = ToolGate()
     val ai = WorkspaceAiAssistant(app)
@@ -301,12 +302,21 @@ internal class DevelopmentRun(
             check(++calls <= 24) { "Reached the 24 request budget" }
             budget.account(message,tokenLimit)
             require(model.web == null) { "Open Chat to use web chat. Select an API or CLI model for automated tasks." }
+            if (model.cli != null) require(media.isEmpty()) { "Choose an image-capable API model" }
+            val usageLabel = cleaned((model.label + " / " + model.model + " · " + (worker?.role ?: "Selected route")).replace('\n',' ')).take(240)
+            suspend fun usage(estimate: Long,reply: Boolean): Boolean {
+                return try { developmentUsage.record(usageLabel,estimate,reply); true }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { event("Development usage estimate was not recorded."); false }
+            }
+            val recordedAttempt = usage(developmentTokenEstimate(message),false)
             val reply = if (model.cli != null) {
                 require(media.isEmpty()) { "Choose an image-capable API model" }
                 PhoneRuntime.ask(app,model.cli,prefs.getBoolean("cli_debian",false),model.model,message)
             } else withContext(Dispatchers.IO) {
                 ai.sendChatMessage(model.provider,model.model,worker?.baseUrl ?: endpoint,"",message,media)
             }
+            if (recordedAttempt) usage(developmentTokenEstimate(reply),true)
             budget.account(reply,tokenLimit)
             val result = cleaned(reply)
             if (!missionRunning || !result.contains("\"skill\"")) return result

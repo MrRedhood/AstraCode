@@ -196,7 +196,7 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
         action("Dependency graph") { report = withContext(Dispatchers.IO) { dependencyGraph(projectSources(storage)).take(24000) } }
         action("Scan with OSV") { confirm = withContext(Dispatchers.IO) { dependencies(projectSources(storage)) } }
         action("Resources & usage") {
-            report = withContext(Dispatchers.IO) { resources(app) + "\n" + AiConversationStore(app).use { it.usageReport(workspace) } }
+            report = withContext(Dispatchers.IO) { resources(app) + "\n" + AiConversationStore(app).use { it.usageReport(workspace) } + "\n" + developmentUsage.report() }
         }
         action("Gradle cache size") { report = command("du -sh \"\$GRADLE_USER_HOME/caches\"").text }
         action("Clean old build outputs") {
