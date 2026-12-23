@@ -86,7 +86,7 @@ private fun signerFingerprint(signature: Signature): String =
     MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
 
 @Suppress("DEPRECATION")
-private fun packageIdentity(info: PackageInfo): PreviewIdentity {
+internal fun packageIdentity(info: PackageInfo): PreviewIdentity {
     val versionCode = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
     val current = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners
         else info.signatures
@@ -96,7 +96,7 @@ private fun packageIdentity(info: PackageInfo): PreviewIdentity {
 }
 
 @Suppress("DEPRECATION")
-private fun installedPreviewIdentity(context: Context, packageName: String): PreviewIdentity? {
+internal fun installedPreviewIdentity(context: Context, packageName: String): PreviewIdentity? {
     val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
     return try { packageIdentity(context.packageManager.getPackageInfo(packageName, flags)) }
         catch (_: PackageManager.NameNotFoundException) { null }

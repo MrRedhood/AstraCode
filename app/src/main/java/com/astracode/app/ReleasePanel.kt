@@ -1,5 +1,7 @@
 package com.astracode.app
 
+import com.astracode.connectors.ExternalInstructionGuard
+
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,6 +58,10 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     var store by remember { mutableStateOf<ByteArray?>(null) }
     var cert by remember { mutableStateOf<ByteArray?>(null) }
     var output by remember { mutableStateOf<File?>(null) }
+    var releaseNotes by remember { mutableStateOf("") }
+    var releasePackage by remember { mutableStateOf<File?>(null) }
+    var releasePackageHash by remember { mutableStateOf("") }
+    var releasePackageReceipt by remember { mutableStateOf<ReleaseHandoffReceipt?>(null) }
     var export by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf(false) }
     var base64Warning by remember { mutableStateOf(false) }
@@ -69,6 +75,10 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                         "upload.base64.txt" -> stream.write(Base64.getEncoder().encode(requireNotNull(store)))
                         "certificate.base64.txt" -> stream.write(Base64.getEncoder().encode(requireNotNull(cert)))
                         "certificate.der" -> stream.write(requireNotNull(cert))
+                        "release-handoff.zip" -> requireNotNull(releasePackage).let{file->
+                            check(file.inputStream().use{cacheDigest(it)}==releasePackageHash){"Release handoff archive changed."}
+                            file.inputStream().use{check(it.copyTo(stream)==file.length())}
+                        }
                         else -> requireNotNull(output).let { file ->
                             file.inputStream().use { check(it.copyTo(stream) == file.length()) }
                         }
@@ -99,7 +109,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
             saved = true
         }
     }
-    DisposableEffect(Unit) { onDispose { store?.fill(0); output?.delete() } }
+    DisposableEffect(Unit) { onDispose { store?.fill(0); output?.delete();releasePackage?.delete() } }
     Note("Install the JDK and SDK first. Build trusted projects only. Reuse your upload key for updates. Save the encrypted keystore and password separately before leaving this page.")
     Note(run.status)
     if (!idle) TextButton(run::cancel) { Text("Stop") }
@@ -208,9 +218,98 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         output?.let { signed ->
             Button({ export("app-release." + signed.extension) },enabled = idle) { Text("Export signed " + signed.extension.uppercase()) }
         }
+        if(root!=null && access.privateProject){
+            SectionHeading("Autonomous release assistant")
+            Note("Prepare a local release handoff from one clean committed project: reviewed release notes, actual release build, fresh passing release unit tests and lint, unchanged checked input digest, compatible loaded signing key and verified artifact. Export artifact, notes and checksum receipt together; no publishing or automatic installation.")
+            TextButton({
+                run.launch(owner,"Draft local changelog"){
+                    val result=command("git --no-pager log -12 --format=%h%x09%s",privateOutput=true)
+                    check(result.ok)
+                    releaseNotes=localReleaseNotes(result.text)
+                }
+            },enabled=idle){Text("Draft local changelog from Git")}
+            OutlinedTextField(releaseNotes,{releaseNotes=it.take(12000)},label={Text("Reviewed release notes")},modifier=Modifier.fillMaxWidth(),enabled=idle,maxLines=8)
+            for(bundle in listOf(false,true)){
+                val extension=if(bundle)"aab" else "apk"
+                Button({
+                    val selectedModule=module;val selectedVariant=variant;val exactNotes=releaseNotes
+                    val expected=requireNotNull(cert).copyOf();val certificateId=contentId(expected)
+                    val key=requireNotNull(store)
+                    val pass=password
+                    run.launch(owner,"Prepare signed release handoff"){
+                        require(File(access.directory).canonicalFile==root && !dirty() && !pending)
+                        require(ChatTool.TERMINAL in enabled() && ChatTool.READ in enabled())
+                        require(exactNotes.isNotBlank() && cleaned(exactNotes)==exactNotes && ExternalInstructionGuard.detect(exactNotes).isEmpty())
+                        val commands=releaseAssistantCommands(selectedModule,selectedVariant,bundle)
+                        val identity=command("test -z \"$(git status --porcelain --untracked-files=normal)\" && git rev-parse HEAD",privateOutput=true)
+                        check(identity.ok){"Clean committed source required."}
+                        val commit=identity.text.lines().map{it.trim()}.filter{it.matches(Regex("[a-f0-9]{40}|[a-f0-9]{64}"))}.singleOrNull() ?:error("Missing exact Git HEAD.")
+                        val source=withContext(Dispatchers.IO){artifactInputFingerprint(root)}
+                        check(gate.review("Build, test and sign local release?",
+                            "Clean HEAD "+commit+" · checked source "+source.digest+"\nCertificate SHA-256 "+certificateId+"\nBuild: "+commands.first+"\nTests and lint: "+commands.second+"\nRelease notes:\n"+exactNotes+
+                                "\nUses loaded key privately; password never passed to Gradle. No store upload or installation.","Prepare local release"))
+                        val prior=withContext(Dispatchers.IO){runCatching{releaseOutput(root,selectedModule,selectedVariant,bundle)}.getOrNull()?.let{require(it.length()<=128L*1024*1024);it.lastModified() to it.inputStream().use{stream->cacheDigest(stream)}}}
+                        val start=System.currentTimeMillis()
+                        check(command(commands.first).ok){"Release build failed."}
+                        val testsSince=System.currentTimeMillis()
+                        check(command(commands.second).ok){"Release tests or lint failed."}
+                        val testCount=withContext(Dispatchers.IO){releaseUnitTestCount(root,selectedModule,selectedVariant,testsSince)}
+                        val after=command("test -z \"$(git status --porcelain --untracked-files=normal)\" && git rev-parse HEAD",privateOutput=true)
+                        check(after.ok && commit in after.text.lines().map{it.trim()}){"Git source changed during release."}
+                        check(withContext(Dispatchers.IO){artifactInputFingerprint(root)}==source){"Checked source inputs changed."}
+                        var signed:File?=null;var zip:File?=null
+                        try{
+                            val unsigned=withContext(Dispatchers.IO){releaseOutput(root,selectedModule,selectedVariant,bundle)}
+                            require(unsigned.lastModified()>=start-1500 && unsigned.length() in 1..128L*1024*1024)
+                            val unsignedHash=withContext(Dispatchers.IO){unsigned.inputStream().use{cacheDigest(it)}}
+                            require(prior==null || prior.first!=unsigned.lastModified() || prior.second!=unsignedHash){"Previous release output was not refreshed."}
+                            val result=withContext(Dispatchers.IO){
+                                val file=File.createTempFile("signed-assistant-","."+extension,app.cacheDir)
+                                signed=file
+                                signer(app,alias).use{tool->
+                                    check(tool.load(key,pass).contentEquals(expected))
+                                    tool.sign(unsigned,file,pass,bundle)
+                                }
+                                verifyReturnedBuildArchive(file,extension)
+                                val compatibility=if(bundle)"Verified AAB upload certificate. Play app signing certificate may differ; device compatibility not inferred."
+                                else {
+                                    @Suppress("DEPRECATION")
+                                    val flags=if(android.os.Build.VERSION.SDK_INT>=28)android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else android.content.pm.PackageManager.GET_SIGNATURES
+                                    @Suppress("DEPRECATION")
+                                    val info=requireNotNull(app.packageManager.getPackageArchiveInfo(file.absolutePath,flags))
+                                    val actual=packageIdentity(info)
+                                    require(actual.signers==setOf(certificateId)){"Signed APK certificate differs from loaded key."}
+                                    val update=previewUpdate(actual,installedPreviewIdentity(app,info.packageName))
+                                    require(!update.blocked){"Visible installed version/signing is incompatible. "+update.explanation}
+                                    info.packageName+" · version "+info.versionName.orEmpty()+" ("+actual.versionCode+"). "+update.explanation
+                                }
+                                val receipt=ReleaseHandoffReceipt(commit,source.digest,"app-release."+extension,file.inputStream().use{cacheDigest(it)},file.length(),certificateId,
+                                    commands.first,commands.second,System.currentTimeMillis(),testCount,compatibility)
+                                val archive=File.createTempFile("release-handoff-",".zip",app.cacheDir);zip=archive
+                                buildReleaseHandoff(file,archive,receipt,exactNotes)
+                                Triple(file,archive,receipt)
+                            }
+                            val archiveHash=withContext(Dispatchers.IO){result.second.inputStream().use{cacheDigest(it)}}
+                            output?.delete();releasePackage?.delete()
+                            output=result.first;releasePackage=result.second;releasePackageReceipt=result.third
+                            releasePackageHash=archiveHash
+                            signed=null;zip=null
+                            event("Local signed release handoff ready · "+testCount+" fresh release unit tests · SHA "+result.third.artifactHash)
+                        }finally{signed?.delete();zip?.delete();expected.fill(0)}
+                    }
+                },enabled=idle && saved && releaseNotes.isNotBlank() && cert!=null){Text("Review build and prepare "+extension.uppercase()+" handoff")}
+            }
+            releasePackageReceipt?.let{receipt->
+                Note("Verified artifact "+receipt.artifactName+" · "+receipt.unitTests+" passing release tests · SHA "+receipt.artifactHash)
+                Note(receipt.apkCompatibility)
+                Button({export("release-handoff.zip")},enabled=idle && releasePackage!=null){Text("Export signed release handoff ZIP")}
+            }
+        }
+
         TextButton({
             store?.fill(0); store = null; cert = null; password = ""; confirm = ""
             output?.delete(); output = null
+            releasePackage?.delete();releasePackage=null;releasePackageReceipt=null;releasePackageHash=""
         },enabled = idle && saved) { Text("Clear key from session") }
     }
     PlayApiPanel(run,owner,output?.takeIf{it.extension=="aab"},cert)
