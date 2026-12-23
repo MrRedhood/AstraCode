@@ -315,13 +315,26 @@ internal class DevelopmentRun(
                 catch (_: Exception) { event("Development usage estimate was not recorded."); false }
             }
             val recordedAttempt = usage(developmentTokenEstimate(message),false)
-            val reply = if (model.cli != null) {
-                require(media.isEmpty()) { "Choose an image-capable API model" }
-                PhoneRuntime.ask(app,model.cli,prefs.getBoolean("cli_debian",false),model.model,message)
-            } else withContext(Dispatchers.IO) {
-                ai.sendChatMessage(model.provider,model.model,worker?.baseUrl ?: endpoint,"",message,media)
+            var metered: AiTokenUsage? = null
+            var returned: String? = null
+            val reply = try {
+                val result = if (model.cli != null) {
+                    require(media.isEmpty()) { "Choose an image-capable API model" }
+                    PhoneRuntime.ask(app,model.cli,prefs.getBoolean("cli_debian",false),model.model,message)
+                } else withContext(Dispatchers.IO) {
+                    ai.sendChatMessage(model.provider,model.model,worker?.baseUrl ?: endpoint,"",message,media) { streamEvent ->
+                        if(streamEvent is AiStreamEvent.Usage) metered=streamEvent.usage
+                    }
+                }
+                returned=result
+                result
+            } finally {
+                if(recordedAttempt) withContext(NonCancellable) {
+                    try {
+                        developmentUsage.outcome(usageLabel,returned?.let(::developmentTokenEstimate)?:0L,returned!=null,metered)
+                    } catch(_: Exception) { event("Development usage outcome was not recorded.") }
+                }
             }
-            if (recordedAttempt) usage(developmentTokenEstimate(reply),true)
             budget.account(reply,tokenLimit)
             val result = cleaned(reply)
             if (!missionRunning || !result.contains("\"skill\"")) return result

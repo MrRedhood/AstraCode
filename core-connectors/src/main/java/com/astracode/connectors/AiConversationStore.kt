@@ -8,6 +8,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+const val INTERRUPTED_USAGE_NOTICE = "Response interrupted. Review completed actions and recorded request usage."
+
 enum class AiConversationRole(val wireValue: String) {
     USER("user"),
     ASSISTANT("assistant"),
@@ -51,7 +53,28 @@ data class AiAgentUsage(
 )
 
 /** Redacted, clipped proposal preview attached to its existing assistant message. */
-data class AiComparisonReply(val label: String, val response: String, val clipped: Boolean = false)
+data class AiComparisonTestEvidence(
+    val baseCommit: String,val patchSha256: String,val commandSha256: String,
+    val baselineExit: Int,val candidateExit: String,val observedAt: Long,
+) {
+    fun validate() {
+        val digest=Regex("[a-f0-9]{64}")
+        require(baseCommit.matches(Regex("[a-f0-9]{40}|[a-f0-9]{64}")) &&
+            patchSha256.matches(digest) && commandSha256.matches(digest) &&
+            baselineExit in 0..255 && (candidateExit=="REJECTED" || candidateExit.toIntOrNull()?.let { it in 0..255 }==true) && observedAt>=0)
+    }
+    internal fun encode(): JSONObject {
+        validate()
+        return JSONObject().put("base",baseCommit).put("patch",patchSha256).put("command",commandSha256)
+            .put("baseline",baselineExit).put("candidate",candidateExit).put("at",observedAt)
+    }
+    companion object {
+        internal fun decode(value: JSONObject) = AiComparisonTestEvidence(value.getString("base"),value.getString("patch"),
+            value.getString("command"),value.getInt("baseline"),value.getString("candidate"),value.getLong("at")).also { it.validate() }
+    }
+}
+data class AiComparisonReply(val label: String, val response: String, val clipped: Boolean = false,
+    val testEvidence: AiComparisonTestEvidence? = null)
 data class AiComparisonReview(val messageId: Long, val replies: List<AiComparisonReply>)
 
 data class AiContextReceipt(
@@ -362,10 +385,38 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 AiComparisonReview(rows.getLong(0), List(data.length()) { index ->
                     val item = data.getJSONObject(index)
                     AiComparisonReply(AiSecretRedactor.redact(item.getString("label")).content.take(150),
-                        AiSecretRedactor.redact(item.getString("response")).content.take(18_000),item.getBoolean("clipped"))
+                        AiSecretRedactor.redact(item.getString("response")).content.take(18_000),item.getBoolean("clipped"),
+                        item.optJSONObject("test")?.let { runCatching { AiComparisonTestEvidence.decode(it) }.getOrNull() })
                 })
             }.getOrNull()
         }
+    }
+
+
+    /** Store observed metadata only on the exact extant comparison message; no patch/test output or command. */
+    fun saveComparisonTestPair(workspaceId: String,threadId: String,messageId: Long,
+                               leftIndex: Int,left: AiComparisonTestEvidence,rightIndex: Int,right: AiComparisonTestEvidence) {
+        validateWorkspaceId(workspaceId)
+        left.validate(); right.validate()
+        require(leftIndex!=rightIndex && left.baseCommit==right.baseCommit && left.commandSha256==right.commandSha256 &&
+            left.baselineExit==right.baselineExit && left.observedAt==right.observedAt)
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            val raw=db.rawQuery("""
+                SELECT r.replies FROM comparison_reviews r JOIN messages m ON m.id=r.message_id
+                JOIN conversations c ON c.id=m.thread_id WHERE r.message_id=? AND c.workspace_id=? AND c.id=? AND m.role='assistant'
+            """.trimIndent(),arrayOf(messageId.toString(),workspaceId,threadId)).use {
+                if(it.moveToFirst()) it.getString(0) else error("Comparison review no longer exists in this conversation.")
+            }
+            val data=JSONArray(raw)
+            require(data.length() in 2..8 && leftIndex in 0 until data.length() && rightIndex in 0 until data.length())
+            data.getJSONObject(leftIndex).put("test",left.encode())
+            data.getJSONObject(rightIndex).put("test",right.encode())
+            check(db.update("comparison_reviews",ContentValues().apply { put("replies",data.toString()) },
+                "message_id=?",arrayOf(messageId.toString()))==1)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 
     private fun createPrunedUserMemory(db: SQLiteDatabase) {
@@ -802,10 +853,10 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
 
     fun usageReport(workspaceId: String): String = buildString {
         validateWorkspaceId(workspaceId)
-        appendLine("Saved chat replies · ~ marks token estimates. Costs include priced replies only.")
+        appendLine("Saved chat assistant entries (including interrupted notices) · ~ marks token estimates. Unreported interrupted output is omitted; costs are estimates for priced entries only.")
         readableDatabase.rawQuery("""
             SELECT provider_id,model_id,COUNT(*),SUM(COALESCE(input_tokens,estimated_input_tokens,0)),
-                SUM(COALESCE(output_tokens,(length(content)+3)/4)),COUNT(input_tokens),COUNT(output_tokens),
+                SUM(COALESCE(output_tokens,CASE WHEN content LIKE 'Response interrupted.%' THEN 0 ELSE (length(content)+3)/4 END)),COUNT(input_tokens),COUNT(output_tokens),
                 SUM(cost_usd),COUNT(cost_usd)
             FROM messages m JOIN conversations c ON c.id=m.thread_id
             LEFT JOIN conversation_forks f ON f.thread_id=m.thread_id
@@ -814,7 +865,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         """.trimIndent(),arrayOf(workspaceId)).use { rows ->
             while (rows.moveToNext()) {
                 val count = rows.getLong(2)
-                appendLine((rows.getString(0) ?: "Unknown") + " / " + rows.getString(1) + " · $count replies")
+                appendLine((rows.getString(0) ?: "Unknown") + " / " + rows.getString(1) + " · $count assistant entries")
                 append(if (rows.getLong(5) < count) "~" else "").append(rows.getLong(3)).append(" in · ")
                 append(if (rows.getLong(6) < count) "~" else "").append(rows.getLong(4)).append(" out")
                 if (rows.isNull(7)) appendLine(" · no price data")
@@ -848,7 +899,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             }
         }
         if (agentLines.isNotEmpty()) appendLine()
-            .appendLine("Comparison agents for saved replies · shown separately; not additional totals")
+            .appendLine("Comparison agents and individual chat requests · observed attempts shown separately, not additional totals; interrupted attempts can still have reported cost.")
             .append(agentLines)
     }
 
@@ -885,7 +936,9 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         threadId: String, maxMessages: Int = MAX_CONTEXT_MESSAGES, retryingMessage: Long? = null,
     ): String {
         require(maxMessages in 1..MAX_CONTEXT_MESSAGES)
-        val loaded = loadMessages(threadId, maxMessages)
+        val loaded = loadMessages(threadId, maxMessages).filterNot {
+            it.role==AiConversationRole.ASSISTANT && it.content==INTERRUPTED_USAGE_NOTICE && it.activity.isEmpty()
+        }
         val messages = if (retryingMessage != null && loaded.lastOrNull()?.id == retryingMessage &&
             loaded.last().role == AiConversationRole.USER) loaded.dropLast(1) else loaded
         if (messages.isEmpty()) return ""

@@ -169,14 +169,15 @@ internal suspend fun askComparisonAgent(
     role: String, inputEstimate: Long, record: (AiAgentUsage) -> Unit,
 ): String {
     var metered: AiTokenUsage? = null
+    var returned=false
     return try {
         withContext(Dispatchers.IO) {
             assistant.sendChatMessage(route.provider, route.model, endpoint, history, prompt) { event ->
                 if (event is AiStreamEvent.Usage) metered = event.usage
             }
-        }
+        }.also { returned=true }
     } finally {
-        record(AiAgentUsage(role,route.id,route.modelLabel,metered,inputEstimate))
+        record(AiAgentUsage(if(returned)role else "$role · interrupted",route.id,route.modelLabel,metered,inputEstimate))
     }
 }
 

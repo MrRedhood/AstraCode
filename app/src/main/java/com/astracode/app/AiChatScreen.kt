@@ -146,6 +146,8 @@ import com.astracode.connectors.AiStreamEvent
 import com.astracode.connectors.AiTokenUsage
 import com.astracode.connectors.AiAgentUsage
 import com.astracode.connectors.AiComparisonReply
+import com.astracode.connectors.AiComparisonTestEvidence
+import com.astracode.connectors.INTERRUPTED_USAGE_NOTICE
 import com.astracode.connectors.AiContextReceipt
 import com.astracode.connectors.WorkspaceAiAssistant
 import kotlinx.coroutines.Dispatchers
@@ -261,6 +263,7 @@ internal fun AiChatScreen(
 
     var route by remember(activeWorkspaceId) { mutableStateOf(ChatRoute.read(preferences)) }
     val latestAccess by rememberUpdatedState(access)
+    val latestComparisonWorkspace by rememberUpdatedState(activeWorkspaceId)
     val gate = remember(activeWorkspaceId) { ToolGate(InterventionLedger(ProjectRecords(context,activeWorkspaceId),"Chat")) }
     val planKey = "chat-plan-$activeWorkspaceId"
     var plannedReply by remember(planKey) { mutableStateOf(preferences.getLong("$planKey-reply",-1L)) }
@@ -744,6 +747,8 @@ internal fun AiChatScreen(
         liveActions.clear()
         val completed = liveActions
         var recordingThread: String? = null
+        var estimatedIn=0L
+        val comparedUsage=mutableListOf<AiAgentUsage>()
         val startedAt = System.currentTimeMillis()
 
         try {
@@ -791,11 +796,14 @@ internal fun AiChatScreen(
             }
             selected.persist(preferences, thread.id)
             preferences.edit().putString("active_ai_thread_" + workspaceId, thread.id).apply()
-            val retry = messages.lastOrNull()?.takeIf {
+            // Accounting-only interruption notices remain visible but are not answers or new context.
+            val transcript = messages.filterNot {
+                it.role==AiConversationRole.ASSISTANT && it.content==INTERRUPTED_USAGE_NOTICE && it.activity.isEmpty()
+            }
+            val retry = transcript.lastOrNull()?.takeIf {
                 it.threadId == thread.id && it.role == AiConversationRole.USER && it.content == safePrompt
             }
             val cache = memory ?: ThreadMemory(thread.id)
-            val transcript = messages
             val projectDecisions = if (includeDecisions) withContext(Dispatchers.IO) {
                 runCatching { decisionMemory.list() }.getOrDefault(emptyList())
             } else emptyList()
@@ -842,8 +850,6 @@ internal fun AiChatScreen(
                 }
                 completed.add(event)
             }
-            var estimatedIn = 0L
-            val comparedUsage = mutableListOf<AiAgentUsage>()
             val linux = preferences.getBoolean("cli_debian", false)
             val turnId = java.util.UUID.randomUUID().toString()
             var includedFollowUp = false
@@ -901,10 +907,14 @@ internal fun AiChatScreen(
                     check(destination.web == null) { "Use the web conversation directly" }
                     if (cli != null) {
                         activityStatus = "Waiting for " + cli.title
-                        val response = PhoneRuntime.ask(context, cli, linux, destination.model, cliPrompt(history, prompt))
-                        if (comparisonRole != null)
-                            comparedUsage.add(AiAgentUsage(comparisonRole,destination.id,destination.modelLabel,null,inputEstimate))
-                        response
+                        var returned=false
+                        try {
+                            PhoneRuntime.ask(context, cli, linux, destination.model, cliPrompt(history,prompt)).also { returned=true }
+                        } finally {
+                            val label=comparisonRole ?: "Chat request"
+                            comparedUsage.add(AiAgentUsage(if(returned)label else "$label · interrupted",
+                                destination.id,destination.modelLabel,null,inputEstimate))
+                        }
                     } else if (!stream) {
                         askComparisonAgent(assistant,destination,endpoint,history,prompt,
                             requireNotNull(comparisonRole),inputEstimate) { comparedUsage.add(it) }
@@ -935,17 +945,23 @@ internal fun AiChatScreen(
                             }
                         }
                         collector.invokeOnCompletion { channel.cancel() }
+                        var reported: AiTokenUsage?=null
+                        var returned=false
                         try {
                             withContext(Dispatchers.IO) {
                                 assistant.sendChatMessage(provider, model, baseUrl,
                                     history, prompt, media = prepared) { event ->
+                                    if(event is AiStreamEvent.Usage) reported=event.usage
                                     ensureActive()
                                     channel.trySendBlocking(event)
                                 }
-                            }
+                            }.also { returned=true }
                         } finally {
                             channel.close()
-                            collector.join()
+                            try { collector.join() } finally {
+                                comparedUsage.add(AiAgentUsage(if(returned)"Chat request" else "Chat request · interrupted",
+                                    destination.id,destination.modelLabel,reported,inputEstimate))
+                            }
                         }
                     }
                 }
@@ -993,7 +1009,7 @@ internal fun AiChatScreen(
             val comparisonReplies = team.mapNotNull { worker ->
                 teamReplies[worker]?.let { AiComparisonReply(worker.role + " · " + worker.label, it) }
             }
-            val assistantMessage = withContext(Dispatchers.IO) {
+            val assistantMessage = withContext(kotlinx.coroutines.NonCancellable+Dispatchers.IO) {
                 conversationStore.appendMessage(
                     threadId = thread.id,
                     role = AiConversationRole.ASSISTANT,
@@ -1012,9 +1028,8 @@ internal fun AiChatScreen(
                     modelId = actualModel,
                     durationMillis = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
                     estimatedInputTokens = estimatedIn,
-                )
+                ).also { recordingThread=null }
             }
-            recordingThread = null
             drafts.attachments.remove(thread.id)
             if (readOnly) {
                 plannedReply = assistantMessage.id
@@ -1054,12 +1069,14 @@ internal fun AiChatScreen(
             if (streamedText.isBlank()) activityStatus = "Request failed"
         } finally {
             // Keep completed actions visible even when the next model response fails or is stopped.
-            recordingThread?.takeIf { completed.isNotEmpty() }?.let { id ->
+            recordingThread?.takeIf { completed.isNotEmpty() || comparedUsage.isNotEmpty() || usage!=null }?.let { id ->
                 withContext(kotlinx.coroutines.NonCancellable) {
                     runCatching {
                         val partial = withContext(Dispatchers.IO) {
                             conversationStore.appendMessage(id, AiConversationRole.ASSISTANT,
-                                "Response interrupted. Review the actions already taken.", activity = completed,
+                                INTERRUPTED_USAGE_NOTICE, activity = completed,
+                                usage=usage,agentUsage=comparedUsage.toList(),estimatedInputTokens=estimatedIn,
+                                durationMillis=(System.currentTimeMillis()-startedAt).coerceAtLeast(0L),
                                 providerId = actualId, modelId = actualModel)
                         }
                         if (currentThread?.id == id) messages = messages + partial
@@ -1421,7 +1438,7 @@ internal fun AiChatScreen(
                 val replies = withContext(Dispatchers.Default) {
                     review.replies.map { reply ->
                         val displayed = reviewedComparisonReply(reply.label,reply.response)
-                        displayed.copy(responseClipped = reply.clipped || displayed.responseClipped)
+                        displayed.copy(responseClipped = reply.clipped || displayed.responseClipped,testEvidence=reply.testEvidence)
                     }
                 }
                 ChatComparisonReceipt(workspace,thread,review.messageId,replies)
@@ -1462,7 +1479,56 @@ internal fun AiChatScreen(
             messages.any { it.id == review.replyId }
     }
     if (showComparisonReview && visibleComparison != null) {
-        ComparisonReviewDialog(visibleComparison.replies) { showComparisonReview = false }
+        val eligible = !isSending && !opening && !planning && ChatTool.TERMINAL in enabledTools &&
+            access?.privateProject == true && access?.privateCommand != null && gate.pending == null
+        val pairAction: ((Int,Int,String,String)->Unit)? = if(!eligible) null else { leftIndex,rightIndex,base,test ->
+            showComparisonReview=false
+            val target=visibleComparison
+            sendJob=scope.launch {
+                isSending=true
+                activityStatus="Review isolated comparison tests"
+                try {
+                    val host=requireNotNull(latestAccess)
+                    require(latestComparisonWorkspace==target.workspaceId && currentThread?.id==target.threadId &&
+                        host.privateProject && host.privateCommand!=null) { "Open the original private project and comparison." }
+                    val left=target.replies[leftIndex]; val right=target.replies[rightIndex]
+                    require(!left.responseClipped && !right.responseClipped && left.patches.size==1 && right.patches.size==1)
+                    val a=validateComparisonPatch(left.patches.single()); val b=validateComparisonPatch(right.patches.single())
+                    val script=comparisonTestScript(base,a,b,test)
+                    val reviewText="Local clean HEAD: $base\nTest command: $test\nThree fresh detached worktrees; 45 seconds per test. " +
+                        "No direct patch apply to the source project. Patched code and tests can access the app environment and network, so run only trusted code.\n\n" +
+                        left.label+"\n"+a.text+"\n\n"+right.label+"\n"+b.text
+                    check(gate.review("Review paired local patch tests?",reviewText,"Run isolated tests"))
+                    val current=requireNotNull(latestAccess)
+                    require(latestComparisonWorkspace==target.workspaceId && currentThread?.id==target.threadId &&
+                        current.privateProject && current.directory==host.directory && current.privateCommand!=null) {
+                        "The project or conversation changed; tests not run."
+                    }
+                    activityStatus="Testing proposals in fresh worktrees"
+                    val output=requireNotNull(current.privateCommand).invoke(script)
+                    check(output.startsWith("Exit 0\n")) { "Comparison tests stopped before verified completion; inspect the local repository and worktree cleanup." }
+                    val result=requireNotNull(parseLocalComparisonTest(output,base)) { "Incomplete comparison test evidence; no outcome was saved." }
+                    val at=System.currentTimeMillis();val commandDigest=contentId(test.toByteArray())
+                    val leftEvidence=AiComparisonTestEvidence(base,a.digest,commandDigest,result.baselineExit,result.left,at)
+                    val rightEvidence=AiComparisonTestEvidence(base,b.digest,commandDigest,result.baselineExit,result.right,at)
+                    withContext(Dispatchers.IO) {
+                        conversationStore.saveComparisonTestPair(target.workspaceId,target.threadId,target.replyId,leftIndex,leftEvidence,rightIndex,rightEvidence)
+                    }
+                    if(latestComparisonWorkspace==target.workspaceId && currentThread?.id==target.threadId && comparisonReceipt?.replyId==target.replyId) {
+                        comparisonReceipt=target.copy(replies=target.replies.mapIndexed { index,reply -> when(index) {
+                            leftIndex -> reply.copy(testEvidence=leftEvidence)
+                            rightIndex -> reply.copy(testEvidence=rightEvidence)
+                            else -> reply
+                        } })
+                        showComparisonReview=true
+                        chatError="Recorded paired results. Open Test results."
+                    }
+                } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch(error:Exception) { chatError=cleaned(error.message ?: "Comparison testing failed").take(300) }
+                finally { isSending=false; activityStatus="" }
+            }
+        }
+        ComparisonReviewDialog(visibleComparison.replies,testPair=pairAction) { showComparisonReview=false }
     }
     if (showBotActions) AlertDialog(
         onDismissRequest = { showBotActions = false },

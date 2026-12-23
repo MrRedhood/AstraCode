@@ -122,6 +122,41 @@ class AiConversationStoreTest {
         assertEquals(0,store.readableDatabase.rawQuery("SELECT count(*) FROM comparison_reviews",null).use { it.moveToFirst(); it.getInt(0) })
     }
 
+    @Test fun pairedComparisonEvidencePersistsOnlyOnExactOriginalReview() {
+        val thread=store.createThread("comparison-test")
+        val original=store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"Two proposals",comparisonReplies=listOf(
+            AiComparisonReply("A","Patch A"),AiComparisonReply("B","Patch B")))
+        val left=AiComparisonTestEvidence("a".repeat(40),"b".repeat(64),"c".repeat(64),1,"0",123)
+        val right=left.copy(patchSha256="d".repeat(64),candidateExit="1")
+        assertFailsWith<IllegalStateException> {
+            store.saveComparisonTestPair("wrong-workspace",thread.id,original.id,0,left,1,right)
+        }
+        store.saveComparisonTestPair("comparison-test",thread.id,original.id,0,left,1,right)
+        store.close()
+        store=AiConversationStore(context)
+        val saved=assertNotNull(store.latestComparisonReview("comparison-test",thread.id))
+        assertEquals(left,saved.replies[0].testEvidence)
+        assertEquals(right,saved.replies[1].testEvidence)
+        val fork=store.forkThread("comparison-test",thread.id,original.id)
+        assertNull(store.latestComparisonReview("comparison-test",fork.id))
+        store.deleteThread(thread.id)
+        assertNull(store.latestComparisonReview("comparison-test",thread.id))
+    }
+
+    @Test fun interruptedRequestUsageIsRecordedWithoutSyntheticAnswerInContext() {
+        val thread=store.createThread("interrupted-usage")
+        val user=store.appendMessage(thread.id,AiConversationRole.USER,"Retry this prompt")
+        store.appendMessage(thread.id,AiConversationRole.ASSISTANT,INTERRUPTED_USAGE_NOTICE,
+            providerId="openai",modelId="model",estimatedInputTokens=30,agentUsage=listOf(
+                AiAgentUsage("Chat request · interrupted","openai","model",AiTokenUsage(25,5,estimatedCostUsd=.003),30)))
+        val report=store.usageReport("interrupted-usage")
+        assertTrue(report.contains("Chat request · interrupted"))
+        assertTrue(report.contains("USD 0.00300 for 1/1 requests"))
+        assertFalse(store.buildHistoryContext(thread.id).contains(INTERRUPTED_USAGE_NOTICE))
+        assertFalse(store.buildHistoryContext(thread.id,retryingMessage=user.id).contains("Retry this prompt"))
+        assertEquals(2,store.loadMessages(thread.id).size)
+    }
+
     @Test fun versionTenMigrationPreservesTranscriptBeforeAddingComparisonPreviewTable() {
         val old = store.createThread("migration-ten")
         store.appendMessage(old.id,AiConversationRole.USER,"Existing note")
