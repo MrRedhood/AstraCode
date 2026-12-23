@@ -216,6 +216,18 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
             }
         }
     }
+    action("Preview declared dependency SBOM") {
+        check(!dirty() && !pending) { "Save open drafts and finish the pending review first." }
+        val path = "astra-sbom.cdx.json"
+        val inventory = withContext(Dispatchers.IO) {
+            require(!storage.exists(path)) { "An SBOM already exists. Preserve or rename it before creating a new inventory." }
+            declaredGradleSbom(projectSources(storage))
+        }
+        require(inventory.count > 0) { "No supported fixed literal Gradle dependencies found." }
+        reviewMode = null
+        preview = listOf(Revision(path,null,inventory.json))
+        report = "Declared CycloneDX SBOM · ${inventory.count} direct coordinates in ${inventory.inspectedScripts} inspected scripts, ${inventory.skippedScripts} skipped. Incomplete by design; no resolved/transitive verification. Review the proposed new file before saving. Nothing sent online."
+    }
     confirm?.let { values ->
         AlertDialog(onDismissRequest = { confirm = null },title = { Text("Check public advisories?") },
             text = { Text("Share up to 100 Maven package names and versions with api.osv.dev. Names may include private dependencies. No project files are uploaded.") },

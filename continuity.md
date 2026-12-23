@@ -654,7 +654,7 @@ The additional requested work is tracked independently of the original 60 items 
 | 121 | Static Security Analysis | Partial | ProjectLens import checks, ProjectAutomation review, source health scan report known risk patterns; no dedicated rule/evidence engine. |
 | 122 | Dependency Vulnerability Monitoring | Partial | ProjectChecks can explicitly query OSV after showing package names; no authorized periodic dependency/advisory monitor. |
 | 123 | Secret Scanner | Partial | AiSecretRedactor and source exclusion prevent common credential leakage; no dedicated bounded local source scan with redacted findings. |
-| 124 | Software Bill of Materials | Partial | ProjectChecks lists direct literal dependencies; no standard machine-readable SBOM inventory with declared limits. |
+| 124 | Software Bill of Materials | Partial | Develop → Project health previews a new local CycloneDX 1.7 JSON SBOM with deduplicated fixed literal Gradle coordinates, explicit incomplete composition and script/item coverage. Uses the existing reviewed source transaction; no overwrite, network or inferred resolved/transitive components, catalog/plugin inventory still open. |
 | 125 | License Compatibility Checker | Open | No verified dependency license inventory and potential policy-conflict checks. |
 | 126 | Transactional AI Changes | Implemented | ProjectHistory applyRevisions/recoverTransaction journals reviewed coordinated source edits and interrupted recovery; paired chat/source checkpoints use these guarded transactions. External effects are not rolled back. |
 | 127 | Build Provenance | Partial | BuildProfiles buildRecord stores source hashes, command/tool versions and artifact fingerprints; no standard signed provenance across all build paths. |
