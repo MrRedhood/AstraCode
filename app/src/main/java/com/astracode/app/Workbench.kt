@@ -339,6 +339,7 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
     virtualDesktopPage()
     offlinePackPanel()
     isolatedLinuxPanel()
+    sharedWheelPoolPanel { path -> loadProfile(DevProfile.PYTHON); set("advanced","on"); set("python",path) }
     button("Open Develop") { open(StudioPage.AUTO) }
     verifiedBuildCachePanel(data)
     SectionHeading("Reproducible builds")
