@@ -11,7 +11,7 @@ internal data class RequestStep(val method:String,val path:String,val body:Strin
     fun json() = JSONObject().put("method",method).put("path",path).put("body",body).put("status",expected)
     fun validate() {
         require(method in listOf("GET","POST","PUT","PATCH","DELETE") && expected in 100..599)
-        require(path.startsWith("/") && !path.startsWith("//") && !path.contains('\\') && path.length<=2000)
+        require(path.startsWith("/") && !path.startsWith("//") && !path.contains('\\') && path.length<=2000 && path.none(Char::isISOControl) && '#' !in path)
         require(body.length<=12000 && (body.isBlank() || method !in listOf("GET","DELETE")))
     }
 }
@@ -25,7 +25,9 @@ internal fun parseRequests(raw:String):List<RequestStep> {
 }
 internal fun substitutePrevious(path:String,prev:JSONObject):String =
     Regex("""\{\{previous\.([A-Za-z0-9_]+)}}""").replace(path) {
-        val value = prev.get(it.groupValues[1]).toString()
+        val raw = prev.get(it.groupValues[1])
+        require(raw is String || raw is Number) { "Previous value must be a string or number ID" }
+        val value = raw.toString()
         require(value.matches(Regex("[a-zA-Z0-9_-]{1,128}"))) { "Previous value must be a simple ID" }
         value
     }
@@ -33,7 +35,7 @@ internal fun httpsRoot(raw:String):String {
     val url = raw.trim().toHttpUrl()
     require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.port==443 &&
         url.query==null && url.fragment==null && url.encodedPath=="/") { "Enter a public HTTPS origin without a path" }
-    return "https://"+url.host
+    return url.toString().removeSuffix("/")
 }
 internal suspend fun requestJson(url:String,method:String="GET",body:String="",headers:Map<String,String> = emptyMap()):Pair<Int,String> =
     runInterruptible(Dispatchers.IO) {
@@ -46,7 +48,15 @@ internal suspend fun requestJson(url:String,method:String="GET",body:String="",h
         }
     }
 
+internal data class ReviewedRequestStep(val index:Int,val url:String,val method:String,val body:String,
+    val expected:Int,val sendsBearer:Boolean) {
+    fun details()= "$method $url\nExpected HTTP $expected\nSession bearer: "+(if(sendsBearer)"included (value hidden)" else "none")+
+        "\nBody:\n"+body.ifEmpty { "(empty)" }+
+        "\nRequest may change remote information depending on its method and endpoint. Completed earlier steps cannot be undone."
+}
+
 internal suspend fun requestSequence(raw:String,steps:List<RequestStep>,bearer:String,
+    review:suspend (ReviewedRequestStep)->Boolean,
     send:suspend (String,String,String,Map<String,String>)->Pair<Int,String> = ::requestJson):String {
     require(steps.isNotEmpty() && steps.size<=12)
     val root = httpsRoot(raw)
@@ -56,14 +66,24 @@ internal suspend fun requestSequence(raw:String,steps:List<RequestStep>,bearer:S
     for ((i,step) in steps.withIndex()) {
         currentCoroutineContext().ensureActive()
         step.validate()
-        val url = root + substitutePrevious(step.path,previous)
-        require(url.toHttpUrl().host==root.toHttpUrl().host)
+        val path = substitutePrevious(step.path,previous)
+        val parsedUrl=(root+path).toHttpUrl()
+        require(parsedUrl.host==root.toHttpUrl().host && parsedUrl.fragment==null && parsedUrl.port==443)
+        val url=parsedUrl.toString()
         val body = substitutePrevious(step.body,previous)
-        if (body.isNotBlank()) JSONTokener(body).nextValue()
+        require("{{previous." !in path && "{{previous." !in body) { "Unresolved request variable" }
+        if (body.isNotBlank()) ContractJson(body).parse()
+        check(review(ReviewedRequestStep(i+1,url,step.method,body,step.expected,bearer.isNotBlank()))) {
+            "Step ${i+1} declined. Earlier requests may already have completed. Stopped."
+        }
+        currentCoroutineContext().ensureActive()
         val (status,text) = send(url,step.method,body,headers)
-        log.add("${i+1} · ${step.method} ${step.path} · HTTP $status")
+        log.add("${i+1} · ${step.method} · HTTP $status")
         check(status==step.expected) { log.joinToString("\n")+" · expected ${step.expected}. Stopped." }
-        previous = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+        previous = runCatching {
+            require(ContractJson(text).parse() is Map<*,*>)
+            JSONObject(text)
+        }.getOrDefault(JSONObject())
     }
     return log.joinToString("\n")
 }

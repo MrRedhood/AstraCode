@@ -72,7 +72,7 @@ private fun Bench.apiFlow() {
         set("method","GET")
         list=parseRequests(cfg["requests"] ?: "[]")
     }
-    Note("Requests run in order against one public HTTPS origin. Use {{previous.id}} for an ID from the last JSON object. Stops on unexpected status. Only save test data.")
+    Note("Requests run in order against one public HTTPS origin. Use {{previous.id}} for an ID from the last JSON object. Each resolved destination and payload is reviewed before sending; stops on decline or unexpected status. Only save test data.")
     input("url","HTTPS origin")
     input("bearer","Session bearer · never saved",6000,true)
     list.forEachIndexed { i,step ->
@@ -106,9 +106,10 @@ private fun Bench.apiFlow() {
     }
     task("Run requests",list.isNotEmpty()) {
         val origin=httpsRoot(get("url"))
-        check(gate.review("Run ${list.size} requests?",origin+"\nRequests can modify remote data. Earlier steps cannot be rolled back.\n"+list.joinToString("\n") { it.method+" "+it.path },"Run"))
         try {
-            requestSequence(origin,list,get("bearer"))
+            requestSequence(origin,list,get("bearer"),review={ resolved ->
+                gate.review("Send request ${resolved.index}/${list.size}?",resolved.details(),"Send exact request")
+            })
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) { error(e.message?.takeIf { it.endsWith("Stopped.") } ?: "Request failed. Check the URL, variables and credentials.") }
         finally { set("bearer","") }

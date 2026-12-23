@@ -123,18 +123,49 @@ class WorkbenchTest {
         val steps=listOf(RequestStep("POST","/items","{}",201),RequestStep("GET","/items/{{previous.id}}","",200))
         val hits=mutableListOf<String>()
         runBlocking {
-            requestSequence("https://example.org",steps,"") { url,method,_,_ ->
+            requestSequence("https://example.org",steps,"", review={true}) { url,method,_,_ ->
                 hits.add(url)
                 if(method=="POST") 201 to """{"id":7}""" else 200 to "{}"
             }
         }
         assertEquals("https://example.org/items/7",hits.last())
         hits.clear()
-        rejected { runBlocking { requestSequence("https://example.org",steps,"") { url,_,_,_ -> hits.add(url); 500 to "" } } }
+        rejected { runBlocking { requestSequence("https://example.org",steps,"", review={true}) { url,_,_,_ -> hits.add(url); 500 to "" } } }
         assertEquals(1,hits.size)
         rejected { steps[0].copy(path="//other.example").validate() }
         rejected { substitutePrevious("{{previous.id}}",JSONObject().put("id","/../token")) }
     }
+    @Test fun externalRequestReviewSeesResolvedPayloadBeforeEachSendAndStopsOnDecline() {
+        val steps=listOf(RequestStep("POST","/items","{}",201),
+            RequestStep("PATCH","/items/{{previous.id}}", """{"id":"{{previous.id}}"}""",200))
+        val reviewed=mutableListOf<ReviewedRequestStep>()
+        val sent=mutableListOf<String>()
+        rejected { runBlocking {
+            requestSequence("https://example.org",steps,"test-session-token",review={ step ->
+                reviewed+=step
+                assertFalse(step.details().contains("test-session-token"))
+                reviewed.size==1
+            }) { url,_,_,headers ->
+                sent+=url
+                assertEquals("Bearer test-session-token",headers["Authorization"])
+                201 to """{"id":"abc_7"}"""
+            }
+        } }
+        assertEquals(1,sent.size)
+        assertEquals(2,reviewed.size)
+        assertEquals("https://example.org/items/abc_7",reviewed.last().url)
+        assertEquals("""{"id":"abc_7"}""",reviewed.last().body)
+        assertTrue(reviewed.last().sendsBearer)
+        var approvals=0
+        rejected { runBlocking {
+            requestSequence("https://example.org",listOf(steps.first().copy(body="{} {}")),"",
+                review={approvals++;true}) { _,_,_,_->error("Must never send malformed body") }
+        } }
+        assertEquals(0,approvals)
+        rejected { substitutePrevious("{{previous.id}}",JSONObject().put("id",true)) }
+        rejected { steps.first().copy(path="/items#hidden").validate() }
+    }
+
     @Test fun translationEscapesXmlAndPreservesFormatTokens() {
         val raw=updateString(null,"items","A & B · %1${'$'}d")
         assertEquals("A & B · %1${'$'}d",stringTable(raw)["items"])
