@@ -338,7 +338,9 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
     }
     virtualDesktopPage()
     offlinePackPanel()
+    isolatedLinuxPanel()
     button("Open Develop") { open(StudioPage.AUTO) }
+    verifiedBuildCachePanel(data)
     SectionHeading("Reproducible builds")
     Note("Record source, dependency, toolchain and artifact hashes. Reproduction checks inputs before running and compares the new output. A qualified build must write a fresh output file.")
     task("Run and record baseline") { recordedBuild(data,false) }
