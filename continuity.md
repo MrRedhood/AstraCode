@@ -739,3 +739,5 @@ K–O gate correction: renamed only the newly introduced project token model to 
 - ABAH compile correction: explicitly import shared ExternalInstructionGuard in FigmaImport and ScreenshotCanvas; downstream source import audit preserves module namespace references. No behavioral/test relaxation.
 
 - ABAH Android fixture compile correction: explicitly pass empty bearer on anonymous MCP scope fixture. Existing exact approval/scope/workspace/schema assertions retained; no test relaxation.
+
+- AIAM compile correction: separate the generic return type closing bracket from the expression-body assignment in the portable runtime recipe parser. Exact original schema validation and tests unchanged. Staged Kotlin declarations scanned for the same lexer hazard.

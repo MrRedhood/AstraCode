@@ -50,7 +50,7 @@ internal data class RuntimeRecipe(
             require(obj.keys==setOf("format","profile","platform","required","versions","packages","manifests","compile","verify","output"))
             require(obj["format"]=="astra-runtime-recipe-1")
             fun text(key:String)=obj[key] as? String ?:error("Missing recipe $key.")
-            fun strings(key:String):Map<String,String>=(obj[key] as? Map<*,*> ?:error("Invalid recipe $key.")).entries
+            fun strings(key:String):Map<String,String> = (obj[key] as? Map<*,*> ?:error("Invalid recipe $key.")).entries
                 .associate { (k,v)-> (k as? String ?:error("Invalid key.")) to (v as? String ?:error("Invalid value.")) }
             val markers=(obj["required"] as? List<*>)?.map{it as? String ?:error("Invalid runtime marker.")} ?:error("Missing required runtime.")
             require(markers.distinct().size==markers.size)
