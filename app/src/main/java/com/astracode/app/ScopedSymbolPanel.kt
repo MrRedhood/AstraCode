@@ -39,7 +39,7 @@ internal fun Bench.scopedSymbolPanel(open:(String,Int)->Unit){
         val expected=index?.expectedDigest(path) ?:return
         uiScope.launch{
             try{
-                if(withContext(Dispatchers.IO){currentScopedDigest(storage,path)}==expected)open(path,line)
+                if(withContext(Dispatchers.IO){currentScopedDigest(run.storage,path)}==expected)open(path,line)
                 else report="Source changed. Refresh the project symbol index."
             }catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){report="Current source not readable. Refresh the project symbol index."}
         }
