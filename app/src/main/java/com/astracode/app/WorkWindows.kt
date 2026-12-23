@@ -42,6 +42,7 @@ private val stacks = mapOf(
     ProjectStarter.ANDROID to Stack(Icons.Outlined.PhoneAndroid, "Mobile", "Android", "Kotlin", Mint),
     ProjectStarter.OFFLINE_NOTES to Stack(Icons.Outlined.Description, "App template", "Android", "Kotlin", Mint),
     ProjectStarter.OFFLINE_TASKS to Stack(Icons.Outlined.CheckCircle, "App template", "Android", "Kotlin", Aurora),
+    ProjectStarter.APP_FACTORY to Stack(Icons.Outlined.Layers, "App factory", "Android", "Kotlin", Mint),
     ProjectStarter.NODE to Stack(Icons.Outlined.Dns, "Server", "Node.js", "JavaScript", Color(0xFFFFCF52)),
     ProjectStarter.CPP to Stack(Icons.Outlined.Memory, "Native", "CMake", "C++", Color(0xFF83ADFF)),
     ProjectStarter.EMPTY to Stack(Icons.Outlined.Folder, "Empty", "None", "Other", Lilac),
@@ -83,9 +84,16 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
     val context = LocalContext.current
     val contents = remember(selected) {
         if (selected == ProjectStarter.EMPTY) emptyList() else runCatching {
-            context.assets.open("starters/" + selected.name.lowercase() + ".json").bufferedReader().use {
-                JSONObject(it.readText()).keys().asSequence().toList().sorted()
+            fun files(starter:ProjectStarter):List<String> {
+                val base=if(starter.activityTemplate!=null || starter==ProjectStarter.ANDROID)"android" else starter.name.lowercase()
+                val paths=context.assets.open("starters/$base.json").bufferedReader().use {
+                    JSONObject(it.readText()).keys().asSequence().toList().sorted()
+                }.map{path->if(starter.activityTemplate!=null && path.endsWith("/MainActivity.kt"))path.substringBeforeLast('/')+"/"+starter.activityTemplate+".kt" else path}
+                return if(base=="android")paths+listOf("gradlew","gradlew.bat","gradle/wrapper/gradle-wrapper.jar","gradle/wrapper/gradle-wrapper.properties") else paths
             }
+            if(selected==ProjectStarter.APP_FACTORY)files(ProjectStarter.OFFLINE_NOTES).map{"products/notes/"+it}+
+                files(ProjectStarter.OFFLINE_TASKS).map{"products/tasks/"+it}+listOf("README.md","build-products.sh")
+            else files(selected)
         }.getOrDefault(emptyList())
     }
     StudioWindow("Create Project","Scaffold a new project with your preferred stack",Icons.Outlined.Layers,close) {

@@ -90,6 +90,8 @@ internal fun Bench.agentPage() {
             SectionHeading("Agent workflow")
             val names=library.agents.map { it.name }
             var nodes by remember { mutableStateOf(emptyList<FlowNode>()) }
+            var trigger by remember(run.workspace){mutableStateOf(WorkflowTriggerDraft())}
+            var waitMessage by remember(run.workspace){mutableStateOf("")}
             var after by remember { mutableStateOf(setOf<Int>()) }
             var flowFeedback by remember { mutableStateOf("") }
             var simulateFailure by remember(nodes) { mutableStateOf<Int?>(null) }
@@ -159,10 +161,20 @@ internal fun Bench.agentPage() {
             if (saved.isNotEmpty()) choices(saved,get("flowName")) { name ->
                 set("flowName",name)
                 nodes=parseFlow(cfg.getValue("flow."+name))
+                trigger=runCatching{WorkflowTriggerDraft.decode(cfg["flowtrigger."+name])}.getOrDefault(WorkflowTriggerDraft())
                 after=emptySet()
             }
             input("flowName","Workflow name",48)
-            WorkflowGraphDesigner(nodes, idle) { changed -> editGraph { changed } }
+            SectionHeading("Trigger node")
+            choices(LocalWorkflowTrigger.entries.map{it.label},trigger.kind.label){label->trigger=trigger.copy(kind=LocalWorkflowTrigger.entries.first{it.label==label})}
+            if(trigger.kind in setOf(LocalWorkflowTrigger.TIMER,LocalWorkflowTrigger.SOURCE_CHANGE)){
+                Row(Modifier.horizontalScroll(rememberScrollState())){
+                    listOf(5,15,30,60,120,300).forEach{seconds->FilterChip(trigger.seconds==seconds,{trigger=trigger.copy(seconds=seconds)},{Text(seconds.toString()+"s")},enabled=idle)}
+                }
+                Note(if(trigger.kind==LocalWorkflowTrigger.TIMER)"One foreground timer, then review before execution." else "Wait one foreground window for eligible saved source fingerprint to change, then review. No raw external source or trigger data is sent to the model.")
+            }
+            if(trigger.kind==LocalWorkflowTrigger.WEBHOOK)Note("Save this graph, then use the Webhooks tab to configure an exact authenticated repository/branch event. Webhook payload is not an agent instruction.")
+            WorkflowGraphDesigner(nodes, idle,trigger.kind.label) { changed -> editGraph { changed } }
             nodes.forEachIndexed { i,n ->
                 Text("${i+1} · ${n.agent}"+(if (n.confirm) " · approval" else "")+(if (n.review) " · AI review" else ""))
                 val prerequisites = n.after.sorted().joinToString { id -> "$id · " + nodes[id-1].agent }.ifEmpty { "Start" }
@@ -207,7 +219,7 @@ internal fun Bench.agentPage() {
             }
             task("Save workflow",nodes.isNotEmpty() && get("flowName").isNotBlank()) {
                 require(saved.size<24 || get("flowName") in saved)
-                configureBench(mapOf("flow."+get("flowName") to flowText(nodes)))
+                configureBench(mapOf("flow."+get("flowName") to flowText(nodes),"flowtrigger."+get("flowName") to trigger.encode()))
                 "Workflow saved"
             }
             if (nodes.isNotEmpty()) {
@@ -229,7 +241,44 @@ internal fun Bench.agentPage() {
             }
             if(nodes.none { it.apiSequence })flag("rememberStrategy","Remember successful verified workflow candidate (encrypted arguments)")
             else Note("Workflows with external side effects are not saved as automatically reusable AI strategies.")
-            task("Run workflow",nodes.isNotEmpty()) { executeFlow(nodes,get("rememberStrategy")=="on") }
+            task("Run workflow",nodes.isNotEmpty() && trigger.kind==LocalWorkflowTrigger.MANUAL) { executeFlow(nodes,get("rememberStrategy")=="on") }
+            if(trigger.kind in setOf(LocalWorkflowTrigger.TIMER,LocalWorkflowTrigger.SOURCE_CHANGE)){
+                task("Review and arm one trigger",nodes.isNotEmpty()){
+                    val selected=trigger
+                    val exact=validateWorkflow(nodes).toList()
+                    fun versions():Map<String,String> = exact.filterNot{it.apiSequence}.map{it.agent}.distinct().associateWith{name->
+                        val recipe=requireNotNull(shelf.library.agents.singleOrNull{it.name==name}){"Agent missing"}
+                        contentId(recipe.packageText().toByteArray())
+                    }
+                    fun skills()=strategySkillsFingerprint(shelf.skills.map{it.id to it.skill.orEmpty()})
+                    val identity=ArmedWorkflowIdentity(contentId(flowText(exact).toByteArray()),versions(),skills())
+                    require(ChatTool.READ in enabled() || selected.kind==LocalWorkflowTrigger.TIMER)
+                    check(gate.review("Arm one workflow trigger?",selected.kind.label+" · "+selected.seconds+" seconds\nGraph SHA "+identity.graph+
+                        "\nOne foreground trigger only, no automatic execution. Exact recipe/skills checked; fresh review and step approvals after trigger.","Arm trigger"))
+                    val original=if(selected.kind==LocalWorkflowTrigger.SOURCE_CHANGE)withContext(Dispatchers.IO){sourceFingerprint(projectSources(storage))}else null
+                    val start=System.nanoTime()
+                    var fired=false
+                    try{
+                        waitMessage="Armed · "+selected.kind.label
+                        while(!fired){
+                            delay(if(original!=null)2000 else 500)
+                            val current=if(original!=null){
+                                require(ChatTool.READ in enabled())
+                                withContext(Dispatchers.IO){sourceFingerprint(projectSources(storage))}
+                            }else null
+                            val elapsed=(System.nanoTime()-start)/1_000_000L
+                            fired=workflowTriggerObserved(selected,elapsed,original,current)
+                            if(!fired && elapsed>=selected.seconds*1000L)break
+                        }
+                    }finally{waitMessage=""}
+                    if(!fired)return@task "Trigger expired; no workflow executed."
+                    require(identity.matches(exact,versions(),skills())){"Workflow agent/skill changed; no execution."}
+                    check(gate.review("Run workflow after trigger?",selected.kind.label+" fired.\nExact steps:\n"+exact.joinToString("\n"){it.agent+" · "+it.argument}+
+                        "\nEvery step requires fresh approval; no source event body is shared.","Review steps"))
+                    executeFlow(triggeredWorkflowNodes(exact),false)
+                }
+                if(waitMessage.isNotBlank()){Note(waitMessage);TextButton(run::cancel){Text("Cancel trigger")}}
+            }
             task("Show last independent agent evaluation") {
                 val saved=withContext(Dispatchers.IO) { records.read(WORKFLOW_EVALUATION_SLOT) }
                 require(saved.isNotEmpty()) { "No workflow evaluation evidence." }

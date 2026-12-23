@@ -103,6 +103,7 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
     if (healthHistory.isNotEmpty()) {
         SectionHeading("Recent verification")
         val evidence = healthHistory.first()
+        if(!evidence.stableSource) Note("Historical verification; post-check source stability was not established.")
         Note("Latest run · ${evidence.results.count { it.value }} of ${evidence.results.size} passed · project ${evidence.projectFingerprint.take(8)}")
         healthChanges(healthHistory)?.let { (regressions, recovered) ->
             if (regressions.isNotEmpty()) Note("New failures · " + regressions.joinToString())
@@ -133,12 +134,14 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
             results[label] = result.ok
             report += "\n${label.name} · " + if (result.ok) "Passed" else "Failed\n" + result.text.takeLast(850)
         }
+        val afterChecks=withContext(Dispatchers.IO){projectSources(storage)}
+        check(sourceFingerprint(afterChecks)==sourceFingerprint(files)){"Sources changed during checks; results are not attached to a project revision."}
         healthHistory = withContext(Dispatchers.IO) {
             val source = sourceFingerprint(files)
             val contract = contentId(checks.entries.joinToString("\n") { (label, script) ->
                 label.name + "\u0000" + script
             }.toByteArray())
-            val sample = HealthSample(System.currentTimeMillis(), source, contract, files.size, entries.size, conflicts.size, results)
+            val sample = HealthSample(System.currentTimeMillis(), source, contract, files.size, entries.size, conflicts.size, results,true)
             val next = newerHealth(readHealth(records.read("health-runs")["entries"]), sample)
             records.save("health-runs", mapOf("entries" to encodeHealth(next)))
             next

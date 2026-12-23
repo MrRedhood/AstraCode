@@ -132,7 +132,7 @@ internal fun Bench.engineering(access:ChatAccess) {
     SectionHeading("Project health")
     Note("Saved sources only. Branch counts are estimates. Run your test suite to verify behavior.")
     val watch=cfg["watch"]=="on"
-    Note("Daily scan while the project is open and idle. No builds or network requests.")
+    Note("Daily local source, security and recorded verification review while the project is open and idle. No unattended builds or network requests.")
     task(if (watch) "Disable daily scan" else "Enable daily scan") {
         configureBench(mapOf("watch" to if(watch) "off" else "on"))
         if (watch) "Daily scan disabled" else "Daily scan enabled"
@@ -140,14 +140,26 @@ internal fun Bench.engineering(access:ChatAccess) {
     task("Scan for maintenance issues") {
         val files=readSources()
         val sample=withContext(Dispatchers.Default) { healthOf(files) }
+        val history=withContext(Dispatchers.IO){readHealth(records.read("health-runs")["entries"])}
+        val contract=healthContract(files,build,tests)
+        val now=System.currentTimeMillis()
+        val unified=withContext(Dispatchers.Default){unifiedHealth(files,history,contract,now)}
         health=sample
         val previous=cfg["lastScan"]
         configureBench(mapOf("lastScan" to sample.summary().take(3000),
-            "sourceHealthTrend" to encodeSourceHealth(benchSettings["sourceHealthTrend"],sample.sourceMark(System.currentTimeMillis()))))
+            "sourceHealthTrend" to encodeSourceHealth(benchSettings["sourceHealthTrend"],sample.sourceMark(now)),
+            "unifiedHealthTrend" to appendUnifiedHealth(benchSettings["unifiedHealthTrend"],unified)))
         sample.summary()+if (previous!=null) "\n\nPrevious scan\n$previous" else ""
     }
     if (health==null) cfg["lastScan"]?.let { Note(it) }
     SourceHealthTrend(decodeSourceHealth(cfg["sourceHealthTrend"]))
+    val unified=readUnifiedHealth(cfg["unifiedHealthTrend"])
+    unified.firstOrNull()?.let{mark->
+        SectionHeading("Project health monitor")
+        Note("Last local snapshot "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(mark.at)))
+        Note(mark.report())
+        unified.getOrNull(1)?.let{prior->Note("Change since previous scan: debt "+(mark.debt-prior.debt)+", high-priority security "+(mark.securityHigh-prior.securityHigh)+", merge conflicts "+(mark.conflicts-prior.conflicts))}
+    }
     health?.let { h ->
         Note(h.summary())
         SectionHeading("Branch points by file")
@@ -190,6 +202,7 @@ internal fun Bench.engineering(access:ChatAccess) {
         }
         button("Discard proposal") { proposal=null; report="" }
     }
+    bugHunterPanel { path,line -> access.jump?.invoke(path,line) }
     regressionTests(access)
     SectionHeading("Documentation")
     Note("Generate a source, API and dependency index in $docsPath.")
@@ -222,10 +235,16 @@ internal suspend fun DevelopmentRun.maintenanceWatch() {
             checkResources()
             val files=readSources()
             val sample=withContext(Dispatchers.Default) { healthOf(files) }
+            val history=withContext(Dispatchers.IO){readHealth(records.read("health-runs")["entries"])}
+            val contract=healthContract(files,build,tests)
+            val unified=withContext(Dispatchers.Default){unifiedHealth(files,history,contract,now)}
+            val issues=withContext(Dispatchers.Default){huntProjectIssues(files)}
             if (active || pending || dirty() || benchSettings["watch"]!="on") continue
             configureBench(mapOf("watchTime" to now.toString(),"lastScan" to cleaned(sample.summary()).take(3000),
-                "sourceHealthTrend" to encodeSourceHealth(benchSettings["sourceHealthTrend"],sample.sourceMark(now))))
-            event("Maintenance · "+sample.summary())
+                "sourceHealthTrend" to encodeSourceHealth(benchSettings["sourceHealthTrend"],sample.sourceMark(now)),
+                "unifiedHealthTrend" to appendUnifiedHealth(benchSettings["unifiedHealthTrend"],unified),
+                "hunterFindings" to encodeHunterFindings(issues),"hunterAt" to now.toString()))
+            event("Maintenance · "+unified.report())
         } catch (e:CancellationException) { throw e }
         catch (_:Exception) { delay(3_600_000) }
     }

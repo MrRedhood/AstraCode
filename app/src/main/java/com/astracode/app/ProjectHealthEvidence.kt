@@ -12,6 +12,7 @@ internal data class HealthSample(
     val dependencies: Int,
     val mixedVersions: Int,
     val results: Map<HealthCheckKind,Boolean>,
+    val stableSource: Boolean = false,
 ) {
     init {
         require(at > 0 && projectFingerprint.isNotBlank() && checkFingerprint.isNotBlank())
@@ -36,7 +37,7 @@ internal fun healthChanges(history: List<HealthSample>): Pair<List<HealthCheckKi
 internal fun encodeHealth(samples: List<HealthSample>): String = JSONArray(samples.take(12).map { item ->
     JSONObject().put("at",item.at).put("source",item.projectFingerprint).put("check",item.checkFingerprint)
         .put("files",item.files).put("dependencies",item.dependencies).put("mixed",item.mixedVersions)
-        .put("results",JSONObject(item.results.mapKeys { it.key.name }))
+        .put("results",JSONObject(item.results.mapKeys { it.key.name })).put("stableSource",item.stableSource)
 }).toString()
 
 internal fun readHealth(raw: String?): List<HealthSample> = runCatching {
@@ -49,7 +50,7 @@ internal fun readHealth(raw: String?): List<HealthSample> = runCatching {
                 r.get(it.name) as? Boolean ?: error("Unknown check state")
             }
             HealthSample(v.getLong("at"),v.getString("source"),v.getString("check"),v.getInt("files"),
-                v.getInt("dependencies"),v.getInt("mixed"),results)
+                v.getInt("dependencies"),v.getInt("mixed"),results,v.optBoolean("stableSource",false))
         }.getOrNull()
     }.sortedByDescending { it.at }
 }.getOrDefault(emptyList())

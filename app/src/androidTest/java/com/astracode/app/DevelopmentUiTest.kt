@@ -261,6 +261,73 @@ class DevelopmentUiTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun missionSupervisorFailureRetainsIndependentWorkerAndResumesOnlyMissingDependency() {
+        val root = Files.createTempDirectory(context.cacheDir.toPath(),"supervised-resume").toFile()
+        val id = UUID.randomUUID().toString()
+        try {
+            FileManagementSystem(root.toPath()).use { storage ->
+                val prefs=context.getSharedPreferences("mission-test",Context.MODE_PRIVATE)
+                ChatPermissions(AccessLevel.FULL).save(prefs,id)
+                val shell=TermuxShell.get(context).runner(root)
+                val commands=mutableListOf<String>()
+                fun session()=DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex()).apply{
+                    latest={ChatAccess(null,root.path,{error("unexpected tool")},{},command={script,_->
+                        commands+=script
+                        val result=shell.execute(script)
+                        "Exit "+result.exitCode+"\n"+result.standardOutput+result.standardError
+                    })}
+                }
+                runBlocking{
+                    val first=session()
+                    first.load()
+                    first.parallel=2
+                    first.goal="Create implementation, independent metadata and dependent verification"
+                    first.lowPower=false
+                    first.build="grep -q ready Main.kt && grep -q metadata Meta.kt"
+                    first.tests="grep -q regression Check.kt"
+                    first.missionSpec=MissionSpec(GoalTarget.CUSTOM,resume=true)
+                    val failed=runCatching{
+                        first.startMission { prompt->
+                            when{
+                                prompt.startsWith("Plan this")->"""{"summary":"bounded goal","tasks":[{"task":"implement","files":["Main.kt"]},{"task":"metadata","files":["Meta.kt"]},{"task":"regression","files":["Check.kt"],"after":[1,2]}]}"""
+                                "\nAssigned\n" in prompt && "\nimplement\n" in prompt->throw IllegalStateException("Temporary worker validation failure")
+                                "\nAssigned\n" in prompt && "\nmetadata\n" in prompt->"""{"files":{"Meta.kt":"// metadata"}}"""
+                                else->error("Dependent action ran before prerequisites: "+prompt.take(80))
+                            }
+                        }
+                    }
+                    assertTrue(failed.isFailure)
+                    assertEquals(setOf(1),first.mission!!.validatedWorkers)
+                    assertFalse(storage.exists("Main.kt"))
+                    assertFalse(storage.exists("Meta.kt"))
+                    assertFalse(storage.exists("Check.kt"))
+                    assertTrue(commands.isEmpty())
+                    val second=session()
+                    second.load()
+                    assertEquals(setOf(1),second.mission!!.validatedWorkers)
+                    second.startMission(true){prompt->
+                        when{
+                            "\nAssigned\n" in prompt && "\nimplement\n" in prompt->"""{"files":{"Main.kt":"// ready"}}"""
+                            "\nAssigned\n" in prompt && "\nregression\n" in prompt->{
+                                assertTrue(prompt.contains("ready"))
+                                assertTrue(prompt.contains("metadata"))
+                                """{"files":{"Check.kt":"// regression"}}"""
+                            }
+                            prompt.startsWith("Review the actual")->"""{"passed":true,"evidence":"Implementation, metadata and regression file verified by configured local commands."}"""
+                            else->error("Unexpected duplicate planning/worker: "+prompt.take(80))
+                        }
+                    }
+                    assertEquals(listOf(first.build,first.tests),commands)
+                    assertEquals("// ready",storage.readText("Main.kt").text)
+                    assertEquals("// metadata",storage.readText("Meta.kt").text)
+                    assertEquals("// regression",storage.readText("Check.kt").text)
+                    assertEquals(MissionPhase.DONE,second.mission!!.phase)
+                    assertFalse(second.mission!!.running)
+                }
+            }
+        }finally{root.deleteRecursively()}
+    }
+
     @Test fun workerCannotWriteOutsideItsAssignmentOrReachBuild() {
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "worker-boundary").toFile()
         val id = UUID.randomUUID().toString()

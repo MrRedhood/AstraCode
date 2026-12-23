@@ -9,6 +9,7 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
     ANDROID("Android", "Kotlin · JDK 17 and Android SDK 36 · Build → Debug APK"),
     OFFLINE_NOTES("Offline Notes", "Editable note with private on-device save · Kotlin", "NotesActivity"),
     OFFLINE_TASKS("Offline Tasks", "Persistent checklist with progress · Kotlin", "TasksActivity"),
+    APP_FACTORY("Offline App Factory", "Generate independent Notes and Tasks Android apps together with a reviewed batch build script"),
     WEB("Web", "HTML and CSS · Open Preview to see index.html"),
     CPP("C++", "Install C / C++ in Toolchains · Build → CMake"),
     NODE("Node.js", "Install Node.js in Toolchains · Build → npm ci & build");
@@ -17,6 +18,18 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
     fun populate(files: FileManagementSystem, assets: AssetManager) {
         if (this == EMPTY) return
         require(files.listDirectory().isEmpty()) { "Choose a new workspace for this project" }
+        if (this == APP_FACTORY) {
+            OFFLINE_NOTES.populateAt(files,assets,"products/notes/")
+            OFFLINE_TASKS.populateAt(files,assets,"products/tasks/")
+            files.writeText("README.md",factoryReadme)
+            files.writeText("build-products.sh",factoryBuildScript)
+            return
+        }
+        populateAt(files,assets,"")
+    }
+
+    private fun populateAt(files: FileManagementSystem, assets: AssetManager, prefix:String) {
+        require(this != APP_FACTORY && this != EMPTY)
         val androidBased = this == ANDROID || activityTemplate != null
         val base = if (androidBased) "android" else name.lowercase()
         val data = assets.open("starters/$base.json").bufferedReader().use { JSONObject(it.readText()) }
@@ -36,12 +49,45 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
             }
             val destination = if (activityTemplate != null && path.endsWith("/MainActivity.kt"))
                 path.substringBeforeLast('/') + "/$activityTemplate.kt" else path
-            files.writeText(destination, text)
+            files.writeText(prefix+destination, text)
         }
         if (androidBased) {
             for (path in listOf("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties")) {
-                assets.open("starter-wrapper/$path").use { files.writeBytes(path, it.readBytes()) }
+                assets.open("starter-wrapper/$path").use { files.writeBytes(prefix+path, it.readBytes()) }
             }
         }
     }
 }
+
+internal val factoryReadme="""# Offline Android App Factory
+
+Two independent native Kotlin product templates are ready for development:
+- products/notes — private persistent notes
+- products/tasks — persistent checklist with progress
+
+Each has a unique application ID, an independent Gradle wrapper and a separate app source tree.
+Use AstraCode AI to customize one product at a time, specifying its exact directory.
+Review and run from the factory root in an authorized Android build environment:
+
+    sh build-products.sh
+
+The script builds both apps and runs their unit-test tasks sequentially and prints SHA-256 hashes of their fresh debug APKs.
+Outputs: products/notes/app/build/outputs/apk/debug/app-debug.apk and products/tasks/app/build/outputs/apk/debug/app-debug.apk.
+No signing key, publishing, or provider request is included. Install/test the artifacts separately.
+""".trimIndent()
+internal val factoryBuildScript="""#!/bin/sh
+set -eu
+for product in notes tasks; do
+    (
+        cd "products/DOLLARproduct"
+        apk=app/build/outputs/apk/debug/app-debug.apk
+        marker=$(mktemp)
+        trap 'rm -f "DOLLARmarker"' EXIT
+        sh gradlew --no-daemon --build-cache clean assembleDebug testDebugUnitTest
+        test -s "DOLLARapk"
+        test "DOLLARapk" -nt "DOLLARmarker"
+        printf '\nProduct %s complete: ' "DOLLARproduct"
+        sha256sum "DOLLARapk"
+    )
+done
+""".trimIndent().replace("DOLLAR","$")+"\n"

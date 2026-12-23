@@ -32,7 +32,7 @@ internal fun editWorkflowPrerequisites(nodes: List<FlowNode>, step: Int, next: S
 }
 
 @Composable
-internal fun WorkflowGraphDesigner(nodes: List<FlowNode>, editable: Boolean, change: (List<FlowNode>) -> Unit) {
+internal fun WorkflowGraphDesigner(nodes: List<FlowNode>, editable: Boolean, triggerLabel:String="Manual start", change: (List<FlowNode>) -> Unit) {
     if (nodes.isEmpty()) return
     var open by remember { mutableStateOf(false) }
     var selected by remember(nodes.map { it.agent }) { mutableIntStateOf(1) }
@@ -43,7 +43,9 @@ internal fun WorkflowGraphDesigner(nodes: List<FlowNode>, editable: Boolean, cha
     val rows = 1 + placement.maxOf { it.row }
     val line = MaterialTheme.colorScheme.primary
     val highlighted = MaterialTheme.colorScheme.tertiary
-    Text("Manual start · arrows require the preceding step to pass.", style = MaterialTheme.typography.bodySmall)
+    Surface(shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.secondaryContainer,modifier=Modifier.fillMaxWidth().testTag("workflow-trigger-node")) {
+        Text(triggerLabel+" → "+nodes.mapIndexedNotNull{index,node->if(node.after.isEmpty())"Step "+(index+1) else null}.joinToString()+". Arrows require preceding steps to pass.",Modifier.padding(8.dp),style=MaterialTheme.typography.bodySmall)
+    }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
         Box(Modifier.width((columns * 162).dp).height((rows * 74 + 4).dp).testTag("workflow-dependency-graph")) {
             Canvas(Modifier.matchParentSize()) {
@@ -84,7 +86,7 @@ internal fun WorkflowGraphDesigner(nodes: List<FlowNode>, editable: Boolean, cha
     val step = selected.coerceIn(1, nodes.size)
     val current = nodes[step - 1]
     Text("Step $step prerequisites", style = MaterialTheme.typography.titleSmall)
-    if (step == 1) Text("Starts manually.", style = MaterialTheme.typography.bodySmall)
+    if (step == 1) Text("Starts from "+triggerLabel.lowercase()+".", style = MaterialTheme.typography.bodySmall)
     else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (parent in 1 until step) {
             FilterChip(

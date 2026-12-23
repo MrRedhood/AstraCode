@@ -136,7 +136,9 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
         val hits = withContext(Dispatchers.Default) { index.occurrences(name) }
         inspectedSymbol = name to hits
     }
+    developmentHandoffPanel()
     contextGraphPanel()
+    functionalSearchPanel { path,line -> access.jump?.invoke(path,line) }
     SectionHeading("Project map")
     Note("Search saved declarations, routes and SQL tables. Links are estimates from source references. Refresh after edits.")
     task("Scan project and compatibility") {

@@ -102,6 +102,41 @@ class PhoneBuildTest(unittest.TestCase):
             self.assertIn("classes.dex", apk.namelist())
             self.assertIsNone(apk.testzip())
 
+    @unittest.skipUnless(has_android_sdk(), "Android SDK 36 and a JDK are required")
+    def test_real_factory_products_build_distinct_apks(self):
+        for module, activity, label in (("notes", "NotesActivity", "Offline Notes"),
+                                        ("tasks", "TasksActivity", "Offline Tasks")):
+            with self.subTest(product=module):
+                files = starter("android")
+                files["app/build.gradle.kts"] = files["app/build.gradle.kts"].replace(
+                    'applicationId = "dev.astra.starter"', 'applicationId = "dev.astra.starter.' + module + '"')
+                files["app/src/main/AndroidManifest.xml"] = files["app/src/main/AndroidManifest.xml"].replace(
+                    "First app", label).replace(".MainActivity", "." + activity)
+                old_activity = "app/src/main/java/dev/astra/starter/MainActivity.kt"
+                del files[old_activity]
+                files[old_activity.replace("MainActivity", activity)] = (
+                    WORKER.parent / "starter-products" / (activity + ".kt")).read_text()
+                for name in ("gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties"):
+                    files[name] = (WORKER.parents[4] / name).read_bytes()
+                frames = self.run_worker(files, "debug", timeout=480)
+                if is_maven_central_throttle(frames):
+                    time.sleep(30)
+                    frames = self.run_worker(files, "debug", timeout=480)
+                output = b"".join(data for kind, data in frames if kind in (b"L", b"E"))
+                self.assertEqual(frames[-1][0], b"D", output[-2500:])
+                artifact = dict(frames)[b"A"]
+                with zipfile.ZipFile(io.BytesIO(artifact)) as apk:
+                    self.assertIsNone(apk.testzip())
+                    self.assertIn("classes.dex", apk.namelist())
+                sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+                aapt = Path(sdk, "build-tools", "36.0.0", "aapt2")
+                with tempfile.TemporaryDirectory() as directory:
+                    apk_path = Path(directory, module + ".apk")
+                    apk_path.write_bytes(artifact)
+                    badging = subprocess.run([str(aapt), "dump", "badging", str(apk_path)],
+                                             capture_output=True, check=True, text=True, timeout=30).stdout
+                    self.assertIn("package: name='dev.astra.starter." + module + "'", badging)
+
     def test_only_explicit_maven_throttling_can_retry(self):
         warning = (b"Could not resolve all artifacts for configuration 'classpath'.\n"
                    b"Could not GET 'https://repo.maven.apache.org/maven2/a/b.pom'. "

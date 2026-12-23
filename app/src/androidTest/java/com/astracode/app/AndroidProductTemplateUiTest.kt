@@ -37,4 +37,25 @@ class AndroidProductTemplateUiTest {
         }
         assertEquals(2,outputs.distinct().size)
     }
+    @Test fun factoryCreatesIndependentTwoProductBatchWithoutOverwriting() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"app-factory-batch").toFile()
+        try {
+            FileManagementSystem(root.toPath()).use { files ->
+                ProjectStarter.APP_FACTORY.populate(files,context.assets)
+                val variants=mapOf("notes" to "NotesActivity","tasks" to "TasksActivity")
+                val ids=variants.map{(product,activity)->
+                    val prefix="products/$product/"
+                    assertTrue(files.readText(prefix+"app/src/main/AndroidManifest.xml").text.contains(".$activity"))
+                    assertEquals(context.assets.open("starter-products/$activity.kt").bufferedReader().use{it.readText()},
+                        files.readText(prefix+"app/src/main/java/dev/astra/starter/$activity.kt").text)
+                    assertTrue(files.readBytes(prefix+"gradle/wrapper/gradle-wrapper.jar").size>1024)
+                    requireNotNull(Regex("applicationId = \"([^\"]+)\"").find(files.readText(prefix+"app/build.gradle.kts").text)).groupValues[1]
+                }
+                assertEquals(2,ids.distinct().size)
+                assertEquals(factoryBuildScript,files.readText("build-products.sh").text)
+                assertTrue(runCatching{ProjectStarter.APP_FACTORY.populate(files,context.assets)}.isFailure)
+            }
+        }finally{root.deleteRecursively()}
+    }
 }
