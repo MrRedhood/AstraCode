@@ -69,6 +69,19 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                         label = { Text(option.name) })
                 }
             }
+            // Keep draft controls in the vertical dialog flow, not a nested horizontal scroller.
+            // They must remain reachable on small screens and at large text sizes.
+            TextButton(onClick = {
+                updatePreview(ScreenDesign(screen))
+                message = "Default layout previewed. Apply to reset this screen."
+            }, modifier = Modifier.fillMaxWidth()) { Text("Reset preview") }
+            TextButton(onClick = {
+                store.discardDraft(screen)
+                preview = store[screen]
+                message = "Unapplied preview discarded."
+            }, enabled = preview != store[screen], modifier = Modifier.fillMaxWidth().testTag("design-discard-preview")) {
+                Text("Discard preview")
+            }
             Text("Edit layout", style = MaterialTheme.typography.titleSmall)
             Note("Long-press a handle and drag up or down, or use the move buttons. Essential controls remain available.")
             val displayed = preview
@@ -131,18 +144,7 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                     enabled = json.isNotBlank()) { Text("Preview JSON") }
             }
             if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("astra-designer-status"))
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                TextButton(onClick = {
-                    updatePreview(ScreenDesign(screen))
-                    message = "Default layout previewed. Apply to reset this screen."
-                }) { Text("Reset preview") }
-                TextButton(onClick = {
-                    store.discardDraft(screen)
-                    preview = store[screen]
-                    message = "Unapplied preview discarded."
-                }, enabled = preview != store[screen]) { Text("Discard preview") }
 
-            }
         }
     }, confirmButton = {
         TextButton(onClick = {

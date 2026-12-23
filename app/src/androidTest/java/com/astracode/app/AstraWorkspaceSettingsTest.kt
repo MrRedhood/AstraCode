@@ -67,7 +67,8 @@ class AstraWorkspaceSettingsUiTest {
             opened = true
         }
         compose.onNodeWithText("Text zoom: 105%").assertExists()
-        compose.onNodeWithText("Discard preview").performScrollTo().performClick()
+        compose.onNodeWithTag("design-discard-preview").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("Text zoom: 100%").assertExists()
         compose.runOnIdle {
             assertNull(store.draft(DesignScreen.Editor))
             assertEquals(100, store[DesignScreen.Editor].zoom)
