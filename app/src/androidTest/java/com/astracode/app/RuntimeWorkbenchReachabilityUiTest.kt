@@ -31,7 +31,7 @@ class RuntimeWorkbenchReachabilityUiTest{
                     AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){Workbench(run,rememberCoroutineScope(),access){}}}
                 }
                 compose.onNodeWithText("Builds").performClick()
-                listOf("Offline development packs" to "Close offline packs","Project isolated Linux environment" to "Close isolated Linux environment","Shared verified dependency pool" to "Close shared Python dependencies").forEach{(closed,opened)->
+                listOf("Offline development packs" to "Close offline packs","Project isolated Linux environment" to "Close isolated Linux environment","Shared verified dependency pool" to "Close shared Python dependencies","Device resource dashboard" to "Hide device resource dashboard").forEach{(closed,opened)->
                     compose.onNodeWithText(closed).performScrollTo().assertIsDisplayed().performClick()
                     compose.onNodeWithText(opened).performScrollTo().assertIsDisplayed().performClick()
                 }

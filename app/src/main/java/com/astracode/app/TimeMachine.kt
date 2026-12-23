@@ -92,7 +92,7 @@ internal suspend fun DevelopmentRun.captureTimeMachine(label:String):TimeMachine
     require(label.length in 1..80 && cleaned(label)==label && label.none(Char::isISOControl))
     require(ChatTool.READ in enabled());check(!dirty()&&!pending)
     require(listTimeMachine(records).size<3){"Keep at most three local snapshots."}
-    check(gate.review("Capture encrypted Time Machine snapshot?",label+"\nEligible source and binary assets, retained local chats/tasks and safe project UI/settings, development draft and historical mission/checkpoint data. Excludes Git history/caches/signing/account secrets, active process state and external effects. No upload or API use. Save edits first.","Capture snapshot"))
+    check(gate.review("Capture encrypted Time Machine snapshot?",label+"\nEligible source and binary assets, retained local chats/tasks and safe project UI/settings, development draft and historical mission/checkpoint data. Excludes Git history/caches/signing, common credential paths and recognized secrets in inspected text, active process state and external effects. Secret detection is not comprehensive; review unusual binary data and older snapshots may contain private files. No upload or API use. Save edits first.","Capture snapshot"))
     val draft=withContext(Dispatchers.IO){records.read("run")}+mapOf("goal" to cleaned(goal),"build" to cleaned(build),"tests" to cleaned(tests),"notes" to cleaned(notes),
         "running" to "false","development" to "false","interrupted" to "false","autoRoute" to "false","status" to "Restored historical development draft")
     return createTimeMachineSnapshot(app,workspace,storage,records,label,draft)

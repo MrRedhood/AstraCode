@@ -15,6 +15,8 @@ internal enum class SyntaxProfile {
 internal data class SyntaxLanguageDefinition(
     val name: String, val profile: SyntaxProfile, val extensions: List<String>,
     val fileNames: Set<String> = emptySet(),
+    val customKeywords: Set<String> = emptySet(),
+    val ignoreKeywordCase: Boolean = false,
 )
 internal data class SyntaxHighlightSpan(val start: Int, val end: Int, val style: SpanStyle)
 internal object SyntaxPalette {
@@ -395,6 +397,7 @@ internal fun supportedSyntaxLanguageCount(): Int = SYNTAX_LANGUAGES.map { it.nam
 internal fun detectSyntaxLanguage(path: String): SyntaxLanguageDefinition? {
     val fileName = path.replace('\\', '/').substringAfterLast('/').lowercase(Locale.ROOT)
     SYNTAX_LANGUAGES.firstOrNull { fileName in it.fileNames }?.let { return it }
+    LocalSyntaxGrammars.match(fileName)?.let { return it }
     return SYNTAX_LANGUAGES
         .asSequence()
         .flatMap { language -> language.extensions.asSequence().map { extension -> language to extension } }
@@ -492,6 +495,7 @@ internal fun findSyntaxHighlightSpans(
         SyntaxProfile.YAML, SyntaxProfile.TOML, SyntaxProfile.CONFIG -> "#"
         SyntaxProfile.SQL, SyntaxProfile.LUA, SyntaxProfile.HASKELL ->
             if (text.startsWith("--", index)) "--" else null
+        SyntaxProfile.JSON -> null
         SyntaxProfile.JSON_WITH_COMMENTS -> if (text.startsWith("//", index)) "//" else null
         else -> if (text.startsWith("//", index)) "//" else null
     }
@@ -500,6 +504,11 @@ internal fun findSyntaxHighlightSpans(
     )
     var i = 0
     while (i < text.length) {
+        if (profile == SyntaxProfile.LUA && text.startsWith("--[[", i)) {
+            val close = text.indexOf("]]", i + 4)
+            val end = if (close < 0) text.length else close + 2
+            add(i, end, "comment"); i = end; continue
+        }
         val commentPrefix = lineCommentAt(i)
         if (commentPrefix != null && text.startsWith(commentPrefix, i)) {
             val end = text.indexOf('\n', i).let { if (it < 0) text.length else it }
@@ -564,7 +573,10 @@ internal fun findSyntaxHighlightSpans(
                 SyntaxProfile.JSON, SyntaxProfile.JSON_WITH_COMMENTS, SyntaxProfile.YAML,
                 SyntaxProfile.TOML, SyntaxProfile.CONFIG, SyntaxProfile.CSS,
             )
+            val comparisonWord = if (definition.ignoreKeywordCase || profile == SyntaxProfile.SQL) word.lowercase(Locale.ROOT) else word
             val kind = when {
+                comparisonWord in definition.customKeywords -> "keyword"
+                profile == SyntaxProfile.SQL && comparisonWord in SQL_KEYWORDS -> "keyword"
                 word in CONSTANT_WORDS -> "constant"
                 word in TYPE_WORDS || word.firstOrNull()?.isUpperCase() == true -> "type"
                 word in keywordsFor(profile) -> "keyword"

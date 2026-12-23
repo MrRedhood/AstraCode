@@ -34,7 +34,7 @@ internal fun ProjectBackupControls(run: DevelopmentRun, owner: CoroutineScope) {
     val idle = run.loaded && !run.active && !run.pending
     OutlinedButton({ expanded = !expanded }, Modifier.fillMaxWidth(), enabled = !pendingPicker) { Text("Encrypted project backup") }
     if (!expanded) return
-    Note("Offline source and asset backup (16 MiB source, 5,000 entries). Excludes Git history, build/dependency caches, signing files, recovery data and machine settings. Chat, account credentials and app settings are not included. Save current edits and stop other writers first. No internet or AI key needed.")
+    Note("Offline source and asset backup (16 MiB source, 5,000 entries). Excludes Git history, build/dependency caches, signing files, recovery data and machine settings. Chat, account credentials and app settings are not included. New captures omit common credential paths and recognized secret text; detection is not comprehensive. Review private project contents before sharing. Older archives may contain private files; restore only archives you trust. Save current edits and stop other writers first. No internet or AI key needed.")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton({
             result = ""; chosen = null; password = ""; repeated = ""; pendingPicker = true

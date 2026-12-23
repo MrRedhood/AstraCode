@@ -23,7 +23,7 @@ internal fun ProjectTransferPanel(run:DevelopmentRun,owner:CoroutineScope) {
     val idle=run.loaded && !run.active && !run.pending
     OutlinedButton({open=!open;if(open)addresses=localTransferAddresses()},Modifier.fillMaxWidth(),enabled=idle){Text(if(open)"Close peer transfer" else "Peer-to-peer project transfer")}
     if(!open)return
-    Note("Transfer an encrypted project backup directly between two authorized AstraCode devices on the same private Wi‑Fi or hotspot. No accounts or internet service. One invitation expires after 120 seconds waiting for a peer; anyone holding it can receive the backup. Share privately only with the intended person. No chats, accounts, Git history, build caches or signing material.")
+    Note("Transfer an encrypted project backup directly between two authorized AstraCode devices on the same private Wi‑Fi or hotspot. No accounts or internet service. One invitation expires after 120 seconds waiting for a peer; anyone holding it can receive the backup. Share privately only with the intended person. No chats, accounts, Git history, build caches or known signing material. Common credential paths and recognized secret text are omitted, but detection is not exhaustive; review private project contents before transfer.")
     TextButton({addresses=localTransferAddresses();if(selected !in addresses)selected=""},enabled=idle){Text("Refresh private network addresses")}
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         addresses.forEach{address->FilterChip(selected==address,{selected=address},{Text(address)},enabled=idle)}
@@ -34,7 +34,7 @@ internal fun ProjectTransferPanel(run:DevelopmentRun,owner:CoroutineScope) {
         run.launch(owner,"Send one encrypted project to peer") {
             check(!dirty() && !pending)
             check(gate.review("Start one private-network project transfer?",
-                "Bind only local address "+host+". Offers encrypted eligible source and assets (up to 16 MiB) to the one device holding a random one-time invitation. No external service, AI, Git history or credentials sent. Keep original files unchanged.","Start transfer"))
+                "Bind only local address "+host+". Offers encrypted eligible source and assets (up to 16 MiB) to the one device holding a random one-time invitation. No external service, AI or Git history. Common credentials and recognized secret text are omitted, not a guarantee for all private content. Keep original files unchanged.","Start transfer"))
             var prepared:ProjectTransferServer?=null
             try {
                 withContext(Dispatchers.IO){prepared=ProjectTransferServer(host)}

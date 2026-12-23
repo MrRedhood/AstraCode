@@ -141,6 +141,7 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
         val hits = withContext(Dispatchers.Default) { index.occurrences(name) }
         inspectedSymbol = name to hits
     }
+    customSyntaxGrammarPanel()
     persistentKnowledgePanel()
     developmentHandoffPanel()
     crossDeviceSyncPage()
@@ -271,6 +272,7 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
     }
     LaunchedEffect(Unit) { loadProfile(profile) }
     SectionHeading("Development profile")
+    pocketResourcePanel()
     choices(DevProfile.entries.map { it.title },profile.title) { title -> loadProfile(DevProfile.entries.first { it.title==title }) }
     Note(profile.tools+" · "+profile.roles)
     task("Detect and select available runtime") {

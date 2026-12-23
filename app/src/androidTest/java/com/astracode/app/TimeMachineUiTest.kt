@@ -27,6 +27,8 @@ class TimeMachineUiTest{
             FileManagementSystem(root.toPath()).use{files->
                 files.writeText("Main.kt","val original = 1")
                 files.writeBytes("asset.bin",byteArrayOf(1,2,3,4))
+                files.writeText(".env","PRIVATE_VALUE=fixture-local")
+                files.writeText("secret-note.txt","-----BEGIN PRIVATE KEY-----\nfixture")
                 val design=AstraDesignStore(prefs,workspace)
                 design.apply(design[DesignScreen.Editor].copy(zoom=110))
                 design.saveDraft(design[DesignScreen.Editor].copy(zoom=120))
@@ -45,14 +47,19 @@ class TimeMachineUiTest{
                 }
                 val entry=createTimeMachineSnapshot(context,workspace,files,records,"Fixture",mapOf("goal" to "Original goal","build" to "build","tests" to "test","running" to "true"))
                 assertEquals(2,entry.files)
+                assertEquals(2,entry.skipped)
                 files.writeText("Main.kt","val changed = 2")
                 AiConversationStore(context).use{store->store.appendMessage(store.listThreads(workspace).single().id,AiConversationRole.USER,"Later request")}
                 restoreTimeMachineAlternative(context,TimeMachineRestoreRequest(workspace,entry.id,"Alternative"),targetId,target)
                 FileManagementSystem(target.toPath()).use{alternative->
                     assertEquals("val original = 1",alternative.readText("Main.kt").text)
                     assertArrayEquals(byteArrayOf(1,2,3,4),File(target,"asset.bin").readBytes())
+                    assertFalse(alternative.exists(".env"))
+                    assertFalse(alternative.exists("secret-note.txt"))
                 }
                 assertEquals("val changed = 2",files.readText("Main.kt").text)
+                assertTrue(files.exists(".env"))
+                assertTrue(files.exists("secret-note.txt"))
                 val restoredRecords=ProjectRecords(context,targetId)
                 assertEquals("false",restoredRecords.read("run")["running"])
                 assertEquals("Original goal",restoredRecords.read("run")["goal"])

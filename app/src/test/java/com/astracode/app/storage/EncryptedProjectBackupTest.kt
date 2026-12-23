@@ -68,6 +68,48 @@ class EncryptedProjectBackupTest {
         } finally { root.toFile().deleteRecursively() }
     }
 
+
+    @Test fun captureOmitsNamedAndRecognizedCredentialsButOldOwnerBackupsRestore() {
+        val root=Files.createTempDirectory("astra-sensitive-backup")
+        val token="ghp_"+"a".repeat(36)
+        try{
+            FileManagementSystem(root).use{storage->
+                storage.createDirectory("src")
+                storage.createDirectory(".ssh")
+                storage.writeText(".env","MY_VARIABLE=not-for-archive")
+                storage.writeText(".npmrc","registry=https://example.invalid/")
+                storage.writeText(".ssh/id_rsa","private fixture")
+                storage.writeText("key.pem","fixture")
+                storage.writeText("src/Main.kt","fun main() = Unit")
+                storage.writeText("src/Conf.kt","val token = \"$token\"")
+                storage.writeText("src/incomplete.txt","-----BEGIN PRIVATE KEY-----\nfixture")
+                storage.writeText("gradle.properties","org.gradle.jvmargs=-Xmx1024m")
+                storage.writeBytes("asset.bin",byteArrayOf(1,2,-1))
+                val result=EncryptedProjectBackup.create(storage,pass)
+                assertEquals(3,result.files)
+                assertEquals(6,result.skipped)
+                val restored=EncryptedProjectBackup.restore(storage,result.encrypted,pass,"new")
+                assertEquals(3,restored.size)
+                for(path in listOf(".env",".npmrc",".ssh","key.pem","src/Conf.kt","src/incomplete.txt")){
+                    assertFalse(storage.exists("new/"+path))
+                    assertTrue(storage.exists(path))
+                }
+                assertEquals("fun main() = Unit",storage.readText("new/src/Main.kt").text)
+                assertEquals("org.gradle.jvmargs=-Xmx1024m",storage.readText("new/gradle.properties").text)
+                assertArrayEquals(byteArrayOf(1,2,-1),storage.readBytes("new/asset.bin"))
+                // Previous v1 authenticated owner backup recovery is not
+                // retroactively blocked, nor automatically shared/uploaded.
+                val archive=ByteArrayOutputStream()
+                ZipOutputStream(archive).use{zip->
+                    zip.putNextEntry(ZipEntry(".env"));zip.write("old-owner-data".toByteArray());zip.closeEntry()
+                }
+                EncryptedProjectBackup.restore(storage,EncryptedProjectBackup.seal(archive.toByteArray(),pass),pass,"old")
+                assertEquals("old-owner-data",storage.readText("old/.env").text)
+                assertEquals("MY_VARIABLE=not-for-archive",storage.readText(".env").text)
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
     @Test fun cancelledExtractionRollsBack() {
         val root = Files.createTempDirectory("astra-backup-cancel")
         try {

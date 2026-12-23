@@ -371,7 +371,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 28 | Intelligent error cards | Implemented | BuildProblems provides bounded source-linked diagnostics and expandable local suggested checks for known error categories. Failed Chat requests show matching safe provider/network checks. PackageInspector imports/pastes stack traces, shows matching known workspace frame links with ambiguity preserved and local classified suggestions, and can draft a repair for review. Unknown formats remain unsupported; no automatic fixes. |
 | 29 | Context inspector | Implemented | Chat → AstraBot → Inspect chat context shows the exact bounded initial prepared recent/older conversation and project decisions/corrections/architecture layers, follow-up excerpts, plan state and actual prepared attachment references/character counts plus selected skills whose instructions or catalog entries were included. Historical receipt is redacted, opt-in and scoped; erase on disable. Raw attachment/skill/tool bodies, private reasoning and provider transport formatting are deliberately excluded; Actions shows subsequent tool activity. |
 | 30 | Token and cost dashboard | Implemented | Workspace Resources & usage distinguishes assistant-entry estimates from per-request provider/model/agent attempts (including interrupted attempts with reported usage) and priced subsets without double-counting. Development API/CLI accounting saves attempts plus returned/failed/interrupted outcomes, separate approximate text and provider-reported input/output/cache metrics and estimated cost when provider metadata exists. Old records decode, unknown/CLI billing remains unknown, synthetic usage-only failure notices are kept in transcript but excluded from retry/model history. No prompt/media billing claim or actual invoice total. |
-| 31 | Project-wide symbol index | Implemented | Workbench → Project → Project-wide scoped symbols indexes bounded saved Kotlin/Java, JS/TS and Python recognized nested classes, methods, properties and local declarations, qualified owners and clickable precise source lines; candidate references distinguish owner-qualified and ambiguous tokens. Existing JVM explicit import/visibility-aware resolution, project dependency graph and optional connected LSP exact navigation complement this. Up to 1,000 compatible files and 40,000 declarations; lexical scope not full compiler type resolution or arbitrary language support. |
+| 31 | Project-wide symbol index | Implemented | Workbench → Project → Project-wide scoped symbols incrementally indexes recognized nested Kotlin/Java, JS/TS and Python declarations, exact qualified owners, source jumps and candidate references. Stream saved content one file at a time, reuse unchanged digest-bound trees, support up to 10,000 eligible files / 64 MiB source / 100,000 declarations; stale source rejected. Existing JVM explicit-import resolution and configured LSP complement lexical engine. Not arbitrary compiler type resolution. Real 1,027-file and >4 MiB fixtures. |
 | 32 | Intelligent code completion | Implemented | Editor merges actual configured language-server completion with local language-aware identifier suggestions and an additional offline saved-project Java/Kotlin index: package-visible and explicit/alias/wildcard imported unique top-level declarations, excludes inaccessible/ambiguous names and quoted/comment prefix, bounded incremental refresh after storage changes. Stale asynchronous results bound to exact file/source/caret; selecting uses existing safe editor transaction. No automatic imports, AI key or full compiler parity. |
 | 33 | Real-time error detection | Implemented | Existing offline immediate JSON/XML syntax diagnostics and build problem links plus actual configured language-server editor diagnostics with bounded error/warning messages, confirmed-version UTF-8 source range jumps, stale document/source/version/ticket rejection, no jump when server version unknown or range invalid, disconnect/reset on failed sync. Diagnostic text sanitized and suspicious external instructions withheld. Connected language server required for language-specific live compiler/LSP checks; no false universal local compiler claim. |
 | 34 | Split editor | Implemented | Wide project editors can edit an existing second tab’s live independent buffer beside the primary, with split save and the existing workspace autosave. The side pane is a bounded plain-text editor; promote it for full editor tools. Narrow-window support remains out. |
@@ -563,7 +563,7 @@ The additional requested work is tracked independently of the original 60 items 
 |---:|---|---|---|
 | 61 | Universal Runtime Manager | Implemented | Develop → Local environments combines existing permission-gated supported runtime installation and environment actions with a real offline installed package/PATH/SDK inventory and verified installed JDK17/21 offline selection. Shared local preference change explicitly reviewed, missing package/tool remains unconfirmed, no unsupported architecture or build compatibility promises. |
 | 62 | Isolated Linux Environments | Implemented | Workbench → Builds provisions workspace-specific compatible Debian PRoot-Distro userspace using detected modern/legacy install flags, actual isolated login and architecture probe, reviewed trusted guest commands without default project binding. Separate filesystem and reduced standard host bindings, not kernel/UID security sandbox. No root or automatic app install; actual phone PRoot runtime remains to verify. |
-| 63 | Virtual Development Desktop | Implemented | Workbench → Builds → Virtual Linux development desktop: optional explicitly authorized existing Termux Debian userspace, reviewed interactive installation of XFCE/TigerVNC/noVNC/websockify, dedicated private display and password with both VNC and web proxy bound loopback, actual mobile browser desktop access, setup/start/stop instructions and bounded page check. Also exact reviewed HTTPS remote desktop page. No public VNC listener or kernel VM; physical Termux and graphical interoperability must be verified on compatible phone. |
+| 63 | Virtual Development Desktop | Implemented | Workbench → Builds → Virtual Linux development desktop provisions compatible existing Termux Debian userspace after explicit package approval, private XFCE/TigerVNC/noVNC/websockify loopback desktop. Real browser access requires verified owned process/PID start-time and both loopback endpoints; refuses display collision, exact reviewed owned-session stop, stale identity cannot kill unrelated processes. Separate reviewed HTTPS remote desktop route. Host isolated lifecycle fixture; physical phone graphical stack remains unverified. |
 | 64 | Environment Snapshots | Implemented | Workbench → Builds → Project isolated Linux environment captures actual modern PRoot-Distro OCI container archive only after explicit review and stopped guest sessions, private local storage with size/SHA receipt and matching architecture; verifies archive then installs restored copy under fresh alias, original never overwritten. Portable runtime recipe snapshots remain for other supported environments. Archive may include guest data; remove secrets before capture, no automatic sharing/encryption or arbitrary kernel state. |
 | 65 | Automatic Runtime Selection | Implemented | Workbench → Builds → Detect and select available runtime recognizes a unique supported stack, reads common Node/npm/Python/Flutter constraints and literal Android SDK/Java/Gradle wrapper versions, probes actual executable version outputs and required files, checks supported numeric ranges and Gradle/JDK bounds, selects only compatible profile draft; missing, ambiguous, unknown expressions and incompatible versions remain manual. User reviews and applies separately; actual build/test and Android binary runtime proof still required. |
 | 66 | Dependency Sharing | Implemented | Workbench → Builds → Shared verified dependency pool uses fully pinned SHA-256 public wheel requirements and exact Python implementation/version/ABI/platform fingerprint to identify private shared immutable wheel sets across workspaces. Download actual dependency closure with only-binary/require-hashes, validate file inventory, encrypted common receipts; matching project creates new isolated venv offline using no-index/hash checks and pip dependency validation, stage profile explicitly. No arbitrary package/architecture mixing or private registry. Real local wheel install fixture. |
@@ -595,7 +595,7 @@ The additional requested work is tracked independently of the original 60 items 
 | 82 | Agent-to-Agent Negotiation | Implemented | Agents → Negotiation requests two independent authorized proposals for one exact saved source path, isolates and tests both against clean HEAD/baseline, separately reviews sharing both patches and actual exit evidence for peer critiques and independent primary mediator structured left/right/merge/reject decision. Selected patch must pass trusted test; merged candidate requires repeated isolated pass and same baseline. Saves decision receipt or separately validates/reviews transactional apply. No raw tool instructions or automatic source writes. |
 | 83 | Independent Review Agents | Implemented | Mission option requires two configured reviewer-role API routes excluding every observed author/planner route. Approval shows both destinations and exact review input; no tools, no substitutions, separate recorded decisions, rejections block completion. |
 | 84 | Agent Skill Discovery | Implemented | Agents → Skill discovery ranks installed skills locally against task terms, shows matching words and workspace selection eligibility. The actual Chat/Development agent context uses the same deterministic ranking for selected skills only and retains the selected catalog; discovery never installs or silently grants skills, calls a model or executes tools. |
-| 85 | Cross-Device Agents | Implemented | Develop → Agents → Peer agents: delegate bounded advisory task and selected redacted source references to another authorized same-private-network AstraCode device via one-time random invitation, authenticated directional AES-GCM task/reply and matched task ID/receipt. Receiver separately reviews context and its own selected model call or declines; controller receives unverified advisory response and optional local task. No remote shell/write access or credential transfer; physical peer/provider interop remains unverified. |
+| 85 | Cross-Device Agents | Implemented | Develop → Agents → Peer agents delegates a bounded advisory task with selected redacted source references to an authorized same-private-network AstraCode device, one authenticated directional AES-GCM task/reply. Receiver explicitly reviews scope/provider, controller receives advisory response or a strict bounded file-scoped candidate patch; exact clean HEAD/sources and trusted test command independently verify baseline/candidate twice in isolated worktrees before reviewed transactional local apply. No peer write credentials or unapproved execution; actual loopback/Git tests; physical device/provider interop remains unverified. |
 | 86 | Agent Performance Ranking | Implemented | Develop → Agents → Rankings persists encrypted per-workspace observed local workflow recipe-revision acceptance rates from actual executed tool results and explicit required output phrases (no declined/quarantined/no-evidence sample, no subjective model score). Separate recipe revision fingerprints, pass/fail counts, elapsed time including approvals, minimum three samples for rank, bounded history and erase. Different task difficulties and behavioral correctness remain unproven; no provider or remote-agent quality ranking. |
 | 87 | Agent Simulation | Implemented | Agents → Workflow editor → Simulate workflow runs a pure dry-run over actual validated draft recipes, selected skills, current tool permissions, Plan mode and review prerequisites. Optionally hypothesize one failed step to see dependent blocks and independent eligibility. No tool execution, approvals, model calls, charges or state changes. |
 | 88 | Human Intervention Queue | Implemented | Agents → Interventions joins actual Chat/Development unresolved review titles in an encrypted workspace queue, distinguishes active requests from interrupted/restarted tasks, permits clearing interrupted entries only. Approval/rejection resolves the original gate; restarting can never inherit approval and requires a fresh review. No review bodies or secrets stored. |
@@ -606,7 +606,7 @@ The additional requested work is tracked independently of the original 60 items 
 
 | # | Feature | Status | Evidence, entry point and remaining scope |
 |---:|---|---|---|
-| 91 | Full MCP Client | Implemented | Develop → Agents → MCP: implemented supported modern protocol core over reviewed HTTPS and trusted Python/Node stdio: negotiation, discovery, tools/resources/prompts, exact scoped calls, form MRTR/one-use continuation, acknowledged subscriptions/catalog invalidation and cancellation, simple URI templates/completion, registered native OAuth PKCE S256 with issuer/resource/state binding. Wire/loopback/auth fixtures and prior legacy selection. Optional protocol extensions, dynamic client registration/refresh, legacy sampling, arbitrary schema and live external service compatibility not guaranteed. Supported core acceptance requires the exact modern wire/stdio/auth fixtures; optional extensions and live interoperability remain separately bounded. |
+| 91 | Full MCP Client | Implemented | Develop → Agents → MCP: implemented supported modern protocol core over reviewed HTTPS and trusted Python/Node stdio: negotiation, discovery, tools/resources/prompts, exact scoped calls, form MRTR/one-use continuation, acknowledged subscriptions/catalog invalidation and cancellation, simple URI templates/completion, registered native OAuth PKCE S256 with issuer/resource/state binding. Wire/loopback/auth fixtures and prior legacy selection. Optional protocol extensions, dynamic client registration/refresh, legacy sampling, arbitrary schema and live external service compatibility not guaranteed. Candidate exact gates pending. |
 | 92 | MCP Server | Implemented | Develop → Agents → Local MCP server exposes explicitly selected redacted bounded source snapshot via actual loopback Streamable HTTP JSON-RPC, random session bearer, exact host/origin/header validation, compatible modern discovery and supported legacy initialize/catalog, list/read/literal-search tools only. No terminal/write/live source/network tools or plain LAN listener; 5-minute/64-connection limit and explicit stop. JVM real HTTP authorization/origin/discovery and scoped legacy/modern tool fixtures; external CLI interoperability remains to verify. |
 | 93 | ACP Integration | Implemented | Develop → Agents → ACP: explicitly selected trusted accessible executable/exact argv and verified binary digest, actual bounded ACP v1 newline stdio initialize/session-new/prompt and streamed advisory text, optional selected redacted scratch sources and exact read-only client file requests. Reject permission/write/terminal requests, process cancel/close and no-follow scratch cleanup. External agent process itself is not sandboxed, no AstraCode API key forwarding or auto-apply; live compatible agent authentication/device execution remains to verify. |
 | 94 | Universal Plugin SDK | Implemented | Agents → Plugin packages SDK 1 declarative typed tools and SDK 2 bounded isolated JavaScript compute contributions, typed immutable args object, actual namespaced model CATALOG/AGENT invocation, explicit enable and underlying tool permission/review. Offline examples, AI plugin proposal, dependency/version compatibility retained. Android-native AstraCode plugin format, not arbitrary third-party native binary or VS Code extension compatibility. |
@@ -637,7 +637,7 @@ The additional requested work is tracked independently of the original 60 items 
 | # | Feature | Status | Evidence, entry point and remaining scope |
 |---:|---|---|---|
 | 111 | Remote Development Workspaces | Implemented | Workbench → Remote workspace: create separate authorized known-host SSH Linux workspace from reviewed bounded source snapshot; list source paths, read exact UTF-8 text, review and atomically update SHA-matched remote files, pull reviewed changes locally. No overwrite of existing directory, no credential forwarding, no auto remote deletion. Binary/sensitive assets excluded; trusted host and GNU tools required. Real shell fixture; live authorized host not supplied. |
-| 112 | Cross-Device Synchronization | Implemented | Develop → Cross-device project synchronization: capture matching encrypted baseline fingerprints; authenticated AES-GCM one-time private peer snapshot of eligible text files, architecture/coding/testing and quality rules, goal/build/test/notes/historical phase. Three-way reconcile local vs remote vs common baseline; preserve local-only edits, surface conflicts, individually select, review transactional source batch and separately stage inert settings/progress. No accounts, inherited approvals, binary assets or active execution transferred; compare both devices to advance common baseline manually. Real private socket and tamper/conflict tests. |
+| 112 | Cross-Device Synchronization | Implemented | Develop → Cross-device project synchronization: authenticated one-time private peer transfer of eligible text, small allowed binary assets, architecture/quality rules and historic progress/settings. Explicit bilateral encrypted common-baseline concordance; three-way local/remote/common fingerprint comparison preserves local-only edits; source omission never implies deletion (v3 explicit private absence, legacy safe). Exact transactional source/asset edits, selected Trash/undo receipt and separately reviewed inert settings. No credentials, accounts, inherited approvals or active execution; real socket, tamper, PNG/Trash and deletion-conflict fixtures. |
 | 113 | Distributed Build Workers | Implemented | Workbench hybrid queue schedules compatible authorized workers and rotates prior assignments; AI App Factory additionally dispatches two/three independent product snapshots concurrently to distinct explicitly approved SSH/container workers. No shared product edits; bounded fresh source/assets manifests, individual remote build/test and digest-framed APK/report bundle, independent local artifact/test verification and partial outcome receipt. Real parallel overlap/shell transfer fixtures; live external worker login/runtime remains user-dependent. |
 | 114 | Remote Android Emulator | Implemented | Develop → Devices → Remote emulator: an existing authorized ADB-connected local/remote emulator is explicitly selected and confirmed via qemu properties and foreground test app. Real private screenshot capture, in-memory preview mapped to actual pixel coordinates, reviewed bounded taps/swipes, fresh exact screen and focus recheck before each input, temporary PNG cleanup. Requires separately provisioned/paired emulator/tunnel; does not create cloud infrastructure. JVM coordinate/command guard tests; physical remote device pairing remains unverified. |
 | 115 | Peer-to-Peer Project Transfer | Implemented | Develop → Analyze → Peer-to-peer project transfer: select private IPv4 Wi-Fi/hotspot address, review one encrypted eligible project backup, share random 256-bit one-time invitation privately; authenticated challenge/HMAC, bounded local socket and encrypted payload receipt, timeout/cancel, no public host or cloud. Recipient explicitly verifies and restores new folder only. Actual socket and encrypted Android two-workspace fixtures; physical dual-device network not yet tested. |
@@ -645,14 +645,14 @@ The additional requested work is tracked independently of the original 60 items 
 | 117 | Remote Terminal Sessions | Implemented | Workbench → Remote terminal: start or reconnect named persistent tmux session in the authorized remote workspace, send reviewed exact one-line input, capture local redacted pane, stop only selected session after review. No automatic resends or claim that delivery means command completion. Real tmux fixture when runtime installed; live SSH and device credentials require the user's host. |
 | 118 | Encrypted Project Backup | Implemented | Develop → Project health & dependencies → Encrypted project backup creates an authenticated AES-256-GCM project source/asset bundle (12–256 character passphrase, PBKDF2-HMAC-SHA256 with 600,000 iterations, fresh salt and nonce), verifies chosen document read-back, and authenticates before bounded transactional extraction into a new folder only. Offline, 16 MiB source / 5,000 entries, no plaintext ZIP on disk, excludes Git history, caches, signing/recovery/machine state; no account/chat/settings export. SAF destination availability is user/device-dependent. |
 | 119 | Hybrid Execution Scheduler | Implemented | Durable per-workspace encrypted queue of reviewed build/test profiles, source fingerprints, worker candidates and results. Prefer compatible local environment or remote-only, probe and route, persist selected destination before execution, preserve interruption without auto-resend, explicit requeue/removal. Sequential batches prevent same-tree conflicts. |
-| 120 | Development Session Handoff | Implemented | Workbench → Project → Development session handoff sends encrypted authenticated one-time private-network session draft (goal/criteria, reviewed build/test commands, notes and historical phase/status) between devices; source files transferred separately, receiving eligible source fingerprint must match before explicit staging. Existing mission must be cleared separately; choose receiving provider/runtime and reverify fresh. No inherited approvals, remote claims or exact executable continuation across incompatible environments. Real loopback and tamper/source binding tests. |
+| 120 | Development Session Handoff | Implemented | Workbench → Project → Development session handoff transfers authenticated encrypted one-time private peer session draft and can stage a real portable first-pass pre-commit PLAN/IMPLEMENT mission, exact eligible saved source fingerprint, validated proposals/dependencies/budget counters and fresh receiver workspace/runtime identity. Existing mission separately cleared; explicit fresh provider/tool permissions and Resume required. No credentials, inherited approvals, process state, remote build, per-agent spending ledger or verified outcomes transferred. Real loopback and scope/source binding fixture. |
 
 ### 0.18 — AstraShield
 
 | # | Feature | Status | Evidence, entry point and remaining scope |
 |---:|---|---|---|
 | 121 | Static Security Analysis | Implemented | Develop → Project health → Static source security review scans bounded eligible saved Android manifest/XML/Kotlin/Java, Python and JavaScript/TypeScript sources against dedicated prioritized rules (TLS, cleartext/debug/export, WebView, SQL/shell/serialization/DOM and crypto risks), reporting exact path/line and remediation context without raw matching source. Encrypted last evidence with source fingerprint and erase. Offline heuristic lexical review; no taint proof, binary/dependency coverage, security guarantee, auto-repair or network. |
-| 122 | Dependency Vulnerability Monitoring | Implemented | Develop → Project health → Dependency advisory watch explicitly approves exact fixed direct Maven package versions for a once-daily foreground OSV check while Develop is open and idle, persisted encrypted across reopening. Changed eligible coordinate list pauses before any network request until reapproval. Bounded per-query pagination, validated advisory IDs/dates, result fingerprint and changed/failed/last-check evidence, disable/erase. No source/credentials, transitive/catalog/dynamic dependency coverage, auto-fixes, or background service. |
+| 122 | Dependency Vulnerability Monitoring | Implemented | Develop → Project health → Dependency advisory watch: user explicitly approves exact fixed direct Maven versions or independently verified Gradle selected-configuration resolved Maven direct/transitive closure, bounded per-query OSV batch and validated paginated findings. Foreground daily check only while idle; current scope/permissions/source/selection rechecked, changed inventory or revoked scope stops before request. Encrypted evidence, changed/failed/last check and disable/erase. No arbitrary ecosystem/dynamic coverage, source/credential sharing, auto-fixes or background service. |
 | 123 | Secret Scanner | Implemented | Develop → Project health → Scan local credential patterns checks bounded private workspace text/config files, prioritizes local environment settings, excludes signing material/caches, records only redacted path and match count (no source/values, no networking or auto-repair), and reports skipped files and pattern/false-positive limitations. |
 | 124 | Software Bill of Materials | Implemented | Project health provides declared offline inventory plus explicitly reviewed actual Gradle offline selected-configuration dependency report. Strict bounded parser records selected Maven versions, supported direct/transitive and local-project dependency edges, constraints skipped, observed source fingerprint and incomplete CycloneDX scope; refuses unresolved/stale/truncated/ambiguous reports. Preview reviewed new JSON file without overwrite. No entire application, installed-artifact or non-Gradle dependency proof. |
 | 125 | License Compatibility Checker | Implemented | Develop → Project health → Dependency license policy review reads a selected local CycloneDX 1.4–1.7 or SPDX 2.x JSON inventory and checks declared/concluded expressions against an editable exact SPDX-ID policy. Handles AND/OR, flags missing/custom/exception or conflicting declared/concluded evidence and lists potential policy conflicts and allowed alternatives. Offline; reports source fingerprint, coverage and limitations; no invented licenses, legal compatibility determination, network, or automatic remediation. |
@@ -877,3 +877,287 @@ Cross-device advisory worker protocol uses private IPv4, one authenticated task 
 - Bridge/Peer gate correction: closing the collaboration server while awaiting a peer is normal stop, not an unhandled SocketException; unexpected socket failures still propagate. Existing real peer conflict fixture retained and explicit close regression added. Offline pack audit separates every filesystem guard into fail-fast checks, and uses no-clobber final cache publication with an actual existing-destination fixture.
 - Linux snapshot publication uses no-clobber move, individual filesystem/symlink guards and a real existing-archive regression.
 - Shared wheel pool checks each filesystem guard separately and publishes once with no-clobber move; real local missing/symlink and collision fixtures.
+
+
+## Extended offline-first roadmap (features 141–240)
+
+Requested 2026-12-23. Builds on existing systems without duplication. Status below is initial acceptance tracking, not a verified completion count. Partial denotes a relevant existing component requiring feature-specific audit or implementation; Open denotes no established feature-specific route yet. A numbered feature closes only after exercising the actual supported flow and exact five-workflow regression gates. No model is bundled; online AI, cloud services, repository synchronization and publication are optional. Core development after toolchain setup must remain useful in airplane mode. Device architecture, Android process limits, cached toolchain compatibility and explicit approval still apply.
+
+### AstraEngine — Native development infrastructure
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 141 | Offline Build Engine | Partial | Compile supported projects without internet after setup. Feature-specific verified evidence pending. |
+| 142 | Local Package Registry | Partial | Store and reuse downloaded dependencies. Feature-specific verified evidence pending. |
+| 143 | Universal Compiler Manager | Partial | Manage compatible compilers for multiple languages. Feature-specific verified evidence pending. |
+| 144 | Local Gradle Distribution Manager | Partial | Install and switch between cached Gradle versions. Feature-specific verified evidence pending. |
+| 145 | Offline Android SDK Manager | Partial | Manage previously downloaded SDK components. Feature-specific verified evidence pending. |
+| 146 | Incremental Compilation | Partial | Recompile only affected components where supported. Feature-specific verified evidence pending. |
+| 147 | Build Artifact Cache | Partial | Reuse compatible compilation outputs. Feature-specific verified evidence pending. |
+| 148 | Native Build Scheduler | Partial | Queue builds according to device resources. Feature-specific verified evidence pending. |
+| 149 | Dependency Lock Manager | Partial | Maintain reproducible dependency versions. Feature-specific verified evidence pending. |
+| 150 | Offline Project Generator | Partial | Generate complete starter projects without internet. Feature-specific verified evidence pending. |
+
+### AstraSystem — Android resource optimization
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 151 | Intelligent RAM Manager | Partial | Allocate memory between editor, terminal and build processes. Feature-specific verified evidence pending. |
+| 152 | Thermal Protection | Open | Reduce workloads when the device overheats. Feature-specific verified evidence pending. |
+| 153 | Battery-Aware Compilation | Partial | Adapt compilation workloads to battery conditions. Feature-specific verified evidence pending. |
+| 154 | Low-Memory Development Mode | Open | Optimize development for budget Android devices. Feature-specific verified evidence pending. |
+| 155 | Process Supervisor | Partial | Monitor and recover supported failed processes. Feature-specific verified evidence pending. |
+| 156 | Background Task Recovery | Partial | Restore interrupted development tasks. Feature-specific verified evidence pending. |
+| 157 | Storage Optimizer | Implemented | Workbench → Builds → Device resource dashboard: scans actual bounded project directories without following symlinks, separates generated/dependency/version-control/assets and other size categories, identifies generated output older than 30 days. No deletion; existing reviewed cleanup tools separate. Exact storage fixture and reachable UI. Candidate pending exact gates. |
+| 158 | Project Storage Analyzer | Implemented | Same dashboard measures actual project component byte/file counts, free/total app storage, unreadable/capped entries; no raw text read. Exact temporary directory/link fixture. Candidate pending exact gates. |
+| 159 | Adaptive CPU Scheduling | Partial | Adjust build concurrency based on device capabilities. Feature-specific verified evidence pending. |
+| 160 | Resource Monitoring Dashboard | Implemented | Same dashboard samples Android RAM/cores, app process PSS and CPU delta, storage, battery/charging/saver and thermal status when available. Explicit limits: CPU/PSS app process not total OS/other child processes. Resource policy preview, no fabricated global process data. Candidate pending exact gates. |
+
+### AstraCode Intelligence — Offline code analysis
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 161 | AST Analysis Engine | Partial | Understand source code structure using syntax trees. Feature-specific verified evidence pending. |
+| 162 | Offline Refactoring Engine | Partial | Rename, extract and reorganize code safely. Feature-specific verified evidence pending. |
+| 163 | Local Language Server Manager | Partial | Run compatible language servers directly on Android. Feature-specific verified evidence pending. |
+| 164 | Code Complexity Analyzer | Partial | Identify overly complicated functions. Feature-specific verified evidence pending. |
+| 165 | Dead Code Detector | Partial | Find unused declarations and unreachable code. Feature-specific verified evidence pending. |
+| 166 | Duplicate Code Detector | Partial | Identify repeated implementation patterns. Feature-specific verified evidence pending. |
+| 167 | Automatic Import Organizer | Partial | Resolve and organize imports. Feature-specific verified evidence pending. |
+| 168 | Offline Quick Fix Engine | Partial | Repair supported coding errors using predefined rules. Feature-specific verified evidence pending. |
+| 169 | Type Inference Engine | Partial | Provide type information and intelligent suggestions. Feature-specific verified evidence pending. |
+| 170 | Structural Code Search | Partial | Search for code patterns rather than plain text. Feature-specific verified evidence pending. |
+
+### AstraDroid — Android development toolkit
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 171 | APK Analyzer Pro | Implemented | Inspect → AstraDroid Offline artifact explorer inventories selected APK/AAB without installing or executing: bounded ZIP contents, resource hashes and actual DEX class/method metadata, ELF headers, valid APK component data, compressed size. Existing package inspector retained. No generic AAB binary manifest/resource-table decode; real Android APK and JVM archive fixtures. Candidate pending exact gates. |
+| 172 | DEX Explorer | Implemented | Same AstraDroid panel uses actual dexlib2 to inspect bounded DEX classes, source names, method signatures and access flags with class/method filter and selected class view. Invalid/unsupported and caps labeled, no arbitrary code execution or complete disassembly claim. Candidate pending exact gates. |
+| 173 | Smali Editor | Partial | View and edit Smali code in authorized projects. Feature-specific verified evidence pending. |
+| 174 | Android Resource Editor | Partial | Edit strings, colors, dimensions and styles visually. Feature-specific verified evidence pending. |
+| 175 | Manifest Designer | Partial | Configure application components and permissions. Feature-specific verified evidence pending. |
+| 176 | APK Resource Comparison | Implemented | Same panel compares selected prior and current APK/AAB eligible resource entries by actual SHA-256 and reports added/removed/changed paths and size; un-hashed entries marked not compared. Bounds stated, no extraction or mutation. Candidate pending exact gates. |
+| 177 | Native Library Inspector | Implemented | Same panel parses ELF shared-library header/class/endian/machine and ABI folder agreement for selected artifact's native libraries, valid/mismatched/unknown labeled. No loading or compatibility guarantee beyond header/ABI. Candidate pending exact gates. |
+| 178 | Android Component Explorer | Implemented | Same panel retrieves actual selected valid APK compiled activity/service/receiver/provider names, exported status and provider authority via PackageManager; AAB component decode not supported. Existing manifest/source tools complement. Real installed APK fixture. Candidate pending exact gates. |
+| 179 | APK Size Optimizer | Partial | Supported initial route is present; final feature-specific acceptance refinement and exact regression evidence remain pending. |
+| 180 | Local Signing Manager | Partial | Generate, manage and verify application signing keys securely. Feature-specific verified evidence pending. |
+
+### AstraServer — On-device backend development
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 181 | Local HTTP Server | Partial | Host development websites directly on Android. Feature-specific verified evidence pending. |
+| 182 | Local Node.js Server | Partial | Run compatible JavaScript backend applications. Feature-specific verified evidence pending. |
+| 183 | Local Python Server | Partial | Run supported Python backend frameworks. Feature-specific verified evidence pending. |
+| 184 | Local Database Server | Partial | Manage SQLite and compatible database runtimes. Feature-specific verified evidence pending. |
+| 185 | Local WebSocket Server | Open | Develop real-time applications offline. Feature-specific verified evidence pending. |
+| 186 | Mock API Server | Partial | Simulate backend endpoints without internet. Feature-specific verified evidence pending. |
+| 187 | Local Reverse Proxy | Open | Route requests between local services. Feature-specific verified evidence pending. |
+| 188 | Service Orchestrator | Partial | Start and stop multiple dependent services. Feature-specific verified evidence pending. |
+| 189 | Local Object Storage | Open | Simulate file-storage services for development. Feature-specific verified evidence pending. |
+| 190 | Network Condition Simulator | Open | Simulate latency, timeouts and failed requests in test environments. Feature-specific verified evidence pending. |
+
+### AstraDebug — Offline testing laboratory
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 191 | Local Test Explorer | Partial | Discover and execute supported project tests. Feature-specific verified evidence pending. |
+| 192 | Code Coverage Viewer | Partial | Visualize tested and untested source code. Feature-specific verified evidence pending. |
+| 193 | Local Crash Analyzer | Partial | Map stack traces to project source files. Feature-specific verified evidence pending. |
+| 194 | Memory Leak Analyzer | Open | Detect supported memory-retention problems. Feature-specific verified evidence pending. |
+| 195 | CPU Performance Profiler | Partial | Analyze supported development processes. Feature-specific verified evidence pending. |
+| 196 | Visual Breakpoint Manager | Partial | Configure breakpoints through compatible debuggers. Feature-specific verified evidence pending. |
+| 197 | Variable Inspector | Partial | Inspect values during supported debugging sessions. Feature-specific verified evidence pending. |
+| 198 | Screenshot Regression Testing | Partial | Compare application screenshots against local baselines. Feature-specific verified evidence pending. |
+| 199 | Test Data Generator | Partial | Generate synthetic data using configurable rules. Feature-specific verified evidence pending. |
+| 200 | Mutation Testing Engine | Open | Evaluate test effectiveness through controlled source mutations. Feature-specific verified evidence pending. |
+
+### AstraVault — Offline project protection
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 201 | Automatic Local Backups | Partial | Protect project files through scheduled snapshots. Feature-specific verified evidence pending. |
+| 202 | File Version History | Partial | Restore earlier versions of individual files. Feature-specific verified evidence pending. |
+| 203 | Universal Undo System | Partial | Reverse supported multi-file development changes. Feature-specific verified evidence pending. |
+| 204 | Project Recovery Center | Partial | Recover interrupted or damaged projects. Feature-specific verified evidence pending. |
+| 205 | Encrypted Workspace | Open | Protect sensitive project data at rest. Feature-specific verified evidence pending. |
+| 206 | Local Credential Vault | Partial | Securely store development credentials. Feature-specific verified evidence pending. |
+| 207 | Duplicate File Optimizer | Partial | Identify redundant project files. Feature-specific verified evidence pending. |
+| 208 | Project Integrity Verification | Partial | Detect unexpected source changes using hashes. Feature-specific verified evidence pending. |
+| 209 | Portable Project Archive | Partial | Export source, settings and compatible dependencies together. Feature-specific verified evidence pending. |
+| 210 | Transaction Journal | Partial | Recover incomplete multi-file operations after crashes. Feature-specific verified evidence pending. |
+
+### AstraStudio — Professional mobile editor
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 211 | Multi-Cursor Editing | Partial | Edit multiple code locations simultaneously. Feature-specific verified evidence pending. |
+| 212 | Advanced Code Folding | Partial | Collapse functions, classes and nested structures. Feature-specific verified evidence pending. |
+| 213 | Regular Expression Replacement | Partial | Perform advanced project-wide replacements. Feature-specific verified evidence pending. |
+| 214 | Visual AST Explorer | Open | Browse parsed source code structures. Feature-specific verified evidence pending. |
+| 215 | Custom Keyboard Toolbar | Partial | Add programming symbols and shortcuts. Feature-specific verified evidence pending. |
+| 216 | External Keyboard Support | Partial | Provide desktop-style keyboard shortcuts. Feature-specific verified evidence pending. |
+| 217 | Command Palette | Partial | Access development commands from one searchable interface. Feature-specific verified evidence pending. |
+| 218 | Tablet and Foldable Layouts | Partial | Adapt the IDE to larger Android screens. Feature-specific verified evidence pending. |
+| 219 | Desktop Windowing Support | Partial | Support compatible Android desktop environments. Feature-specific verified evidence pending. |
+| 220 | Custom Workspace Layouts | Partial | Save arrangements of editor, terminal and explorer panels. Feature-specific verified evidence pending. |
+
+### AstraData — Offline database development
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 221 | Visual Database Designer | Partial | Design database tables and relationships. Feature-specific verified evidence pending. |
+| 222 | SQL Query Editor | Partial | Write and execute local SQL queries. Feature-specific verified evidence pending. |
+| 223 | Database Relationship Graph | Partial | Visualize entity relationships. Feature-specific verified evidence pending. |
+| 224 | Database Schema Comparison | Partial | Compare database versions. Feature-specific verified evidence pending. |
+| 225 | Migration Script Generator | Partial | Generate migration scripts from schema differences. Feature-specific verified evidence pending. |
+| 226 | Database Performance Analyzer | Partial | Inspect query execution plans. Feature-specific verified evidence pending. |
+| 227 | CSV and JSON Editor | Partial | Edit structured datasets visually. Feature-specific verified evidence pending. |
+| 228 | Database-to-Code Generator | Partial | Generate models and CRUD operations from schemas. Feature-specific verified evidence pending. |
+| 229 | Database Backup Manager | Partial | Export and restore local databases. Feature-specific verified evidence pending. |
+| 230 | Synthetic Dataset Builder | Partial | Generate realistic development datasets without AI. Feature-specific verified evidence pending. |
+
+### AstraAutomation — Offline autonomous workflows
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 231 | Local Workflow Engine | Partial | Execute predefined development workflows. Feature-specific verified evidence pending. |
+| 232 | File Change Triggers | Partial | Trigger configured tasks when files change. Feature-specific verified evidence pending. |
+| 233 | Local CI/CD Engine | Partial | Run build, test and packaging pipelines on Android. Feature-specific verified evidence pending. |
+| 234 | Automatic Code Formatting | Partial | Format supported source files after saving. Feature-specific verified evidence pending. |
+| 235 | Automatic Test Runner | Partial | Run affected tests following source changes. Feature-specific verified evidence pending. |
+| 236 | Scheduled Development Tasks | Partial | Execute tasks within Android scheduling limits. Feature-specific verified evidence pending. |
+| 237 | Visual Automation Builder | Partial | Connect development actions using visual nodes. Feature-specific verified evidence pending. |
+| 238 | Custom Script Marketplace | Partial | Import and export reusable offline automation scripts. Feature-specific verified evidence pending. |
+| 239 | Rule-Based Repair Engine | Partial | Apply verified fixes for recognized development errors. Feature-specific verified evidence pending. |
+| 240 | Local Release Pipeline | Partial | Build, test, sign and package applications offline. Feature-specific verified evidence pending. |
+
+### Flagship offline systems
+
+| System | Status | Acceptance target |
+|---|---|---|
+| AstraOffline | Partial | Dedicated app-wide external request disable gate; offline readiness report for exact installed compatible compilers, dependencies, SDK/build tools. Explicit network transition; local tools remain usable. |
+| AstraPocket OS | Partial | Integrated rootless compatible Linux userspace, terminal, package/runtime management, local services, private graphical desktop where supported and recoverable environment archives. Never replaces Android or promises unrestricted kernel access. |
+| AstraCapsule | Partial | Portable authenticated .astra source/assets, compatible cached dependencies/toolchains, safe settings/build config, development and conversation history, workflows/skills, test reports/artifacts and version/ABI compatibility evidence. Default excludes credentials/signing keys. Restore to a separate verified workspace before execution. |
+| AstraLocal Intelligence | Partial | Offline AST, LSP, dependency graph, compiler diagnostics, static analysis, reviewed deterministic repairs, actual local build/test verification; no bundled LLM or API token. |
+| AstraPocket CI | Partial | Real local Git checkpoints → format → static checks → compile/test → bounded recognized repair → sign/verify APK/AAB after explicit review. Compatible complete local toolchain only, never publish automatically. |
+
+Broad offline syntax coverage: existing lexer profiles and filename mappings should support additional languages with safe extensible data-only grammar definitions, unknown-language plain-text fallback, accurate supported syntax and explicit limitations. Not every possible dialect can be verified.
+
+
+## Android Experience 4.0 — features 241–300 (requested 2026-12-23)
+
+Final AstraCode 1.0.0 scope now includes all 300 numbered features. No intermediate release is considered completion. All core experience features work offline and on-device without bundled local LLM, root, API keys or token use; real connected provider activities can be displayed when available. Use consistent native Android theme, low-end performance and lifecycle recovery, no placeholder buttons. Existing overlapping components should be extended instead of duplicated. Partial means relevant capability already exists but acceptance needs feature-specific real testing or enhancement; Open means no established specific route. Do not promote based only on staged source or UI presence.
+
+### AstraBot 3.0 — Interactive development companion
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 241 | Touch Interaction | Partial | React to tapping, dragging, double-tapping and long-pressing. Feature-specific verified evidence pending. |
+| 242 | Gesture Recognition | Partial | Respond to supported swipe and touch gestures. Feature-specific verified evidence pending. |
+| 243 | Dynamic Eye Tracking | Partial | Follow touch positions and active interface elements. Feature-specific verified evidence pending. |
+| 244 | Personality Profiles | Partial | Choose professional, playful, calm, energetic or minimal behavior. Feature-specific verified evidence pending. |
+| 245 | Robot Accessories | Partial | Customize antennas, glasses, helmets and other accessories. Feature-specific verified evidence pending. |
+| 246 | Dynamic Lighting | Partial | Adapt robot lighting to the current app theme. Feature-specific verified evidence pending. |
+| 247 | Idle Behavior Engine | Partial | Perform randomized animations when inactive. Feature-specific verified evidence pending. |
+| 248 | Sleep Mode | Partial | Fall asleep during extended inactivity and wake on interaction. Feature-specific verified evidence pending. |
+| 249 | Robot Sound Effects | Open | Play optional locally stored interaction sounds. Feature-specific verified evidence pending. |
+| 250 | Haptic Feedback | Open | Provide distinct vibration patterns for robot interactions. Feature-specific verified evidence pending. |
+| 251 | Development Progress Ring | Partial | Display actual task completion progress around AstraBot. Feature-specific verified evidence pending. |
+| 252 | Contextual Tooltips | Partial | Explain IDE features based on the current screen. Feature-specific verified evidence pending. |
+| 253 | Error Assistance Mode | Partial | Display relevant local diagnostics and available fixes. Feature-specific verified evidence pending. |
+| 254 | Robot Notification Center | Partial | Communicate build results, errors and pending approvals. Feature-specific verified evidence pending. |
+| 255 | Robot Tutorial Guide | Partial | Guide new users through AstraCode interactively. Feature-specific verified evidence pending. |
+| 256 | Robot Agent Avatars | Partial | Give individual agents distinctive appearances and status indicators. Feature-specific verified evidence pending. |
+| 257 | Robot Status Synchronization | Partial | Reflect real activity across chat, editor, terminal and build screens. Feature-specific verified evidence pending. |
+| 258 | Interactive Robot Workshop | Partial | Customize robot colors, expressions and animation combinations. Feature-specific verified evidence pending. |
+| 259 | Adaptive Animation Quality | Partial | Reduce animation complexity when battery or RAM is limited. Feature-specific verified evidence pending. |
+| 260 | Robot Privacy Mode | Partial | Disable animations, sounds, notifications or the robot entirely. Feature-specific verified evidence pending. |
+
+### AstraEditor Pro — Mobile editor
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 261 | TextMate Grammar Engine | Partial | Existing offline lexer profiles cover broad filename associations; added strict, persistent data-only literal keywords/extensions grammar definitions and unknown plain-text fallback, and corrected Lua multiline comments/JSON comment/SQL case lexing. Actual Android settings reload/highlight and JVM grammar fixture. TextMate JSON grammar compatibility itself still requires supported subset implementation; no arbitrary dialect/full grammar claim. |
+| 262 | Semantic Highlighting | Partial | Distinguish variables, functions, classes and types. Feature-specific verified evidence pending. |
+| 263 | Rainbow Brackets | Partial | Color matching brackets according to nesting depth. Feature-specific verified evidence pending. |
+| 264 | Sticky Scope Headers | Partial | Keep the current class or function header visible while scrolling. Feature-specific verified evidence pending. |
+| 265 | Inline Code Lens | Partial | Display references, diagnostics and test information above declarations. Feature-specific verified evidence pending. |
+| 266 | Inlay Hints | Partial | Display inferred types and parameter names inside the editor. Feature-specific verified evidence pending. |
+| 267 | Peek Definition | Partial | Preview declarations without leaving the current file. Feature-specific verified evidence pending. |
+| 268 | Smart Selection | Partial | Expand selection from a word to an expression, function or class. Feature-specific verified evidence pending. |
+| 269 | Touch Cursor Controller | Partial | Move the cursor precisely using an on-screen control. Feature-specific verified evidence pending. |
+| 270 | Gesture Editing | Partial | Configure gestures for undo, redo, indentation and navigation. Feature-specific verified evidence pending. |
+| 271 | Intelligent Snippet Engine | Partial | Insert reusable code with editable placeholders. Feature-specific verified evidence pending. |
+| 272 | Surround With | Partial | Wrap selected code in loops, conditions or exception handlers. Feature-specific verified evidence pending. |
+| 273 | Column Selection | Partial | Select rectangular regions across multiple lines. Feature-specific verified evidence pending. |
+| 274 | Large File Mode | Partial | Open large source and log files using buffered loading. Feature-specific verified evidence pending. |
+| 275 | Editor Macro Recorder | Open | Record and replay repetitive editing operations. Feature-specific verified evidence pending. |
+| 276 | Inline Git Blame | Partial | Display commit information beside source lines. Feature-specific verified evidence pending. |
+| 277 | Interactive Merge Editor | Partial | Resolve Git conflicts using a three-way comparison. Feature-specific verified evidence pending. |
+| 278 | Multi-Format Preview | Partial | Preview Markdown, SVG, HTML, JSON and other supported formats. Feature-specific verified evidence pending. |
+| 279 | Smart Tab Management | Partial | Pin, group, reorder and restore editor tabs. Feature-specific verified evidence pending. |
+| 280 | Code Annotation System | Partial | Attach personal notes, bookmarks and TODOs to source locations. Feature-specific verified evidence pending. |
+
+### AstraExperience — Terminal
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 281 | Multi-Session Terminal | Partial | Run independent terminal sessions with named tabs and split views. Feature-specific verified evidence pending. |
+| 282 | Intelligent Command Completion | Partial | Suggest local commands, paths and supported arguments. Feature-specific verified evidence pending. |
+| 283 | Terminal Command Blocks | Partial | Group commands with their output, duration and exit status. Feature-specific verified evidence pending. |
+| 284 | Terminal Session Recorder | Partial | Record, search, export and replay terminal output locally. Feature-specific verified evidence pending. |
+| 285 | Interactive Terminal Links | Partial | Open file paths, line numbers, local URLs and compiler errors directly. Feature-specific verified evidence pending. |
+
+### AstraExperience — File manager
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 286 | Dual-Pane File Manager | Partial | Move and copy files between two directory views. Feature-specific verified evidence pending. |
+| 287 | Intelligent File Nesting | Partial | Group related source, configuration and generated files. Feature-specific verified evidence pending. |
+| 288 | Virtual Archive Explorer | Partial | Browse ZIP, TAR, APK, JAR and other supported archives without fully extracting them. Feature-specific verified evidence pending. |
+| 289 | Batch File Operations | Partial | Rename, move, copy and organize multiple files with a preview. Feature-specific verified evidence pending. |
+| 290 | File Association Manager | Partial | Choose internal viewers and editors for different file types. Feature-specific verified evidence pending. |
+
+### AstraExperience — Settings
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 291 | Advanced Theme Studio | Partial | Customize application colors, typography, icons and interface shapes. Feature-specific verified evidence pending. |
+| 292 | Settings Search Engine | Partial | Find any setting using keywords and descriptions. Feature-specific verified evidence pending. |
+| 293 | Configuration Profiles | Partial | Switch between coding, debugging, performance and battery-saving profiles. Feature-specific verified evidence pending. |
+| 294 | Feature Control Center | Partial | Enable or disable individual AstraCode modules. Feature-specific verified evidence pending. |
+| 295 | Settings Import and Export | Partial | Transfer preferences between compatible devices without including secrets by default. Feature-specific verified evidence pending. |
+
+### AstraExperience — Other application improvements
+
+| # | Feature | Status | Acceptance target and implementation notes |
+|---:|---|---|---|
+| 296 | Universal Search | Partial | Search files, code, commands, settings, chats and local documentation from one interface. Feature-specific verified evidence pending. |
+| 297 | Global Activity Center | Partial | View active builds, agents, terminal processes and background tasks. Feature-specific verified evidence pending. |
+| 298 | Local Documentation Hub | Partial | Download and browse programming documentation offline. Feature-specific verified evidence pending. |
+| 299 | Advanced Clipboard Manager | Partial | Store optional local code snippets and clipboard history with sensitive-data protection. Feature-specific verified evidence pending. |
+| 300 | Astra Quick Actions | Partial | Access common development operations through Android app shortcuts and widgets. Feature-specific verified evidence pending. |
+
+### Required experience integrations
+
+AstraBot real-event expression library: Curious, Debugging, Searching, Compiling, Repairing, Testing, Warning, Overheated, Sleeping, Waking, Offline, Reconnecting, Celebrating, Failed, Focused, Low battery, Reading, Saving, Reviewing, Ready. Every completion/working state follows typed observed events; never imply successful commands before results, and never infer AI work from decorative effects. Local interaction/idle/context states may animate independently, distinguish actual provider state. Optional local sound/haptics, privacy and adaptive motion must not hide imperative permissions/errors.
+
+Editor configuration: ligatures where available, line spacing, cursor styles, indentation guides, whitespace, word wrap, line numbers, syntax/selection colors, responsive under active builds/agents. Terminal: ANSI, supported PTY, font/scrollback, Ctrl/Alt/Esc and interactive applications. File manager: drag/drop with preview, breadcrumbs, favorites, hidden, Git status, archive/viewer boundaries. Settings: categorized, searchable, safe nonsecret import/export.
+
+| Unified system | Status | Acceptance target |
+|---|---|---|
+| AstraMotion | Partial | Shared reduced-motion/thermal-aware animation policy with actual screen/menu/file/terminal/editor/model and Bot animation integration; critical status always legible. |
+| AstraTouch | Partial | Native one-handed navigation, editable gestures, cursor precision, long-press actions, drag/drop, edge access, stylus/mouse and opt-in haptics. |
+| AstraFocus | Partial | Persisted distraction-free mode hides optional chrome, pauses decorative motion, minimizes optional notifications, retains important build failures and permission prompts. |
+| AstraPersonalize | Partial | Coherent standalone offline customization/profile export spanning Bot, editor, terminal, explorer/navigation, motion and keyboard settings; secrets excluded. |
+| AstraLink | Partial | Typed verified navigation across actual compiler errors, chat files, Bot results, terminal paths, Git diffs, agent timelines, local URL and failed-test diagnostics; no unsafe external URL/action inference. |
+
+Total required numbered features: 300. Offline setup may require downloading compatible toolchains; once installed, supported local build → test → sign → verify → install is the target, without bypassing Android limits. Optional external service and physical device interoperability remains separately tracked. Final pre-release evidence must confirm actual stable supported workflows and compatible signer; no publication by default.
+
+- Offline syntax first extension staged: validated bounded local grammar JSON, longest extension matching, existing special filenames, no executable code/regex or network, canonical size checked before persistence, actual Android private preferences reload test and JVM lexical/collision fixtures. Exact gates pending.
+
+- AstraVault security audit: new encrypted project backup, P2P source backup and Time Machine capture omit common credential paths/private-key formats and recognized sensitive text, bound inspection, preserve old authenticated archive restore for deliberate recovery, warn detection incomplete. Exact encrypted read-back and real Android alternative restore fixtures preserve original and verify sensitive entries absent. No automatic deletion or comprehensive secret detection claim.
+
+- Pocket resource and storage dashboard candidate, no model/network; actual UI reachability and measured storage fixtures. Offline scheduler enforcement separate.
