@@ -128,8 +128,18 @@ class LocalAgentsUiTest {
                 val saved = reopened.library.agents.single { it.name == id }
                 reopened.library.trust(saved,true)
                 assertFalse(ExtensionShelf(context,id + "-other").library.automatic(saved))
-                val result = session(reopened).run(ToolCall(ChatTool.AGENT,id))!!
+                val skill = reopened.installed.single { it.name == id && it.skill != null }
+                // A saved recipe being trusted does not select its private skill.
+                assertFalse(reopened.selected(skill))
+                val notSelected = session(reopened).run(ToolCall(ChatTool.AGENT,id))!!
+                assertFalse(notSelected.ok)
+                assertFalse("existing layout" in notSelected.text)
+                reopened.setProjectSkills(setOf(skill.id))
+                val selected = ExtensionShelf(context,id).also { it.reload() }
+                val result = session(selected).run(ToolCall(ChatTool.AGENT,id))!!
                 assertTrue(result.text, result.ok && "existing layout" in result.text && "sample-file.kt" in result.text)
+                assertFalse(ExtensionShelf(context,id + "-other").also { it.reload() }.selected(skill))
+                selected.setProjectSkills(null)
                 assertEquals(59, DeveloperExtensions.bundled.count { it.skill != null })
             } finally {
                 shelf.library.agents.find { it.name == id }?.let { shelf.library.remove(it) }
