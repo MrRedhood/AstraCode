@@ -615,7 +615,7 @@ The additional requested work is tracked independently of the original 60 items 
 | 97 | Webhook Engine | Open | No verified authenticated external event intake or replay-resistant workflow triggering. |
 | 98 | External API Automation | Partial | Workbench service API flows review target and request sequence before actual HTTP requests; no broad external workflow connectors. |
 | 99 | Custom AI Tool Builder | Implemented | Develop → Agents → Custom tools creates a per-workspace encrypted declarative schema (exact string/integer/boolean parameters, bounded literal templates) for enabled existing read/list/find/search/web/create/write actions. Saved disabled; selection exposes schema in CATALOG and normal AI calls AGENT custom:id with strict JSON. Compiled invocation always demands fresh explicit review, underlying tool scope/permissions/checkpoints still apply, no Plan/comparison execution, arbitrary shell/eval or executable plugins. Preview only and removal supported. |
-| 100 | Plugin Marketplace | Partial | Exchange imports/exports/searches supported contributions; no general verified marketplace updating and plugin risk review. |
+| 100 | Plugin Marketplace | Implemented | Develop → Agents → Plugin marketplace discovers bundled offline declarative packages or an explicitly reviewed public HTTPS catalog; searchable package/version listings, newer local version indicator, same-origin bounded manifest fetch, exact SHA-256 and ID/version validation, actual disabled install/update through dependency and permission review. Catalog checksum is not publisher authentication; no automatic downloads/activation, credentials, public publication or arbitrary executable plugin compatibility. |
 
 ### 0.16 — AstraCanvas
 
