@@ -17,6 +17,8 @@ echo "SDK ${'$'}ANDROID_HOME"
 ls "${'$'}ANDROID_HOME/platforms" "${'$'}ANDROID_HOME/build-tools" 2>/dev/null || echo "No SDK installed"
 du -sh "${'$'}GRADLE_USER_HOME" 2>/dev/null || true
 df -h "${'$'}HOME" """.trim(),
+    "Use installed JDK 17 offline" to selectInstalledJdkScript(17),
+    "Use installed JDK 21 offline" to selectInstalledJdkScript(21),
     "Select JDK 17" to """pkg install -y openjdk-17 && echo 17 > "${'$'}HOME/.astra-jdk" && _astra_project_env && javac -version""",
     "Select JDK 21" to """pkg install -y openjdk-21 && echo 21 > "${'$'}HOME/.astra-jdk" && _astra_project_env && javac -version""",
     "Gradle" to "pkg install -y gradle && gradle --version",
@@ -51,6 +53,16 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
             "\nInstallations use the in-app package repository. Some SDKs and native binaries depend on your CPU and available packages.")
         Note("Gradle reuses the private cache. Python projects can use .venv/bin/python. SDK archive downloads resume on retry.")
         NativeBinaryScanner(run,owner)
+        var inventory by remember(run.workspace) { mutableStateOf("") }
+        OutlinedButton(onClick = {
+            run.launch(owner,"Inspect local runtime inventory") {
+                val result = command(runtimeInventoryScript())
+                require(result.ok) { "Runtime inventory did not complete." }
+                inventory = runtimeInventoryReport(result.text)
+            }
+        },enabled=idle) { Text("Inspect managed runtime inventory") }
+        if (inventory.isNotBlank()) Note(inventory)
+        Note("Offline JDK selection changes the shared local runtime preference, not project source. Install actions may need internet.")
         environments.keys.forEach { name ->
             TextButton({ confirm = name },enabled = idle && (name == "Check environment" || run.latest?.invoke()?.developer == true)) { Text(name) }
         }
@@ -91,6 +103,7 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
                         Note("Only install if you accept Google’s Android SDK license. Downloads the platform and Linux build tools. Native utilities may require Android packages.")
                         TextButton({ context.openBrowser("https://developer.android.com/studio#downloads") }) { Text("Review SDK license") }
                     }
+                    if (choice.startsWith("Use installed JDK")) Note("Changes the shared JDK selection for local projects. Only an already installed matching compiler is used; no download.")
                     Text(script ?: "$repo · $workflow · $ref\nThis may consume Actions minutes. Stopping monitoring does not cancel the GitHub run.")
                 }
             },confirmButton = {

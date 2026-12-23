@@ -561,7 +561,7 @@ The additional requested work is tracked independently of the original 60 items 
 
 | # | Feature | Status | Evidence, entry point and remaining scope |
 |---:|---|---|---|
-| 61 | Universal Runtime Manager | Partial | Tools → Toolchains / PhoneRuntime package groups install and inspect compatible Android-hosted runtimes; no unified version lifecycle for every language. |
+| 61 | Universal Runtime Manager | Implemented | Develop → Local environments combines existing permission-gated supported runtime installation and environment actions with a real offline installed package/PATH/SDK inventory and verified installed JDK17/21 offline selection. Shared local preference change explicitly reviewed, missing package/tool remains unconfirmed, no unsupported architecture or build compatibility promises. |
 | 62 | Isolated Linux Environments | Partial | Agent setup supports explicitly installed Debian through proot-distro; isolation is userspace, not a kernel security sandbox, and device testing is pending. |
 | 63 | Virtual Development Desktop | Open | ExtensionHost can open code-server; no verified graphical Linux desktop/session transport. |
 | 64 | Environment Snapshots | Open | Encrypted source snapshots exist; full runtime filesystem/configuration snapshot and compatible restore are not implemented. |
