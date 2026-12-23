@@ -69,6 +69,7 @@ internal data class MissionState(
     val checks: MissionCheckEvidence = MissionCheckEvidence(),
     val validatedWorkers: Set<Int> = emptySet(),
     val assignmentGraph: List<MissionGraphTask> = emptyList(),
+    val requirements: List<MissionRequirementEvidence> = emptyList(),
 ) {
     val canResumeAutomatically get() = running && spec.resume && phase in setOf(
         MissionPhase.PLAN, MissionPhase.IMPLEMENT)
@@ -84,7 +85,8 @@ internal data class MissionState(
         "checkBuild" to checks.buildExited.toString(),"checkTests" to checks.testsExited.toString(),
         "checkUnitCount" to (checks.unitCount?.toString() ?: ""),"checkDevice" to checks.device.name,
         "validatedWorkers" to validatedWorkers.sorted().joinToString(","),
-        "assignmentGraph" to encodeMissionGraph(assignmentGraph))
+        "assignmentGraph" to encodeMissionGraph(assignmentGraph),
+        "requirements" to encodeMissionRequirements(requirements))
     companion object {
         fun restore(map: Map<String,String>): MissionState? {
             if (map.isEmpty()) return null
@@ -105,7 +107,7 @@ internal data class MissionState(
                     MissionDeviceEvidence.entries.firstOrNull { it.name == map["checkDevice"] } ?: MissionDeviceEvidence.NotRecorded),
                 map["validatedWorkers"].orEmpty().split(",").filter(String::isNotEmpty)
                     .map { it.toInt().also { ordinal -> require(ordinal in 0..3) } }.toSet(),
-                decodeMissionGraph(map["assignmentGraph"]))
+                decodeMissionGraph(map["assignmentGraph"]),decodeMissionRequirements(map["requirements"]))
         }
     }
 }

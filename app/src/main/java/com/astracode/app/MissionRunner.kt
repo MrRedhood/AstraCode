@@ -145,7 +145,7 @@ internal suspend fun DevelopmentRun.verifyMission(respond: suspend (String) -> S
     val state = requireNotNull(mission)
     val spec = state.spec
     val artifacts = linkedMapOf<String,String>()
-    saveMission(state.copy(phase = MissionPhase.BUILD,artifacts = emptyMap(),checks = MissionCheckEvidence()),"Building · ${spec.target.title}")
+    saveMission(state.copy(phase = MissionPhase.BUILD,artifacts = emptyMap(),checks = MissionCheckEvidence(),requirements = emptyList()),"Building · ${spec.target.title}")
     val started = System.currentTimeMillis()
     val built = missionCommand(build)
     if (!built.ok) return "Build failed\n" + built.text.takeLast(3700)
@@ -197,8 +197,18 @@ internal suspend fun DevelopmentRun.verifyMission(respond: suspend (String) -> S
             checks = checks.copy(device = if (journey.isBlank()) MissionDeviceEvidence.SignedLaunch else MissionDeviceEvidence.SignedJourney)
         } else proof += "Device checks were not requested"
     }
-    saveMission(requireNotNull(mission).copy(phase = MissionPhase.REVIEW,artifacts = artifacts,checks = checks),proof.filterIndexed { i,_ -> i != 1 }.joinToString("\n"))
-    missionProof = proof.joinToString("\n")
+    val current = requireNotNull(mission)
+    val requirements = if (spec.criteria.isBlank()) emptyList() else {
+        val verifiedSources = withContext(Dispatchers.IO) { projectSources(storage) }
+        check(sourceFingerprint(verifiedSources) == current.sourceId) { "Sources changed during configured checks; acceptance evidence cannot be linked." }
+        evaluateMissionRequirements(spec.criteria,verifiedSources,checks,spec)
+    }
+    saveMission(current.copy(phase = MissionPhase.REVIEW,artifacts = artifacts,checks = checks,requirements = requirements),proof.filterIndexed { i,_ -> i != 1 }.joinToString("\n"))
+    val requirementProof = requirements.joinToString("\n") { "${it.result.name} · ${it.criterion} · ${it.detail}" }
+    missionProof = proof.joinToString("\n") + "\nIndependent acceptance checks:\n" + requirementProof
+    val unmet = unmetExplicitRequirements(requirements)
+    if (unmet.isNotEmpty()) return "Independent acceptance checks not satisfied:\n" +
+        unmet.joinToString("\n") { "${it.criterion} · ${it.detail}" }.take(3700)
     return ""
 }
 

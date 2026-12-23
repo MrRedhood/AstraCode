@@ -585,7 +585,7 @@ The additional requested work is tracked independently of the original 60 items 
 | 77 | AI Learning from Corrections | Implemented | Chat → AstraBot actions → Saved AI corrections explicitly records user-authored topic and corrected guidance in encrypted workspace memory. Separate opt-in retrieves only bounded matching topics in real future Chat/Development requests; remove each at will. Off-by-default sharing, no model training, automatic retention, credential storage or cross-workspace reuse. |
 | 78 | Semantic Code Search | Partial | ProjectLens/discover and symbol occurrences search lexical names and links; no semantic embedding/functionality search. |
 | 79 | Predictive Impact Analysis | Partial | Project map Impact shows dependency links of selected files; not a verified predictive breakage or test selector. |
-| 80 | AI Requirement Validator | Partial | Mission has acceptance criteria and actual build/test/device evidence coverage; no structured requirement-by-requirement implementation verification. |
+| 80 | AI Requirement Validator | Implemented | Mission acceptance criteria get the existing AI diff/check reviewer plus independent typed evidence rows for explicit build exit, test exit/count, exact eligible source path/literal, authorized matching-APK launch and exact user-reviewed journey expectations. Results persist in the encrypted mission snapshot, linked to the verified source fingerprint; unmet/unsupported explicit checks enter bounded repair and prevent completion/badge. Free-form criteria remain reviewer-only, never represented as independently proven. |
 
 ### 0.15 — AstraSwarm
 

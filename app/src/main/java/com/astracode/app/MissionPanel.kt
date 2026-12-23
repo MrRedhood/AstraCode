@@ -56,6 +56,14 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                     if (coverage.missing.isNotEmpty()) Note("Not verified: " + coverage.missing.joinToString(", "))
                     Note("Coverage reflects recorded checks, not certainty about every code change.")
                     state.verificationLabels().forEach { Note(it) }
+                    if (state.requirements.isNotEmpty()) {
+                        SectionHeading("Acceptance requirements")
+                        val independentlyPassed = state.requirements.count { it.result == RequirementResult.PASSED }
+                        Note("$independentlyPassed of ${state.requirements.size} independently supported · saved result at verification time")
+                        state.requirements.forEach { row ->
+                            Note("${row.result.name.replace('_',' ')} · ${row.criterion}\n${row.detail}")
+                        }
+                    } else if (state.spec.criteria.isNotBlank()) Note("No independent per-requirement results recorded.")
                 }
                 SelectionContainer {
                     Text(state.evidence.takeLast(if (expanded) 48 else 2).joinToString("\n\n"),style = MaterialTheme.typography.bodySmall)
@@ -103,6 +111,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     }
     OutlinedTextField(spec.criteria,{ run.missionSpec = spec.copy(criteria = it.take(2000)) },modifier = Modifier.fillMaxWidth(),
         label = { Text("Acceptance criteria · optional") },maxLines = 5,enabled = idle)
+    Note("One criterion per line, up to 40. Natural language gets model review only. Deterministic checks block completion until supported: @build, @test-exit, @tests 3 (counted Android reports), @file app/src/…, @contains app/src/… | literal marker, @device-launch, @journey Expect exact label (explicit reviewed device journey). File/marker checks do not prove behavior.")
     if (access.developer && spec.target != GoalTarget.CUSTOM) {
         option(if (spec.android) "Install missing tools and accept the Android SDK license" else "Install missing tools",spec.setup) {
             run.missionSpec = spec.copy(setup = it)
