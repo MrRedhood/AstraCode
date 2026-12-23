@@ -50,6 +50,7 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
         Note("Android " + Build.VERSION.RELEASE + " · " + Build.SUPPORTED_ABIS.joinToString() +
             "\nInstallations use the in-app package repository. Some SDKs and native binaries depend on your CPU and available packages.")
         Note("Gradle reuses the private cache. Python projects can use .venv/bin/python. SDK archive downloads resume on retry.")
+        NativeBinaryScanner(run,owner)
         environments.keys.forEach { name ->
             TextButton({ confirm = name },enabled = idle && (name == "Check environment" || run.latest?.invoke()?.developer == true)) { Text(name) }
         }
