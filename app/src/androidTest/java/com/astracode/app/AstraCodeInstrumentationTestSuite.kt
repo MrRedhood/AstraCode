@@ -8,7 +8,9 @@ import org.junit.runners.Suite
 @RunWith(Suite::class)
 @Suite.SuiteClasses(
     FileManagementSystemAndroidTest::class,
+    AdvancedFilesExperienceAndroidTest::class,
     TerminalCommandRunnerAndroidTest::class,
+    TerminalWorkspaceSessionsAndroidTest::class,
     AiChatScreenUiTest::class,
     StudioDeviceTest::class,
     OfflineDroidArtifactInstrumentedTest::class,
@@ -54,6 +56,8 @@ import org.junit.runners.Suite
     DatabaseMigrationUiTest::class,
     OfflineDataStudioAndroidTest::class,
     OfflineDataReachabilityUiTest::class,
+    PocketSqliteServiceAndroidTest::class,
+    OfflineServerReachabilityUiTest::class,
     ProjectTransferUiTest::class,
     ProductionTaskUiTest::class,
     SandboxPluginEngineUiTest::class,

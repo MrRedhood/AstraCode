@@ -947,16 +947,16 @@ Requested 2026-12-23. Builds on existing systems without duplication. Status bel
 
 | # | Feature | Status | Acceptance target and implementation notes |
 |---:|---|---|---|
-| 181 | Local HTTP Server | Partial | Host development websites directly on Android. Feature-specific verified evidence pending. |
-| 182 | Local Node.js Server | Partial | Run compatible JavaScript backend applications. Feature-specific verified evidence pending. |
-| 183 | Local Python Server | Partial | Run supported Python backend frameworks. Feature-specific verified evidence pending. |
-| 184 | Local Database Server | Partial | Manage SQLite and compatible database runtimes. Feature-specific verified evidence pending. |
-| 185 | Local WebSocket Server | Open | Develop real-time applications offline. Feature-specific verified evidence pending. |
-| 186 | Mock API Server | Partial | Simulate backend endpoints without internet. Feature-specific verified evidence pending. |
-| 187 | Local Reverse Proxy | Open | Route requests between local services. Feature-specific verified evidence pending. |
-| 188 | Service Orchestrator | Partial | Start and stop multiple dependent services. Feature-specific verified evidence pending. |
-| 189 | Local Object Storage | Open | Simulate file-storage services for development. Feature-specific verified evidence pending. |
-| 190 | Network Condition Simulator | Open | Simulate latency, timeouts and failed requests in test environments. Feature-specific verified evidence pending. |
+| 181 | Local HTTP Server | Implemented | Services → Local servers starts actual bounded local IPv4 loopback static HTTP with selected private eligible source/assets, random session prefix and Host/Origin checks, explicit stop/expiry. No external listener or arbitrary file exposure. Real socket fixture. Candidate exact gates pending. |
+| 182 | Local Node.js Server | Implemented | Same studio reviewed actual installed Node runtime launcher for generated local app plus supported trusted existing Node exported HTTP/Express handler adapter; fixed loopback random prefix/host/origin guard, no package downloads. Actual host process/HTTP fixture. Trusted app can use network outside adapter; not sandbox. Candidate exact gates pending. |
+| 183 | Local Python Server | Implemented | Same studio actual installed Python runtime server and supported trusted existing WSGI/Flask app adapter, fixed loopback host/origin/prefix checks, module registration, no dependencies downloaded. Actual host process HTTP fixture. Compatible runtime/dependency setup required. Candidate exact gates pending. |
+| 184 | Local Database Server | Implemented | Local servers real Android SQLite fixture-backed loopback service with bounded local operations; AstraData local SQLite tools separate. Real Android SQLite server fixture, no arbitrary PostgreSQL/MySQL daemon claim. Candidate exact gates pending. |
+| 185 | Local WebSocket Server | Implemented | Same studio actual WebSocket masked echo and bounded up-to-four shared local broadcast room, serialized writes, private session path and host/origin checks; real two-peer socket exchange. Local authorized clients only. Candidate exact gates pending. |
+| 186 | Mock API Server | Implemented | Same studio actual local HTTP mock API with bounded reviewed fixture responses and typed status/body; no internet or AI. Candidate exact gates pending. |
+| 187 | Local Reverse Proxy | Implemented | Optional fixed reviewed numeric IPv4 loopback upstream reverse proxy with supported bounded HTTP methods, refuses auth/cookie forwarding, redirects/unsupported framing/self-loop; no arbitrary external requests. Candidate exact gates pending. |
+| 188 | Service Orchestrator | Implemented | Actual foreground dependency service group starts selected local loopback workers in dependency order, rollback/stop cleanup and session expiry. No OS-wide arbitrary service orchestration or closed-app guarantee. Candidate exact gates pending. |
+| 189 | Local Object Storage | Implemented | Actual bounded private in-memory local object storage route stores/retrieves/deletes/list keys by scoped session, no production cloud persistence or external network. Candidate exact gates pending. |
+| 190 | Network Condition Simulator | Implemented | Actual local test-network condition simulation of bounded latency, 503 failures and response-free timeout in gateway; real socket timeout fixture. No system-wide network simulation. Candidate exact gates pending. |
 
 ### AstraDebug — Offline testing laboratory
 
@@ -1013,7 +1013,7 @@ Requested 2026-12-23. Builds on existing systems without duplication. Status bel
 | 224 | Database Schema Comparison | Implemented | Compares two selected verified standalone SQLite schemas tables/columns/FKs/index definitions, flags unsupported custom constraints, removed/changed entries and actual additive migration possibilities. No false full SQL dialect comparison. Candidate exact gates pending. |
 | 225 | Migration Script Generator | Implemented | Generates supported additive migration SQL (new tables/nullable columns/simple indexes) from verified schema differences, preview/no-overwrite new artifact and actual apply in existing SQLite copy migration fixture; destructive/unsupported changes review-only. Candidate exact gates pending. |
 | 226 | Database Performance Analyzer | Implemented | Actual SQLite EXPLAIN QUERY PLAN on same verified private copy with validated read-only selected query, bounded plan rows; no synthetic performance timings. Candidate exact gates pending. |
-| 227 | CSV and JSON Editor | Implemented | Visual bounded rectangular CSV and uniform scalar-object JSON grid with escaped CSV and type-preserving number/boolean/null/string roundtrip, editable fields and reviewed safe output; no arbitrary nested JSON/dialect coverage. Candidate exact gates pending. |
+| 227 | CSV and JSON Editor | Implemented | Visual bounded rectangular CSV and uniform scalar-object JSON grid preserves JSON number/boolean/null/string types, can load exact eligible saved project source, preview and separately review fingerprint-bound transactional apply or new-file export. Reset/paste/generate clears source binding. No arbitrary nested JSON/dialect. Candidate exact gates pending. |
 | 228 | Database-to-Code Generator | Implemented | Generate actual Python dataclass plus parameterized local SQLite CRUD for selected supported schema with one primary key, reject reserved/colliding identifiers. Real mandatory Python SQLite insert/read/update/delete fixture with injection-shaped literal correctly bound. No execution in project without user review. Candidate exact gates pending. |
 | 229 | Database Backup Manager | Implemented | Select standalone local DB, validate actual SQLite integrity on private copy, export new file via Android document picker and exact read-back; verified restore to new destination only, never overwrite original. No WAL/live DB snapshot claim. Candidate exact gates pending. |
 | 230 | Synthetic Dataset Builder | Implemented | Same configurable synthetic rules generator creates deterministic typed invented data by seed/schema/ranges, editable grid and reviewed CSV/JSON output. Shared #199, no AI or real-user inputs. Candidate exact gates pending. |
@@ -1104,21 +1104,21 @@ Final AstraCode 1.0.0 scope now includes all 300 numbered features. No intermedi
 
 | # | Feature | Status | Acceptance target and implementation notes |
 |---:|---|---|---|
-| 281 | Multi-Session Terminal | Partial | Run independent terminal sessions with named tabs and split views. Feature-specific verified evidence pending. |
-| 282 | Intelligent Command Completion | Partial | Suggest local commands, paths and supported arguments. Feature-specific verified evidence pending. |
-| 283 | Terminal Command Blocks | Partial | Group commands with their output, duration and exit status. Feature-specific verified evidence pending. |
-| 284 | Terminal Session Recorder | Partial | Record, search, export and replay terminal output locally. Feature-specific verified evidence pending. |
-| 285 | Interactive Terminal Links | Partial | Open file paths, line numbers, local URLs and compiler errors directly. Feature-specific verified evidence pending. |
+| 281 | Multi-Session Terminal | Implemented | Terminal → interactive shell named tab registry maintains up to four independent local PTY wrappers, selects and splits responsive wide/stacked panes, explicit close and workspace cleanup; view identity detach avoids stale pane clearing new attachment. Real Android wrapper/cleanup fixture, actual compatible device Termux bootstrap still required. Candidate exact gates pending. |
+| 282 | Intelligent Command Completion | Implemented | Quick Run offline completion suggests known local commands/arguments and safe selected private directory basename paths, no shell metacharacter/secret/signing/hidden paths, modifies draft only, never executes. Candidate exact gates pending. |
+| 283 | Terminal Command Blocks | Implemented | Terminal History shows actual Quick Run result command/output blocks with observed duration, exit, timeout/truncation, redacted local data, no synthetic outcomes. Existing ANSI/PTY retained. Candidate exact gates pending. |
+| 284 | Terminal Session Recorder | Partial | Supported initial route is present; final feature-specific acceptance refinement and exact regression evidence remain pending. |
+| 285 | Interactive Terminal Links | Partial | Actual Quick Run block links validate private source file paths and line numbers, route via existing checked source jump. No arbitrary external links; local URL and broader compiler/build link integration pending AstraLink. Candidate exact gates pending. |
 
 ### AstraExperience — File manager
 
 | # | Feature | Status | Acceptance target and implementation notes |
 |---:|---|---|---|
-| 286 | Dual-Pane File Manager | Partial | Move and copy files between two directory views. Feature-specific verified evidence pending. |
-| 287 | Intelligent File Nesting | Partial | Group related source, configuration and generated files. Feature-specific verified evidence pending. |
-| 288 | Virtual Archive Explorer | Partial | Browse ZIP, TAR, APK, JAR and other supported archives without fully extracting them. Feature-specific verified evidence pending. |
-| 289 | Batch File Operations | Partial | Rename, move, copy and organize multiple files with a preview. Feature-specific verified evidence pending. |
-| 290 | File Association Manager | Partial | Choose internal viewers and editors for different file types. Feature-specific verified evidence pending. |
+| 286 | Dual-Pane File Manager | Implemented | Explorer create menu → Dual-pane file manager opens independent directory views wide or stacked, selection and explicit copy/move source-to-target preview through existing guarded workspace bulk operation, no hidden mutation. Actual Android storage fixture. Candidate exact gates pending. |
+| 287 | Intelligent File Nesting | Implemented | Same advanced explorer optional visual related-file nesting by known source/config/generated naming relationships, preserves actual file paths and independent normal navigation; no filesystem rearrangement. Candidate exact gates pending. |
+| 288 | Virtual Archive Explorer | Implemented | Same explorer virtual archive browser inspects bounded ZIP/APK/AAB/JAR/AAR and supported TAR/TGZ without whole extraction, validates safe paths/headers/checksum/no links/PAX and exact preview SHA; read-only. Real JVM archive/traversal and Android file fixture. Candidate exact gates pending. |
+| 289 | Batch File Operations | Partial | Same explorer cross-pane batch copy/move selected exact paths, reviews target and delegates existing safe operations; batch rename/organizing expansion still pending. Candidate exact gates pending. |
+| 290 | File Association Manager | Implemented | Per-workspace remembered supported extension internal archive/text/properties/default association applies to actual file explorer and workspace tree open routing. No arbitrary external app execution, preserves original ZIP action by default. Real Android settings/storage fixture. Candidate exact gates pending. |
 
 ### AstraExperience — Settings
 

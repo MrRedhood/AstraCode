@@ -218,7 +218,8 @@ internal fun ConsoleText(output: String, modifier: Modifier = Modifier) {
 internal fun TerminalWindow(workspace: String, directory: String, shell: String, privateWorkspace: Boolean,
     command: String, edit: (String) -> Unit, output: String, clear: () -> Unit,
     busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit, terminal: EmbeddedTerminal, interactive: Boolean,
-    design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions(),botReceipt:TerminalBotReceipt?=null) {
+    design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions(),botReceipt:TerminalBotReceipt?=null,
+    blocks:TerminalRecordBook?=null,openTerminalLink:((String,Int)->Unit)?=null) {
     val shortcutContext=LocalContext.current
     var page by remember { mutableIntStateOf(if (interactive) 3 else 0) }
     var history by remember { mutableStateOf(emptyList<String>()) }
@@ -282,15 +283,16 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                         Text(line,Modifier.fillMaxWidth().clickable(enabled = !busy) { edit(line); page = 0 }.padding(10.dp),
                             fontFamily = FontFamily.Monospace)
                     }
+                    blocks?.let { TerminalBlocksPanel(it,busy,openTerminalLink) }
                 }
                 3 -> {
-                    LaunchedEffect(terminal) { if (terminal.session == null) terminal.start(directory, options.terminalScrollback) }
-                    TerminalPane(terminal, directory, Modifier.fillMaxWidth().weight(1f), options)
+                    TerminalMultiplexerPane(terminal, directory, Modifier.fillMaxWidth().weight(1f), options)
                 }
                 2 -> ConsoleText(buildLog.ifBlank { "No build output yet" },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                 else -> {
                     ConsoleText(output.ifEmpty { "$ " },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    TerminalCompletionRow(terminal,directory,command,edit,busy || reviewing)
                     if (!typing || !reviewing) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (label in listOf("ls -la","pwd","git status","npm run dev","npm run build","npm test","./gradlew tasks")) {

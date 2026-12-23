@@ -1229,6 +1229,7 @@ private fun FileManagementScreen(
     val editorPreferences = remember(context) {
         context.getSharedPreferences("astracode_editor_preferences", Context.MODE_PRIVATE)
     }
+    val fileAssociations=remember(editorPreferences,activeWorkspaceId){WorkspaceFileAssociations(editorPreferences,activeWorkspaceId)}
     val lspPreferences = remember(context) {
         context.getSharedPreferences("astracode_lsp_preferences", Context.MODE_PRIVATE)
     }
@@ -1412,13 +1413,14 @@ private fun FileManagementScreen(
     var buildDiagnostics by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildDiagnostic>()) }
     var buildArtifacts by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildArtifact>()) }
     val embeddedTerminal = remember(terminalWorkspaceRoot) { EmbeddedTerminal(context, terminalWorkspaceRoot) }
-    androidx.compose.runtime.DisposableEffect(embeddedTerminal) { onDispose { embeddedTerminal.close() } }
+    androidx.compose.runtime.DisposableEffect(embeddedTerminal) { onDispose { embeddedTerminal.closeWorkspace() } }
     var interactiveTerminal by remember(storage) { mutableStateOf(true) }
     var terminalCommand by remember(storage) { mutableStateOf("pwd") }
     var terminalWorkingDirectory by remember(terminalWorkspaceRoot) {
         mutableStateOf(terminalWorkspaceRoot.absolutePath)
     }
     var terminalOutput by remember(storage) { mutableStateOf("") }
+    val terminalBlocks = remember(storage) { TerminalRecordBook() }
     var terminalBusy by remember(storage) { mutableStateOf(false) }
     var terminalBotReceipt by remember(storage){mutableStateOf<TerminalBotReceipt?>(null)}
     var firstDirtyAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
@@ -1458,6 +1460,8 @@ private fun FileManagementScreen(
     var selectionMode by remember(storage) { mutableStateOf(false) }
     var selectedPaths by remember(storage) { mutableStateOf(emptySet<String>()) }
     var bulkActionKind by remember(storage) { mutableStateOf<String?>(null) }
+    var showAdvancedFiles by remember(storage){mutableStateOf(false)}
+    var archiveBrowsePath by remember(storage){mutableStateOf<String?>(null)}
     var bulkInput by remember(storage) { mutableStateOf("") }
     var pendingNavigation by remember(storage) { mutableStateOf<(() -> Unit)?>(null) }
     var showDiscardDialog by remember(storage) { mutableStateOf(false) }
@@ -2458,6 +2462,7 @@ private fun FileManagementScreen(
 
         val requestedStorage = storage
         val workingDirectory = File(terminalWorkingDirectory)
+        val recordThisTerminalBlock=terminalBlocks.recording
         terminalBusy = true
         scope.launch {
             val result = runCatchingCancellable {
@@ -2477,6 +2482,7 @@ private fun FileManagementScreen(
                 }
             }
             if (storage === requestedStorage) {
+                runCatching { result.getOrNull()?.let { terminalBlocks.add(localCommandBlock(it,recordThisTerminalBlock,terminalWorkspaceRoot)) } }
                 val observed=result.fold(onSuccess={value->if(value.timedOut)TerminalBotOutcome.Timeout else if(value.exitCode==0)TerminalBotOutcome.ExitOk else TerminalBotOutcome.ExitError},onFailure={TerminalBotOutcome.ExecutionError})
                 terminalBotReceipt=TerminalBotReceipt(observed,android.os.SystemClock.elapsedRealtime())
                 val output = result.fold(
@@ -3811,10 +3817,14 @@ private fun FileManagementScreen(
                         refreshKey++
                     }
                     FileEntryType.FILE -> {
-                        if (selected.name.endsWith(".zip", ignoreCase = true)) {
-                            showOperationDialog(selected, "extract")
-                        } else {
-                            openFile(selected.path, selected.sizeBytes)
+                        when(fileAssociations.get(selected.name)){
+                            LocalFileAssociation.ARCHIVE -> archiveBrowsePath=selected.path
+                            LocalFileAssociation.PROPERTIES -> inspectorEntry=selected
+                            LocalFileAssociation.TEXT -> openFile(selected.path, selected.sizeBytes)
+                            LocalFileAssociation.DEFAULT -> {
+                                if(selected.name.endsWith(".zip",ignoreCase=true))showOperationDialog(selected,"extract")
+                                else openFile(selected.path,selected.sizeBytes)
+                            }
                         }
                     }
                     FileEntryType.SYMBOLIC_LINK -> notify("Symbolic links are not opened from the workspace.")
@@ -3856,12 +3866,14 @@ private fun FileManagementScreen(
                 refreshKey++
             }
             FileEntryType.FILE -> {
-                if (selected.name.endsWith(".zip", ignoreCase = true)) {
-                    openedFile = null
-                    showOperationDialog(selected, "extract")
-                } else {
-                    if (returnToEditor) activeMainScreen = Screen.Editor
-                    openFile(selected.path, selected.sizeBytes)
+                when(fileAssociations.get(selected.name)){
+                    LocalFileAssociation.ARCHIVE -> {openedFile=null;archiveBrowsePath=selected.path}
+                    LocalFileAssociation.PROPERTIES -> {openedFile=null;inspectorEntry=selected}
+                    LocalFileAssociation.TEXT -> {if(returnToEditor)activeMainScreen=Screen.Editor;openFile(selected.path,selected.sizeBytes)}
+                    LocalFileAssociation.DEFAULT -> {
+                        if(selected.name.endsWith(".zip",ignoreCase=true)) {openedFile=null;showOperationDialog(selected,"extract")}
+                        else {if(returnToEditor)activeMainScreen=Screen.Editor;openFile(selected.path,selected.sizeBytes)}
+                    }
                 }
             }
             FileEntryType.SYMBOLIC_LINK -> notify("Symbolic links are not opened from the workspace.")
@@ -4165,7 +4177,7 @@ private fun FileManagementScreen(
         pendingDeleteWorkspaceEntry != null || showDiscardDialog || showEditorTabDiscardDialog ||
         showWorkspaceManager || showSavedDocuments || showWorkspaceSafety ||
         inspectorEntry != null || showLspHoverDialog || showLspReferencesDialog || showLspConfigureDialog ||
-        bulkActionKind != null || bulkActionInProgress ||
+        bulkActionKind != null || bulkActionInProgress || showAdvancedFiles || archiveBrowsePath != null ||
         showAiWorkspacePlanner || showAiChat || showTerminalPanel || showBuildPanel
     val canNavigateBack = inspectorEntry != null || openedFile != null || selectedDocument != null ||
         activeMainScreen != Screen.Editor || screenBackStack.isNotEmpty() || currentDirectory.isNotEmpty() || selectionMode
@@ -4732,6 +4744,7 @@ private fun FileManagementScreen(
                                     else -> ""
                                 }
                             },
+                            onOpenAdvancedFiles={showAdvancedFiles=true},
                             onOpenEntry = ::openWorkspaceEntry,
                             onInspectEntry = { inspectExplorerItem(it, false) },
                             onLongPressEntry = { inspectExplorerItem(it, true) },
@@ -6355,6 +6368,14 @@ private fun FileManagementScreen(
     }
 
 
+    if(showAdvancedFiles) AdvancedWorkspaceFiles(storage,currentDirectory,fileAssociations,uiOptions.explorerDotfiles,
+        onOpen={path->showAdvancedFiles=false;openWorkspaceEntry(path)},
+        onProperties={path->showAdvancedFiles=false;inspectExplorerItem(path,false)},
+        onBrowse={path->showAdvancedFiles=false;archiveBrowsePath=path},
+        onBatch={paths,dest,kind->showAdvancedFiles=false;selectedPaths=paths;selectionMode=true;bulkInput=dest;bulkActionKind=kind},
+        onDismiss={showAdvancedFiles=false})
+    archiveBrowsePath?.let{path->VirtualArchiveBrowser(storage,path){archiveBrowsePath=null}}
+
     bulkActionKind?.let { kind ->
         if (kind == "zip") {
             CreateZipModal(
@@ -6875,9 +6896,10 @@ private fun FileManagementScreen(
             AstraScreenDesign(designStore[DesignScreen.Terminal]) { TerminalWindow(workspaceDisplayName, terminalWorkingDirectory,
                 terminalRunner.getOrNull()?.shellDescription ?: "unavailable", storage is FileManagementSystem,
                 terminalCommand, { terminalSource = null; terminalCommand = it;terminalBotReceipt=null },
-                terminalOutput, { terminalOutput = "";terminalBotReceipt=null }, terminalBusy, terminalSource != null,
+                terminalOutput, { terminalOutput = "";terminalBotReceipt=null;terminalBlocks.clear() }, terminalBusy, terminalSource != null,
                 ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
-                design = designStore[DesignScreen.Terminal], options = uiOptions,botReceipt=terminalBotReceipt) }
+                design = designStore[DesignScreen.Terminal], options = uiOptions,botReceipt=terminalBotReceipt,
+                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && isAiWorkspaceTextFile(path) && !isSigningMaterial(path) && runCatching{ WorkspaceSafety.validatePath(path)==path }.getOrDefault(false)){closeTerminal();pendingSourceJump=SourceJump(path,line)}}) }
         }
 
     }

@@ -129,6 +129,7 @@ internal fun FilesScreen(
     design: ScreenDesign = ScreenDesign(DesignScreen.Explorer),
     defaultOrder: FileOrder = FileOrder.DEFAULT,
     showDotfiles: Boolean = true,
+    onOpenAdvancedFiles: (() -> Unit)? = null,
 ) {
     var order by remember(revision.first, defaultOrder) { mutableStateOf(defaultOrder) }
     var orderMenu by remember { mutableStateOf(false) }
@@ -206,6 +207,7 @@ internal fun FilesScreen(
                             }),
                         )
                     }
+                    if(onOpenAdvancedFiles!=null)DropdownMenuItem(text={Text("Dual-pane file manager")},onClick={createMenuExpanded=false;onOpenAdvancedFiles()},modifier=Modifier.testTag("workspace-dual-pane-files"))
                 }
             }
         }

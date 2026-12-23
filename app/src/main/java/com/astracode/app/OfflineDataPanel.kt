@@ -184,7 +184,7 @@ internal fun Bench.offlineDataPage(){
                 schema?.let{OfflineRelationshipGraph(it)}
                 OutlinedTextField(query,{query=it.take(2000)},label={Text("Read-only SQL SELECT")},modifier=Modifier.fillMaxWidth(),enabled=available)
                 OutlinedTextField(argument,{argument=it.take(512)},label={Text("Optional single ? argument")},enabled=available)
-                Note("One saved table, simple projection, optional literal ? comparison and order, LIMIT up to 100. Example: SELECT id,name FROM items WHERE id = ?")
+                Note("One saved table, simple projection, optional literal ? comparison and order, LIMIT up to 100. Example: SELECT id,name FROM items WHERE id = ?. For supported writes/DDL use Services → SQLite migrations on a separate copy.")
                 listOf(false,true).forEach{plan->
                     button(if(plan)"Explain query plan" else "Run read-only query",available&&source!=null){
                         val a=source!!;val sql=query;val arg=argument
@@ -200,7 +200,7 @@ internal fun Bench.offlineDataPage(){
                     }
                 }
                 queryGrid?.let{OfflineDataGridPreview(it)}
-                button("Verify and export database backup",available&&source!=null){
+                button("Verify backup or restore snapshot",available&&source!=null){
                     val a=source!!
                     action("Verify local SQLite backup"){
                         withContext(Dispatchers.IO){verifyOfflineDatabaseBackup(context.cacheDir,a)}
@@ -208,7 +208,7 @@ internal fun Bench.offlineDataPage(){
                         "Verified standalone SQLite snapshot; select a new destination."
                     }
                 }
-                outputDb?.let{bytes->button("Export verified copy",available){export=bytes;exporter.launch("astra-data-backup.db")}}
+                outputDb?.let{bytes->button("Export verified backup / restored copy",available){export=bytes;exporter.launch("astra-data-backup.db")}}
             }
             TextButton({source=null;alternate=null;sourceUri=null;alternateUri=null;schema=null;queryGrid=null;comparison=null;outputDb=null},enabled=available){Text("Clear selected databases and results")}
         }
@@ -238,7 +238,14 @@ private fun OfflineRelationshipDiagram(schema:OfflineDbSchema){
                         val mid=(sy+ty)/2;val mx=(sx+tx)/2
                         drawLine(color,Offset(sx,sy),Offset(mx,mid),2.dp.toPx())
                         drawLine(color,Offset(mx,mid),Offset(tx,ty),2.dp.toPx())
-                        drawCircle(color,4.dp.toPx(),Offset((mx+tx)/2,(mid+ty)/2))
+                        val px=(mx+tx)/2;val py=(mid+ty)/2
+                        val dx=tx-mx;val dy=ty-mid
+                        val length=kotlin.math.sqrt(dx*dx+dy*dy)
+                        if(length>0f){
+                            val ux=dx/length;val uy=dy/length;val size=8.dp.toPx()
+                            drawLine(color,Offset(px,py),Offset(px-ux*size-uy*size/2,py-uy*size+ux*size/2),2.dp.toPx())
+                            drawLine(color,Offset(px,py),Offset(px-ux*size+uy*size/2,py-uy*size-ux*size/2),2.dp.toPx())
+                        }
                     }
                 }
             }
@@ -288,13 +295,25 @@ private fun Bench.offlineDatasetPage(){
     var grid by remember(run.workspace){mutableStateOf<OfflineDbGrid?>(null)}
     var rowIndex by remember(run.workspace){mutableStateOf(0)}
     var colIndex by remember(run.workspace){mutableStateOf(0)}
-    choices(listOf("CSV","JSON"),format){format=it}
+    var originalPath by remember(run.workspace){mutableStateOf("")}
+    var originalText by remember(run.workspace){mutableStateOf("")}
+    choices(listOf("CSV","JSON"),format){format=it;originalPath="";originalText=""}
+    input("dataInputPath","Saved project CSV or JSON path")
+    task("Load saved local dataset",get("dataInputPath").endsWith(".csv")||get("dataInputPath").endsWith(".json")){
+        val path=get("dataInputPath")
+        authorize(ChatTool.READ,"Open selected local dataset only: "+path)
+        val saved=withContext(Dispatchers.IO){requireNotNull(projectText(storage,path)){"Saved dataset unavailable."}}
+        val kind=if(path.endsWith(".csv")) "CSV" else "JSON"
+        val parsed=withContext(Dispatchers.Default){if(kind=="CSV")offlineCsv(saved) else offlineJsonGrid(saved)}
+        originalPath=path;originalText=saved;format=kind;grid=parsed;rowIndex=0;colIndex=0;raw=""
+        "Loaded private saved dataset into a local editable draft."
+    }
     OutlinedTextField(raw,{raw=it.take(64000)},label={Text("Paste data")},modifier=Modifier.fillMaxWidth(),maxLines=5,enabled=idle)
     button("Load editable table",raw.isNotBlank()){
-        try{grid=if(format=="CSV")offlineCsv(raw)else offlineJsonGrid(raw);rowIndex=0;colIndex=0;raw="";report="Loaded editable local dataset."}
+        try{grid=if(format=="CSV")offlineCsv(raw)else offlineJsonGrid(raw);rowIndex=0;colIndex=0;raw="";originalPath="";originalText="";report="Loaded editable local dataset."}
         catch(_:Exception){report="Invalid or unsupported table. Use uniform scalar-valued objects or rectangular CSV, up to 200 rows."}
     }
-    OfflineSyntheticRulePanel(run.workspace,idle){generated->grid=generated;rowIndex=0;colIndex=0}
+    OfflineSyntheticRulePanel(run.workspace,idle){generated->grid=generated;rowIndex=0;colIndex=0;originalPath="";originalText=""}
     grid?.let{g->
         OfflineDataGridPreview(g)
         if(g.rows.isNotEmpty()){
@@ -316,6 +335,21 @@ private fun Bench.offlineDatasetPage(){
             }
         }
         TextButton({grid=g.copy(rows=g.rows+listOf(List(g.columns.size){""}),jsonKinds=g.jsonKinds?.plus(listOf(List(g.columns.size){OfflineCellKind.STRING})));rowIndex=g.rows.size},enabled=idle&&g.rows.size<200){Text("Add draft row")}
+        if(originalPath.isNotBlank()){
+            Note("Editing saved file draft: "+originalPath+". Apply uses current exact original fingerprint, reviewed diff and recoverable transaction.")
+            task("Review and apply saved dataset edits"){
+                val path=originalPath;val before=originalText
+                val body=if(format=="CSV")offlineCsvText(g) else offlineJsonText(g)
+                require(body.length<=64000)
+                require(projectText(storage,path)==before){"Saved dataset changed. Reload before applying."}
+                val change=Revision(path,before,body)
+                check(gate.review("Apply one dataset file?",change.diff()+"\nSource SHA "+contentId(before.toByteArray())+"\nNew SHA "+contentId(body.toByteArray()),"Apply reviewed edit"))
+                require(projectText(storage,path)==before){"Source changed after review."}
+                checkpoint();applyBatch(listOf(change),true)
+                originalText=body
+                "Applied one reviewed dataset edit; use Source history for recovery."
+            }
+        }
         input("dataExportPath","New dataset path (.csv or .json)")
         task("Review and save dataset",get("dataExportPath").let{if(format=="CSV")it.endsWith(".csv")else it.endsWith(".json")}){
             val path=get("dataExportPath");val body=if(format=="CSV")offlineCsvText(g)else offlineJsonText(g)
@@ -324,6 +358,6 @@ private fun Bench.offlineDatasetPage(){
             makeFiles(mapOf(path to body))
             "Saved new local dataset."
         }
-        TextButton({grid=null;raw=""},enabled=idle){Text("Discard in-memory dataset")}
+        TextButton({grid=null;raw="";originalPath="";originalText=""},enabled=idle){Text("Discard in-memory dataset")}
     }
 }

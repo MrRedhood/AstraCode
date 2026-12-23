@@ -29,6 +29,11 @@ internal class EmbeddedTerminal(context: Context, root: File) :
     TerminalSessionClient, TerminalViewClient {
     private val workspace = root.canonicalFile
     private val app = context.applicationContext
+    private val workspaceGroup = lazy { TerminalWorkspaceSessions(this) }
+    val workspaceSessions get() = workspaceGroup.value
+    fun newSibling() = EmbeddedTerminal(app, workspace)
+    fun closeWorkspace() { if (workspaceGroup.isInitialized()) workspaceGroup.value.closeAll() else close() }
+    fun completionNames(directory:String) = terminalCompletionNames(workspace,directory)
     private var fontPixels = 0
     private var preferencePixels = 0
     private var view: TerminalView? = null
@@ -73,7 +78,7 @@ internal class EmbeddedTerminal(context: Context, root: File) :
         fontPixels = pixels
         target.setTextSize(fontPixels)
     }
-    fun detach() { view = null }
+    fun detach(target:TerminalView?=null) { if(target==null || view===target)view = null }
     fun close() {
         detach()
         session?.takeIf { it.pid > 0 }?.finishIfRunning()
@@ -144,8 +149,8 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
             key(active) {
                 AndroidView(factory = { ctx -> TerminalView(ctx, null).also { terminal.attach(it,active) } },
                     modifier = Modifier.fillMaxWidth().weight(1f).background(Color.Black).testTag("embedded-terminal"),
+                    onRelease = { terminal.detach(it) },
                     update = { terminal.applyTextPreference(it, textPixels) })
-                DisposableEffect(active) { onDispose { terminal.detach() } }
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 if (terminal.ended) TextButton({ terminal.start(directory) }) { Text("Restart") }
