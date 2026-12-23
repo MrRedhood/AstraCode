@@ -49,10 +49,17 @@ class RemoteDevelopmentTest{
             val work=File(home,".astracode-workspaces/workspace").apply{mkdirs()}
             File(work,".astra-ready").writeText("")
             val started=exec(home,remoteSessionStart(target));assertEquals(started.second,0,started.first)
-            assertEquals(0,exec(home,remoteSessionStart(target)).first)
+            assertTrue(started.second.contains("ASTRA_SESSION_READY new"))
             val sent=exec(home,remoteSessionSend(target,"echo ASTRA_TMUX_FIXTURE"));assertEquals(sent.second,0,sent.first)
             var actual=""
             for(i in 0..30){actual=exec(home,remoteSessionCapture(target)).second;if(actual.lineSequence().any{it.trim()=="ASTRA_TMUX_FIXTURE"})break;Thread.sleep(100)}
+            assertTrue(actual,actual.lineSequence().any{it.trim()=="ASTRA_TMUX_FIXTURE"})
+            val reconnect=exec(home,remoteSessionStart(target));assertEquals(reconnect.second,0,reconnect.first)
+            assertTrue(reconnect.second.contains("ASTRA_SESSION_READY existing"))
+            assertTrue(exec(home,remoteSessionCapture(target)).second.lineSequence().any{it.trim()=="ASTRA_TMUX_FIXTURE"})
+            val second=exec(home,remoteSessionSend(target,"echo ASTRA_TMUX_RECONNECTED"));assertEquals(second.second,0,second.first)
+            for(i in 0..30){actual=exec(home,remoteSessionCapture(target)).second;if(actual.lineSequence().any{it.trim()=="ASTRA_TMUX_RECONNECTED"})break;Thread.sleep(100)}
+            assertTrue(actual,actual.lineSequence().any{it.trim()=="ASTRA_TMUX_RECONNECTED"})
             assertTrue(actual,actual.lineSequence().any{it.trim()=="ASTRA_TMUX_FIXTURE"})
             assertEquals(0,exec(home,remoteSessionStop(target)).first)
             assertNotEquals(0,exec(home,remoteSessionCapture(target)).first)

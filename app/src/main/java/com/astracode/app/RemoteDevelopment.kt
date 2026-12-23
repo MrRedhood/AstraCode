@@ -104,11 +104,39 @@ printf 'ASTRA_SOURCE_SAVED %s\n' '$nextHash'
 """
 }
 internal fun remoteSessionStart(target:RemoteDevTarget):String=remoteWorkspaceGuard(target,false)+"""
+test ! -L .astra-session.lock
+exec 9>.astra-session.lock
+flock -w 8 -x 9
 if ! tmux has-session -t ${shellQuote("="+target.session)} 2>/dev/null; then
-    tmux new-session -d -s ${shellQuote(target.session)} -c "${'$'}work"
+    # Wait for the actual new interactive shell prompt, not merely session existence.
+    # Explicit clean POSIX shell avoids startup-profile races and unexpected login commands.
+    ready="ASTRA_READY_${'$'}(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+    printf '%s\n' "${'$'}ready" | grep -Eq '^ASTRA_READY_[0-9a-f]{16}$'
+    ids=${'$'}(tmux new-session -d -P -F '#{session_id} #{pane_id}' -s ${shellQuote(target.session)} -c "${'$'}work" env ENV=/dev/null "PS1=${'$'}ready > " /bin/sh -i 9>&-)
+    set -- ${'$'}ids
+    test "${'$'}#" -eq 2
+    session_id="${'$'}1"
+    pane_id="${'$'}2"
+    printf '%s\n' "${'$'}session_id" | grep -Eq '^\${'$'}[0-9]+$'
+    printf '%s\n' "${'$'}pane_id" | grep -Eq '^%[0-9]+$'
+    # Only an exact session ID returned by this creation may be cleaned up.
+    trap 'tmux kill-session -t "${'$'}session_id" 2>/dev/null || true' EXIT
+    n=0
+    while test "${'$'}n" -lt 70; do
+        if tmux capture-pane -p -t "${'$'}pane_id" | grep -Fq "${'$'}ready >"; then
+            trap - EXIT
+            printf 'ASTRA_SESSION_READY new\n'
+            exit 0
+        fi
+        n=${'$'}((n + 1))
+        sleep 0.1
+    done
+    printf 'New remote shell did not display its ready prompt\n' >&2
+    exit 1
 fi
+# Existing session is never restarted or probed by sending commands.
 tmux has-session -t ${shellQuote("="+target.session)}
-printf 'ASTRA_SESSION_READY\n'
+printf 'ASTRA_SESSION_READY existing\n'
 """
 internal fun remoteSessionCapture(target:RemoteDevTarget):String=remoteWorkspaceGuard(target,false)+
     "tmux capture-pane -p -S -120 -t "+shellQuote("="+target.session+":0.0")

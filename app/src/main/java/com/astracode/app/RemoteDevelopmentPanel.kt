@@ -75,7 +75,7 @@ internal fun Bench.remoteDevelopmentPage(){
         }
     }
     SectionHeading("Persistent SSH terminal")
-    Note("tmux session "+target.session+" lives remotely after disconnect. Commands sent as exact text into first pane plus Enter; a successful send does not mean the remote command succeeded. Refresh pane to inspect output. Never automatically resends on interruption.")
+    Note("tmux session "+target.session+" lives remotely after disconnect. New sessions start a clean interactive POSIX shell and wait for its visible prompt; existing sessions are not restarted or probed. Commands sent as exact text into first pane plus Enter; a successful send does not mean the remote command succeeded. Refresh pane to inspect output. Never automatically resends on interruption.")
     task("Review start or reconnect terminal"){
         check(gate.review("Start or reconnect remote terminal?",target.label+"\nSession "+target.session+" · start only if absent, preserve existing session.","Connect"))
         val result=command(target.ssh(remoteSessionStart(target)),privateOutput=true)
