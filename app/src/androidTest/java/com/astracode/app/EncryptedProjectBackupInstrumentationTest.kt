@@ -27,7 +27,7 @@ class EncryptedProjectBackupInstrumentationTest {
                 assertArrayEquals(byteArrayOf(1, 0, -1), storage.readBytes("restored/Project.bin"))
             }
         } finally {
-            pass.fill(0)
+            pass.fill('\u0000')
             root.toFile().deleteRecursively()
         }
     }

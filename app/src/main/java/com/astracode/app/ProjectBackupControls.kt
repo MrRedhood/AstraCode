@@ -95,7 +95,7 @@ internal fun ProjectBackupControls(run: DevelopmentRun, owner: CoroutineScope) {
                                 require(verified.contentEquals(backup.encrypted)) { "Backup read-back failed. Do not rely on this document." }
                                 "Verified encrypted backup: ${backup.files} files; ${backup.skipped} excluded entries."
                             }
-                        } finally { secretChars.fill(0) }
+                        } finally { secretChars.fill('\u0000') }
                     }
                 }
             }, enabled = password.length >= 12 && (if (restoring) validFolder else password == repeated)) {
