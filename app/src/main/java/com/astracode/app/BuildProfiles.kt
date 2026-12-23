@@ -79,7 +79,7 @@ internal suspend fun DevelopmentRun.recordedBuild(cfg:Map<String,String>,reprodu
     val sources = withContext(Dispatchers.IO) { projectSources(storage).filterKeys { it !in setOf("astra-build-receipt.json","astra-build-provenance.dsse.json") } }
     val old = withContext(Dispatchers.IO) { records.read("build-record") }
     val path = checkedOutput(cfg.getValue("output"))
-    val configured = cfg + benchSettings.filterKeys { it in setOf(ENV_PROFILE_KEY,ENV_ACTIVE_KEY) }
+    val configured = benchSettings.filterKeys { it in setOf(ENV_PROFILE_KEY,ENV_ACTIVE_KEY) } + cfg
     val script = envScript(configured) + "set -e\n" + cfg.getValue("compile") + "\n" + cfg.getValue("verify")
     val tools = command(envScript(configured)+VERSION_CHECK)
     check(tools.ok) { tools.text }
@@ -107,62 +107,103 @@ internal suspend fun DevelopmentRun.recordedBuild(cfg:Map<String,String>,reprodu
     return compareRecords(old,current) + "\n" + JSONObject(current).toString(2)
 }
 
-// A tar stream carries only explicitly reviewed files. The returned stream is the requested artifact.
-internal fun workerScript(host:String,image:String,engine:String,paths:List<String>,script:String,output:String,receipt:String):String {
-    require(host.isNotEmpty() || image.isNotEmpty()) { "Set a trusted SSH worker or a local container image" }
-    require(host.isEmpty() || Regex("""(?:[A-Za-z0-9_][\w.-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*""").matches(host))
-    require(engine in setOf("docker","podman"))
-    require(image.isEmpty() || image.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9./_:@-]{0,240}")))
+// Transfer a reviewed snapshot, receive an explicitly bounded digest-framed artifact.
+internal fun workerScript(host:String,image:String,engine:String,paths:List<String>,script:String,output:String,receipt:String,stageRoot:String?=null):String {
+    val worker=BuildWorkerDestination(host,image,engine)
     require(paths.isNotEmpty() && paths.size <= 2000 && paths.sumOf { it.length } < 60000)
     require(script.isNotBlank() && script.length <= 4000 && cleaned(script)==script)
     require(receipt.matches(Regex("[a-f0-9]{12}")))
-    val destination = "build/astracode/worker-$receipt-"+checkedOutput(output).substringAfterLast('/')
-    val archive = paths.joinToString(" ") { path ->
-        require(path.matches(Regex("[a-zA-Z0-9_./ @+-]+")) && path.split('/').none { it==".." || it.startsWith(".") && it!=".gitignore" })
-        shellQuote("./$path")
-    }
+    val checked=checkedOutput(output)
+    val destination = "build/astracode/worker-$receipt-"+checked.substringAfterLast('/')
+    val archive = paths.joinToString(" ") { path -> shellQuote("./"+remoteDevPath(path)) }
+    val d='$'
     val job = """set -eu
-work=$(mktemp -d)
-trap 'rm -rf "${'$'}work"' EXIT
-cd "${'$'}work"
+work=${d}(mktemp -d)
+trap 'rm -rf "${d}work"' EXIT
+cd "${d}work"
 tar -xf -
+versions=${d}( (set +u; $VERSION_CHECK) 2>&1 | head -100 | head -c 8192 | base64 | tr -d '\n')
 sh -ec ${shellQuote(script)} >&2
-test -s '$output'
-cat '$output'"""
-    val action = if (image.isEmpty()) "sh -c " + shellQuote(job) else
-        "$engine run --rm -i --cap-drop=ALL --security-opt=no-new-privileges --entrypoint sh $image -c " + shellQuote(job)
-    val transport = if (host.isEmpty()) action else
-        "ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 $host " + shellQuote(action)
+test -s ${shellQuote(checked)}
+test ! -L ${shellQuote(checked)}
+test "${d}(realpath -e -- ${shellQuote(checked)})" = "${d}work/$checked"
+test "${d}(wc -c < ${shellQuote(checked)})" -le 134217728
+sha256sum -- ${shellQuote(checked)} | cut -d ' ' -f 1
+printf '%s\n' "${d}versions"
+cat -- ${shellQuote(checked)}"""
+    val transport=worker.command(job)
+    val tarRoot=stageRoot?.let{"-C "+shellQuote(it)+" "}.orEmpty()
     return """set -eo pipefail
+umask 077
+test ! -L build
+test ! -L build/astracode
 mkdir -p build/astracode
-temp=$(mktemp build/astracode/run-XXXXXXXX)
-trap 'rm -f "${'$'}temp"' EXIT
-tar -cf - $archive | $transport > "${'$'}temp"
-test -s "${'$'}temp"
-mv "${'$'}temp" '$destination'
-sha256sum '$destination'"""
+frame=${d}(mktemp build/astracode/frame-XXXXXXXX)
+temp=${d}(mktemp build/astracode/run-XXXXXXXX)
+trap 'rm -f -- "${d}frame" "${d}temp"' EXIT
+tar -cf - ${tarRoot}$archive | $transport | head -c 134234112 > "${d}frame"
+hash=${d}(head -c 65 "${d}frame")
+versions=${d}(head -c 11066 "${d}frame" | sed -n '2p')
+printf '%s\n' "${d}hash" | grep -Eq '^[a-f0-9]{64}$'
+test "${d}(printf '%s' "${d}versions" | wc -c)" -le 11000
+tail -n +3 "${d}frame" > "${d}temp"
+test -s "${d}temp"
+test "${d}(wc -c < "${d}temp")" -le 134217728
+test "${d}(sha256sum -- "${d}temp" | cut -d ' ' -f 1)" = "${d}hash"
+ln -- "${d}temp" ${shellQuote(destination)}
+printf 'ASTRA_WORKER_ARTIFACT %s %s\n' ${shellQuote(destination)} "${d}hash"
+printf 'ASTRA_WORKER_TOOLCHAIN %s\n' "${d}versions"
+"""
 }
 
 internal suspend fun DevelopmentRun.runWorker(cfg:Map<String,String>):String {
-    val root = projectRoot()
-    val host = cfg["host"].orEmpty().trim()
-    val image = cfg["image"].orEmpty().trim()
-    val files = withContext(Dispatchers.IO) {
-        val chosen = projectSources(storage).keys.filter { !it.startsWith(".") && !it.contains("/.") &&
-            it.substringAfterLast('/') !in setOf("google-services.json","gradle.properties.private","service-account.json") }.toMutableList()
-        for (wrapper in listOf("gradlew","gradle/wrapper/gradle-wrapper.jar","android/gradlew","android/gradle/wrapper/gradle-wrapper.jar")) {
-            if (File(root,wrapper).isFile) chosen.add(wrapper)
-        }
-        chosen.filter { val f = File(root,it); f.canonicalFile == f && f.isFile }.distinct()
+    val root=projectRoot()
+    val worker=BuildWorkerDestination(cfg["host"].orEmpty().trim(),cfg["image"].orEmpty().trim(),cfg["engine"] ?: "podman")
+    val script=cfg.getValue("compile")+"\n"+cfg.getValue("verify")
+    val output=checkedOutput(cfg.getValue("output"))
+    val sources=withContext(Dispatchers.IO){
+        projectSources(storage).filterKeys{runCatching{remoteDevPath(it)}.isSuccess && it !in setOf("astra-build-receipt.json","astra-build-provenance.dsse.json")}
     }
-    val cmd = workerScript(host,image,cfg["engine"] ?: "podman",files,cfg.getValue("compile")+"\n"+cfg.getValue("verify"),
-        cfg.getValue("output"),java.util.UUID.randomUUID().toString().replace("-","").take(12))
-    require(gate.review("Send ${files.size} files to ${host.ifEmpty { "local container" }}?",
-        "Use a trusted disposable worker. Build scripts can access the worker and network. Review files for secrets. Binary assets other than the wrapper are excluded.\n"+
-            image+"\n"+cfg["compile"]+"\n"+cfg["verify"]+"\n"+files.joinToString("\n"),"Run build"))
-    val result = command(cmd)
-    check(result.ok) { result.text.takeLast(450) }
-    return result.text.take(2500)
+    val stage=withContext(Dispatchers.IO){java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(),"astra-worker-snapshot-").toFile().canonicalFile}
+    try{
+        val manifest=withContext(Dispatchers.IO){
+            val files=linkedMapOf<String,String>();var total=0L
+            sources.forEach{(path,text)->
+                val bytes=text.toByteArray();total+=bytes.size;require(total<=16L*1024*1024)
+                val dest=File(stage,remoteDevPath(path));dest.parentFile?.mkdirs();dest.writeBytes(bytes);if(File(root,path).canExecute())dest.setExecutable(true,true)
+                files[path]=cacheDigest(bytes.inputStream())
+            }
+            listOf("gradlew","gradle/wrapper/gradle-wrapper.jar","android/gradlew","android/gradle/wrapper/gradle-wrapper.jar").forEach{path->
+                val source=File(root,path);if(source.isFile && source.canonicalFile==source.absoluteFile && source.length() in 1..1024*1024){
+                    val bytes=source.readBytes();total+=bytes.size;require(total<=16L*1024*1024)
+                    val dest=File(stage,path);dest.parentFile?.mkdirs();dest.writeBytes(bytes);if(source.canExecute())dest.setExecutable(true,true);files[path]=cacheDigest(bytes.inputStream())
+                }
+            }
+            require(files.isNotEmpty() && files.size<=2000)
+            files
+        }
+        val receipt=java.util.UUID.randomUUID().toString().replace("-","").take(12)
+        val cmd=workerScript(worker.host,worker.image,worker.engine,manifest.keys.toList(),script,output,receipt,stage.absolutePath)
+        check(gate.review("Send "+manifest.size+" reviewed files to "+worker.label+"?",
+            "Trusted disposable worker; build scripts may access worker/network. Exact staged content fingerprint "+sourceFingerprint(sources)+"\n"+
+                script+"\n"+manifest.entries.joinToString("\n"){it.key+" · "+it.value}+
+                "\nBinary assets other than bounded Gradle wrappers excluded. No local project source mutation.","Run build"))
+        withContext(Dispatchers.IO){manifest.forEach{(path,sha)->val file=File(stage,path);require(file.canonicalFile==file.absoluteFile && file.inputStream().use{cacheDigest(it)}==sha)}}
+        val result=dispatchReviewedWorkerScript(root,stage,cmd)
+        require(result.ok){"Worker build or artifact verification failed. No automatic retry."}
+        val evidence=parseWorkerResult(result.text)
+        val expected="build/astracode/worker-$receipt-"+output.substringAfterLast('/')
+        require(evidence.path==expected)
+        withContext(Dispatchers.IO){
+            val artifact=freshFile(root,evidence.path,0)
+            require(artifact.inputStream().use{digestStream(it)}==evidence.sha256)
+            val record=buildRecord(sources,script,evidence.versions,mapOf(evidence.path to evidence.sha256))+
+                mapOf("InputIntegrity" to "Exact reviewed source snapshot transferred; remote build input mutation not independently observed",
+                    "Worker" to worker.label,"SourceTransferManifest" to manifest.toSortedMap().entries.joinToString("\n"){it.key+" · "+it.value}.let{full->"Snapshot manifest SHA-256 "+cacheDigest(full.byteInputStream())+" · "+manifest.size+" entries\n"+full.take(90000)+(if(full.length>90000)"\n[Manifest excerpt; digest covers complete reviewed manifest.]" else "")})
+            records.save("build-record",record)
+        }
+        return "Verified worker artifact "+evidence.path+" · SHA-256 "+evidence.sha256+"\nObserved remote tools:\n"+evidence.versions.take(2000)
+    }finally{withContext(NonCancellable+Dispatchers.IO){eraseCanvasPreview(stage)}}
 }
 
 internal fun probeScript(profile:DevProfile):String {
@@ -200,12 +241,12 @@ internal fun buildProvenanceReceipt(record: Map<String,String>): String {
     require(record.keys.containsAll(setOf("Sources","Dependencies","Manifests","Commands","Toolchain","Outputs"))) { "Record a build first." }
     require(record.values.sumOf { it.length } <= 160_000 && record.values.all { cleaned(it) == it })
     val evidence = JSONObject()
-    listOf("Sources","Dependencies","Manifests","Commands","Toolchain","Outputs","SourceAfter","InputIntegrity").forEach { field ->
+    listOf("Sources","Dependencies","Manifests","Commands","Toolchain","Outputs","SourceAfter","InputIntegrity","Worker","SourceTransferManifest").forEach { field ->
         record[field]?.let { evidence.put(field,it) }
     }
     return JSONObject().put("format","astracode-build-receipt-1").put("issuer","AstraCode local recorder")
-        .put("verified","Observed local command success and artifact digest; not a signed or remote attestation")
-        .put("scope","Bounded eligible saved sources and observed tool version output. Untracked, generated, binary and unexamined inputs are not guaranteed.")
+        .put("verified",if(record["Worker"]==null)"Observed local command success and artifact digest; not a signed or remote attestation" else "Observed selected worker success, remote-reported digest verified locally; no independent remote attestation")
+        .put("scope","Bounded eligible saved sources and observed tool version output. Untracked, generated, unexamined binary and other inputs are not guaranteed. Worker remote source mutation is not independently observed.")
         .put("sourceIntegrity",record["InputIntegrity"] ?: "Unknown: older receipt without a post-build source check")
         .put("evidence",evidence).toString(2)
 }

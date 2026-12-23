@@ -393,6 +393,8 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         "Signature and "+result.first.subjects.size+" current artifact hashes verified. Fingerprint "+result.first.fingerprint+
             if(result.second)" · matches this installation's key." else " · different installation's key; compare an independently trusted fingerprint."
     }
+    hybridQueuePage(profile,data)
+    remoteDevelopmentPage()
     SectionHeading("Container and SSH worker")
     Note("Use a trusted SSH host with key authentication and a known host key. Leave the host blank for a local container runtime. Specify an image with sh and tar for isolation. Configure commands for that host.")
     LaunchedEffect(Unit) { listOf("host","image","engine").forEach { set(it,cfg[it].orEmpty()) } }
@@ -406,7 +408,7 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         configureBench(options)
         runWorker(data+options)
     }
-    Note("Returned files are saved under build/astracode. Projects with required binary assets need separate staging.")
+    Note("Returned files are saved under build/astracode after remote/local digest agreement. Selected snapshot hashes and observed remote versions become a build record. Projects with required binary assets need separate staging.")
 }
 
 internal val webStarter = mapOf(
