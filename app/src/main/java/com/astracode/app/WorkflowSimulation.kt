@@ -45,10 +45,12 @@ internal fun simulateWorkflow(nodes: List<FlowNode>,agents: List<AgentRecipe>,tr
             if (call.tool == ChatTool.SKILL && resolveSelectedSkill(skills,call.input) == null)
                 reasons += "Required skill is not selected."
         }
+        if(node.verifyCommand.isNotBlank() && ChatTool.TERMINAL !in enabled) reasons += "Independent verification command tool disabled."
         val blocked = reasons.isNotEmpty()
         if (node.confirm) reasons += "Explicit step approval required."
         if (node.review) reasons += "Separate API review and data-sharing approval required."
         if (node.expectedOutput.isNotBlank()) reasons += "Actual recorded output must match acceptance phrase."
+        if(node.verifyCommand.isNotBlank()) reasons += "Independent trusted verification command requires fresh review, private project and exit 0."
         actions?.forEach { call ->
             val availability = toolAvailability(call.tool,enabled,permissions,node.agent in trusted)
             if (availability == ToolAvailability.Approval) reasons += "Tool approval: " + call.tool.label

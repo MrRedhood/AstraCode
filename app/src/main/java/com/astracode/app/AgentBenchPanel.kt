@@ -102,6 +102,54 @@ internal fun Bench.agentPage() {
                 }.onFailure { flowFeedback = it.message ?: "Could not edit workflow" }
             }
             Note("Templates load a draft. Running still requires the existing tools and approvals.")
+            var strategies by remember(run.workspace) { mutableStateOf<Map<String,String>>(emptyMap()) }
+            var candidate by remember(run.workspace) { mutableStateOf<VerifiedStrategy?>(null) }
+            LaunchedEffect(run.workspace,run.active) {
+                if(!run.active) {
+                    try {
+                        strategies=withContext(Dispatchers.IO) { run.records.read(STRATEGY_LIBRARY_SLOT) }
+                        candidate=withContext(Dispatchers.IO) { run.records.read(STRATEGY_CANDIDATE_SLOT)["candidate"]?.let { VerifiedStrategy.decode(it) } }
+                    } catch(cancelled:CancellationException) { throw cancelled }
+                    catch(_:Exception) { strategies=emptyMap();candidate=null;flowFeedback="Verified strategy records unavailable." }
+                }
+            }
+            var showStrategies by remember { mutableStateOf(false) }
+            button("Verified AI strategy library") { showStrategies=!showStrategies }
+            if(showStrategies) {
+                Note("A reusable strategy is a historical workflow whose real tool steps all matched explicit expected output phrases and completed. A match does not prove behavior. Exact agent and selected-skill revisions are checked before reuse; loading creates a draft with fresh approval for every step, never executes automatically.")
+                candidate?.let { item ->
+                    Note("Last opt-in candidate · ${item.verifiedSteps} accepted steps · source ${item.sourceDigest.take(12)} · "+
+                        java.text.DateFormat.getDateTimeInstance().format(java.util.Date(item.verifiedAt)))
+                }
+                input("strategyName","Unique strategy name",48)
+                task("Save last verified candidate",candidate!=null && get("strategyName").isNotBlank()) {
+                    val current=withContext(Dispatchers.IO) { records.read(STRATEGY_CANDIDATE_SLOT)["candidate"]?.let { VerifiedStrategy.decode(it) } }
+                        ?: error("No verified candidate.")
+                    current.draft(shelf.library.agents,strategySkillsFingerprint(shelf.skills.map { it.id to it.skill.orEmpty() }))
+                    withContext(Dispatchers.IO) { records.save(STRATEGY_LIBRARY_SLOT,
+                        saveNamedStrategy(records.read(STRATEGY_LIBRARY_SLOT),get("strategyName"),current)) }
+                    "Saved encrypted historical strategy. Workflow arguments are retained; no raw tool output."
+                }
+                if(strategies.isNotEmpty()) choices(strategies.keys.sorted(),get("strategyChoice")) { set("strategyChoice",it) }
+                task("Load verified strategy as draft",get("strategyChoice") in strategies) {
+                    val name=get("strategyChoice")
+                    val saved=withContext(Dispatchers.IO) { records.read(STRATEGY_LIBRARY_SLOT)[name]?.let { VerifiedStrategy.decode(it) } }
+                        ?: error("Strategy no longer exists.")
+                    val draft=saved.draft(shelf.library.agents,strategySkillsFingerprint(shelf.skills.map { it.id to it.skill.orEmpty() }))
+                    nodes=draft; after=emptySet()
+                    "Loaded historical strategy with fresh approval for every step. Re-run to verify against current sources."
+                }
+                task("Remove selected strategy",get("strategyChoice") in strategies) {
+                    val name=get("strategyChoice")
+                    check(gate.review("Remove saved verified strategy?","Remove $name from the private strategy library; project files and agent recipes stay.","Remove"))
+                    withContext(Dispatchers.IO) { records.save(STRATEGY_LIBRARY_SLOT,records.read(STRATEGY_LIBRARY_SLOT)-name) }
+                    "Strategy removed."
+                }
+                task("Erase last verified candidate",candidate!=null) {
+                    withContext(Dispatchers.IO) { records.save(STRATEGY_CANDIDATE_SLOT,emptyMap()) }
+                    "Candidate erased."
+                }
+            }
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 starterWorkflows.forEach { (label, template) ->
                     button("Load $label") { nodes = template; after = setOf(template.size); flowFeedback = "" }
@@ -120,6 +168,7 @@ internal fun Bench.agentPage() {
                 val prerequisites = n.after.sorted().joinToString { id -> "$id · " + nodes[id-1].agent }.ifEmpty { "Start" }
                 Note(if (n.argument.isBlank()) "After: $prerequisites" else "Input: ${n.argument} · After: $prerequisites")
                 if (n.expectedOutput.isNotBlank()) Note("Expects exact text: " + n.expectedOutput)
+                if(n.verifyCommand.isNotBlank()) Note("Independent verification command: "+n.verifyCommand)
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     button("Move step ${i+1} up", i > 0) { editGraph { moveWorkflowStep(nodes, i, i-1) } }
                     button("Move step ${i+1} down", i < nodes.lastIndex) { editGraph { moveWorkflowStep(nodes, i, i+1) } }
@@ -140,13 +189,15 @@ internal fun Bench.agentPage() {
             library.agents.firstOrNull { it.name==get("agent") }?.let { Note(it.purpose+"\n"+it.recipe) }
             input("arg","Agent argument",1024)
             input("expected","Expected output phrase · optional",160)
+            input("verifyCommand","Independent trusted test command · optional",800,lines=2)
+            Note("A configured verifier runs only after the step succeeds and after a fresh local review; exit 0 required. Raw verification output stays private.")
             Note("A step must succeed and match any expected phrase before dependent steps run.")
             flag("confirm","Require approval for this step")
             flag("review","Ask the API model to review results and prerequisites")
             button("Add step",nodes.size<16 && get("agent") in names) {
                 val count = nodes.size
-                editGraph { nodes + FlowNode(get("agent"),get("arg"),after,get("confirm")=="on",get("review")=="on",get("expected").trim()) }
-                if (nodes.size > count) { set("arg",""); set("expected","") }
+                editGraph { nodes + FlowNode(get("agent"),get("arg"),after,get("confirm")=="on",get("review")=="on",get("expected").trim(),get("verifyCommand").trim()) }
+                if (nodes.size > count) { set("arg",""); set("expected","");set("verifyCommand","") }
             }
             task("Save workflow",nodes.isNotEmpty() && get("flowName").isNotBlank()) {
                 require(saved.size<24 || get("flowName") in saved)
@@ -170,7 +221,22 @@ internal fun Bench.agentPage() {
                 }
                 if (simulation.isNotBlank()) Text(simulation)
             }
-            task("Run workflow",nodes.isNotEmpty()) { executeFlow(nodes) }
+            flag("rememberStrategy","Remember successful verified workflow candidate (encrypted arguments)")
+            task("Run workflow",nodes.isNotEmpty()) { executeFlow(nodes,get("rememberStrategy")=="on") }
+            task("Show last independent agent evaluation") {
+                val saved=withContext(Dispatchers.IO) { records.read(WORKFLOW_EVALUATION_SLOT) }
+                require(saved.isNotEmpty()) { "No workflow evaluation evidence." }
+                val rows=readEvaluationRows(saved.getValue("rows"))
+                buildString {
+                    appendLine("Recorded completed step evidence · interrupted steps may have no result")
+                    rows.forEach { row ->
+                        appendLine("${row.number} · ${row.agent} · ${row.result.name}")
+                        appendLine("  Actual tool: ${row.tool.name} · literal: ${row.literal.name} · verifier: ${row.verifier.name} · model review: ${row.review.name}")
+                        row.verifierDigest?.let { appendLine("  Reviewed verifier SHA-256 "+it.take(16)) }
+                    }
+                    appendLine("Verifier means observed command exit, not test count; literal match and AI review are distinct from behavioral proof.")
+                }
+            }
         }
         "Skill discovery" -> {
             SectionHeading("Find skills for an agent task")
