@@ -93,12 +93,23 @@ internal class McpWorkspaceRuntime {
     }
     suspend fun connect(url:String,protocol:McpProtocol,bearer:String,transport:McpWireTransport=httpsMcpTransport) = lock.withLock {
         val client=McpConnection.connect(url,protocol,bearer,transport)
+        val previous=connection
         connection=client;selected=emptyMap();tools=emptyList();resources=emptyList();prompts=emptyList();warnings=emptyList()
+        try{previous?.closeSession()}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){}
+        refreshInternal(client)
+    }
+    suspend fun connectLocal(label:String,transport:LocalMcpStdioTransport)=lock.withLock{
+        val client=McpConnection.connectLocal(label,transport)
+        val previous=connection
+        connection=client;selected=emptyMap();tools=emptyList();resources=emptyList();prompts=emptyList();warnings=emptyList()
+        try{previous?.closeSession()}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){}
         refreshInternal(client)
     }
     suspend fun refresh()=lock.withLock { refreshInternal(requireNotNull(connection)) }
     suspend fun disconnect()=lock.withLock {
+        val current=connection
         connection=null;tools=emptyList();resources=emptyList();prompts=emptyList();selected=emptyMap();warnings=emptyList()
+        try{current?.closeSession()}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){}
     }
     fun select(name:String,enabled:Boolean) {
         if(!enabled){selected=selected-name;return}

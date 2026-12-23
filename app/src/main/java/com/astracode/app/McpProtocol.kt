@@ -101,7 +101,7 @@ internal val httpsMcpTransport=McpWireTransport { wire ->
 }
 
 internal class McpConnection private constructor(
-    val endpoint:HttpUrl,val protocol:McpProtocol,private val bearer:String,private val transport:McpWireTransport
+    val endpoint:HttpUrl,val protocol:McpProtocol,private val bearer:String,private val transport:McpWireTransport,private val localLabel:String?=null
 ) {
     private val lock=Mutex()
     private var negotiated=protocol.version
@@ -110,6 +110,8 @@ internal class McpConnection private constructor(
         private set
     val version get()=negotiated
     val hasBearer get()=bearer.isNotBlank()
+    val local get()=localLabel!=null
+    val destinationLabel get()=localLabel ?:endpoint.toString()
 
     private fun headers(method:String,params:JSONObject,custom:Map<String,String>):Map<String,String> = buildMap {
         put("Accept","application/json, text/event-stream")
@@ -209,7 +211,20 @@ internal class McpConnection private constructor(
         for(i in 0 until messages.length())content.put(messages.getJSONObject(i).getJSONObject("content"))
         return mcpReferenceText(content)
     }
+    suspend fun closeSession():Unit=lock.withLock {
+        if(transport is java.io.Closeable){transport.close();return@withLock}
+        if(protocol==McpProtocol.LEGACY && sessionId!=null){
+            try{transport.send(McpWireRequest(endpoint,headers("disconnect",JSONObject(),emptyMap()),null,null,"DELETE"))}
+            finally{sessionId=null}
+        }
+        Unit
+    }
     companion object {
+        suspend fun connectLocal(label:String,transport:LocalMcpStdioTransport):McpConnection{
+            require(label.length in 1..500 && cleaned(label)==label)
+            val client=McpConnection("https://astra-local.invalid/mcp".toHttpUrl(),McpProtocol.LEGACY,"",transport,label)
+            try{client.initialize();return client}catch(error:Throwable){transport.close();throw error}
+        }
         suspend fun connect(raw:String,protocol:McpProtocol,bearer:String="",transport:McpWireTransport=httpsMcpTransport):McpConnection {
             require(bearer.length<=4096 && bearer.all{it in '!'..'~'}) { "Use explicit session-only bearer text." }
             val connection=McpConnection(mcpEndpoint(raw),protocol,bearer,transport)

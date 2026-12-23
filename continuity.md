@@ -606,7 +606,7 @@ The additional requested work is tracked independently of the original 60 items 
 
 | # | Feature | Status | Evidence, entry point and remaining scope |
 |---:|---|---|---|
-| 91 | Full MCP Client | Partial | Develop → Agents → MCP: explicitly connect one public HTTPS server per workspace with session-memory bearer, bounded modern/legacy protocol discovery, validated JSON/text tool calls, resource and prompt reference retrieval. Individually selected model tools require Web + Agent scope and fresh exact request approval; recheck definitions and quarantine suspicious results. Full JSON Schema dialects, OAuth, local stdio, subscriptions and server-driven requests not yet supported. |
+| 91 | Full MCP Client | Partial | Develop → Agents → MCP: selected public HTTPS or reviewed trusted local Python/Node stdio script. Real legacy/modern negotiation, bounded tool/resource/prompt discovery, schema-validated calls with fresh exact request approval and change recheck; Web or Terminal + Agent scope. Local process has isolated credential environment, bounded lifetime, ping reply, unsupported client request rejection and cleanup; not a sandbox. Supported text operations only; OAuth and additional schema/capability dialects remain outside this compatibility scope. |
 | 92 | MCP Server | Implemented | Develop → Agents → Local MCP server exposes explicitly selected redacted bounded source snapshot via actual loopback Streamable HTTP JSON-RPC, random session bearer, exact host/origin/header validation, compatible modern discovery and supported legacy initialize/catalog, list/read/literal-search tools only. No terminal/write/live source/network tools or plain LAN listener; 5-minute/64-connection limit and explicit stop. JVM real HTTP authorization/origin/discovery and scoped legacy/modern tool fixtures; external CLI interoperability remains to verify. |
 | 93 | ACP Integration | Implemented | Develop → Agents → ACP: explicitly selected trusted accessible executable/exact argv and verified binary digest, actual bounded ACP v1 newline stdio initialize/session-new/prompt and streamed advisory text, optional selected redacted scratch sources and exact read-only client file requests. Reject permission/write/terminal requests, process cancel/close and no-follow scratch cleanup. External agent process itself is not sandboxed, no AstraCode API key forwarding or auto-apply; live compatible agent authentication/device execution remains to verify. |
 | 94 | Universal Plugin SDK | Implemented | Agents → Plugin packages SDK 1 declarative typed tools and SDK 2 bounded isolated JavaScript compute contributions, typed immutable args object, actual namespaced model CATALOG/AGENT invocation, explicit enable and underlying tool permission/review. Offline examples, AI plugin proposal, dependency/version compatibility retained. Android-native AstraCode plugin format, not arbitrary third-party native binary or VS Code extension compatibility. |
@@ -802,11 +802,15 @@ Cross-device advisory worker protocol uses private IPv4, one authenticated task 
 
 - BU candidate: plugin SDK2 real isolated JS compute tool integration into selected existing custom catalog/action path, typed immutable args, actual Android JavaScriptSandbox engine, strict v1 format remains declarative, safe fail on unsupported runtime. Unit schema/injection and supported-device Android fixture. Exact gates pending.
 
+- BV MCP local stdio: real subprocess integration, exact script/args review, local/remote permission separation, tool discovery/call and resource/prompt fixture through real Python child. Candidate 129/11/0; exact five push checks required. Local server program and compatible runtime must be installed; live Android runtime/OAuth providers not assumed.
+
 - WAA API36 regression correction: actual workspace opened-file state enables the project index even when Files remains the underlying main destination. Existing sibling completion fixture retained; correction staged eec8e7b.
 
 - ABAH compile correction: explicitly import shared ExternalInstructionGuard in FigmaImport and ScreenshotCanvas; downstream source import audit preserves module namespace references. No behavioral/test relaxation.
 
 - ABAH Android fixture compile correction: explicitly pass empty bearer on anonymous MCP scope fixture. Existing exact approval/scope/workspace/schema assertions retained; no test relaxation.
+
+- Acceptance audit: #91 Full MCP Client stays Partial despite real vetted tool/resource/prompt support, stdio and OAuth. Full modern core message-pattern support requires MRTR and subscriptions with actual evidence, and all optional feature and live-provider boundaries must be explicit. Candidate counts reduced by one from BV onward until that evidence is added.
 
 - AIAM compile correction preserved from adb5ead77a80ac0ac2cc68af4a8601fd68006ebe: separate generic return type closing bracket from expression assignment, same schema and tests. No relaxation.
 

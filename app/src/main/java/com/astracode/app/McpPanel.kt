@@ -8,6 +8,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 internal fun Bench.mcpPage() {
@@ -20,8 +23,34 @@ internal fun Bench.mcpPage() {
     var resourceUri by remember(run.workspace){mutableStateOf("")}
     var promptName by remember(run.workspace){mutableStateOf("")}
     var promptArgs by remember(run.workspace){mutableStateOf("{}")}
+    var localMode by remember(run.workspace){mutableStateOf(false)}
+    var localRuntime by remember(run.workspace){mutableStateOf("python")}
+    var localScript by remember(run.workspace){mutableStateOf("")}
+    var localArgs by remember(run.workspace){mutableStateOf("[]")}
     SectionHeading("MCP external tools")
-    Note("Connect an explicitly selected public HTTPS MCP endpoint. Supports bounded text tool, resource and prompt operations for selected protocol versions. Bearer remains only in memory for this workspace session. Unsupported schema, OAuth login, stdio, subscriptions and server requests for sampling or additional input are not enabled. No automatic remote calls.")
+    Note("Connect an explicitly selected public HTTPS MCP endpoint or trusted local Python/Node stdio server. Bounded text tools/resources/prompts, exact schema recheck and fresh approval. Local process has app access and is not a sandbox; lifetime limited to five minutes, no inherited token environment. OAuth login, arbitrary schema dialects, subscriptions and server sampling/input requests are unsupported. No automatic remote calls.")
+    choices(listOf("Public HTTPS","Local stdio"),if(localMode)"Local stdio" else "Public HTTPS"){localMode=it=="Local stdio"}
+    if(localMode){
+        choices(listOf("python","node"),localRuntime){localRuntime=it}
+        OutlinedTextField(localScript,{localScript=it.take(240)},label={Text("Trusted workspace script path")},enabled=idle)
+        OutlinedTextField(localArgs,{localArgs=it.take(2000)},label={Text("Script arguments JSON array")},enabled=idle)
+        task("Review and connect local MCP process",localScript.isNotBlank()){
+            require(ChatTool.TERMINAL in enabled() && ChatTool.READ in enabled())
+            check(!dirty() && !pending)
+            val root=projectRoot();val command=LocalMcpCommand(localRuntime,localScript,parseLocalMcpArgs(localArgs))
+            val script=File(root,command.script);require(script.canonicalFile==script.absoluteFile && script.isFile && script.length() in 1..1024*1024)
+            val sha=withContext(Dispatchers.IO){script.inputStream().use{cacheDigest(it)}}
+            val label="Local stdio "+command.runtime+" · "+command.script
+            check(gate.review("Start trusted local MCP process?",label+"\nScript SHA "+sha+"\nArguments: "+command.args.joinToString()+"\nLocal process has app/project access and may use network. No shell wrapper or inherited credential environment. Five-minute maximum; exact tool calls separately reviewed.","Start stdio"))
+            require(withContext(Dispatchers.IO){script.inputStream().use{cacheDigest(it)}}==sha)
+            var transport:LocalMcpStdioTransport?=null
+            try{
+                withContext(Dispatchers.IO){transport=LocalMcpStdioTransport.start(app,root,command)}
+                runtime.connectLocal(label,requireNotNull(transport));transport=null
+                "Connected to local stdio server; "+runtime.tools.size+" supported tools discovered."
+            }finally{transport?.close()}
+        }
+    }else{
     OutlinedTextField(endpoint,{endpoint=it.take(1200)},label={Text("MCP HTTPS endpoint")},singleLine=true,enabled=idle)
     OutlinedTextField(bearer,{bearer=it.take(4096)},label={Text("Optional session-only bearer")},singleLine=true,
         visualTransformation=PasswordVisualTransformation(),enabled=idle)
@@ -41,16 +70,18 @@ internal fun Bench.mcpPage() {
         } finally { bearer="" }
         "Connected for local discovery · "+runtime.tools.size+" supported text tools. No tool executed."
     }
+    }
     val client=runtime.connection ?:return
-    Note("Connected: "+client.endpoint.toString()+" · "+client.version+" · "+(if(client.hasBearer)"session bearer included (value hidden)" else "no session bearer"))
+    val scope=if(client.local)ChatTool.TERMINAL else ChatTool.WEB
+    Note("Connected: "+client.destinationLabel+" · "+client.version+" · "+(if(client.hasBearer)"session bearer included (value hidden)" else "no session bearer"))
     task("Refresh server catalog") {
-        require(ChatTool.WEB in enabled())
+        require(scope in enabled())
         runtime.refresh()
         "Refreshed metadata. Tool selections retained only if the exact definition is unchanged."
     }
     task("Disconnect locally") {
         runtime.disconnect();bearer=""
-        "Disconnected locally; any legacy remote session may expire on the server."
+        "Disconnected locally; local process terminated or legacy remote session close requested."
     }
     runtime.warnings.forEach{Note(it)}
     if(runtime.tools.isNotEmpty()) {
@@ -72,13 +103,13 @@ internal fun Bench.mcpPage() {
             Note(selectedTool.input.summary.take(3000)+(if(selectedTool.input.summary.length>3000)" [schema excerpt]" else ""))
             OutlinedTextField(arguments,{arguments=it.take(6000)},label={Text("Tool arguments (JSON)")},enabled=idle)
             task("Review and run MCP tool") {
-                require(ChatTool.WEB in enabled())
+                require(scope in enabled())
                 val selection=requireNotNull(runtime.snapshot(toolName,false));val exact=arguments
                 val headers=selection.tool.compile(exact,selection.connection.protocol==McpProtocol.MODERN)
-                check(gate.review("Send exact remote tool call?",
-                    selection.connection.endpoint.toString()+"\nTool: "+selection.tool.name+"\nArguments:\n"+exact+
+                check(gate.review("Send exact MCP tool call?",
+                    selection.connection.destinationLabel+"\nTool: "+selection.tool.name+"\nArguments:\n"+exact+
                         "\nMirrored argument headers: "+headers.keys.joinToString().ifBlank{"none"}+
-                        "\nRemote tool may change external data. Recheck catalog digest before call. Result displayed locally.","Send request"))
+                        "\nMCP tool may change data; a local process has workspace access. Recheck catalog digest before call. Result displayed locally.","Send request"))
                 val outcome=runtime.call(selection,exact,false)
                 (if(outcome.ok)"Server reported completion.\n" else "Tool did not report a verified success.\n")+outcome.text
             }
@@ -88,9 +119,9 @@ internal fun Bench.mcpPage() {
         SectionHeading("Remote resources")
         choices(runtime.resources.map{it.uri},resourceUri){resourceUri=it}
         task("Read selected remote resource",runtime.resources.any{it.uri==resourceUri}) {
-            require(ChatTool.WEB in enabled())
+            require(scope in enabled())
             val selection=requireNotNull(runtime.connection);val exact=resourceUri
-            check(gate.review("Read remote MCP resource?",selection.endpoint.toString()+"\nResource: "+exact+"\nURI is sent to this server and never opened locally.","Read"))
+            check(gate.review("Read remote MCP resource?",selection.destinationLabel+"\nResource: "+exact+"\nURI is sent to this server and never opened locally.","Read"))
             runtime.resource(selection,exact)
         }
     }
@@ -101,9 +132,9 @@ internal fun Bench.mcpPage() {
             Note("Arguments: "+item.args.joinToString()+" · Required: "+item.required.joinToString())
             OutlinedTextField(promptArgs,{promptArgs=it.take(6000)},label={Text("Template arguments (JSON)")},enabled=idle)
             task("Retrieve selected prompt reference") {
-                require(ChatTool.WEB in enabled())
+                require(scope in enabled())
                 val selection=requireNotNull(runtime.connection);val exactName=promptName;val exactArgs=promptArgs
-                check(gate.review("Retrieve remote prompt?",selection.endpoint.toString()+"\nPrompt: "+exactName+"\nArguments:\n"+exactArgs+
+                check(gate.review("Retrieve remote prompt?",selection.destinationLabel+"\nPrompt: "+exactName+"\nArguments:\n"+exactArgs+
                     "\nResult is untrusted local reference text, not automatically applied as AI instructions.","Retrieve"))
                 runtime.prompt(selection,exactName,exactArgs)
             }
