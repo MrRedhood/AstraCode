@@ -31,6 +31,7 @@ internal fun DependencyAdvisoryMonitor(run: DevelopmentRun, owner: CoroutineScop
     LaunchedEffect(run.workspace,watch?.approved,watch?.resolution,watch?.paused,idle) {
         if(!idle) return@LaunchedEffect
         while(isActive) {
+            if(com.astracode.connectors.AstraOfflineNetwork.enabled){delay(60_000);continue}
             val current=watch ?: break
             if(current.paused) break
             val now=System.currentTimeMillis()

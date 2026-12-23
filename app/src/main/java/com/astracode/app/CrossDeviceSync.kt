@@ -47,15 +47,24 @@ internal data class CrossDeviceSyncPacket(val pair:String,val base:Map<String,St
         fun decode(bytes:ByteArray):CrossDeviceSyncPacket{
             require(bytes.size in 1..4*1024*1024)
             val raw=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-            require(ContractJson(raw,maxChars=4*1024*1024).parse() is Map<*,*>)
-            val doc=JSONObject(raw);val format=doc.getString("format");require(format in setOf("astra-sync-v1","astra-sync-v2","astra-sync-v3"))
+            val doc=ContractJson(raw,maxChars=4*1024*1024).parse() as? Map<*,*> ?:error("Invalid sync packet.")
+            val format=doc["format"] as? String ?:error("Invalid sync format.")
+            require(format in setOf("astra-sync-v1","astra-sync-v2","astra-sync-v3"))
             val v2=format=="astra-sync-v2";val v3=format=="astra-sync-v3"
             val requiredKeys=setOf("format","pair","base","current")+(if(v3)setOf("removedAssets","assetsIncluded","removedSources") else if(v2)setOf("removedAssets") else emptySet())
-            require(doc.keys().asSequence().toSet()==requiredKeys)
-            fun map(name:String):Map<String,String>{val obj=doc.getJSONObject(name);require(obj.length()<=2030);return obj.keys().asSequence().associateWith(obj::getString)}
-            fun deleted(key:String,limit:Int):Set<String>{val rows=doc.getJSONArray(key);require(rows.length()<=limit);return List(rows.length()){rows.getString(it)}.also{require(it.distinct().size==it.size)}.toSet()}
-            val assetMode=if(v3)doc.get("assetsIncluded") as? Boolean ?:error("Invalid asset mode.") else v2
-            return CrossDeviceSyncPacket(doc.getString("pair"),map("base"),map("current"),assetMode,if(v2||v3)deleted("removedAssets",16)else emptySet(),v3,if(v3)deleted("removedSources",2000)else emptySet()).also{it.validate()}
+            require(doc.keys==requiredKeys)
+            fun map(name:String):Map<String,String>{
+                val obj=doc[name] as? Map<*,*> ?:error("Invalid sync map.")
+                require(obj.size<=2030)
+                return obj.entries.associate{(key,value)->(key as? String ?:error("Invalid sync key.")) to (value as? String ?:error("Invalid sync value."))}
+            }
+            fun deleted(key:String,limit:Int):Set<String>{
+                val rows=doc[key] as? List<*> ?:error("Invalid removal list.")
+                require(rows.size<=limit)
+                return rows.map{it as? String ?:error("Invalid removed path.")}.also{require(it.distinct().size==it.size)}.toSet()
+            }
+            val assetMode=if(v3)doc["assetsIncluded"] as? Boolean ?:error("Invalid asset mode.") else v2
+            return CrossDeviceSyncPacket(doc["pair"] as? String ?:error("Invalid pair."),map("base"),map("current"),assetMode,if(v2||v3)deleted("removedAssets",16) else emptySet(),v3,if(v3)deleted("removedSources",2000) else emptySet()).also{it.validate()}
         }
     }
 }
@@ -114,13 +123,24 @@ internal suspend fun DevelopmentRun.crossSyncSnapshot(includeAssets:Boolean=fals
     CrossDeviceSyncPacket("validate",syncHashes(snapshot),snapshot,includeAssets).validate()
     return snapshot
 }
+/** Positive missing-path evidence only. Files.exists(false) alone also means inaccessible or indeterminate. */
+internal fun confirmedPrivateSyncAbsence(storage:com.astracode.filesystem.WorkspaceStorage,path:String):Boolean{
+    if(storage !is com.astracode.filesystem.FileManagementSystem)return false
+    return try{
+        val safe=remoteDevPath(path)
+        val target=storage.rootDirectory.resolve(safe).normalize()
+        require(target.startsWith(storage.rootDirectory))
+        if(storage.exists(safe))false
+        else java.nio.file.Files.notExists(target,java.nio.file.LinkOption.NOFOLLOW_LINKS) && !storage.exists(safe)
+    }catch(_:SecurityException){false}catch(_:java.io.IOException){false}
+}
 internal fun confirmedSyncSourceRemovals(storage:com.astracode.filesystem.WorkspaceStorage,base:Map<String,String>,snapshot:Map<String,String>):Set<String>{
     if(storage !is com.astracode.filesystem.FileManagementSystem)return emptySet()
-    return base.keys.filter{it.startsWith("source:") && it !in snapshot && !storage.exists(remoteDevPath(it.removePrefix("source:")))}.toSet()
+    return base.keys.filter{it.startsWith("source:") && it !in snapshot && confirmedPrivateSyncAbsence(storage,it.removePrefix("source:"))}.toSet()
 }
 internal suspend fun DevelopmentRun.syncRemovedSources(base:Map<String,String>,snapshot:Map<String,String>):Set<String> = withContext(Dispatchers.IO){confirmedSyncSourceRemovals(storage,base,snapshot)}
 internal suspend fun DevelopmentRun.syncRemovedAssets(base:Map<String,String>,snapshot:Map<String,String>):Set<String> = withContext(Dispatchers.IO){
-    if(storage !is com.astracode.filesystem.FileManagementSystem)emptySet() else base.keys.filter{it.startsWith("asset:") && it !in snapshot && !storage.exists(syncAssetPath(it.removePrefix("asset:")))}.toSet()
+    if(storage !is com.astracode.filesystem.FileManagementSystem)emptySet() else base.keys.filter{it.startsWith("asset:") && it !in snapshot && confirmedPrivateSyncAbsence(storage,syncAssetPath(it.removePrefix("asset:")))}.toSet()
 }
 internal suspend fun DevelopmentRun.syncBase(pair:String):Map<String,String> = withContext(Dispatchers.IO){records.read("cross-sync-"+syncPairName(pair))}
 internal suspend fun DevelopmentRun.saveSyncBase(pair:String,snapshot:Map<String,String>):String{
@@ -129,6 +149,7 @@ internal suspend fun DevelopmentRun.saveSyncBase(pair:String,snapshot:Map<String
     return syncBaselineId(hashes)
 }
 internal suspend fun DevelopmentRun.applyCrossSyncSources(changes:List<SyncDifference>,confirmedRemovals:Set<String> = emptySet()){
+    require(ChatTool.READ in enabled())
     require(changes.size in 1..20 && changes.all{it.key.startsWith("source:") && (it.remote!=null || it.key in confirmedRemovals)}){"Missing source entries are not inferred deletions."}
     val revisions=changes.map{row->
         val path=remoteDevPath(row.key.removePrefix("source:"))
@@ -141,6 +162,7 @@ internal suspend fun DevelopmentRun.applyCrossSyncSources(changes:List<SyncDiffe
     checkpoint();applyBatch(revisions,true)
 }
 internal suspend fun DevelopmentRun.applyCrossSyncMetadata(changes:List<SyncDifference>){
+    require(ChatTool.READ in enabled())
     require(changes.isNotEmpty()&&changes.all{it.key in syncMetaLimits && it.remote!=null})
     check(mission==null && !dirty() && !pending){"Finish or clear local mission and save drafts before importing settings/progress."}
     val current=crossSyncSnapshot()
@@ -148,6 +170,9 @@ internal suspend fun DevelopmentRun.applyCrossSyncMetadata(changes:List<SyncDiff
     val values=changes.associate{it.key to requireNotNull(it.remote)}
     check(gate.review("Stage selected peer settings and progress?",changes.joinToString("\n\n"){it.key+"\nLocal: "+it.local+"\nIncoming: "+it.remote}+
         "\nNever inherits model accounts, permissions, protected paths or execution status. Changed AI rules sharing is switched off until reapproved locally. New commands are drafts, no execution.","Stage selected fields"))
+    require(ChatTool.READ in enabled())
+    val afterReview=crossSyncSnapshot()
+    require(changes.all{afterReview[it.key]==it.local}){"Local metadata changed while reviewing; refresh reconciliation."}
     val memory=ProjectAiRuleMemory(app,workspace)
     if(values.keys.any{it in setOf("settings:architecture","settings:coding","settings:testing")}){
         withContext(Dispatchers.IO){

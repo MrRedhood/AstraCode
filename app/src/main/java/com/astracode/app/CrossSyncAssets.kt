@@ -87,6 +87,7 @@ internal fun applySyncAsset(storage:WorkspaceStorage,change:SyncAssetJournal,und
 }
 internal suspend fun DevelopmentRun.assetSyncJournal():SyncAssetJournal?=withContext(Dispatchers.IO){SyncAssetJournal.restore(records.read(AssetUndoSlot))}
 internal suspend fun DevelopmentRun.applyCrossSyncAsset(row:SyncDifference,confirmedPeerRemoval:Boolean){
+    require(ChatTool.READ in enabled())
     require(row.key.startsWith("asset:") && (row.remote!=null || confirmedPeerRemoval))
     check(!dirty() && !pending && mission==null){"Save drafts and clear current mission before asset reconciliation."}
     require(assetSyncJournal()==null){"Resolve or explicitly forget the previous asset recovery receipt first."}

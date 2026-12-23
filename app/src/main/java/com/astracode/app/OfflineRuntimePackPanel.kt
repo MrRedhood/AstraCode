@@ -35,7 +35,7 @@ internal fun Bench.offlinePackPanel(){
             "Writes private APT runtime pack "+id+" to ~/.astracode-offline-packs. Downloads verified repository packages and exact dependencies; may consume substantial storage. No packages installed. Baseline "+baseline+"\n"+plan.toSortedMap().entries.joinToString("\n"){it.key+"="+it.value},"Download pack"))
         val again=command(offlineProbe(wanted),privateOutput=true)
         check(again.ok && offlineBaseline(again.text)==baseline && parseOfflinePlan(wanted,again.text)==plan){"Package baseline or plan changed; download stopped."}
-        val downloaded=command(offlineDownload(id,baseline,plan),privateOutput=true)
+        val downloaded=commandOnline(offlineDownload(id,baseline,plan),privateOutput=true)
         check(downloaded.ok){"Download or package identity verification failed."}
         val exact=OfflineRuntimePack(id,baseline,offlineManifest(downloaded.text),plan)
         withContext(Dispatchers.IO){records.save("offline-runtime-packs",prior+(id to exact.encode()))}

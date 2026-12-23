@@ -63,6 +63,7 @@ internal suspend fun runDeploymentDag(pipeline:DeploymentPipeline,status:suspend
     }
 }
 internal suspend fun DevelopmentRun.executeDeploymentPipeline(pipeline:DeploymentPipeline):String {
+    com.astracode.connectors.AstraOfflineNetwork.requireOnline()
     pipeline.validate()
     require(ChatTool.TERMINAL in enabled())
     require(!pending && !dirty()){"Recover pending transactions or save open drafts first."}
@@ -110,9 +111,9 @@ internal suspend fun DevelopmentRun.executeDeploymentPipeline(pipeline:Deploymen
                                 "\nExact deployment command:\n"+pipeline.deploy+
                                 "\nMay change the external deployment. Existing changes cannot be automatically undone. Environment configuration names as reviewed.","Execute deployment"))
                         require(verifiedArtifact()==(artifactSha to artifactSize)){"Artifact changed while approval was pending; no deploy."}
-                        check(command(environmentScript+pipeline.deploy,privateOutput=true).ok){"Deployment command did not exit successfully. External effects may have occurred."}
+                        check(commandOnline(environmentScript+pipeline.deploy,privateOutput=true).ok){"Deployment command did not exit successfully. External effects may have occurred."}
                     }
-                    DeployStage.SMOKE->check(command(environmentScript+pipeline.smoke,privateOutput=true).ok){"Smoke command failed. Deployment may already have occurred."}
+                    DeployStage.SMOKE->check(commandOnline(environmentScript+pipeline.smoke,privateOutput=true).ok){"Smoke command failed. Deployment may already have occurred."}
                 }
 
         }

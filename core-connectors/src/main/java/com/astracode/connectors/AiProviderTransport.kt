@@ -169,7 +169,7 @@ internal class AiProviderTransport(private val cooldowns:ProviderCooldownStore?=
         hasBody: Boolean,
     ): HttpURLConnection {
         if (cancellationRequested.get()) throw AiRequestCancelledException()
-        val connection = URL(url).openConnection() as HttpURLConnection
+        val connection = AstraOfflineNetwork.openHttp(URL(url))
         activeConnections.add(connection)
         try {
             if (cancellationRequested.get()) throw AiRequestCancelledException()
@@ -196,7 +196,7 @@ internal class AiProviderTransport(private val cooldowns:ProviderCooldownStore?=
 
     private fun releaseConnection(connection: HttpURLConnection) {
         activeConnections.remove(connection)
-        runCatching { connection.disconnect() }
+        runCatching { AstraOfflineNetwork.closeHttp(connection) }
     }
 
     private fun readResponse(connection: HttpURLConnection, status: Int): String {

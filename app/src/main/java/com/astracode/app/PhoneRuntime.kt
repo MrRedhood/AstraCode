@@ -94,6 +94,7 @@ internal object PhoneRuntime {
             value.substringAfterLast(':').toIntOrNull() in 1..65535
 
     fun ssh(context: Context, target: String, transfer: Boolean) {
+        com.astracode.connectors.AstraOfflineNetwork.requireOnline()
         require(validTarget(target))
         val args = arrayOf(if (transfer) "-P" else "-p", target.substringAfterLast(':'),
             "-o", "StrictHostKeyChecking=ask", target.substringBeforeLast(':'))
@@ -109,6 +110,7 @@ internal object PhoneRuntime {
 
     /** Credentials and interactive login stay in the vendor CLI. No transcript callback. */
     fun account(context: Context, agent: LocalAgent, action: AccountAction, linux: Boolean) {
+        com.astracode.connectors.AstraOfflineNetwork.requireOnline()
         val cmd = when (action) {
             AccountAction.SIGN_IN -> agent.login
             AccountAction.SWITCH -> "agy logout && agy login --no-browser"
@@ -123,6 +125,7 @@ internal object PhoneRuntime {
     }
 
     fun setup(context: Context, step: AgentSetup) {
+        com.astracode.connectors.AstraOfflineNetwork.requireOnline()
         val task = when (step) {
             AgentSetup.DEBIAN -> "proot-distro install debian"
             AgentSetup.AGY -> """
@@ -150,7 +153,7 @@ internal object PhoneRuntime {
 
     suspend fun antigravityInfo(context: Context, linux: Boolean, usage: Boolean): String {
         val cmd = if (usage) "agy usage" else "agy models"
-        val result = background(context, arrayOf("-lc", PATH + "NO_COLOR=1 " + cmd), "", 45_000L, linux)
+        val result = com.astracode.connectors.AstraOfflineNetwork.beginExternal().use { background(context, arrayOf("-lc", PATH + "NO_COLOR=1 " + cmd), "", 45_000L, linux) }
         return result.replace(Regex("\u001B\\[[0-9;]*[A-Za-z]"), "").trim()
     }
 
@@ -162,6 +165,7 @@ internal object PhoneRuntime {
     }
 
     fun desktopSession(context: Context, setup:Boolean) {
+        if(setup)com.astracode.connectors.AstraOfflineNetwork.requireOnline()
         val task=if(setup)DESKTOP_SETUP_COMMAND else desktopStartScript
         val script="(\n"+task+"\n)\necho 'Press Enter to close'; read -r"
         launch(context,intent("proot-distro",arrayOf("login","debian","--","bash","-lc",script),false))
@@ -193,10 +197,12 @@ internal object PhoneRuntime {
     suspend fun changeExtension(context: Context, id: String, remove: Boolean): String {
         require(id.matches(extensionName)) { "Enter a publisher.extension ID" }
         val action = if (remove) "--uninstall-extension" else "--install-extension"
-        return background(context, arrayOf("-lc", "code-server $action \"\$1\"", "astracode", id), "", 300_000L)
+        return if(remove) background(context, arrayOf("-lc", "code-server $action \"\$1\"", "astracode", id), "", 300_000L)
+        else com.astracode.connectors.AstraOfflineNetwork.beginExternal().use { background(context, arrayOf("-lc", "code-server $action \"\$1\"", "astracode", id), "", 300_000L) }
     }
 
     fun startBuild(context: Context, port: Int, profile: String, ticket: String) {
+        com.astracode.connectors.AstraOfflineNetwork.requireOnline()
         val code = context.assets.open("local_build.py").bufferedReader().use { it.readText() }
         launch(context, intent("python", arrayOf("-I", "-c", code, port.toString(), profile), true)
             .putExtra("com.termux.RUN_COMMAND_STDIN", ticket + "\n"))
@@ -216,7 +222,7 @@ internal object PhoneRuntime {
         val script = "set -eo pipefail\n" +
             "pkg install -y " + group.packages + " 2>&1 | tail -c 4096\n" +
             group.check + " 2>&1 | tail -c 1024"
-        return background(context, arrayOf("-lc", script), "", 20 * 60_000L)
+        return com.astracode.connectors.AstraOfflineNetwork.beginExternal().use { background(context, arrayOf("-lc", script), "", 20 * 60_000L) }
     }
 
     suspend fun ask(context: Context, agent: LocalAgent, linux: Boolean, model: String, request: String): String {
@@ -237,7 +243,7 @@ internal object PhoneRuntime {
             "cd \"\$work\"\nprompt=\$(cat)\ntimeout 240 " + agentCommand
         val args = arrayOf("-lc", script, "astracode") +
             (if (model.isEmpty()) emptyArray<String>() else arrayOf("--model", model))
-        val output = background(context, args, request, 260_000L, linux)
+        val output = com.astracode.connectors.AstraOfflineNetwork.beginExternal().use { background(context, args, request, 260_000L, linux) }
         return output.trim().ifBlank { error("No reply from ${agent.title}") }
     }
 

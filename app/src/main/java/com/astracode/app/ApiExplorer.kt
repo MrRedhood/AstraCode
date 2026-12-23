@@ -50,6 +50,8 @@ internal fun graphqlPayload(query:String,variables:String):String {
 }
 
 internal suspend fun socketProbe(endpoint:String,message:String):String = withTimeout(15000L) {
+    val external=com.astracode.connectors.AstraOfflineNetwork.beginExternal()
+    try {
     val result=CompletableDeferred<String>()
     val socket=webClient.newWebSocket(Request.Builder().url(endpoint.replaceFirst("https://","wss://")).build(),
         object:WebSocketListener() {
@@ -64,6 +66,7 @@ internal suspend fun socketProbe(endpoint:String,message:String):String = withTi
             override fun onClosing(webSocket:WebSocket,code:Int,reason:String) { result.complete("Server closed · $code") }
         })
     try { result.await() } finally { socket.cancel() }
+    } finally { external.close() }
 }
 
 @Composable

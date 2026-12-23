@@ -34,7 +34,7 @@ internal fun Bench.sharedWheelPoolPanel(stagePython:(String)->Unit){
             require(prior.size<20){"Shared local pool already records 20 compatible sets."}
             check(gate.review("Download verified public Python dependency wheels?",
                 "Exact lock SHA "+exact.lock+"\nCompatibility SHA "+exact.runtime+". Download pinned wheel dependency closure from public PyPI; every dependency needs listed exact hashes. Private pool may consume up to 1 GiB. No project files or environment changed.","Download wheels"))
-            val result=command(wheelPoolDownload(exact),privateOutput=true)
+            val result=commandOnline(wheelPoolDownload(exact),privateOutput=true)
             check(result.ok){"Wheel download failed, source wheels required, hashes missing or pool limit exceeded."}
             val saved=wheelPoolReceipt(result.text,exact,System.currentTimeMillis())
             withContext(Dispatchers.IO){global.save("receipts",prior+(exact.key to saved.encode()))}

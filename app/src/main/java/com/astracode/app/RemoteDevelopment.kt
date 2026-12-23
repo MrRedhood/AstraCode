@@ -158,7 +158,7 @@ internal suspend fun DevelopmentRun.createRemoteDevelopmentWorkspace(target:Remo
     val stage=withContext(Dispatchers.IO){Files.createTempDirectory(app.cacheDir.toPath(),"astra-remote-stage-").toFile().canonicalFile}
     try{
         withContext(Dispatchers.IO){files.forEach{(path,text)->File(stage,remoteDevPath(path)).apply{parentFile?.mkdirs();writeText(text)}}}
-        val result=command("set -eo pipefail\ntar -cf - -C "+shellQuote(stage.absolutePath)+" . | "+target.ssh(remoteWorkspaceCreate(target)),privateOutput=true)
+        val result=commandOnline("set -eo pipefail\ntar -cf - -C "+shellQuote(stage.absolutePath)+" . | "+target.ssh(remoteWorkspaceCreate(target)),privateOutput=true)
         require(result.ok && "ASTRA_WORKSPACE_READY" in result.text){"Remote workspace creation not verified. Inspect the chosen remote directory before retrying."}
         return "Created reviewed remote workspace "+target.label+" with "+files.size+" saved text files."
     }finally{withContext(NonCancellable+Dispatchers.IO){eraseCanvasPreview(stage)}}
@@ -166,7 +166,7 @@ internal suspend fun DevelopmentRun.createRemoteDevelopmentWorkspace(target:Remo
 internal suspend fun DevelopmentRun.readRemoteDevelopmentSource(target:RemoteDevTarget,path:String):RemoteSourceReceipt{
     require(ChatTool.READ in enabled() && ChatTool.TERMINAL in enabled())
     check(gate.review("Read remote source?",target.label+"/"+remoteDevPath(path)+"\nRead bounded text into local editor; no model or third-party delivery.","Read file"))
-    val result=command(target.ssh(remoteSourceRead(target,path)),privateOutput=true)
+    val result=commandOnline(target.ssh(remoteSourceRead(target,path)),privateOutput=true)
     require(result.ok);return decodeRemoteSource(path,result.text)
 }
 internal suspend fun DevelopmentRun.saveRemoteDevelopmentSource(target:RemoteDevTarget,receipt:RemoteSourceReceipt,next:String):RemoteSourceReceipt{
@@ -177,7 +177,7 @@ internal suspend fun DevelopmentRun.saveRemoteDevelopmentSource(target:RemoteDev
     check(gate.review("Apply reviewed remote edit?",target.label+"/"+receipt.path+"\nExpected SHA "+receipt.sha+"\nNew SHA "+digest+"\n"+Revision(receipt.path,receipt.text,next).diff(),"Apply exact remote edit"))
     val temp=withContext(Dispatchers.IO){File.createTempFile("astra-remote-edit-",".txt",app.cacheDir).apply{writeText(next)}}
     try{
-        val result=command("cat "+shellQuote(temp.absolutePath)+" | "+target.ssh(remoteSourceWrite(target,receipt,digest)),privateOutput=true)
+        val result=commandOnline("cat "+shellQuote(temp.absolutePath)+" | "+target.ssh(remoteSourceWrite(target,receipt,digest)),privateOutput=true)
         require(result.ok && "ASTRA_SOURCE_SAVED "+digest in result.text){"Remote edit not confirmed. Re-read the remote file before another attempt."}
         return RemoteSourceReceipt(receipt.path,next,digest)
     }finally{withContext(NonCancellable+Dispatchers.IO){temp.delete()}}

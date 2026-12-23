@@ -82,6 +82,8 @@ internal fun AstraWorkspaceOptionsPanel(settings: AstraWorkspaceSettings, openDe
     val options = settings.options
     fun save(value: AstraWorkspaceOptions) = settings.save(value)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AstraOfflineSettingsPanel()
+        HorizontalDivider()
         Text("Editor", style = MaterialTheme.typography.titleSmall)
         Text("Editor toolbar Tab inserts", style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

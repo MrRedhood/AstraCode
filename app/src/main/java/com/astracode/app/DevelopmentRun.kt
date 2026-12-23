@@ -438,6 +438,7 @@ internal class DevelopmentRun(
         }
     }
     suspend fun ask(prompt: String, media: List<ChatMedia> = emptyList()): String {
+        com.astracode.connectors.AstraOfflineNetwork.requireOnline()
         checkResources()
 
         val strictRouting=missionRunning && mission?.spec?.capabilityRouter==true
@@ -655,6 +656,7 @@ internal class DevelopmentRun(
         return result
     }
     suspend fun develop(resume: Boolean = false, respond: suspend (String) -> String = { ask(it) }) {
+        com.astracode.connectors.AstraOfflineNetwork.requireOnline()
         require(goal.isNotBlank() && build.isNotBlank() && tests.isNotBlank()) { "Enter a goal, build and test command" }
         require(latest?.invoke()?.privateProject == true) { "Open a private project first" }
         require(ChatTool.TERMINAL in enabled()) { "Enable terminal requests first" }

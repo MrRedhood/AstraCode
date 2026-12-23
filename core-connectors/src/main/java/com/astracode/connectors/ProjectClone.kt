@@ -24,7 +24,7 @@ object ProjectClone {
     fun github(input: String, directory: File, token: String? = null, ssh: ((String) -> String)? = null) {
         val source = requireNotNull(githubUrl(input)) { "Enter owner/repository" }
         require(ssh == null || token == null)
-        cloneNew(source, directory, token, ssh)
+        AstraOfflineNetwork.beginExternal().use { cloneNew(source, directory, token, ssh) }
     }
 
     fun origin(directory: File): String = Git.open(directory).use { git ->

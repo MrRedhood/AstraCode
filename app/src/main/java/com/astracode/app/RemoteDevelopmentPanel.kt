@@ -37,7 +37,7 @@ internal fun Bench.remoteDevelopmentPage(){
     operatingTask(AstraSystem.CLOUD,"Review and list remote source"){
         require(ChatTool.READ in enabled() && ChatTool.TERMINAL in enabled())
         check(gate.review("List remote workspace?",target.label+"\nBounded remote file names only, no contents or modifications.","List"))
-        val result=command(target.ssh(remoteWorkspaceList(target)),privateOutput=true);require(result.ok)
+        val result=commandOnline(target.ssh(remoteWorkspaceList(target)),privateOutput=true);require(result.ok)
         configureBench(mapOf("remote-dev-host" to host.trim(),"remote-dev-name" to name.trim()))
         result.text
     }
@@ -78,7 +78,7 @@ internal fun Bench.remoteDevelopmentPage(){
     Note("tmux session "+target.session+" lives remotely after disconnect. New sessions start a clean interactive POSIX shell and wait for its visible prompt; existing sessions are not restarted or probed. Commands sent as exact text into first pane plus Enter; a successful send does not mean the remote command succeeded. Refresh pane to inspect output. Never automatically resends on interruption.")
     operatingTask(AstraSystem.CLOUD,"Review start or reconnect terminal"){
         check(gate.review("Start or reconnect remote terminal?",target.label+"\nSession "+target.session+" · start only if absent, preserve existing session.","Connect"))
-        val result=command(target.ssh(remoteSessionStart(target)),privateOutput=true)
+        val result=commandOnline(target.ssh(remoteSessionStart(target)),privateOutput=true)
         require(result.ok&&"ASTRA_SESSION_READY" in result.text)
         configureBench(mapOf("remote-dev-host" to host.trim(),"remote-dev-name" to name.trim()))
         "Remote session verified available; capture output to inspect it."
@@ -87,17 +87,17 @@ internal fun Bench.remoteDevelopmentPage(){
     operatingTask(AstraSystem.CLOUD,"Review and send one terminal line",line.isNotBlank()){
         val exact=line
         check(gate.review("Send line to remote terminal?",target.label+"\nSession "+target.session+"\n"+exact+"\nMay modify remote data or use network. No retry.","Send line"))
-        val result=command(target.ssh(remoteSessionSend(target,exact)),privateOutput=true);require(result.ok)
+        val result=commandOnline(target.ssh(remoteSessionSend(target,exact)),privateOutput=true);require(result.ok)
         line="";"Line delivered; remote command outcome not yet verified."
     }
     operatingTask(AstraSystem.CLOUD,"Review and capture terminal pane"){
         check(gate.review("Read remote terminal output?",target.label+"\nLast 120 pane lines, local redacted results only.","Capture"))
-        val result=command(target.ssh(remoteSessionCapture(target)),privateOutput=true);require(result.ok)
+        val result=commandOnline(target.ssh(remoteSessionCapture(target)),privateOutput=true);require(result.ok)
         result.text
     }
     operatingTask(AstraSystem.CLOUD,"Review stop remote session"){
         check(gate.review("Stop selected remote terminal?",target.label+"\nOnly "+target.session+" session, may terminate running commands; files remain.","Stop session"))
-        val result=command(target.ssh(remoteSessionStop(target)),privateOutput=true);require(result.ok)
+        val result=commandOnline(target.ssh(remoteSessionStop(target)),privateOutput=true);require(result.ok)
         "Selected remote session stopped."
     }
 }

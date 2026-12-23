@@ -37,8 +37,12 @@ import kotlinx.coroutines.delay
 
 internal fun Context.openBrowser(url: String? = null) {
     val link = url?.let { BrowserAddress.parse(it)?.toASCIIString() }
+    if(url!=null && com.astracode.connectors.AstraOfflineNetwork.enabled && !com.astracode.connectors.AstraOfflineNetwork.literalLoopback(link?.let{BrowserAddress.parse(it)?.host})){
+        android.widget.Toast.makeText(this,"AstraOffline blocks external browser links",android.widget.Toast.LENGTH_SHORT).show()
+        return
+    }
     if (url != null && link == null) {
-        android.widget.Toast.makeText(this,"Only HTTPS links are supported",android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(this,"Only HTTPS or explicit loopback links are supported",android.widget.Toast.LENGTH_SHORT).show()
         return
     }
     startActivity(Intent(this,BrowserActivity::class.java).putExtra("url",link))
@@ -73,7 +77,7 @@ private class Page(val view: WebView) {
         if (!capture) return
         view.post { if (!dead && capture) log = (log + value.take(300)).takeLast(60) }
     }
-    var dead = false
+    @Volatile var dead = false
     fun history() {
         back = view.canGoBack()
         forward = view.canGoForward()
@@ -87,6 +91,14 @@ private class Page(val view: WebView) {
 }
 
 private class BrowserSession(val context: Context, val site: WebChat?) {
+    private var onlineLease:java.io.Closeable?=null
+    @Synchronized private fun holdOnlineLease():Boolean{
+        if(onlineLease!=null)return true
+        return runCatching{onlineLease=com.astracode.connectors.AstraOfflineNetwork.beginExternal();true}.getOrDefault(false)
+    }
+    @Synchronized private fun releaseOnlineLease(){onlineLease?.close();onlineLease=null}
+    private fun blockedResponse()=WebResourceResponse("text/plain","UTF-8",403,"AstraOffline",emptyMap(),java.io.ByteArrayInputStream("External request blocked by AstraOffline".toByteArray()))
+
     var main by mutableStateOf<Page?>(null)
     var popup by mutableStateOf<Page?>(null)
     var startupError by mutableStateOf(false)
@@ -111,6 +123,7 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
         closeWindow()
         main?.dispose()
         main = null
+        releaseOnlineLease()
     }
     fun home() {
         close()
@@ -119,11 +132,14 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
         if (site != null) open(site.url)
     }
     fun open(url: String) {
-        if (BrowserAddress.parse(url) == null) { notice = "Use a valid HTTPS address"; return }
+        val address=BrowserAddress.parse(url)
+        if(address==null){notice="Use a valid HTTPS or explicit loopback address";return}
+        if(com.astracode.connectors.AstraOfflineNetwork.enabled&&!com.astracode.connectors.AstraOfflineNetwork.literalLoopback(address.host)){notice="AstraOffline blocks this external page.";return}
+        if(!com.astracode.connectors.AstraOfflineNetwork.enabled&&!holdOnlineLease()){notice="AstraOffline blocks this browser session.";return}
         notice = null
         startupError = false
         val page = current?.takeUnless { it.dead } ?: runCatching { create() }.getOrNull()?.also { main = it }
-        if (page == null) { startupError = true; return }
+        if (page == null) { startupError = true; releaseOnlineLease(); return }
         page.error = null
         page.busy = true
         page.url = url
@@ -151,10 +167,16 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
         CookieManager.getInstance().setAcceptThirdPartyCookies(view,signInCookies)
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(v: WebView,r: WebResourceRequest): WebResourceResponse? {
+                if(page.dead)return blockedResponse()
+                if(r.url.scheme in setOf("http","https","ws","wss")){
+                    if(com.astracode.connectors.AstraOfflineNetwork.enabled && !com.astracode.connectors.AstraOfflineNetwork.literalLoopback(r.url.host))return blockedResponse()
+                    if(!com.astracode.connectors.AstraOfflineNetwork.enabled && !holdOnlineLease())return blockedResponse()
+                }
                 if (page.capture) page.line(r.method + " " + r.url.host + r.url.path.orEmpty().take(160))
                 return null
             }
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                if(com.astracode.connectors.AstraOfflineNetwork.enabled&&!com.astracode.connectors.AstraOfflineNetwork.literalLoopback(r.url.host)){notice="AstraOffline blocks external navigation.";return true}
                 if (!r.isForMainFrame) return false
                 val next = BrowserAddress.parse(r.url.toString())
                 if (next != null && (next.scheme == "https" ||
@@ -164,7 +186,7 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
             }
             override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) {
                 if (page.dead || url == "about:blank") return
-                if (BrowserAddress.parse(url) == null) {
+                if (BrowserAddress.parse(url) == null || (com.astracode.connectors.AstraOfflineNetwork.enabled&&!com.astracode.connectors.AstraOfflineNetwork.literalLoopback(BrowserAddress.parse(url)?.host))) {
                     v.stopLoading()
                     page.error = "Unsupported address"
                     page.busy = false
@@ -207,6 +229,7 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
                 page.dispose()
                 if (popup === page) popup = null else if (main === page) main = null
                 startupError = main == null
+                if(main==null&&popup==null)releaseOnlineLease()
                 notice = "Web content stopped. Reopen the page."
                 return true
             }
@@ -217,7 +240,7 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
                 return true
             }
             override fun onCreateWindow(v: WebView, dialog: Boolean, gesture: Boolean, msg: Message): Boolean {
-                if (page.dead || !gesture || popup != null) return false
+                if (page.dead || !gesture || popup != null || com.astracode.connectors.AstraOfflineNetwork.enabled) return false
                 val transport = msg.obj as? WebView.WebViewTransport ?: return false
                 val child = runCatching { create() }.getOrNull() ?: return false
                 popup = child

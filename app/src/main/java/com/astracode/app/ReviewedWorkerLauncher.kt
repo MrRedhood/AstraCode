@@ -33,5 +33,5 @@ internal suspend fun DevelopmentRun.dispatchReviewedWorkerScript(root:File,scrat
     check(!dirty()&&!pending)
     val launch=withContext(Dispatchers.IO){reviewedWorkerLauncher(root,scratch,script)}
     require(ChatTool.READ in enabled()&&ChatTool.TERMINAL in enabled())
-    return command(launch,privateOutput=true)
+    return commandOnline(launch,privateOutput=true)
 }

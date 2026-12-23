@@ -77,7 +77,7 @@ internal suspend fun DevelopmentRun.distributedFactoryBuild(batch:String,slugs:L
     val selected=slugs.map{slug->plan.products.single{it.slug==slug}}
     for(worker in workers){
         check(gate.review("Probe independent remote product worker?",worker.label+"\nOnly JDK/SDK/Python capability metadata; no files transferred.","Probe"))
-        val probe=command(worker.command(probeScript(DevProfile.NATIVE)+"\ncommand -v python3 >/dev/null || echo MISSING-python3"),privateOutput=true)
+        val probe=commandOnline(worker.command(probeScript(DevProfile.NATIVE)+"\ncommand -v python3 >/dev/null || echo MISSING-python3"),privateOutput=true)
         require(probe.ok&&workerProbeCompatible(probe.text)){"Selected worker is not confirmed compatible."}
     }
     val stage=withContext(Dispatchers.IO){Files.createTempDirectory(app.cacheDir.toPath(),"astra-distributed-").toFile().canonicalFile}

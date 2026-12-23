@@ -152,6 +152,8 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     contextGraphPanel()
     digitalTwinPage{path,line->access.jump?.invoke(path,line)}
     productFactoryPage()
+    offlineDroidSourcePanel(access.privateProject)
+    offlineTestToolsPanel(access)
     functionalSearchPanel { path,line -> access.jump?.invoke(path,line) }
     scopedSymbolPanel { path,line -> access.jump?.invoke(path,line) }
     SectionHeading("Project map")
@@ -339,7 +341,7 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
                 val cmd = if (profile==DevProfile.FLUTTER) "flutter create --project-name astrademo ." else
                     "npx @react-native-community/cli init AstraDemo --directory . --pm npm"
                 check(gate.review("Generate from external tooling?",cmd+"\nDownloads and runs packages in this folder.","Generate"))
-                val response = command(envScript(data)+cmd)
+                val response = commandOnline(envScript(data)+cmd)
                 require(response.ok) { response.text.takeLast(400) }
             }
         }

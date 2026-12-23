@@ -34,7 +34,7 @@ internal fun Bench.isolatedLinuxPanel(){
         require(alias==workspaceLinuxAlias(workspace)){"Recovered environment is already selected; do not replace it."}
         check(gate.review("Install project-scoped Debian userspace?",
             "Create new local alias "+alias+" using "+mode.name+" supported install mode. Downloads a compatible Linux filesystem, consumes storage, does not replace an existing alias. Isolated userspace is not a kernel sandbox.","Install environment"))
-        val result=command(linuxInstallCommand(alias,mode),privateOutput=true)
+        val result=commandOnline(linuxInstallCommand(alias,mode),privateOutput=true)
         check(result.ok){"Installation or isolated probe failed; inspect local runtime before retrying."}
         arch=linuxArchitecture(result.text)
         configureBench(mapOf("linuxEnvironmentAlias" to alias))

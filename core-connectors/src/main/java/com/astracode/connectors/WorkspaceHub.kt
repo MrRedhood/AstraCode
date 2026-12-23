@@ -26,7 +26,7 @@ class WorkspaceHub(context: Context) {
     }
 
     private fun request(path: String, token: String?, payload: JSONObject? = null): String {
-        val connection = URL("https://api.github.com/$path").openConnection() as HttpsURLConnection
+        val connection = AstraOfflineNetwork.openHttp(URL("https://api.github.com/$path")) as HttpsURLConnection
         return try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 10_000
@@ -59,7 +59,7 @@ class WorkspaceHub(context: Context) {
                 }
                 out.toString("UTF-8")
             }
-        } finally { connection.disconnect() }
+        } finally { AstraOfflineNetwork.closeHttp(connection) }
     }
 
     private fun slug(repo: String) = requireNotNull(ProjectClone.githubUrl(repo)) { "Enter owner/repository" }

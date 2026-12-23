@@ -218,6 +218,10 @@ internal class ToolSession(
     private suspend fun runInternal(call: ToolCall, step: Int, privateOutput: Boolean): ToolOutcome? {
         currentCoroutineContext().ensureActive()
         val tool = call.tool
+        if(com.astracode.connectors.AstraOfflineNetwork.enabled && tool in setOf(ChatTool.SEARCH,ChatTool.WEB,ChatTool.IMPORT_SKILLS,ChatTool.INSTALL,ChatTool.DELEGATE)){
+            recordPolicy(blockedTool(tool,ToolPolicyDecision.OutsideScope))
+            return ToolOutcome("AstraOffline blocks this external service action.",false)
+        }
         if (tool !in enabled) {
             recordPolicy(blockedTool(tool,ToolPolicyDecision.OutsideScope))
             return ToolOutcome("Disabled tool · " + tool.label, false)
@@ -237,6 +241,7 @@ internal class ToolSession(
             if(snapshot==null && legacyAgent==null)return ToolOutcome("MCP tool not selected in this workspace. Use CATALOG.",false)
             if(snapshot!=null && runtime!=null) {
                 val mcpScope=if(snapshot.connection.local)ChatTool.TERMINAL else ChatTool.WEB
+                if(!snapshot.connection.local && com.astracode.connectors.AstraOfflineNetwork.enabled)return ToolOutcome("AstraOffline blocks remote MCP requests.",false)
                 if(mcpScope !in enabled) {
                     recordPolicy(blockedTool(mcpScope,ToolPolicyDecision.OutsideScope))
                     return ToolOutcome("Enable "+mcpScope.label+" access for the selected MCP tool.",false)
@@ -339,7 +344,7 @@ internal class ToolSession(
                 ChatTool.MOVE -> appendLine(call.input + " → " + call.replacement)
                 ChatTool.REPLACE -> appendLine("Active file: ${access?.editor}\nAutosave may write this change.\nFind\n${call.input}\nReplace with\n${call.replacement}")
                 ChatTool.INSTALL -> appendLine("Download packages and dependencies from the signed Termux repository. Install scripts run with app access.\n\n" + call.input)
-                ChatTool.TERMINAL -> appendLine("Folder: ${access?.directory}\nThis command can modify files and use the network.\n\n${call.input}")
+                ChatTool.TERMINAL -> appendLine("Folder: ${access?.directory}\nThis command can modify files and use the network."+ (if(com.astracode.connectors.AstraOfflineNetwork.enabled)" AstraOffline guards app-managed requests, not arbitrary shell code; disconnect device networking for strict isolation." else "") +"\n\n${call.input}")
                 ChatTool.EDITOR -> appendLine(access?.editor ?: "No open file")
                 ChatTool.SEARCH -> appendLine("Send search to DuckDuckGo\n${call.input}")
                 else -> appendLine(call.input.ifEmpty { tool.label })
@@ -557,6 +562,7 @@ private fun InetAddress.isTeredoOrTunnel() = address[0].toInt() == 32 &&
 
 internal val webClient by lazy {
     OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
+        .addInterceptor(AstraOfflineHttpInterceptor)
         .dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> =
                 Dns.SYSTEM.lookup(hostname).also { require(it.isNotEmpty() && it.all(::publicAddress)) { "Public sites only" } }

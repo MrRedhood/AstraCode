@@ -66,7 +66,7 @@ internal suspend fun DevelopmentRun.remoteMissionEvidence(spec:MissionSpec):Remo
     require(spec.remoteBuild&&spec.android)
     val worker=BuildWorkerDestination.decode(org.json.JSONObject(spec.remoteWorker))
     check(gate.review("Probe selected remote mission build environment?",worker.label+"\nCheck JDK, Android SDK and Python 3 availability only; no source sent.","Probe"))
-    val probe=command(worker.command(probeScript(DevProfile.NATIVE)+"\ncommand -v python3 >/dev/null || echo MISSING-python3"),privateOutput=true)
+    val probe=commandOnline(worker.command(probeScript(DevProfile.NATIVE)+"\ncommand -v python3 >/dev/null || echo MISSING-python3"),privateOutput=true)
     require(probe.ok&&workerProbeCompatible(probe.text)){"Compatible remote Android build runtime not verified."}
     val output="build/astracode-mission-output.zip"
     val evidence=runWorkerArtifact(mapOf("host" to worker.host,"image" to worker.image,"engine" to worker.engine,"compile" to build,

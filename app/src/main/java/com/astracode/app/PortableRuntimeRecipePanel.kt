@@ -125,7 +125,7 @@ internal fun Bench.runtimeRecipePanel(profile:DevProfile,loadDraft:(RuntimeRecip
                             plan.toSortedMap().entries.joinToString("\n"){it.key+"="+it.value}+"\nNo repository refresh. Downloads may be needed. Package installation is not rolled back automatically.","Install exact plan"))
                     val again=command(aptRecipeCommand(plan,true),privateOutput=true);check(again.ok)
                     require(parseAptRecipePlan(plan,again.text)==plan) { "Package plan changed; nothing installed." }
-                    val installed=command(aptRecipeCommand(plan,false),privateOutput=true)
+                    val installed=commandOnline(aptRecipeCommand(plan,false),privateOutput=true)
                     check(installed.ok) { "Package install failed; check the package manager before retrying. Partial external effects may exist." }
                     observation=inspect();comparison=compareRuntimeRecipe(candidate,requirements,files,observation)
                 }

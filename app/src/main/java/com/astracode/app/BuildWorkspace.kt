@@ -111,7 +111,8 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
                     confirm = null
                     run.launch(owner,choice) {
                         if (script != null) {
-                            check(command(script).ok) { "Check the command output or use the remote build option" }
+                            val result = if(choice=="Check environment"||choice.startsWith("Use installed JDK"))command(script) else commandOnline(script)
+                            check(result.ok) { "Check the command output or use the offline Toolchains manager" }
                         } else {
                             last = withContext(Dispatchers.IO) { hub.dispatch(repo,workflow,ref) }
                             prefs.edit().putString(key,repo).putString(key+"_file",workflow).putString(key+"_ref",ref)

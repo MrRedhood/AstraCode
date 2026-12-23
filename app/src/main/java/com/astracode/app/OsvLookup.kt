@@ -63,6 +63,7 @@ internal fun advisoryReport(uses: List<LibraryUse>,resolved:Boolean=false): Stri
     if(resolved)require(all.size<=250){"Resolved advisory scope exceeds 250 approved coordinates."}
     val selected=all.take(if(resolved)250 else 100)
     val client=OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
+        .addInterceptor(AstraOfflineHttpInterceptor)
         .callTimeout(30,TimeUnit.SECONDS).build()
     val result=lookupOsvBatches(selected) { page ->
         val queries=JSONArray()

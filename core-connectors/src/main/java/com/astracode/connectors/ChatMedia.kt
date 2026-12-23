@@ -34,13 +34,16 @@ internal class GeminiUpload(private val apiKey: String, val cancelled: () -> Boo
         val target = URL(url)
         require(target.protocol == "https" && target.host == "generativelanguage.googleapis.com" &&
             target.userInfo == null && target.port in setOf(-1,443))
-        return (target.openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            instanceFollowRedirects = false
-            connectTimeout = 15000
-            readTimeout = 60000
-            if (authenticate) setRequestProperty("x-goog-api-key",apiKey)
-        }
+        val connection=AstraOfflineNetwork.openHttp(target)
+        try{
+            return connection.apply {
+                requestMethod = method
+                instanceFollowRedirects = false
+                connectTimeout = 15000
+                readTimeout = 60000
+                if (authenticate) setRequestProperty("x-goog-api-key",apiKey)
+            }
+        }catch(error:Throwable){AstraOfflineNetwork.closeHttp(connection);throw error}
     }
     private fun response(connection: HttpURLConnection): JSONObject {
         check(connection.responseCode in 200..299) { "Gemini file transfer failed (HTTP ${connection.responseCode}). Check file type and quota." }
@@ -49,7 +52,7 @@ internal class GeminiUpload(private val apiKey: String, val cancelled: () -> Boo
     fun remove(name: String) {
         require(name.matches(Regex("files/[a-zA-Z0-9_-]+")))
         val request = open("$base/v1beta/$name","DELETE")
-        try { request.responseCode } finally { request.disconnect() }
+        try { request.responseCode } finally { AstraOfflineNetwork.closeHttp(request) }
     }
     fun send(type: String, mime: String, bytes: Long?, input: () -> InputStream): ChatMedia {
         checkActive()
@@ -76,7 +79,7 @@ internal class GeminiUpload(private val apiKey: String, val cancelled: () -> Boo
             start.outputStream.use { it.write("""{"file":{"display_name":"AstraCode attachment"}}""".toByteArray()) }
             check(start.responseCode in 200..299) { "Gemini declined this upload (HTTP ${start.responseCode})." }
             requireNotNull(start.getHeaderField("X-Goog-Upload-URL"))
-        } finally { start.disconnect() }
+        } finally { AstraOfflineNetwork.closeHttp(start) }
         val upload = open(location,"POST",false)
         var file = try {
             upload.doOutput = true
@@ -96,7 +99,7 @@ internal class GeminiUpload(private val apiKey: String, val cancelled: () -> Boo
                 }
             }
             response(upload).getJSONObject("file")
-        } finally { upload.disconnect() }
+        } finally { AstraOfflineNetwork.closeHttp(upload) }
         val name = file.getString("name")
         require(name.matches(Regex("files/[a-zA-Z0-9_-]+")))
         try {
@@ -108,7 +111,7 @@ internal class GeminiUpload(private val apiKey: String, val cancelled: () -> Boo
                     else -> error("Gemini could not process this media.")
                 }
                 val poll = open("$base/v1beta/$name","GET")
-                try { file = response(poll) } finally { poll.disconnect() }
+                try { file = response(poll) } finally { AstraOfflineNetwork.closeHttp(poll) }
             }
             error("Media processing timed out.")
         } catch (e: Exception) {

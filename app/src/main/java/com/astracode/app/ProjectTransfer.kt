@@ -69,6 +69,7 @@ internal class ProjectTransferServer(host:String,allowLoopback:Boolean=false):Cl
         require(payload.size in 1..EncryptedProjectBackup.MAX_BUNDLE_BYTES && seconds in 1..180)
         val digest=transferDigest(payload)
         val deadline=System.nanoTime()+seconds*1_000_000_000L
+        val expiry=privateTransferDeadline(this,seconds)
         var failures=0
         try {
             while(!closed && System.nanoTime()<deadline && failures<3) {
@@ -86,11 +87,14 @@ internal class ProjectTransferServer(host:String,allowLoopback:Boolean=false):Cl
                         output.write(transferMagic);output.write(nonce);output.flush()
                         require(MessageDigest.isEqual(input.exact(32),invite.proof("client",nonce))) {"Peer authentication failed."}
                         authenticated=true
+                        checkActive()
                         output.writeInt(payload.size)
                         var offset=0
                         while(offset<payload.size){checkActive();val count=minOf(32768,payload.size-offset);output.write(payload,offset,count);offset+=count}
+                        checkActive()
                         output.write(invite.proof("payload",nonce,digest));output.flush()
                         require(MessageDigest.isEqual(input.exact(32),invite.proof("received",nonce,digest))){"Peer did not confirm encrypted transfer."}
+                        checkActive()
                         return
                     }
                 } catch(cancelled:CancellationException){throw cancelled}
@@ -100,7 +104,7 @@ internal class ProjectTransferServer(host:String,allowLoopback:Boolean=false):Cl
                 } finally { active=null }
             }
             error("Transfer invitation expired or too many authentication failures.")
-        } finally { close();digest.fill(0) }
+        } finally { expiry.close();close();digest.fill(0) }
     }
     override fun close() {
         closed=true
@@ -110,13 +114,16 @@ internal class ProjectTransferServer(host:String,allowLoopback:Boolean=false):Cl
 internal class ProjectTransferReceiver(private val invite:ProjectTransferInvite,private val allowLoopback:Boolean=false):Closeable {
     private val socket=Socket()
     fun receive(checkActive:()->Unit={}):ByteArray {
+        val expiry=privateTransferDeadline(this,180)
         try {
+            checkActive()
             socket.connect(InetSocketAddress(privateTransferAddress(invite.host,allowLoopback),invite.port),10000)
             configureTransferSocket(socket)
             val input=DataInputStream(BufferedInputStream(socket.getInputStream()))
             val output=DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
             require(input.exact(transferMagic.size).contentEquals(transferMagic))
             val nonce=input.exact(32)
+            checkActive()
             output.write(invite.proof("client",nonce));output.flush()
             val size=input.readInt()
             require(size in 1..EncryptedProjectBackup.MAX_BUNDLE_BYTES)
@@ -126,10 +133,11 @@ internal class ProjectTransferReceiver(private val invite:ProjectTransferInvite,
                 while(offset<size){checkActive();val count=minOf(32768,size-offset);input.readFully(bytes,offset,count);offset+=count}
                 val digest=transferDigest(bytes)
                 require(MessageDigest.isEqual(input.exact(32),invite.proof("payload",nonce,digest))){"Transfer integrity failed."}
+                checkActive()
                 output.write(invite.proof("received",nonce,digest));output.flush()
                 return bytes
             }catch(error:Exception){bytes.fill(0);throw error}
-        }finally{close()}
+        }finally{expiry.close();close()}
     }
     override fun close(){runCatching{socket.close()}}
 }

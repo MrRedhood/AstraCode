@@ -128,7 +128,7 @@ internal suspend fun DevelopmentRun.executeHybridQueueTask(tasks:List<HybridBuil
             var selected:BuildWorkerDestination?=null
             for(worker in orderedBuildWorkers(original.workers,prior)){
                 check(gate.review("Probe compatible build worker?",worker.label+"\nTool requirement probe only; no project source transferred.","Probe"))
-                val probe=command(worker.command(probeScript(original.profile)),privateOutput=true)
+                val probe=commandOnline(worker.command(probeScript(original.profile)),privateOutput=true)
                 if(probe.ok&&workerProbeCompatible(probe.text)){selected=worker;break}
             }
             val worker=requireNotNull(selected){"No authorized compatible worker verified."}

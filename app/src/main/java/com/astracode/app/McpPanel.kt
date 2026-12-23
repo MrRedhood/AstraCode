@@ -111,6 +111,7 @@ internal fun Bench.mcpPage() {
                     val request=loop.request(metadata,resource.resource,oauthClient,scopes)
                     check(gate.review("Authorize native MCP sign-in?",metadata.authorization.toString()+"\nIssuer "+metadata.issuer+"\nExact token endpoint "+metadata.token+
                         "\nResource "+resource.resource+"\nClient "+request.clientId+"\nScopes "+scopes.joinToString()+"\nRedirect "+request.redirect+"\nExternal browser sign-in; PKCE authorization code exchanged only at the displayed endpoint. No token storage or automatic refresh.","Open external browser"))
+                    com.astracode.connectors.AstraOfflineNetwork.requireOnline()
                     val launch=android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(request.authorizationUrl().toString())).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     app.startActivity(launch)
                     val code=cancellableTransfer(loop){checkActive->loop.await(request,120,checkActive)}

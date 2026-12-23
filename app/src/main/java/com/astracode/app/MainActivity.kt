@@ -2265,6 +2265,11 @@ private fun FileManagementScreen(
 
     fun executeBuildTasks() {
         if (buildBusy) return
+        if(com.astracode.connectors.AstraOfflineNetwork.enabled){
+            buildMessage="AstraOffline: use Workbench → Builds → Pocket offline build engine. It never invokes the downloading Gradle wrapper."
+            studioPage=StudioPage.WORKBENCH
+            return
+        }
         buildVerifiedAt = null
         val requestedStorage = storage
         val workspace = (requestedStorage as? FileManagementSystem)?.rootDirectory?.toFile()
@@ -9185,7 +9190,7 @@ internal fun isAiWorkspaceTextFile(path: String): Boolean {
 
     val extension = lowered.substringAfterLast('.', missingDelimiterValue = "")
     return extension in setOf(
-        "kt", "kts", "java", "xml", "json", "txt", "md", "properties",
+        "kt", "kts", "java", "smali", "xml", "json", "txt", "md", "properties",
         "gradle", "sh", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx",
         "html", "css", "scss", "c", "cc", "cpp", "h", "hpp", "rs",
         "go", "toml", "ini", "sql", "dart", "swift", "rb", "php", "yml", "yaml",

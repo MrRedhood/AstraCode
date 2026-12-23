@@ -45,18 +45,22 @@ internal fun Bench.multiCollaborationPage(){
     DisposableEffect(run.workspace){onDispose{liveServer?.close();if(liveServer!=null||liveJoin)run.cancel()}}
     val saveLock=remember(run.workspace){Mutex()}
     var persistedId by remember(run.workspace){mutableStateOf("")}
+    var sessionId by remember(run.workspace){mutableStateOf("")}
     suspend fun persistLocal():Unit=saveLock.withLock{
+        if(paths.isEmpty()&&bases.isEmpty())return@withLock
         val payload=mapOf("mode" to mode,"originals" to JSONObject(originals.toMap()).toString(),"bases" to multiRevisionMap(bases.toMap()),
-            "drafts" to JSONObject(drafts.toMap()).toString(),"conflicts" to multiRevisionMap(conflicts.toMap()))
+            "drafts" to JSONObject(drafts.toMap()).toString(),"conflicts" to multiRevisionMap(conflicts.toMap()),
+            "session" to sessionId,"paths" to org.json.JSONArray(paths).toString())
         val digest=sourceFingerprint(payload)
         if(digest!=persistedId){withContext(Dispatchers.IO){run.records.save(multiDraftSlot,payload)};persistedId=digest}
     }
     fun acceptRemote(path:String,remote:CollaborativeRevision){
-        val base=bases[path];val local=drafts[path]
-        if(base==null){bases[path]=remote;drafts[path]=remote.text}
-        else if(conflicts.containsKey(path))conflicts[path]=remote
-        else if(remote.version!=base.version&&local!=base.text)conflicts[path]=remote
-        else if(remote.version!=base.version){bases[path]=remote;drafts[path]=remote.text}
+        require(remote.path==path)
+        when(multiCollabDisposition(bases[path],drafts[path],conflicts[path],remote)){
+            MultiCollabDisposition.NEW,MultiCollabDisposition.REFRESH->{bases[path]=remote;drafts[path]=remote.text}
+            MultiCollabDisposition.CONFLICT->conflicts[path]=remote
+            MultiCollabDisposition.UNCHANGED->Unit
+        }
     }
     LaunchedEffect(open,run.workspace){
         if(open&&bases.isEmpty()){
@@ -64,12 +68,20 @@ internal fun Bench.multiCollaborationPage(){
             if(data.isNotEmpty())runCatching{
                 val savedBases=readMultiRevisionMap(data.getValue("bases"));val savedDrafts=multiTextMap(data.getValue("drafts"))
                 require(savedBases.keys==savedDrafts.keys)
-                mode=data.getValue("mode").also{require(it in setOf("Host","Join"))}
+                val savedMode=data.getValue("mode").also{require(it in setOf("Host","Join"))}
                 val savedOriginals=multiTextMap(data.getValue("originals"));val savedConflicts=readMultiRevisionMap(data.getValue("conflicts"))
-                require(savedConflicts.keys.all{it in savedBases}&&(mode!="Host"||savedOriginals.keys==savedBases.keys))
+                val savedSession=data["session"].orEmpty().also{require(it.isEmpty()||it.matches(Regex("[a-f0-9]{64}")))}
+                val savedPaths=data["paths"]?.let{raw->
+                    val values=ContractJson(raw).parse() as? List<*> ?:error("Invalid stored paths")
+                    values.map{remoteDevPath(it as? String ?:error("Invalid path."))}
+                }?:savedBases.keys.sorted()
+                require(savedPaths.size<=8&&savedPaths.distinct().size==savedPaths.size&&savedPaths.all{isAiWorkspaceTextFile(it)}&&savedPaths.containsAll(savedBases.keys))
+                require(savedConflicts.keys.all{it in savedBases}&&(savedMode!="Host"||savedOriginals.keys==savedBases.keys))
+                require(savedConflicts.all{(path,row)->row.version>savedBases.getValue(path).version})
+                mode=savedMode;sessionId=savedSession
                 originals.putAll(savedOriginals);bases.putAll(savedBases);drafts.putAll(savedDrafts)
-                conflicts.putAll(savedConflicts);paths=bases.keys.sorted();current=paths.firstOrNull().orEmpty();persistedId=sourceFingerprint(data)
-                note="Recovered local collaboration drafts; no peer session resumed."
+                conflicts.putAll(savedConflicts);paths=savedPaths;current=paths.firstOrNull().orEmpty();persistedId=sourceFingerprint(data)
+                note="Recovered local collaboration drafts; no peer session resumed. A joined draft can reconnect only to its original still-live invitation; otherwise export a review copy."
             }.onFailure{note="Saved collaboration draft could not be restored."}
         }
     }
@@ -85,8 +97,8 @@ internal fun Bench.multiCollaborationPage(){
     OutlinedButton({open=!open;if(open)addresses=localTransferAddresses()},enabled=idle){Text(if(open)"Hide multi-file collaboration" else "Multi-file collaborative coding")}
     if(!open)return
     Note("Share two to eight selected saved text files with intended private-network peers using an authenticated encrypted five-minute session. Each file has an independent accepted version, so edits to different files do not conflict. Same-file concurrent edits preserve both versions for explicit resolution. Local draft checkpoints survive reopening; only host separately reviews atomic final source save. No remote terminal, accounts or automatic source changes.")
-    if(bases.isEmpty())choices(listOf("Host","Join"),mode){mode=it}
-    if(mode=="Host"&&bases.isEmpty()){
+    if(bases.isEmpty()&&paths.isEmpty())choices(listOf("Host","Join"),mode){mode=it}
+    if(mode=="Host"&&bases.isEmpty()&&paths.isEmpty()){
         TextButton({addresses=localTransferAddresses()},enabled=idle){Text("Refresh private addresses")}
         Row(Modifier.horizontalScroll(rememberScrollState())){addresses.forEach{address->FilterChip(host==address,{host=address},{Text(address)},enabled=idle)}}
         operatingTask(AstraSystem.CLOUD,"Select saved files for multi-file session"){
@@ -107,12 +119,16 @@ internal fun Bench.multiCollaborationPage(){
                 require(exact.values.all{it.length<=32000})
                 check(gate.review("Share selected live source drafts?",address+"\n"+exact.entries.joinToString("\n"){it.key+" · SHA "+syncHash(it.value)}+
                     "\nAny private invitation holder can read and edit these in-memory files. Original files stay unchanged until separate host review.","Start session"))
-                val session=withContext(Dispatchers.IO){MultiCollaborationServer(address,MultiCollaborationDraft(exact))}
+                require(ChatTool.READ in enabled()&&ChatTool.WEB in enabled()){"Collaboration permission changed."}
+                var allocated:MultiCollaborationServer?=null
+                try{withContext(Dispatchers.IO){allocated=MultiCollaborationServer(address,MultiCollaborationDraft(exact))}}
+                catch(cancelled:CancellationException){allocated?.close();allocated?.invite?.destroy();throw cancelled}
+                val session=requireNotNull(allocated)
                 try{
                     originals.putAll(exact);paths=exact.keys.sorted();current=paths.first()
                     session.draft.snapshots().forEach{(path,row)->bases[path]=row;drafts[path]=row.text}
-                    server=session;invitation=multiCollabInvite(session.invite);note="Hosting"
-                    cancellableTransfer(session){checkActive->session.serve(300,checkActive)}
+                    server=session;sessionId=multiCollabSessionId(session.invite);invitation=multiCollabInvite(session.invite);note="Hosting"
+                    cancellableTransfer(session){checkActive->session.serve(300){checkActive();require(ChatTool.READ in enabled()&&ChatTool.WEB in enabled()){"Collaboration permission changed."}}}
                     "Host session ended; review final source changes."
                 }finally{
                     session.draft.snapshots().forEach{(path,row)->acceptRemote(path,row)}
@@ -123,7 +139,9 @@ internal fun Bench.multiCollaborationPage(){
         },enabled=idle&&selected.size in 2..8&&host in addresses){Text("Review and host selected files")}
     }
     if(invitation.isNotBlank()){SelectionContainer{Text(invitation)};TextButton(run::cancel){Text("End session")}}
-    if(mode=="Join"&&bases.isEmpty()){
+    if(mode=="Join"&&!joined){
+        if(paths.isNotEmpty()&&sessionId.isEmpty())Note("Legacy retained draft has no session identity; export a review copy before starting a new collaboration.")
+        else if(paths.isNotEmpty())Note("Rejoin only with the original still-active invitation. A different invitation cannot replace retained revisions.")
         OutlinedTextField(incoming,{incoming=it.take(150)},label={Text("Private multi-file invitation")},singleLine=true,visualTransformation=PasswordVisualTransformation(),enabled=idle)
         Button({
             val raw=incoming;incoming=""
@@ -131,32 +149,43 @@ internal fun Bench.multiCollaborationPage(){
                 require(ChatTool.WEB in enabled())
                 val invite=parseMultiCollabInvite(raw)
                 try{
-                    check(gate.review("Join encrypted multi-file drafts?",invite.host+":"+invite.port+"\nOnly intended selected source drafts. No local source writes or provider calls.","Join"))
+                    val identity=multiCollabSessionId(invite)
+                    require(paths.isEmpty()||sessionId==identity){"Retained drafts belong to another or legacy session; export or discard them first."}
+                    check(gate.review("Join encrypted multi-file drafts?",invite.host+":"+invite.port+"\nOnly intended selected source drafts. No local source writes or provider calls. Retained drafts may be proposed only to this exact original session.","Join"))
+                    require(ChatTool.WEB in enabled()){"Collaboration network permission changed."}
                     val initial=MultiCollaborationClient(invite)
-                    paths=cancellableTransfer(initial){initial.list()}.map{it.path};current=paths.first();joined=true;note="Connected"
+                    val catalog=cancellableTransfer(initial){active->initial.list{active();require(ChatTool.WEB in enabled()){"Collaboration permission changed."}}}
+                    val remotePaths=catalog.map{it.path}.sorted()
+                    require(paths.isEmpty()||paths.sorted()==remotePaths){"Shared path list differs from the retained session."}
+                    require(catalog.all{f->f.version>=((conflicts[f.path]?:bases[f.path])?.version?:0L)}){"Shared revision regressed."}
+                    sessionId=identity;paths=remotePaths;current=if(current in paths) current else paths.first();joined=true;note="Connected"
                     val deadline=System.nanoTime()+300_000_000_000L
                     while(System.nanoTime()<deadline){
-                        val targets=(listOf(current)+bases.keys.filter{drafts[it]!=bases[it]?.text}).distinct().filter{it.isNotBlank()}
+                        require(ChatTool.WEB in enabled()){"Collaboration network permission changed."}
+                        val targets=(listOf(current)+paths.filter{drafts[it]!=bases[it]?.text}+paths).distinct().filter{it.isNotBlank()}
                         for(path in targets){
+                            require(ChatTool.WEB in enabled()){"Collaboration network permission changed."}
                             val base=bases[path]
                             val sent=drafts[path]
                             val pending=base!=null&&sent!=null&&sent!=base.text&&!conflicts.containsKey(path)
                             val client=MultiCollaborationClient(invite)
                             if(pending){
-                                val reply=cancellableTransfer(client){client.edit(path,requireNotNull(base).version,requireNotNull(sent))}
-                                if(!reply.accepted)conflicts[path]=reply.revision
+                                val reply=cancellableTransfer(client){active->client.edit(path,requireNotNull(base).version,requireNotNull(sent)){active();require(ChatTool.WEB in enabled()){"Collaboration permission changed."}}}
+                                if(!reply.accepted)acceptRemote(path,reply.revision)
                                 else{bases[path]=reply.revision;if(drafts[path]==sent)drafts[path]=reply.revision.text}
                             }else{
-                                val remote=cancellableTransfer(client){client.read(path)}
+                                val remote=cancellableTransfer(client){active->client.read(path){active();require(ChatTool.WEB in enabled()){"Collaboration permission changed."}}}
                                 acceptRemote(path,remote)
                             }
                         }
-                        persistLocal();delay(700)
+                        persistLocal()
+                        // Poll all selected files, not only the visible tab. Scale cadence to the bounded request budget.
+                        delay(maxOf(700L,paths.size*500L))
                     }
                     "Peer session ended; local drafts retained."
                 }finally{joined=false;invite.destroy();note="Disconnected · local drafts retained";withContext(NonCancellable){persistLocal()}}
             }
-        },enabled=idle&&incoming.startsWith("astra-collab-2:")){Text("Review and join")}
+        },enabled=idle&&incoming.startsWith("astra-collab-2:")&&(paths.isEmpty()||sessionId.isNotEmpty())){Text(if(paths.isEmpty()) "Review and join" else "Review and rejoin original session")}
     }
     if(joined)TextButton(run::cancel){Text("Leave session")}
     if(paths.isNotEmpty()){
@@ -169,7 +198,8 @@ internal fun Bench.multiCollaborationPage(){
                     val path=current;drafts[path]=next
                     val session=server
                     if(session!=null&&path !in conflicts){
-                        val reply=session.draft.propose(path,base.version,next)
+                        val currentBase=requireNotNull(bases[path])
+                        val reply=session.draft.propose(path,currentBase.version,next)
                         if(reply.accepted)bases[path]=reply.revision else conflicts[path]=reply.revision
                     }
                 }
@@ -190,7 +220,7 @@ internal fun Bench.multiCollaborationPage(){
             }
         }
         if(mode=="Host"&&server==null&&conflicts.isEmpty()&&originals.isNotEmpty())operatingTask(AstraSystem.CLOUD,"Review and save all changed collaborative files"){
-            require(ChatTool.WRITE in enabled());check(!dirty()&&!pending)
+            require(ChatTool.READ in enabled()&&ChatTool.WRITE in enabled());check(!dirty()&&!pending)
             val changes=originals.mapNotNull{(path,old)->drafts[path]?.takeIf{it!=old}?.let{Revision(path,old,it)}}
             require(changes.isNotEmpty())
             val local=readSources();require(changes.all{local[it.path]==it.before}){"Saved source changed; nothing overwritten."}
@@ -200,9 +230,21 @@ internal fun Bench.multiCollaborationPage(){
             changes.forEach{originals[it.path]=requireNotNull(it.after)}
             persistLocal();"Saved "+changes.size+" reviewed files."
         }
+        if(idle&&drafts.isNotEmpty()){
+            input("multiCollabExportFolder","New local review-copy folder")
+            operatingTask(AstraSystem.CLOUD,"Export retained drafts as new review copies",get("multiCollabExportFolder").matches(Regex("[A-Za-z][A-Za-z0-9_-]{0,47}"))){
+                val folder=get("multiCollabExportFolder")
+                val exact=drafts.toMap().mapKeys{(path,_)->folder+"/"+remoteDevPath(path)}
+                require(exact.isNotEmpty()&&exact.size<=8&&exact.values.all{cleaned(it)==it})
+                check(gate.review("Create retained draft review copies?",exact.entries.joinToString("\n"){it.key+" · SHA "+syncHash(it.value)}+
+                    "\nNew files only; original and peer files are not changed. Missing/unloaded drafts are not inferred as deletions.","Create review copies"))
+                makeFiles(exact)
+                "Created "+exact.size+" reviewed new files. Original collaboration checkpoint retained."
+            }
+        }
         if(idle)operatingTask(AstraSystem.CLOUD,"Discard local multi-file drafts"){
             check(gate.review("Discard retained drafts?","Only local collaboration draft checkpoints removed; project and peer files unchanged.","Discard"))
-            bases.clear();drafts.clear();conflicts.clear();originals.clear();paths=emptyList();current=""
+            bases.clear();drafts.clear();conflicts.clear();originals.clear();paths=emptyList();current="";sessionId=""
             withContext(Dispatchers.IO){records.save(multiDraftSlot,emptyMap())};persistedId="";"Discarded local draft snapshots."
         }
     }

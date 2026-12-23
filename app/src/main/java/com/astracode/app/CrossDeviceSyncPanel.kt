@@ -33,7 +33,12 @@ internal fun Bench.crossDeviceSyncPage(){
     val selected=remember(run.workspace){mutableStateMapOf<String,Boolean>()}
     var previewKey by remember{mutableStateOf("")}
     var page by remember{mutableIntStateOf(0)}
-    fun setPlan(rows:List<SyncDifference>){diffs=rows;selected.clear();rows.filter{it.decision==SyncDecision.TAKE_REMOTE}.forEach{selected[it.key]=true};page=0;previewKey=""}
+    fun setPlan(rows:List<SyncDifference>){
+        diffs=rows;selected.clear()
+        // A confirmed remote deletion is still a destructive choice: never preselect it.
+        rows.filter{it.decision==SyncDecision.TAKE_REMOTE&&it.remote!=null}.forEach{selected[it.key]=true}
+        page=0;previewKey=""
+    }
     val valid=runCatching{syncPairName(pair)}.isSuccess
     LaunchedEffect(pair,run.workspace,open){
         if(open&&valid){baseline=runCatching{run.syncBase(pair)}.getOrDefault(emptyMap());if(baseline.keys.any{it.startsWith("asset:")})includeAssets=true;try{assetJournal=run.assetSyncJournal();assetJournalError=false}catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}catch(_:Exception){assetJournalError=true}}
@@ -55,10 +60,12 @@ internal fun Bench.crossDeviceSyncPage(){
         }
     }
     Note("Common baseline: "+if(baseline.isEmpty())"not captured" else syncBaselineId(baseline))
-    operatingTask(AstraSystem.CLOUD,"Review capture common baseline"){
+    operatingTask(AstraSystem.CLOUD,"Review capture common baseline",packet==null && assetJournal==null && !assetJournalError){
+        require(ChatTool.READ in enabled())
+        require(packet==null && assetJournal==null && !assetJournalError){"Resolve incoming preview and asset recovery first."}
         val exact=crossSyncSnapshot(includeAssets)
         check(gate.review("Capture or replace local sync baseline?","Pair "+pair+" · "+exact.size+" eligible source/settings/progress entries. Baseline only records hashes; no files changed. Compare this fingerprint on the other device before the next sync.","Capture"))
-        require(crossSyncSnapshot(includeAssets)==exact){"Snapshot changed while reviewing baseline."}
+        require(ChatTool.READ in enabled()&&crossSyncSnapshot(includeAssets)==exact){"Read permission or snapshot changed while reviewing baseline."}
         val id=saveSyncBase(pair,exact);baseline=syncHashes(exact)
         "Local common baseline SHA-256 "+id+" · compare on the other device."
     }
@@ -76,9 +83,9 @@ internal fun Bench.crossDeviceSyncPage(){
             val server=withContext(Dispatchers.IO){SyncBaselineController(address)}
             try{
                 baselineInvitation=syncBaselineInvite(server.invite)
-                val receipt=cancellableTransfer(server){active->server.exchange(local,120,active)}
+                val receipt=cancellableTransfer(server){active->server.exchange(local,120){active();require(ChatTool.WEB in enabled()&&ChatTool.READ in enabled()){"Sync permission changed."}}}
                 if(receipt.matches){
-                    require(crossSyncSnapshot(assets)==snapshot){"Local project changed during comparison; baseline not advanced."}
+                    require(ChatTool.WEB in enabled()&&ChatTool.READ in enabled()&&crossSyncSnapshot(assets)==snapshot){"Permissions or local project changed; baseline not advanced."}
                     saveSyncBase(pairName,snapshot);baseline=syncHashes(snapshot)
                     "Authenticated peer comparison matched; local baseline advanced to "+local.digest
                 }else "Peer snapshot differs · "+receipt.peer.digest+" · no baseline change. Reconcile and compare again."
@@ -97,9 +104,9 @@ internal fun Bench.crossDeviceSyncPage(){
             try{
                 check(gate.review("Compare exact baseline with intended peer?","Private peer "+invite.host+":"+invite.port+" · pair "+pairName+" · "+local.count+" entries · digest "+local.digest+" · assets "+assets+"\nNo source data sent. Save a new local baseline only after matching authenticated receipt and unchanged local files.","Compare"))
                 val peer=SyncBaselinePeer(invite)
-                val receipt=cancellableTransfer(peer){_->peer.exchange(local)}
+                val receipt=cancellableTransfer(peer){active->peer.exchange(local){active();require(ChatTool.WEB in enabled()&&ChatTool.READ in enabled()){"Sync permission changed."}}}
                 if(receipt.matches){
-                    require(crossSyncSnapshot(assets)==snapshot){"Local project changed; baseline not advanced."}
+                    require(ChatTool.WEB in enabled()&&ChatTool.READ in enabled()&&crossSyncSnapshot(assets)==snapshot){"Permissions or local project changed; baseline not advanced."}
                     saveSyncBase(pairName,snapshot);baseline=syncHashes(snapshot)
                     "Authenticated peer comparison matched; local baseline advanced to "+local.digest
                 }else "Peer snapshot differs · "+receipt.peer.digest+" · no baseline change."
@@ -129,7 +136,7 @@ internal fun Bench.crossDeviceSyncPage(){
                 val payload=sealCrossDeviceSync(server.invite,exact)
                 try{
                     invitation=crossSyncInvite(server.invite)
-                    cancellableTransfer(server){checkActive->server.serve(payload,120,checkActive)}
+                    cancellableTransfer(server){checkActive->server.serve(payload,120){checkActive();require(ChatTool.WEB in enabled()&&ChatTool.READ in enabled()){"Sync permission changed."}}}
                     "Authenticated encrypted snapshot delivered; application on peer not implied."
                 }finally{payload.fill(0)}
             }finally{invitation="";server.close();server.invite.destroy()}
@@ -144,8 +151,9 @@ internal fun Bench.crossDeviceSyncPage(){
             val invite=parseCrossSyncInvite(raw)
             try{
                 check(gate.review("Receive inert cross-device snapshot?","Private "+invite.host+":"+invite.port+" · expected pair "+expected+". Incoming project text and optional small asset bytes remain inert previews, never executed or sent to any model.","Receive"))
-                val receiver=ProjectTransferReceiver(invite);val bytes=cancellableTransfer(receiver,receiver::receive)
+                val receiver=ProjectTransferReceiver(invite);val bytes=cancellableTransfer(receiver){active->receiver.receive{active();require(ChatTool.WEB in enabled()&&ChatTool.READ in enabled()){"Sync permission changed."}}}
                 try{
+                    require(ChatTool.WEB in enabled()&&ChatTool.READ in enabled()){"Sync permission changed."}
                     val exact=openCrossDeviceSync(invite,bytes);require(exact.pair==expected){"Snapshot pair differs; nothing staged."}
                     val current=crossSyncSnapshot(exact.assetsIncluded);val base=syncBase(expected)
                     packet=exact;setPlan(crossDeviceSyncDiff(current,base,exact))
@@ -157,11 +165,11 @@ internal fun Bench.crossDeviceSyncPage(){
     packet?.let{exact->
         SectionHeading("Reconcile incoming snapshot")
         Note("Peer baseline "+syncBaselineId(exact.base)+" · "+if(exact.base==baseline)"identical local baseline" else "different baseline; conflicting entries require explicit selection")
-        Note(diffs.size.toString()+" differing entries · "+diffs.count{it.decision==SyncDecision.CONFLICT}+" conflicts · "+selected.count{it.value}+" selected incoming")
+        Note(diffs.size.toString()+" differing entries · "+diffs.count{it.decision==SyncDecision.CONFLICT}+" conflicts · "+selected.count{it.value}+" selected incoming. Confirmed peer removals remain unchecked until individually selected.")
         Row{
-            TextButton({selected.clear();diffs.filter{it.decision==SyncDecision.TAKE_REMOTE&&it.key.startsWith("source:")}.take(20).forEach{selected[it.key]=true}},enabled=idle){Text("Next 20 safe source changes")}
+            TextButton({selected.clear();diffs.filter{it.decision==SyncDecision.TAKE_REMOTE&&it.key.startsWith("source:")&&it.remote!=null}.take(20).forEach{selected[it.key]=true}},enabled=idle){Text("Next 20 safe source changes")}
             TextButton({selected.clear()},enabled=idle){Text("Keep all local")}
-            TextButton({selected.clear();diffs.firstOrNull{it.key.startsWith("asset:")&&it.decision==SyncDecision.TAKE_REMOTE&&(it.remote!=null||it.key in exact.removedAssets)}?.let{selected[it.key]=true}},enabled=idle){Text("Next safe asset")}
+            TextButton({selected.clear();diffs.firstOrNull{it.key.startsWith("asset:")&&it.decision==SyncDecision.TAKE_REMOTE&&it.remote!=null}?.let{selected[it.key]=true}},enabled=idle){Text("Next safe asset")}
         }
         diffs.drop(page*25).take(25).forEach{row->
             key(row.key){
