@@ -44,7 +44,7 @@ internal fun Bench.peerAgentsPage() {
         }
         OutlinedTextField(request,{request=it.take(3000)},label={Text("Advisory task and acceptance question")},enabled=idle)
         TextButton({
-            action("Scan optional peer source context"){
+            actionFor(AstraSystem.SWARM,"Scan optional peer source context"){
                 val sources=withContext(Dispatchers.IO){projectSources(storage)}
                 files=sources.toSortedMap().filter{(path,value)->path.length<=240 && value.length<=20000 && !WorkspaceSafety.isReservedPath(path)}
                     .entries.take(200).associate{it.key to cleaned(it.value).take(20000)}
@@ -60,7 +60,7 @@ internal fun Bench.peerAgentsPage() {
         Button({
             val exact=PeerAdvisoryTask(java.util.UUID.randomUUID().toString(),request,files.filterKeys{it in selected})
             val address=host;result=null
-            action("Delegate reviewed local-network agent task"){
+            actionFor(AstraSystem.SWARM,"Delegate reviewed local-network agent task"){
                 require(ChatTool.WEB in enabled() && (exact.sources.isEmpty() || ChatTool.READ in enabled()))
                 exact.validate()
                 check(gate.review("Share advisory task with authorized peer device?",
@@ -87,7 +87,7 @@ internal fun Bench.peerAgentsPage() {
             Note(reply.status+" · worker-reported "+reply.worker)
             SelectionContainer{Text(reply.response)}
             TextButton({
-                action("Save peer advisory as project task"){
+                actionFor(AstraSystem.SWARM,"Save peer advisory as project task"){
                     val body="Unverified peer advisory result ("+reply.status+"):\n"+reply.response.take(5200)
                     check(gate.review("Save unverified peer result?",body,"Save task"))
                     withContext(Dispatchers.IO){AiConversationStore(app).use{it.saveWorkspaceTask(workspace,body)}}
@@ -100,7 +100,7 @@ internal fun Bench.peerAgentsPage() {
             visualTransformation=PasswordVisualTransformation(),enabled=idle && pendingTask==null)
         Button({
             val raw=incoming;incoming=""
-            action("Fetch authorized peer advisory task"){
+            actionFor(AstraSystem.SWARM,"Fetch authorized peer advisory task"){
                 require(ChatTool.WEB in enabled() && pendingTask==null)
                 val invite=parsePeerInvite(raw)
                 try {
@@ -118,7 +118,7 @@ internal fun Bench.peerAgentsPage() {
             task.sources[inspectFile]?.let{source->SelectionContainer{Text(source)}}
             TextButton({
                 val invite=pendingInvite ?:return@TextButton
-                action("Run and return approved peer advisory"){
+                actionFor(AstraSystem.SWARM,"Run and return approved peer advisory"){
                     require(ChatTool.WEB in enabled() && ChatTool.READ in enabled())
                     check(gate.review("Send reviewed peer task to selected worker?",
                         route.label+" / "+route.model+" may charge. Request:\n"+task.request+
@@ -141,7 +141,7 @@ internal fun Bench.peerAgentsPage() {
             },enabled=idle){Text("Review, analyze and return reply")}
             TextButton({
                 val invite=pendingInvite ?:return@TextButton
-                action("Decline pending peer request"){
+                actionFor(AstraSystem.SWARM,"Decline pending peer request"){
                     try {
                         val connection=PeerAgentConnection(invite)
                         check(cancellableTransfer(connection){_->connection.submit(PeerAdvisoryResult(task.id,"declined","Worker","Request declined."))})

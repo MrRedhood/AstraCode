@@ -28,7 +28,7 @@ internal fun Bench.renderBackendPage() {
         visualTransformation=PasswordVisualTransformation(),enabled=idle)
     Button({
         val id=service;val key=token;token=""
-        action("Inspect selected Render backend") {
+        actionFor(AstraSystem.DEPLOY,"Inspect selected Render backend") {
             require(ChatTool.WEB in enabled())
             check(gate.review("Read selected Render service and recent deployments?",
                 "API: api.render.com · "+id+". Token included (hidden). Read service identity and up to 10 deploy records only; no mutation.","Inspect"))
@@ -44,7 +44,7 @@ internal fun Bench.renderBackendPage() {
         if(saved["deploy"].orEmpty().isNotBlank() && pending) {
             TextButton({
                 val key=token;token="";val exact=saved.toMap()
-                action("Recheck exact pending Render deployment") {
+                actionFor(AstraSystem.DEPLOY,"Recheck exact pending Render deployment") {
                     require(ChatTool.WEB in enabled())
                     check(gate.review("Read current exact deploy status?","api.render.com · "+exact["service"]+" / "+exact["deploy"]+". No duplicate deploy or rollback sent.","Check status"))
                     val observed=RenderBackendApi(exact.getValue("service"),key).status(exact.getValue("deploy"))
@@ -56,7 +56,7 @@ internal fun Bench.renderBackendPage() {
             },enabled=idle && token.isNotBlank()){Text("Recheck exact pending deploy")}
         }
         TextButton({
-            action("Clear local Render receipt") {
+            actionFor(AstraSystem.DEPLOY,"Clear local Render receipt") {
                 check(gate.review("Clear local deployment record?","Only local record cleared. If request outcome is uncertain, inspect Render Dashboard first. No remote rollback/cancel or retry.","Clear"))
                 withContext(Dispatchers.IO){records.save("render-release",emptyMap())};record=emptyMap()
                 "Local record cleared."

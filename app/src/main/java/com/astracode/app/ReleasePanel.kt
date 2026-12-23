@@ -67,7 +67,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     var base64Warning by remember { mutableStateOf(false) }
     val idle = run.loaded && !run.active
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) run.launch(owner,"Export $export") {
+        if (uri != null) run.launchSystem(owner,"Export $export",AstraSystem.DEPLOY) {
             withContext(Dispatchers.IO) {
                 requireNotNull(app.contentResolver.openOutputStream(uri,"wt")).use { stream ->
                     when (export) {
@@ -90,7 +90,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     }
     fun export(name: String) { export = name; save.launch(name) }
     val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) run.launch(owner,"Load key") {
+        if (uri != null) run.launchSystem(owner,"Load key",AstraSystem.DEPLOY) {
             val bytes = withContext(Dispatchers.IO) {
                 requireNotNull(app.contentResolver.openInputStream(uri)).use { stream ->
                     val data = java.io.ByteArrayOutputStream()
@@ -122,7 +122,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
             val kind = if (bundle) "AAB" else "APK"
             val task = ":" + module.replace('/',':') + ":" + (if (bundle) "bundle" else "assemble") + variant.replaceFirstChar { it.uppercase() }
             OutlinedButton({
-                run.launch(owner,"Build $kind") {
+                run.launchSystem(owner,"Build $kind",AstraSystem.DEPLOY) {
                     require(File(access.directory).canonicalFile == root) { "Return the terminal to the project root first" }
                     val flags = "--build-cache --max-workers=2 -Pandroid.aapt2FromMavenOverride=\"\$PREFIX/bin/aapt2\""
                     check(command("sh gradlew $flags $task").ok) { "Build failed. See Develop for logs." }
@@ -140,7 +140,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
             visualTransformation = PasswordVisualTransformation(),enabled = idle,singleLine = true)
         TextButton({ choose.launch(arrayOf("*/*")) },enabled = idle && password.length >= 6) { Text("Open keystore or Base64 backup") }
         TextButton({
-            run.launch(owner,"Open project vault") {
+            run.launchSystem(owner,"Open project vault",AstraSystem.DEPLOY) {
                 val loaded = withContext(Dispatchers.IO) {
                     val backup = requireNotNull(records.read(vaultSlot)["p12"]) { "No key saved for this project and alias" }
                     val bytes = Base64.getDecoder().decode(backup)
@@ -154,7 +154,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         OutlinedTextField(confirm,{ confirm = it.take(256) },label = { Text("Repeat new password · 12+ characters") },
             visualTransformation = PasswordVisualTransformation(),enabled = idle,singleLine = true)
         Button({
-            run.launch(owner,"Generate upload key") {
+            run.launchSystem(owner,"Generate upload key",AstraSystem.DEPLOY) {
                 val pair = withContext(Dispatchers.IO) {
                     signer(app,alias).use { tool ->
                         val key = tool.create(password)
@@ -172,7 +172,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         if (!saved) Note("Save upload.p12 before signing. Closing this screen discards the in-memory copy.")
         Note("The encrypted project vault is device-local. Export a separate backup. Passwords are never stored.")
         TextButton({
-            run.launch(owner,"Save key to project vault") {
+            run.launchSystem(owner,"Save key to project vault",AstraSystem.DEPLOY) {
                 val key = requireNotNull(store)
                 withContext(Dispatchers.IO) {
                     val value = Base64.getEncoder().encodeToString(key)
@@ -198,7 +198,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         if (root != null) for (bundle in listOf(true,false)) {
             val ext = if (bundle) "aab" else "apk"
             OutlinedButton({
-                run.launch(owner,"Sign and verify $ext") {
+                run.launchSystem(owner,"Sign and verify $ext",AstraSystem.DEPLOY) {
                     val signed = withContext(Dispatchers.IO) {
                         val file = releaseOutput(root,module,variant,bundle)
                         val temp = File.createTempFile("signed-",".$ext",app.cacheDir)
@@ -222,7 +222,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
             SectionHeading("Autonomous release assistant")
             Note("Prepare a local release handoff from one clean committed project: reviewed release notes, actual release build, fresh passing release unit tests and lint, unchanged checked input digest, compatible loaded signing key and verified artifact. Export artifact, notes and checksum receipt together; no publishing or automatic installation.")
             TextButton({
-                run.launch(owner,"Draft local changelog"){
+                run.launchSystem(owner,"Draft local changelog",AstraSystem.DEPLOY) {
                     val result=command("git --no-pager log -12 --format=%h%x09%s",privateOutput=true)
                     check(result.ok)
                     releaseNotes=localReleaseNotes(result.text)
@@ -236,7 +236,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                     val expected=requireNotNull(cert).copyOf();val certificateId=contentId(expected)
                     val key=requireNotNull(store)
                     val pass=password
-                    run.launch(owner,"Prepare signed release handoff"){
+                    run.launchSystem(owner,"Prepare signed release handoff",AstraSystem.DEPLOY) {
                         require(File(access.directory).canonicalFile==root && !dirty() && !pending)
                         require(ChatTool.TERMINAL in enabled() && ChatTool.READ in enabled())
                         require(exactNotes.isNotBlank() && cleaned(exactNotes)==exactNotes && ExternalInstructionGuard.detect(exactNotes).isEmpty())

@@ -1027,6 +1027,99 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             .toString(2)
     }
 
+    /** Bounded retained transcript and task snapshot. Never includes provider credentials or request approvals. */
+    fun archiveWorkspaceHistory(workspaceId:String):String {
+        validateWorkspaceId(workspaceId)
+        val db=readableDatabase
+        db.beginTransaction()
+        try {
+            val count=db.rawQuery("SELECT COUNT(*) FROM conversations WHERE workspace_id=?",arrayOf(workspaceId)).use{it.moveToFirst();it.getInt(0)}
+            require(count<=MAX_LISTED_THREADS){"Too many retained chats for one archive."}
+            val threads=JSONArray()
+            var bytes=0L
+            listThreads(workspaceId,limit=MAX_LISTED_THREADS).forEach{thread->
+                val rows=JSONArray()
+                val messages=loadMessages(thread.id)
+                require(messages.size==thread.messageCount){"Retained transcript changed during snapshot."}
+                messages.forEach{msg->
+                    val content=AiSecretRedactor.redact(msg.content).content
+                    val activity=MessageActivity.encode(msg.activity)
+                    bytes+=content.toByteArray().size+activity.toByteArray().size
+                    require(bytes<=2L*1024*1024){"Retained chat archive exceeds 2 MiB."}
+                    rows.put(JSONObject().put("id",msg.id).put("role",msg.role.wireValue).put("content",content)
+                        .put("provider",msg.providerId?:JSONObject.NULL).put("model",msg.modelId?:JSONObject.NULL)
+                        .put("created",msg.createdAtEpochMillis).put("activity",activity))
+                }
+                threads.put(JSONObject().put("id",thread.id).put("title",thread.title).put("messages",rows))
+            }
+            val tasks=JSONArray(loadWorkspaceTasks(workspaceId).map{JSONObject().put("body",it.body).put("completed",it.completed)})
+            val raw=JSONObject().put("format","astra-time-machine-history-1").put("threads",threads).put("tasks",tasks).toString()
+            require(raw.toByteArray().size<=3*1024*1024)
+            db.setTransactionSuccessful()
+            return raw
+        }finally{db.endTransaction()}
+    }
+
+    /** Restore only to an empty new workspace, with historical/inherited messages, no usage or replay. */
+    fun restoreArchivedWorkspaceHistory(workspaceId:String,raw:String) {
+        validateWorkspaceId(workspaceId);require(raw.toByteArray().size<=3*1024*1024)
+        val archive=JSONObject(raw);require(archive.getString("format")=="astra-time-machine-history-1")
+        val threads=archive.getJSONArray("threads");val tasks=archive.getJSONArray("tasks")
+        require(threads.length()<=MAX_LISTED_THREADS&&tasks.length()<=100)
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            require(listThreads(workspaceId).isEmpty()&&loadWorkspaceTasks(workspaceId).isEmpty()){"Restore target history must be empty."}
+            val seen=hashSetOf<String>()
+            for(index in 0 until threads.length()){
+                val row=threads.getJSONObject(index);val source=row.getString("id")
+                require(seen.add(source)&&UUID.fromString(source).toString()==source)
+                val messages=row.getJSONArray("messages");require(messages.length()<=MAX_MESSAGES_PER_THREAD)
+                val thread=createThreadWithId(workspaceId,"Snapshot: "+row.getString("title"),System.currentTimeMillis(),UUID.randomUUID().toString())
+                var lastId=0L;var sourceLast=0L;var timestamp=0L
+                for(j in 0 until messages.length()){
+                    val message=messages.getJSONObject(j)
+                    val role=AiConversationRole.fromWireValue(message.getString("role"))
+                    val content=message.getString("content");require(content.isNotBlank()&&content.length<=MAX_MESSAGE_CHARS&&AiSecretRedactor.redact(content).content==content)
+                    val created=message.getLong("created");require(created>=timestamp);timestamp=created
+                    sourceLast=message.getLong("id");require(sourceLast>0)
+                    val values=ContentValues().apply{
+                        put("thread_id",thread.id);put("role",role.wireValue);put("content",content);put("created_at",created)
+                        if(!message.isNull("provider"))put("provider_id",message.getString("provider"))
+                        if(!message.isNull("model"))put("model_id",message.getString("model"))
+                    }
+                    lastId=db.insertOrThrow("messages",null,values)
+                    val activity=MessageActivity.decode(message.getString("activity"))
+                    if(activity.isNotEmpty())writeActivity(db,lastId,activity)
+                }
+                if(lastId>0)db.insertOrThrow("conversation_forks",null,ContentValues().apply{
+                    put("thread_id",thread.id);put("source_thread_id",source);put("source_message_id",sourceLast);put("last_inherited_id",lastId)
+                })
+            }
+            for(index in 0 until tasks.length()){
+                val task=tasks.getJSONObject(index);val body=task.getString("body")
+                require(body.length in 1..6000 && AiSecretRedactor.redact(body).content==body)
+                db.insertOrThrow("chat_workspace_tasks",null,ContentValues().apply{
+                    put("id",UUID.randomUUID().toString());put("workspace_id",workspaceId);put("body",body)
+                    put("completed",if(task.getBoolean("completed"))1 else 0);put("updated_at",System.currentTimeMillis())
+                })
+            }
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+
+    /** Only the unpublished fresh alternative workspace may be cleaned after a failed restore. */
+    fun discardFreshArchivedWorkspaceHistory(workspaceId:String) {
+        validateWorkspaceId(workspaceId)
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            db.delete("conversations","workspace_id=?",arrayOf(workspaceId))
+            db.delete("chat_workspace_tasks","workspace_id=?",arrayOf(workspaceId))
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+
     private fun normalizeTitle(value: String): String {
         val safeTitle = AiSecretRedactor.redact(value).content
         val title = safeTitle.trim().replace(Regex("\\s+"), " ").take(MAX_TITLE_CHARS)

@@ -243,7 +243,7 @@ internal fun VisualStudio(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         Note("Optional: use the selected image to propose editable supported components. This is an approximation, not a pixel-perfect conversion. Import and reviewed save separately.")
         OutlinedButton({
             val image=target ?:return@OutlinedButton;val detail=instruction
-            run.launch(owner,"Screenshot to editable component draft") {
+            run.launchSystem(owner,"Screenshot to editable component draft",AstraSystem.CANVAS) {
                 val candidate=screenshotComponentDraft(image,detail)
                 if(stagedComponents.isEmpty() || gate.review("Replace prior staged components?","The screenshot draft replaces only your unimported component proposal, not project files.","Stage components"))stagedComponents=candidate
             }
@@ -258,7 +258,7 @@ internal fun VisualStudio(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     Note("Sends selected images, source and any new test PNG to " + run.route.label + ". Configure a screenshot test for automatic comparison. Without one, the model edits once.")
     Button({
         val image = target ?: return@Button
-        run.launch(owner,"Visual development") {
+        run.launchSystem(owner,"Visual development",AstraSystem.CANVAS) {
             visualLoop(image,actual,path,command,output,passes,instruction) { actual = it }
         }
     },enabled = target != null && path.isNotBlank() && !run.active) { Text("Generate and compare") }

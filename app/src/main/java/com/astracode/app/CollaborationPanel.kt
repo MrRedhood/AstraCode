@@ -48,7 +48,7 @@ internal fun Bench.collaborationPage(){
         Row(Modifier.horizontalScroll(rememberScrollState())){
             addresses.forEach{address->FilterChip(host==address,{host=address},{Text(address)},enabled=idle)}
         }
-        task("Choose collaborative source"){
+        operatingTask(AstraSystem.CLOUD,"Choose collaborative source"){
             require(ChatTool.READ in enabled())
             files=withContext(Dispatchers.IO){projectSources(storage)}.filter{(p,t)->
                 p.length<=240 && t.length<=32000 && !WorkspaceSafety.isReservedPath(p) && cleaned(t)==t
@@ -62,7 +62,7 @@ internal fun Bench.collaborationPage(){
         }
         Button({
             val exactPath=path;val exactText=original ?:return@Button;val address=host
-            action("Start collaborative draft"){
+            actionFor(AstraSystem.CLOUD,"Start collaborative draft"){
                 require(ChatTool.READ in enabled() && ChatTool.WEB in enabled())
                 check(!dirty() && !pending)
                 check(withContext(Dispatchers.IO){projectSources(storage)[exactPath]}==exactText){"Source changed; select again."}
@@ -87,7 +87,7 @@ internal fun Bench.collaborationPage(){
             enabled=idle,visualTransformation=PasswordVisualTransformation())
         Button({
             val raw=incoming;incoming=""
-            action("Join collaborative draft"){
+            actionFor(AstraSystem.CLOUD,"Join collaborative draft"){
                 require(ChatTool.WEB in enabled())
                 val invitation=parseCollabInvite(raw)
                 try{
@@ -147,7 +147,7 @@ internal fun Bench.collaborationPage(){
         }
         if(mode=="Host" && !joined && server==null && original!=null && conflict==null){
             val exactPath=path;val exactOld=original!!;val exactNew=draft
-            task("Review and save final shared draft",exactNew!=exactOld){
+            operatingTask(AstraSystem.CLOUD,"Review and save final shared draft",exactNew!=exactOld){
                 require(ChatTool.WRITE in enabled())
                 check(!dirty() && !pending)
                 check(withContext(Dispatchers.IO){projectSources(storage)[exactPath]}==exactOld){"Saved source changed; do not overwrite."}

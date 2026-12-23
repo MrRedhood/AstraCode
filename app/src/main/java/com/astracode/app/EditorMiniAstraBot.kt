@@ -15,10 +15,10 @@ internal data class EditorMascotState(
     val settings: AstraWorkspaceOptions, val activityStamp: Any?, val activeAi: Expression?,
 )
 
-internal fun workspaceMascotActivity(building: Boolean, terminal: Boolean, team: Boolean, ai: Boolean): Expression? = when {
+internal fun workspaceMascotActivity(building: Boolean, terminal: Boolean, team: Boolean, ai: Boolean, taskPose:Expression?=null): Expression? = when {
     building -> Expression.Building
     terminal -> Expression.Terminal
-    team -> Expression.Team
+    team -> taskPose ?: Expression.Team
     ai -> Expression.Thinking
     else -> null
 }

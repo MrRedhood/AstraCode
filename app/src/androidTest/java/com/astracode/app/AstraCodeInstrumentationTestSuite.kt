@@ -40,6 +40,8 @@ import org.junit.runners.Suite
     ComponentCanvasUiTest::class,
     FrameworkCanvasPreviewUiTest::class,
     DeviceProvenanceKeyUiTest::class,
+    TimeMachineUiTest::class,
+    AstraOperationLedgerUiTest::class,
     DatabaseMigrationUiTest::class,
     ProjectTransferUiTest::class,
     ProductionTaskUiTest::class,

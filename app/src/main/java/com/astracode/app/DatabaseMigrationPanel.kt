@@ -74,7 +74,7 @@ internal fun Bench.databaseMigrationPage() {
     Button({
         val original=source ?:return@Button
         val exactSql=sql;val exactVersion=version.toIntOrNull() ?:return@Button;val exactSha=sourceSha
-        action("Run reviewed SQLite migration on copy") {
+        actionFor(AstraSystem.DEPLOY,"Run reviewed SQLite migration on copy") {
             val statements=checkedMigrationStatements(exactSql)
             check(gate.review("Migrate private SQLite copy?",
                 "Source SHA: "+exactSha+"\nTarget user_version: "+exactVersion+"\n"+statements.joinToString(";\n")+

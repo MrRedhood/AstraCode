@@ -29,12 +29,12 @@ internal fun Bench.remoteDevelopmentPage(){
     OutlinedTextField(name,{if(name!=it){clearReceipt();name=it.take(32)}},label={Text("Remote workspace name")},enabled=idle&&!edited)
     if(target==null)return
     Note(target.label)
-    task("Review and create remote workspace",!edited){
+    operatingTask(AstraSystem.CLOUD,"Review and create remote workspace",!edited){
         val result=createRemoteDevelopmentWorkspace(target)
         configureBench(mapOf("remote-dev-host" to host.trim(),"remote-dev-name" to name.trim()))
         result
     }
-    task("Review and list remote source"){
+    operatingTask(AstraSystem.CLOUD,"Review and list remote source"){
         require(ChatTool.READ in enabled() && ChatTool.TERMINAL in enabled())
         check(gate.review("List remote workspace?",target.label+"\nBounded remote file names only, no contents or modifications.","List"))
         val result=command(target.ssh(remoteWorkspaceList(target)),privateOutput=true);require(result.ok)
@@ -42,7 +42,7 @@ internal fun Bench.remoteDevelopmentPage(){
         result.text
     }
     OutlinedTextField(path,{if(path!=it){clearReceipt();path=it.take(240)}},label={Text("Remote relative source path")},enabled=idle&&!edited)
-    task("Review and read remote file",!edited&&path.isNotBlank()){
+    operatingTask(AstraSystem.CLOUD,"Review and read remote file",!edited&&path.isNotBlank()){
         val receipt=readRemoteDevelopmentSource(target,path)
         receiptText=receipt.text;receiptHash=receipt.sha;receiptPath=receipt.path;draft=receipt.text
         configureBench(mapOf("remote-dev-host" to host.trim(),"remote-dev-name" to name.trim()))
@@ -51,12 +51,12 @@ internal fun Bench.remoteDevelopmentPage(){
     if(receiptHash.isNotBlank()){
         Note("Remote source draft · "+receiptPath+" · "+receiptHash.take(12)+(if(edited)" · unsaved" else " · read-only baseline"))
         OutlinedTextField(draft,{if(it.toByteArray().size<=32768)draft=it},modifier=Modifier.fillMaxWidth().heightIn(min=120.dp,max=240.dp),label={Text("Remote source draft")},enabled=idle)
-        task("Review and save remote draft",edited && path==receiptPath){
+        operatingTask(AstraSystem.CLOUD,"Review and save remote draft",edited && path==receiptPath){
             val receipt=saveRemoteDevelopmentSource(target,RemoteSourceReceipt(receiptPath,receiptText,receiptHash),draft)
             receiptText=receipt.text;receiptHash=receipt.sha;draft=receipt.text
             "Verified remote write "+receipt.sha
         }
-        task("Review and pull saved remote source locally",!edited){
+        operatingTask(AstraSystem.CLOUD,"Review and pull saved remote source locally",!edited){
             require(ChatTool.WRITE in enabled() || ChatTool.CREATE in enabled())
             val exact=readRemoteDevelopmentSource(target,receiptPath)
             val previous=withContext(Dispatchers.IO){projectText(storage,exact.path)}
@@ -69,14 +69,14 @@ internal fun Bench.remoteDevelopmentPage(){
             "Local source matches reviewed remote file."
         }
         TextButton({clearReceipt()},enabled=idle&&!edited){Text("Close remote file")}
-        if(edited)task("Discard unsaved remote draft"){
+        if(edited)operatingTask(AstraSystem.CLOUD,"Discard unsaved remote draft"){
             check(gate.review("Discard remote draft?","Only the local unsaved draft is reset, remote file unchanged.","Discard"))
             draft=receiptText;"Draft reset."
         }
     }
     SectionHeading("Persistent SSH terminal")
     Note("tmux session "+target.session+" lives remotely after disconnect. New sessions start a clean interactive POSIX shell and wait for its visible prompt; existing sessions are not restarted or probed. Commands sent as exact text into first pane plus Enter; a successful send does not mean the remote command succeeded. Refresh pane to inspect output. Never automatically resends on interruption.")
-    task("Review start or reconnect terminal"){
+    operatingTask(AstraSystem.CLOUD,"Review start or reconnect terminal"){
         check(gate.review("Start or reconnect remote terminal?",target.label+"\nSession "+target.session+" · start only if absent, preserve existing session.","Connect"))
         val result=command(target.ssh(remoteSessionStart(target)),privateOutput=true)
         require(result.ok&&"ASTRA_SESSION_READY" in result.text)
@@ -84,18 +84,18 @@ internal fun Bench.remoteDevelopmentPage(){
         "Remote session verified available; capture output to inspect it."
     }
     OutlinedTextField(line,{line=it.take(2000)},label={Text("Exact command or interactive input")},enabled=idle,singleLine=true)
-    task("Review and send one terminal line",line.isNotBlank()){
+    operatingTask(AstraSystem.CLOUD,"Review and send one terminal line",line.isNotBlank()){
         val exact=line
         check(gate.review("Send line to remote terminal?",target.label+"\nSession "+target.session+"\n"+exact+"\nMay modify remote data or use network. No retry.","Send line"))
         val result=command(target.ssh(remoteSessionSend(target,exact)),privateOutput=true);require(result.ok)
         line="";"Line delivered; remote command outcome not yet verified."
     }
-    task("Review and capture terminal pane"){
+    operatingTask(AstraSystem.CLOUD,"Review and capture terminal pane"){
         check(gate.review("Read remote terminal output?",target.label+"\nLast 120 pane lines, local redacted results only.","Capture"))
         val result=command(target.ssh(remoteSessionCapture(target)),privateOutput=true);require(result.ok)
         result.text
     }
-    task("Review stop remote session"){
+    operatingTask(AstraSystem.CLOUD,"Review stop remote session"){
         check(gate.review("Stop selected remote terminal?",target.label+"\nOnly "+target.session+" session, may terminate running commands; files remain.","Stop session"))
         val result=command(target.ssh(remoteSessionStop(target)),privateOutput=true);require(result.ok)
         "Selected remote session stopped."

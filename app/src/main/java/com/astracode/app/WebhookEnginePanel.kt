@@ -99,13 +99,13 @@ internal fun Bench.webhookEnginePage() {
     }
     if(latest.isNotBlank())Note("Last accepted: "+latest)
     TextButton({
-        action("Read latest webhook receipt"){
+        actionFor(AstraSystem.BRIDGE,"Read latest webhook receipt"){
             val map=withContext(Dispatchers.IO){records.read("webhook-last")}
             if(map.isEmpty())"No webhook receipt." else map.entries.joinToString("\n"){it.key+": "+it.value}
         }
     },enabled=idle){Text("Latest event receipt")}
     TextButton({
-        action("Clear replay ledger after rotating secrets"){
+        actionFor(AstraSystem.BRIDGE,"Clear replay ledger after rotating secrets"){
             check(gate.review("Clear persistent webhook replay protection?","Only after invalidating all previously used webhook secrets at the sender. Clearing with an old secret may permit captured deliveries to be replayed. No workflow executed.","Clear after rotation"))
             withContext(Dispatchers.IO){records.save("webhook-replay",emptyMap())}
             secret="";reveal=false;"Replay ledger cleared; generate a new private secret."

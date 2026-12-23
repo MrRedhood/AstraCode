@@ -39,7 +39,7 @@ internal fun Bench.crossDeviceSyncPage(){
     OutlinedTextField(pair,{pair=it.take(32);packet=null;setPlan(emptyList());baseline=emptyMap()},label={Text("Shared pair name")},enabled=idle&&invitation.isBlank())
     if(!valid)return
     Note("Common baseline: "+if(baseline.isEmpty())"not captured" else syncBaselineId(baseline))
-    task("Review capture common baseline"){
+    operatingTask(AstraSystem.CLOUD,"Review capture common baseline"){
         val exact=crossSyncSnapshot()
         check(gate.review("Capture or replace local sync baseline?","Pair "+pair+" · "+exact.size+" eligible source/settings/progress entries. Baseline only records hashes; no files changed. Compare this fingerprint on the other device before the next sync.","Capture"))
         val id=saveSyncBase(pair,exact);baseline=syncHashes(exact)
@@ -49,7 +49,7 @@ internal fun Bench.crossDeviceSyncPage(){
     Row(Modifier.horizontalScroll(rememberScrollState())){addresses.forEach{address->FilterChip(host==address,{host=address},{Text(address)},enabled=idle)}}
     Button({
         val address=host;val exactPair=pair
-        action("Send cross-device sync"){
+        actionFor(AstraSystem.CLOUD,"Send cross-device sync"){
             require(ChatTool.WEB in enabled() && ChatTool.READ in enabled())
             val base=syncBase(exactPair);require(base.isNotEmpty())
             val exact=CrossDeviceSyncPacket(exactPair,base,crossSyncSnapshot()).also{it.validate()}
@@ -72,7 +72,7 @@ internal fun Bench.crossDeviceSyncPage(){
     OutlinedTextField(incoming,{incoming=it.take(150)},label={Text("Private sync invitation")},visualTransformation=PasswordVisualTransformation(),enabled=idle,singleLine=true)
     Button({
         val raw=incoming;val expected=pair;incoming=""
-        action("Receive cross-device sync"){
+        actionFor(AstraSystem.CLOUD,"Receive cross-device sync"){
             require(ChatTool.WEB in enabled() && ChatTool.READ in enabled())
             val invite=parseCrossSyncInvite(raw)
             try{
@@ -109,21 +109,21 @@ internal fun Bench.crossDeviceSyncPage(){
         Row{TextButton({page--},enabled=page>0){Text("Previous")};TextButton({page++},enabled=(page+1)*25<diffs.size){Text("Next")}}
         val sourceChanges=diffs.filter{selected[it.key]==true&&it.key.startsWith("source:")}
         val metaChanges=diffs.filter{selected[it.key]==true&&!it.key.startsWith("source:")}
-        task("Review selected source changes",sourceChanges.size in 1..20){
+        operatingTask(AstraSystem.CLOUD,"Review selected source changes",sourceChanges.size in 1..20){
             val fresh=crossDeviceSyncDiff(crossSyncSnapshot(),syncBase(pair),exact)
             require(sourceChanges.all{it in fresh}){"Local project changed. Refresh reconciliation."}
             applyCrossSyncSources(sourceChanges)
             setPlan(crossDeviceSyncDiff(crossSyncSnapshot(),syncBase(pair),exact))
             "Reviewed source changes applied. Baseline unchanged; compare both devices after syncing back."
         }
-        task("Review selected settings and progress",metaChanges.isNotEmpty()){
+        operatingTask(AstraSystem.CLOUD,"Review selected settings and progress",metaChanges.isNotEmpty()){
             val fresh=crossDeviceSyncDiff(crossSyncSnapshot(),syncBase(pair),exact)
             require(metaChanges.all{it in fresh}){"Local metadata changed. Refresh reconciliation."}
             applyCrossSyncMetadata(metaChanges)
             setPlan(crossDeviceSyncDiff(crossSyncSnapshot(),syncBase(pair),exact))
             "Reviewed project fields staged locally; no model, command or mission executed."
         }
-        task("Refresh reconciliation"){setPlan(crossDeviceSyncDiff(crossSyncSnapshot(),syncBase(pair),exact));"Recomputed exact current differences."}
+        operatingTask(AstraSystem.CLOUD,"Refresh reconciliation"){setPlan(crossDeviceSyncDiff(crossSyncSnapshot(),syncBase(pair),exact));"Recomputed exact current differences."}
         TextButton({packet=null;setPlan(emptyList())},enabled=idle){Text("Discard received preview")}
     }
 }

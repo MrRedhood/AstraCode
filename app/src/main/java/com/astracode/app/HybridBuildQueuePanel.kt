@@ -20,7 +20,7 @@ internal fun Bench.hybridQueuePage(profile:DevProfile,options:Map<String,String>
     OutlinedTextField(workers,{workers=it.take(2000)},modifier=Modifier.fillMaxWidth().heightIn(min=100.dp,max=220.dp),label={Text("Workers: host | docker/podman | image (one per line)")},enabled=idle)
     Note("Examples: dev@known-host | podman |  or  | docker | trusted-image. Blank image for native SSH; no credentials stored here. Up to six distinct workers.")
     FilterChip(remoteOnly,{remoteOnly=!remoteOnly},{Text("Remote-only queue request")},enabled=idle)
-    task("Queue current build and test",loaded && list.size<12){
+    operatingTask(AstraSystem.CLOUD,"Queue current build and test",loaded && list.size<12){
         val parsed=parseBuildWorkerList(workers)
         val exact=options.filterKeys{it in hybridConfigKeys}+mapOf(ENV_PROFILE_KEY to cfg[ENV_PROFILE_KEY].orEmpty(),ENV_ACTIVE_KEY to cfg[ENV_ACTIVE_KEY].orEmpty())
         val job=HybridBuildTask(java.util.UUID.randomUUID().toString().replace("-","").take(12),profile,exact,parsed,hybridSourceId(),remoteOnly)
@@ -35,18 +35,18 @@ internal fun Bench.hybridQueuePage(profile:DevProfile,options:Map<String,String>
             Text(job.profile.title+" · "+job.id+" · "+job.phase.name,style=MaterialTheme.typography.titleSmall)
             Note("Source "+job.source.take(12)+" · "+job.route.ifBlank{"Route not selected"})
             if(job.result.isNotBlank())Note(job.result.take(1000))
-            if(job.phase==HybridBuildPhase.QUEUED)task("Run queued "+job.id,loaded){
+            if(job.phase==HybridBuildPhase.QUEUED)operatingTask(AstraSystem.CLOUD,"Run queued "+job.id,loaded){
                 val current=hybridQueue()
                 val next=executeHybridQueueTask(current,job.id){list=it};list=next
                 next.single{it.id==job.id}.phase.name+" · "+next.single{it.id==job.id}.result
             }
-            if(job.phase in setOf(HybridBuildPhase.INTERRUPTED,HybridBuildPhase.BLOCKED))task("Review requeue "+job.id){
+            if(job.phase in setOf(HybridBuildPhase.INTERRUPTED,HybridBuildPhase.BLOCKED))operatingTask(AstraSystem.CLOUD,"Review requeue "+job.id){
                 check(gate.review("Requeue interrupted or blocked build?",job.id+" · "+job.route+"\nPrior work might still exist remotely. Confirm you inspected it. No execution until Run queued is separately selected.","Requeue"))
                 val current=hybridQueue();require(job.source==hybridSourceId()){"Source changed; enqueue current build instead."}
                 val next=current.map{if(it.id==job.id)it.copy(phase=HybridBuildPhase.QUEUED,route="",result="Explicitly requeued") else it}
                 saveHybridQueue(next);list=next;"Requeued; no new execution."
             }
-            if(job.phase!=HybridBuildPhase.RUNNING)task("Remove queue record "+job.id){
+            if(job.phase!=HybridBuildPhase.RUNNING)operatingTask(AstraSystem.CLOUD,"Remove queue record "+job.id){
                 check(gate.review("Remove queue record?",job.id+" · "+job.phase.name+"\nOnly the local queue record is removed. Artifacts and remote state remain.","Remove record"))
                 val next=hybridQueue().filterNot{it.id==job.id};saveHybridQueue(next);list=next;"Removed record."
             }

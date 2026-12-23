@@ -544,6 +544,36 @@ class MainActivity : ComponentActivity() {
                     )
             }
 
+            suspend fun createTimeMachineAlternative(request:TimeMachineRestoreRequest):String {
+                require(request.sourceWorkspace==activeWorkspaceId) { "Workspace changed before restore." }
+                val name=request.name.trim()
+                require(name.length in 1..80 && name.none(Char::isISOControl))
+                val visibleNames=listOf(workspaceNameOverrides[PRIVATE_WORKSPACE_ID] ?: "Private workspace")+
+                    managedWorkspaceFolders.map{it.name}+savedWorkspaceFolders.map{it.name}
+                require(visibleNames.none{it.equals(name,ignoreCase=true)}){"Alternative workspace name already exists."}
+                val bookmark=ManagedWorkspaceBookmark("managed-"+UUID.randomUUID().toString(),name)
+                val target=filesDir.toPath().resolve("named-workspaces").resolve(bookmark.id).toFile()
+                var published=false
+                try {
+                    val receipt=withContext(Dispatchers.IO){
+                        java.nio.file.Files.createDirectories(target.parentFile!!.toPath())
+                        restoreTimeMachineAlternative(this@MainActivity,request,bookmark.id,target)
+                    }
+                    // Publish only after source, history and configuration all restored.
+                    val updated=managedWorkspaceFolders+bookmark
+                    withContext(kotlinx.coroutines.NonCancellable+Dispatchers.IO){
+                        check(preferences.edit().putString(NAMED_WORKSPACES_KEY,encodeManagedWorkspaceBookmarks(updated)).commit())
+                        published=true
+                    }
+                    managedWorkspaceFolders=updated
+                    return receipt+" Open '"+name+"' from Files when ready."
+                }finally{
+                    if(!published)withContext(kotlinx.coroutines.NonCancellable+Dispatchers.IO){
+                        if(target.exists())discardTimeMachineAlternative(this@MainActivity,bookmark.id,target)
+                    }
+                }
+            }
+
             fun renameWorkspaceEntry(entry: WorkspaceTreeWorkspace, rawName: String): Boolean {
                 val name = rawName.trim()
                 if (name.isBlank()) {
@@ -802,6 +832,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onSelectManagedWorkspace = { bookmark -> activateManagedWorkspace(bookmark) },
                         onCreateManagedWorkspace = ::createManagedWorkspaceFromName,
+                        onCreateTimeMachineAlternative = ::createTimeMachineAlternative,
                         onRenameWorkspaceEntry = { entry, name -> renameWorkspaceEntry(entry, name) },
                         onDeleteWorkspaceEntry = { entry -> deleteWorkspaceEntry(entry) },
                     )
@@ -1132,6 +1163,7 @@ private fun FileManagementScreen(
     workspaceDisplayName: String,
     onSelectManagedWorkspace: (ManagedWorkspaceBookmark) -> Unit,
     onCreateManagedWorkspace: suspend (String, ProjectStarter, Boolean, Boolean, CloneSource?) -> Boolean,
+    onCreateTimeMachineAlternative: suspend (TimeMachineRestoreRequest) -> String,
     onRenameWorkspaceEntry: (WorkspaceTreeWorkspace, String) -> Boolean,
     onDeleteWorkspaceEntry: (WorkspaceTreeWorkspace) -> Unit,
 ) {
@@ -4524,7 +4556,7 @@ private fun FileManagementScreen(
                             secondaryReadOnly = replacingOldestTab,
                             miniMascot = if (uiOptions.miniEditorMascot && LocalAppearance.current.assistant) EditorMascotState(
                                 uiOptions, botEditorActivity to editorCaretTextIndex,
-                                workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy)
+                                workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy,if(development.gate.pending!=null)Expression.Waiting else development.operationSystem?.pose)
                             ) else null,
                             explorer = { key(refreshKey) { renderTree(true) } }) {
                             key(panelKey) {
@@ -4915,6 +4947,7 @@ private fun FileManagementScreen(
             checkpoint = development::saveAutomaticCheckpoint,
             pairedCheckpoints = if (storage is FileManagementSystem) development.pairedChatCheckpoints else null,
             agentLedger = development.agentLedger,
+            operationLedger = development.operationLedger,
             develop = { goal ->
                 if (!development.active && goal.isNotBlank()) development.goal = goal
                 showAiChat = false
@@ -4952,6 +4985,7 @@ private fun FileManagementScreen(
 
         SideEffect {
             development.latest = ::currentChatAccess
+            development.restoreTimeMachine = onCreateTimeMachineAlternative
             development.dirty = { editorTabs.any { !it.isLoading && it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy }
             development.refresh = ::refreshChatFiles
             development.caret = { editorCaretTextIndex }
@@ -5051,7 +5085,7 @@ private fun FileManagementScreen(
                 idleSequence = uiOptions.idleSequence,
                 accentColor = uiOptions.mascotAccent.color,
                 accessory = uiOptions.mascotAccessory,
-                activeAi = workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy),
+                activeAi = workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy,if(development.gate.pending!=null)Expression.Waiting else development.operationSystem?.pose),
                 onOpenChat = { origin ->
                     aiChatTransformOrigin = origin
                     aiMessage = null

@@ -119,6 +119,7 @@ internal data class ChatAccess(
     val executeTracked: (suspend (ToolCall,(String)->Unit)->String)? = null,
     val commandProtection: (suspend ()->Boolean)? = null,
     val mcpRuntime:(()->McpWorkspaceRuntime?)?=null,
+    val operationLedger:AstraOperationLedger?=null,
 )
 
 internal data class ToolReview(val title: String, val body: String, val action: String,
@@ -203,6 +204,18 @@ internal class ToolSession(
     private val checkpointId = java.util.UUID.randomUUID().toString()
     // A fresh stack for every invocation. No job or prior exit code is reused.
     suspend fun run(call: ToolCall, step: Int = 0, privateOutput: Boolean = false): ToolOutcome? {
+        val ledger=access?.operationLedger
+        val id=ledger?.begin(AstraSystem.CORE,"TOOL",call.tool.label)
+        var phase=AstraOperationPhase.INTERRUPTED
+        try{
+            val result=runInternal(call,step,privateOutput)
+            phase=auditToolPhase(call.tool in enabled,result)
+            return result
+        }catch(cancelled:CancellationException){throw cancelled}
+        catch(error:Exception){phase=AstraOperationPhase.FAILED;throw error}
+        finally{ledger?.finish(id,phase)}
+    }
+    private suspend fun runInternal(call: ToolCall, step: Int, privateOutput: Boolean): ToolOutcome? {
         currentCoroutineContext().ensureActive()
         val tool = call.tool
         if (tool !in enabled) {

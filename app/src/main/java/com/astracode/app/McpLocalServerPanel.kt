@@ -19,7 +19,7 @@ internal fun Bench.localMcpServerPage() {
     SectionHeading("Local MCP server")
     Note("Expose only an explicitly selected redacted source snapshot to a compatible MCP agent on this same Android device (for example an authorized local CLI). Loopback HTTP 127.0.0.1 only, random session bearer, strict JSON-RPC, host/origin checks. No project writes, terminal, network or live file access. Session expires after 5 minutes or 64 connections; stop anytime. No plain LAN/public listener.")
     OutlinedButton({
-        action("Scan eligible MCP source snapshot") {
+        actionFor(AstraSystem.BRIDGE,"Scan eligible MCP source snapshot") {
             val files=withContext(Dispatchers.IO){projectSources(storage)}
             available=files.toSortedMap().filter{(path,source)->path.length<=240 && !WorkspaceSafety.isReservedPath(path) &&
                 runCatching{WorkspaceSafety.validatePath(path)}.isSuccess && source.length<=32000}.entries.take(200)

@@ -52,7 +52,7 @@ internal fun ComponentCanvas(run:DevelopmentRun,owner:CoroutineScope,imported:Li
         if(open) {
             if(imported.isNotEmpty())TextButton({
                 val exact=imported.toList()
-                run.launch(owner,"Import staged components") {
+                run.launchSystem(owner,"Import staged components",AstraSystem.CANVAS) {
                     if(items.isEmpty() || gate.review("Replace unsaved component draft?","Import "+exact.size+" staged components only. No project files changed.","Import layers")) {
                         val next=generateCanvas(CanvasDraft(framework,packageName,exact))
                         generated=next;selected=0;basePath="";baseText="";consumed();message="Imported editable components from staged visual proposal. Layout and styles are approximations."
@@ -60,7 +60,7 @@ internal fun ComponentCanvas(run:DevelopmentRun,owner:CoroutineScope,imported:Li
                 }
             },enabled=idle){Text("Import staged components")}
             if(imported.isNotEmpty())TextButton({
-                run.launch(owner,"Discard staged components") {
+                run.launchSystem(owner,"Discard staged components",AstraSystem.CANVAS) {
                     if(gate.review("Discard staged visual proposal?","Only the unimported proposal is cleared; current canvas and project files are unchanged.","Discard proposal"))consumed()
                 }
             },enabled=idle){Text("Discard staged proposal")}
@@ -84,7 +84,7 @@ internal fun ComponentCanvas(run:DevelopmentRun,owner:CoroutineScope,imported:Li
             Row {
                 TextButton({
                     val exact=path
-                    run.launch(owner,"Import canvas source") {
+                    run.launchSystem(owner,"Import canvas source",AstraSystem.CANVAS) {
                         require(exact.endsWith(framework.suffix))
                         WorkspaceSafety.validatePath(exact)
                         val current=withContext(Dispatchers.IO){projectText(storage,exact)}
@@ -97,7 +97,7 @@ internal fun ComponentCanvas(run:DevelopmentRun,owner:CoroutineScope,imported:Li
                     }
                 },enabled=idle && path.endsWith(framework.suffix)){Text("Import source")}
                 TextButton({
-                    run.launch(owner,"Clear visual draft") {
+                    run.launchSystem(owner,"Clear visual draft",AstraSystem.CANVAS) {
                         if(gate.review("Discard visual draft?","Clears the unsaved component draft only.","Discard")) {
                             generated="";basePath="";baseText="";selected=0;message=""
                         }
@@ -161,7 +161,7 @@ internal fun ComponentCanvas(run:DevelopmentRun,owner:CoroutineScope,imported:Li
                 }
                 if(framework!=CanvasFramework.COMPOSE){
                     Button({val kind=framework;val source=generated
-                        run.launch(owner,"Build exact framework preview"){
+                        run.launchSystem(owner,"Build exact framework preview",AstraSystem.CANVAS) {
                             val result=buildFrameworkCanvas(kind,source)
                             if(mounted && open && framework==kind && generated==source){frameworkBuild?.let{eraseCanvasPreviewAsync(it.directory)};frameworkBuild=result;builtSource=source}
                             else eraseCanvasPreviewAsync(result.directory)
@@ -173,7 +173,7 @@ internal fun ComponentCanvas(run:DevelopmentRun,owner:CoroutineScope,imported:Li
                 if(showSource)Text(generated,Modifier.heightIn(max=240.dp).verticalScroll(rememberScrollState()),style=MaterialTheme.typography.bodySmall)
                 Button({
                     val exact=path;val next=generated;val expected=baseText.takeIf{basePath==exact}
-                    run.launch(owner,"Save reviewed canvas source") {
+                    run.launchSystem(owner,"Save reviewed canvas source",AstraSystem.CANVAS) {
                         require(parseCanvas(framework,next)!=null && exact.endsWith(framework.suffix))
                         WorkspaceSafety.validatePath(exact)
                         val previous=withContext(Dispatchers.IO){projectText(storage,exact)}

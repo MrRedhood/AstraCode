@@ -31,7 +31,7 @@ internal fun Bench.developmentHandoffPanel(){
         val previous=run.mission;val request=previous?.request ?:run.goal
         val goalDraft=if(previous==null)request else request+"\nAcceptance criteria:\n"+previous.spec.criteria+"\nTarget: "+previous.spec.target.title
         val oldNotes=run.notes
-        action("Send development session handoff"){
+        actionFor(AstraSystem.CLOUD,"Send development session handoff"){
             require(ChatTool.READ in enabled() && ChatTool.WEB in enabled())
             check(!dirty() && !pending)
             val files=withContext(Dispatchers.IO){projectSources(storage)}
@@ -61,7 +61,7 @@ internal fun Bench.developmentHandoffPanel(){
     OutlinedTextField(incoming,{incoming=it.take(150)},label={Text("Private handoff invitation")},visualTransformation=PasswordVisualTransformation(),singleLine=true,enabled=idle)
     Button({
         val raw=incoming;incoming=""
-        action("Receive development handoff"){
+        actionFor(AstraSystem.CLOUD,"Receive development handoff"){
             require(ChatTool.WEB in enabled() && ChatTool.READ in enabled())
             val invite=parseHandoffInvite(raw)
             try{
@@ -80,12 +80,12 @@ internal fun Bench.developmentHandoffPanel(){
     received?.let{exact->
         Note("Prior phase: "+exact.phase+" · "+exact.priorStatus+"\nEligible source "+exact.sourceId+" ("+exact.sourceCount+" files) · "+if(matched==true)"matches" else "not matched")
         SelectionContainer{Text("Goal:\n"+exact.goal+"\nBuild draft:\n"+exact.build+"\nTest draft:\n"+exact.tests+"\nNotes:\n"+exact.notes)}
-        task("Recheck source match"){
+        operatingTask(AstraSystem.CLOUD,"Recheck source match"){
             require(ChatTool.READ in enabled())
             matched=exact.matches(withContext(Dispatchers.IO){projectSources(storage)})
             if(matched==true)"Eligible source fingerprint matches." else "Project does not match this handoff."
         }
-        task("Review and stage continuation",matched==true){
+        operatingTask(AstraSystem.CLOUD,"Review and stage continuation",matched==true){
             require(ChatTool.READ in enabled())
             check(!dirty() && !pending && mission==null){"Save drafts and explicitly clear any existing local mission first."}
             check(exact.matches(withContext(Dispatchers.IO){projectSources(storage)})){"Source changed."}

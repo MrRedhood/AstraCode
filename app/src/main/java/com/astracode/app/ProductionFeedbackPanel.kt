@@ -41,7 +41,7 @@ internal fun Bench.productionFeedbackPage() {
     Button({
         val exactScope=runCatching{ProductionScope(host,organization,project,environment)}.getOrNull()
         val key=token;token="";val kind=category
-        action("Retrieve selected production issues") {
+        actionFor(AstraSystem.DEPLOY,"Retrieve selected production issues") {
             val scope=requireNotNull(exactScope){"Enter a valid exact project and environment."}
             require(ChatTool.WEB in enabled())
             check(gate.review("Retrieve production issue metadata?",
@@ -63,7 +63,7 @@ internal fun Bench.productionFeedbackPage() {
             if(issue.category==ProductionIssueCategory.CRASH) {
                 TextButton({
                     val key=token;token=""
-                    action("Inspect latest crash event") {
+                    actionFor(AstraSystem.DEPLOY,"Inspect latest crash event") {
                         require(ChatTool.WEB in enabled())
                         check(gate.review("Read latest selected crash event?",
                             scope.event(issue.id).toString()+"\nRead token to the same Sentry host only. Keep only verified project/issue/environment, exception type and in-app frame identifiers; raw personal fields omitted.","Read event"))
@@ -75,7 +75,7 @@ internal fun Bench.productionFeedbackPage() {
                     Note(event.summary())
                     TextButton({
                         val exact=event.summary()
-                        action("Review redacted crash with selected model") {
+                        actionFor(AstraSystem.DEPLOY,"Review redacted crash with selected model") {
                             require(ChatTool.READ in enabled())
                             check(gate.review("Share bounded crash diagnostic?",
                                 "Send selected exception and frame identifiers to "+route.label+" / "+route.model+
@@ -88,7 +88,7 @@ internal fun Bench.productionFeedbackPage() {
             OutlinedTextField(note,{note=it.take(1000)},label={Text("Optional non-sensitive developer note")},enabled=idle)
             OutlinedButton({
                 val detail=note;val event=crash
-                action("Save production follow-up task") {
+                actionFor(AstraSystem.DEPLOY,"Save production follow-up task") {
                     val body=productionTaskBody(scope,issue,event,detail)
                     check(gate.review("Create linked local development task?",body+"\nExisting task for this issue is retained, including completion state. No Sentry changes.","Save task"))
                     val result=withContext(Dispatchers.IO) {

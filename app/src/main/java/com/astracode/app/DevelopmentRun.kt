@@ -118,6 +118,9 @@ internal class DevelopmentRun(
 ) {
     val app = context.applicationContext
     val records = ProjectRecords(app,workspace)
+    val operationLedger=AstraOperationLedger(records)
+    var operationSystem by mutableStateOf<AstraSystem?>(null)
+        private set
     val developmentUsage = DevelopmentUsageLedger(records)
     val agentLedger = WorkspaceAgentLedger(workspace) { latest?.invoke()?.directory.orEmpty() }
     val interventions = InterventionLedger(records,"Development")
@@ -300,6 +303,7 @@ internal class DevelopmentRun(
     var interrupted by mutableStateOf(false)
     var lowPower by mutableStateOf(true)
     var latest: (() -> ChatAccess)? = null
+    var restoreTimeMachine: (suspend (TimeMachineRestoreRequest)->String)? = null
     var dirty: () -> Boolean = { false }
     var refresh: (Map<String,ActivityKind>) -> Unit = {}
     var rename: (suspend (String) -> List<Revision>)? = null
@@ -371,11 +375,14 @@ internal class DevelopmentRun(
     fun cancel() { explicitStop = true; detach() }
     fun detach() { job?.cancel(); ai.cancelActiveRequests() }
 
-    fun launch(scope: CoroutineScope, title: String, action: suspend DevelopmentRun.() -> Unit) {
+    fun launch(scope: CoroutineScope, title: String, action: suspend DevelopmentRun.() -> Unit) = launchSystem(scope,title,AstraSystem.FORGE,action)
+    fun launchSystem(scope: CoroutineScope, title: String, system:AstraSystem, action: suspend DevelopmentRun.() -> Unit) {
         if (active || !loaded) return
         if (DevelopmentService.stopRun != null) { status = "Finish the running project task first"; return }
         val task = scope.launch(start = CoroutineStart.LAZY) {
             val token = java.util.UUID.randomUUID().toString()
+            var auditId:String?=null
+            var auditPhase=AstraOperationPhase.INTERRUPTED
             val service = Intent(app,DevelopmentService::class.java).putExtra("run-token",token)
             try {
                 event("Started · " + title)
@@ -388,18 +395,23 @@ internal class DevelopmentRun(
                 budget = TaskBudget()
                 ai.beginOperation()
                 check(DevelopmentService.begin(token,::cancel)) { "Finish the running project task first" }
+                operationSystem=system
+                auditId=operationLedger.begin(system,"TASK",title)
                 app.startForegroundService(service)
                 persist()
                 withTimeout(minutes * 60_000L) { action() }
+                auditPhase=AstraOperationPhase.COMPLETED
                 status = "Completed · $title"
             } catch (e: TimeoutCancellationException) { status = "Time budget reached"; ai.cancelActiveRequests() }
             catch (e: CancellationException) { status = "Stopped"; ai.cancelActiveRequests(); throw e }
-            catch (e: Exception) { status = "Stopped · " + cleaned(e.message ?: "Task failed").take(500); event(status) }
+            catch (e: Exception) { auditPhase=AstraOperationPhase.FAILED;status = "Stopped · " + cleaned(e.message ?: "Task failed").take(500); event(status) }
             finally {
                 event(status)
                 chosen = null
                 DevelopmentService.finish(token)
                 withContext(NonCancellable) {
+                    operationLedger.finish(auditId,auditPhase)
+                    operationSystem=null
                     runCatching { pending = withContext(Dispatchers.IO) { records.read("pending").isNotEmpty() }; persist(false) }
                     job = null
                 }

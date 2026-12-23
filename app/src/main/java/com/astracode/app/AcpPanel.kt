@@ -25,7 +25,7 @@ internal fun Bench.acpPage() {
     Row {Checkbox(existingHome,{existingHome=it},enabled=idle);Text("Allow agent to use inherited HOME for its own configuration (not AstraCode keys)") }
     OutlinedTextField(prompt,{prompt=it.take(6000)},label={Text("Advisory coding request")},enabled=idle)
     OutlinedButton({
-        action("Scan eligible ACP source snapshots") {
+        actionFor(AstraSystem.BRIDGE,"Scan eligible ACP source snapshots") {
             val files=withContext(Dispatchers.IO){projectSources(storage)}
             sources=files.toSortedMap().filter{(path,value)->path.length<=240 && value.length<=32000 &&
                 !WorkspaceSafety.isReservedPath(path) && runCatching{WorkspaceSafety.validatePath(path)}.isSuccess}
@@ -40,7 +40,7 @@ internal fun Bench.acpPage() {
     }
     Button({
         val commandText=argv;val request=prompt;val selected=sources.filterKeys{it in picked};val home=existingHome
-        action("Run reviewed ACP advisory prompt") {
+        actionFor(AstraSystem.BRIDGE,"Run reviewed ACP advisory prompt") {
             require(ChatTool.TERMINAL in enabled() && (selected.isEmpty() || ChatTool.READ in enabled()))
             val args=acpCommand(commandText)
             val executable=File(args.first()).canonicalFile

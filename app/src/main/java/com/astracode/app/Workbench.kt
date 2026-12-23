@@ -20,15 +20,16 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.json.JSONArray
 
-internal class Bench(val run:DevelopmentRun,val owner:CoroutineScope) {
+internal class Bench(val run:DevelopmentRun,val owner:CoroutineScope,val system:AstraSystem=AstraSystem.CORE) {
     val idle get() = run.loaded && !run.active && !run.pending
     val cfg get() = run.benchSettings
     var data by mutableStateOf<Map<String,String>>(emptyMap())
     var report by mutableStateOf("")
     operator fun get(k:String) = data[k].orEmpty()
     fun set(k:String,v:String) { data = data + (k to v) }
-    fun action(title:String,block:suspend DevelopmentRun.()->String) {
-        run.launch(owner,title) {
+    fun action(title:String,block:suspend DevelopmentRun.()->String) = actionFor(system,title,block)
+    fun actionFor(system:AstraSystem,title:String,block:suspend DevelopmentRun.()->String) {
+        run.launchSystem(owner,title,system) {
             this@Bench.report = ""
             this@Bench.report = block().take(28000)
         }
@@ -43,6 +44,9 @@ internal class Bench(val run:DevelopmentRun,val owner:CoroutineScope) {
     }
     @Composable fun task(text:String,allowed:Boolean=true,block:suspend DevelopmentRun.()->String) {
         button(text,allowed) { action(text,block) }
+    }
+    @Composable fun operatingTask(system:AstraSystem,text:String,allowed:Boolean=true,block:suspend DevelopmentRun.()->String) {
+        button(text,allowed){actionFor(system,text,block)}
     }
     @Composable fun choices(values:List<String>,current:String,update:(String)->Unit) {
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -80,8 +84,8 @@ internal fun DevelopmentRun.backend(folder:String):Map<String,String> {
 @Composable
 internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,open:(StudioPage)->Unit) {
     var page by remember { mutableStateOf("Project") }
-    val b = remember(run,page) { Bench(run,owner) }
-    b.choices(listOf("Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots"),page) { page=it }
+    val b = remember(run,page) { Bench(run,owner,astraWorkbenchSystem(page)) }
+    b.choices(listOf("Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots","Operating"),page) { page=it }
     if (run.active) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
         TextButton({run.cancel()}) { Text("Stop") }
@@ -110,6 +114,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             "Quality" -> b.qualityPage()
             "Maintenance" -> b.engineering(access)
             "Snapshots" -> b.revisions()
+            "Operating" -> b.operatingLayerPage{page=it}
         }
     }
 }
@@ -139,6 +144,7 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     persistentKnowledgePanel()
     developmentHandoffPanel()
     crossDeviceSyncPage()
+    timeMachinePage()
     contextGraphPanel()
     functionalSearchPanel { path,line -> access.jump?.invoke(path,line) }
     scopedSymbolPanel { path,line -> access.jump?.invoke(path,line) }

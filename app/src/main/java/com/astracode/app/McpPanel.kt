@@ -27,14 +27,20 @@ internal fun Bench.mcpPage() {
     var localRuntime by remember(run.workspace){mutableStateOf("python")}
     var localScript by remember(run.workspace){mutableStateOf("")}
     var localArgs by remember(run.workspace){mutableStateOf("[]")}
+    var oauthMode by remember(run.workspace){mutableStateOf(false)}
+    var oauthMeta by remember(run.workspace){mutableStateOf("")}
+    var oauthResource by remember(run.workspace){mutableStateOf<McpProtectedResource?>(null)}
+    var oauthIssuer by remember(run.workspace){mutableStateOf("")}
+    var oauthClient by remember(run.workspace){mutableStateOf("")}
+    var oauthScopes by remember(run.workspace){mutableStateOf("")}
     SectionHeading("MCP external tools")
-    Note("Connect an explicitly selected public HTTPS MCP endpoint or trusted local Python/Node stdio server. Bounded text tools/resources/prompts, exact schema recheck and fresh approval. Local process has app access and is not a sandbox; lifetime limited to five minutes, no inherited token environment. OAuth login, arbitrary schema dialects, subscriptions and server sampling/input requests are unsupported. No automatic remote calls.")
+    Note("Connect an explicitly selected public HTTPS MCP endpoint or trusted local Python/Node stdio server. Bounded text tools/resources/prompts, exact schema recheck and fresh approval. Local process has app access and is not a sandbox; lifetime limited to five minutes, no inherited token environment. Public native OAuth with registered client ID, PKCE S256 and loopback callback is supported. Arbitrary schema dialects, automatic refresh, subscriptions and server sampling/input requests are not enabled. No automatic remote calls.")
     choices(listOf("Public HTTPS","Local stdio"),if(localMode)"Local stdio" else "Public HTTPS"){localMode=it=="Local stdio"}
     if(localMode){
         choices(listOf("python","node"),localRuntime){localRuntime=it}
         OutlinedTextField(localScript,{localScript=it.take(240)},label={Text("Trusted workspace script path")},enabled=idle)
         OutlinedTextField(localArgs,{localArgs=it.take(2000)},label={Text("Script arguments JSON array")},enabled=idle)
-        task("Review and connect local MCP process",localScript.isNotBlank()){
+        operatingTask(AstraSystem.BRIDGE,"Review and connect local MCP process",localScript.isNotBlank()){
             require(ChatTool.TERMINAL in enabled() && ChatTool.READ in enabled())
             check(!dirty() && !pending)
             val root=projectRoot();val command=LocalMcpCommand(localRuntime,localScript,parseLocalMcpArgs(localArgs))
@@ -51,14 +57,16 @@ internal fun Bench.mcpPage() {
             }finally{transport?.close()}
         }
     }else{
-    OutlinedTextField(endpoint,{endpoint=it.take(1200)},label={Text("MCP HTTPS endpoint")},singleLine=true,enabled=idle)
+    OutlinedTextField(endpoint,{endpoint=it.take(1200);oauthResource=null;oauthIssuer=""},label={Text("MCP HTTPS endpoint")},singleLine=true,enabled=idle)
+    FilterChip(oauthMode,{oauthMode=!oauthMode;bearer=""},{Text("OAuth native browser sign-in")},enabled=idle)
+    if(!oauthMode){
     OutlinedTextField(bearer,{bearer=it.take(4096)},label={Text("Optional session-only bearer")},singleLine=true,
         visualTransformation=PasswordVisualTransformation(),enabled=idle)
     Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
         FilterChip(protocol==McpProtocol.MODERN,{protocol=McpProtocol.MODERN},{Text("2026-07-28")},enabled=idle)
         FilterChip(protocol==McpProtocol.LEGACY,{protocol=McpProtocol.LEGACY},{Text("Legacy 2025")},enabled=idle)
     }
-    task("Connect and discover",endpoint.isNotBlank()) {
+    operatingTask(AstraSystem.BRIDGE,"Connect and discover",endpoint.isNotBlank()) {
         require(ChatTool.WEB in enabled()) { "Enable Web access to connect MCP." }
         val destination=mcpEndpoint(endpoint).toString()
         val token=bearer;val revision=protocol
@@ -70,16 +78,57 @@ internal fun Bench.mcpPage() {
         } finally { bearer="" }
         "Connected for local discovery · "+runtime.tools.size+" supported text tools. No tool executed."
     }
+    }else{
+        Note("Use a public native OAuth client ID registered by your MCP provider, with loopback redirect and no client secret. AstraCode discovers exact protected-resource/issuer metadata, uses external browser sign-in and state/PKCE checks; tokens remain session-only. No refresh, dynamic registration or password interception.")
+        OutlinedTextField(oauthMeta,{oauthMeta=it.take(1200);oauthResource=null;oauthIssuer=""},label={Text("Optional protected-resource metadata URL")},enabled=idle)
+        operatingTask(AstraSystem.BRIDGE,"Review OAuth resource discovery",endpoint.isNotBlank()){
+            require(ChatTool.WEB in enabled())
+            val resource=mcpEndpoint(endpoint);val metadata=if(oauthMeta.isBlank())mcpResourceMetadataUrl(resource) else mcpEndpoint(oauthMeta)
+            check(gate.review("Discover MCP protected resource?",metadata.toString()+"\nExpected resource "+resource+"\nPublic metadata only; no token or project content.","Discover"))
+            oauthResource=discoverMcpResource(resource,metadata);oauthIssuer=oauthResource?.issuers?.singleOrNull()?.toString().orEmpty()
+            "Protected resource verified; select authorized issuer."
+        }
+        oauthResource?.takeIf{runCatching{it.resource==mcpEndpoint(endpoint)}.getOrDefault(false)}?.let{resource->
+            choices(resource.issuers.map{it.toString()},oauthIssuer){oauthIssuer=it}
+            OutlinedTextField(oauthClient,{oauthClient=it.take(500)},label={Text("Registered public client ID")},enabled=idle)
+            Note("Advertised scopes: "+resource.scopes.joinToString())
+            OutlinedTextField(oauthScopes,{oauthScopes=it.take(1000)},label={Text("Exact scopes, separated by spaces")},enabled=idle)
+            Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                FilterChip(protocol==McpProtocol.MODERN,{protocol=McpProtocol.MODERN},{Text("2026-07-28")},enabled=idle)
+                FilterChip(protocol==McpProtocol.LEGACY,{protocol=McpProtocol.LEGACY},{Text("Legacy 2025")},enabled=idle)
+            }
+            operatingTask(AstraSystem.BRIDGE,"Review OAuth browser sign-in",oauthIssuer.isNotBlank()&&oauthClient.isNotBlank()){
+                require(ChatTool.WEB in enabled())
+                val issuer=mcpEndpoint(oauthIssuer);require(issuer in resource.issuers)
+                check(gate.review("Discover selected authorization issuer?",mcpIssuerMetadataUrl(issuer).toString()+"\nNo token or project content.","Discover issuer"))
+                val metadata=discoverMcpIssuer(issuer)
+                val scopes=oauthScopes.split(Regex("\\s+")).filter{it.isNotBlank()}.toSet()
+                require(resource.scopes.isEmpty()||resource.scopes.containsAll(scopes))
+                val loop=withContext(Dispatchers.IO){McpOauthLoopback()}
+                try{
+                    val request=loop.request(metadata,resource.resource,oauthClient,scopes)
+                    check(gate.review("Authorize native MCP sign-in?",metadata.authorization.toString()+"\nIssuer "+metadata.issuer+"\nExact token endpoint "+metadata.token+
+                        "\nResource "+resource.resource+"\nClient "+request.clientId+"\nScopes "+scopes.joinToString()+"\nRedirect "+request.redirect+"\nExternal browser sign-in; PKCE authorization code exchanged only at the displayed endpoint. No token storage or automatic refresh.","Open external browser"))
+                    val launch=android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(request.authorizationUrl().toString())).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    app.startActivity(launch)
+                    val code=cancellableTransfer(loop){checkActive->loop.await(request,120,checkActive)}
+                    val token=exchangeMcpOauthToken(request,code)
+                    runtime.connect(resource.resource.toString(),protocol,token)
+                    "OAuth session connected; "+runtime.tools.size+" supported tools discovered. Token is session-only."
+                }finally{loop.close()}
+            }
+        }
+    }
     }
     val client=runtime.connection ?:return
     val scope=if(client.local)ChatTool.TERMINAL else ChatTool.WEB
     Note("Connected: "+client.destinationLabel+" · "+client.version+" · "+(if(client.hasBearer)"session bearer included (value hidden)" else "no session bearer"))
-    task("Refresh server catalog") {
+    operatingTask(AstraSystem.BRIDGE,"Refresh server catalog") {
         require(scope in enabled())
         runtime.refresh()
         "Refreshed metadata. Tool selections retained only if the exact definition is unchanged."
     }
-    task("Disconnect locally") {
+    operatingTask(AstraSystem.BRIDGE,"Disconnect locally") {
         runtime.disconnect();bearer=""
         "Disconnected locally; local process terminated or legacy remote session close requested."
     }
@@ -102,7 +151,7 @@ internal fun Bench.mcpPage() {
         if(selectedTool!=null) {
             Note(selectedTool.input.summary.take(3000)+(if(selectedTool.input.summary.length>3000)" [schema excerpt]" else ""))
             OutlinedTextField(arguments,{arguments=it.take(6000)},label={Text("Tool arguments (JSON)")},enabled=idle)
-            task("Review and run MCP tool") {
+            operatingTask(AstraSystem.BRIDGE,"Review and run MCP tool") {
                 require(scope in enabled())
                 val selection=requireNotNull(runtime.snapshot(toolName,false));val exact=arguments
                 val headers=selection.tool.compile(exact,selection.connection.protocol==McpProtocol.MODERN)
@@ -118,7 +167,7 @@ internal fun Bench.mcpPage() {
     if(runtime.resources.isNotEmpty()) {
         SectionHeading("Remote resources")
         choices(runtime.resources.map{it.uri},resourceUri){resourceUri=it}
-        task("Read selected remote resource",runtime.resources.any{it.uri==resourceUri}) {
+        operatingTask(AstraSystem.BRIDGE,"Read selected remote resource",runtime.resources.any{it.uri==resourceUri}) {
             require(scope in enabled())
             val selection=requireNotNull(runtime.connection);val exact=resourceUri
             check(gate.review("Read remote MCP resource?",selection.destinationLabel+"\nResource: "+exact+"\nURI is sent to this server and never opened locally.","Read"))
@@ -131,7 +180,7 @@ internal fun Bench.mcpPage() {
         runtime.prompts.singleOrNull{it.name==promptName}?.let{item->
             Note("Arguments: "+item.args.joinToString()+" · Required: "+item.required.joinToString())
             OutlinedTextField(promptArgs,{promptArgs=it.take(6000)},label={Text("Template arguments (JSON)")},enabled=idle)
-            task("Retrieve selected prompt reference") {
+            operatingTask(AstraSystem.BRIDGE,"Retrieve selected prompt reference") {
                 require(scope in enabled())
                 val selection=requireNotNull(runtime.connection);val exactName=promptName;val exactArgs=promptArgs
                 check(gate.review("Retrieve remote prompt?",selection.destinationLabel+"\nPrompt: "+exactName+"\nArguments:\n"+exactArgs+
