@@ -18,8 +18,11 @@ class WebChatTest {
         assertEquals("https://example.org/docs",BrowserAddress.input("example.org/docs"))
         assertEquals("https://www.google.com/search?q=android+sdk",BrowserAddress.input("android sdk"))
         assertEquals("http://127.0.0.1:8080",BrowserAddress.input("http://127.0.0.1:8080"))
+        for(port in listOf(1024,8081,8765,65535))assertEquals("http://127.0.0.1:$port/health",BrowserAddress.input("http://127.0.0.1:$port/health"))
         for (invalid in listOf("javascript:alert(1)", "file:///data/example", "intent://other", "data:text/html,X",
-            "content://local", "http://127.0.0.1:8081", "https://trusted.example@attack.example", "http://example.org",
+            "content://local", "http://127.0.0.1:1023", "http://127.0.0.1:65536", "http://127.0.0.1",
+            "http://localhost:8081","http://127.0.0.2:8081","http://127.0.0.1.evil.example:8081","http://192.168.1.1:8081","http://[::1]:8081",
+            "https://trusted.example@attack.example", "http://example.org",
             "https://evil.example:66000", "https://example.org/\u202esite", "https://example.org\\@evil.example"))
             assertNull(invalid,BrowserAddress.input(invalid))
     }

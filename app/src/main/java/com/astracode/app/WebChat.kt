@@ -28,7 +28,7 @@ internal object BrowserAddress {
         val host = url.host ?: return null
         if (url.rawUserInfo != null || url.port !in -1..65535 || url.port == 0) return null
         return url.takeIf { it.scheme == "https" ||
-            it.scheme == "http" && com.astracode.connectors.AstraOfflineNetwork.literalLoopback(host) && it.port in 1024..65535 }
+            it.scheme == "http" && host == "127.0.0.1" && it.port in 1024..65535 }
     }
 
     fun input(raw: String): String? {
