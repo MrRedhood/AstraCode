@@ -216,6 +216,7 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
             }
         }
     }
+    ProjectIntegrityBaseline(run,owner)
     action("Scan local credential patterns") {
         val local = storage as? com.astracode.filesystem.FileManagementSystem ?: error("Choose a private workspace for local credential inspection.")
         val scan = withContext(Dispatchers.IO) {

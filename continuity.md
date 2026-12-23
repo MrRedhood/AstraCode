@@ -659,7 +659,7 @@ The additional requested work is tracked independently of the original 60 items 
 | 126 | Transactional AI Changes | Implemented | ProjectHistory applyRevisions/recoverTransaction journals reviewed coordinated source edits and interrupted recovery; paired chat/source checkpoints use these guarded transactions. External effects are not rolled back. |
 | 127 | Build Provenance | Partial | BuildProfiles buildRecord stores source hashes, command/tool versions and artifact fingerprints; no standard signed provenance across all build paths. |
 | 128 | AI Tool Injection Defense | Partial | ChatProtocol strict tool parsing, scoped permission gates and external-result untrusted treatment exist; no dedicated suspicious external instruction detection/labeling. |
-| 129 | Project Integrity Monitor | Partial | Stale revision checks, source snapshots and hash safeguards detect conflicting edits; no opt-in important-file baseline monitoring. |
+| 129 | Project Integrity Monitor | Partial | Develop → Project health allows opt-in encrypted fingerprints of up to twenty explicitly selected safe saved text files, compares unchanged/changed/missing/unreadable files, and reviews baseline replacement/removal; no source retention, automatic repair, or background check. |
 | 130 | Automatic Regression Bisector | Open | Read-only Git graph exists; no reproducible failure bisect in isolated reviewed checkout/worktree. |
 
 ### 0.19 — AstraDeploy
