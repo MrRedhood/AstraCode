@@ -216,6 +216,14 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
             }
         }
     }
+    action("Scan local credential patterns") {
+        val local = storage as? com.astracode.filesystem.FileManagementSystem ?: error("Choose a private workspace for local credential inspection.")
+        val scan = withContext(Dispatchers.IO) {
+            val files = requireNotNull(chatSnapshot(storage)) { "Workspace enumeration incomplete; no clean result claimed." }
+            scanWorkspaceSecrets(local,files)
+        }
+        report = scan.report()
+    }
     action("Preview declared dependency SBOM") {
         check(!dirty() && !pending) { "Save open drafts and finish the pending review first." }
         val path = "astra-sbom.cdx.json"

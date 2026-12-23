@@ -22,6 +22,40 @@ import java.util.UUID
 class GradleAlignmentUiTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun credentialScanReadsPrivateWorkspaceButDisplaysOnlyPathAndMatchCount() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "secret-scan-ui").toFile()
+        val fake = "sk-" + "Q".repeat(25)
+        val source = root.resolve(".env").apply { writeText("APP_TOKEN=$fake") }
+        val show = mutableStateOf(true)
+        try {
+            FileManagementSystem(root.toPath()).use { storage ->
+                val id = UUID.randomUUID().toString()
+                val run = DevelopmentRun(context,id,storage,context.getSharedPreferences("secret-scan-fixture",Context.MODE_PRIVATE),
+                    ExtensionShelf(context,id),Mutex()).apply { loaded = true }
+                try {
+                    compose.setContent {
+                        AstraCodeTheme {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                if (show.value) ProjectChecks(run,rememberCoroutineScope())
+                            }
+                        }
+                    }
+                    compose.onNodeWithText("Project health & dependencies").performClick()
+                    compose.onNodeWithText("Scan local credential patterns").performScrollTo().performClick()
+                    compose.waitUntil(15_000) {
+                        compose.onAllNodesWithText(".env · 1 match(es)",substring = true).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.onNodeWithText(fake,substring = true).assertDoesNotExist()
+                    assertEquals("APP_TOKEN=$fake",source.readText())
+                } finally {
+                    compose.runOnIdle { show.value = false }
+                    compose.waitForIdle()
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun sdkMigrationReviewsLiteralChangesWithoutWritingOrChangingMinSdk() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "gradle-migrate-ui").toFile()
