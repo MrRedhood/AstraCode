@@ -49,6 +49,7 @@ internal class LocalMcpStdioTransport(private val process:Process,private val cl
     private val output=BufferedOutputStream(process.outputStream)
     private val executor=Executors.newSingleThreadExecutor()
     private val timer=Executors.newSingleThreadScheduledExecutor()
+    private val cancelledSubscriptions=linkedSetOf<String>()
     private val closed=java.util.concurrent.atomic.AtomicBoolean(false)
     init{
         timer.schedule({close()},5,TimeUnit.MINUTES)
@@ -76,6 +77,7 @@ internal class LocalMcpStdioTransport(private val process:Process,private val cl
             require(message.optString("jsonrpc")=="2.0")
             if(message.has("method")){
                 if(message.has("id")){
+                    require(wire.headers["MCP-Protocol-Version"]!=McpProtocol.MODERN.version){"Modern server requested an unadvertised standalone method."}
                     val reply=JSONObject().put("jsonrpc","2.0").put("id",message.get("id"))
                     if(message.optString("method")=="ping")reply.put("result",JSONObject())
                     else reply.put("error",JSONObject().put("code",-32601).put("message","Client capability not available"))
@@ -83,6 +85,7 @@ internal class LocalMcpStdioTransport(private val process:Process,private val cl
                 }
                 return@repeat
             }
+            if(message.optString("id") in cancelledSubscriptions){cancelledSubscriptions.remove(message.optString("id"));return@repeat}
             require(message.optString("id")==wire.id){"MCP local response ID mismatch."}
             return McpWireResponse(200,null,message)
         }
@@ -91,6 +94,37 @@ internal class LocalMcpStdioTransport(private val process:Process,private val cl
     override suspend fun send(request:McpWireRequest):McpWireResponse=cancellableProviderRequest(::close){
         val future=executor.submit(Callable{exchange(request)})
         try{future.get(30,TimeUnit.SECONDS)}
+        catch(error:Throwable){future.cancel(true);close();throw error}
+    }
+    private fun listenOnce(wire:McpWireRequest,filter:McpNoticeFilter):McpSubscriptionReceipt{
+        check(!closed.get() && process.isAlive)
+        val id=requireNotNull(wire.id)
+        val payload=requireNotNull(wire.payload)
+        val parser=McpSubscriptionParser(id,filter)
+        write(payload)
+        var bytes=0L
+        repeat(128){
+            val raw=readMcpStdioLine(input);bytes+=raw.toByteArray().size+1;require(bytes<=524288)
+            val obj=JSONObject(raw)
+            if(obj.optString("id") in cancelledSubscriptions){cancelledSubscriptions.remove(obj.optString("id"));return@repeat}
+            val oldId=obj.optJSONObject("params")?.optJSONObject("_meta")?.optString("io.modelcontextprotocol/subscriptionId")
+            if(oldId!=null && oldId in cancelledSubscriptions)return@repeat
+            val receipt=parser.message(raw)
+            if(receipt!=null){
+                if(receipt.clientStopped){
+                    val meta=JSONObject(payload).getJSONObject("params").getJSONObject("_meta")
+                    write(JSONObject().put("jsonrpc","2.0").put("method","notifications/cancelled").put("params",JSONObject().put("_meta",meta).put("requestId",id).put("reason","Reviewed foreground subscription ended")).toString())
+                    cancelledSubscriptions+=id
+                    if(cancelledSubscriptions.size>16)cancelledSubscriptions.remove(cancelledSubscriptions.first())
+                }
+                return receipt
+            }
+        }
+        error("MCP local subscription exceeded the message limit.")
+    }
+    suspend fun listen(wire:McpWireRequest,filter:McpNoticeFilter):McpSubscriptionReceipt=cancellableProviderRequest(::close){
+        val future=executor.submit(Callable{listenOnce(wire,filter)})
+        try{future.get(40,TimeUnit.SECONDS)}
         catch(error:Throwable){future.cancel(true);close();throw error}
     }
     override fun close(){

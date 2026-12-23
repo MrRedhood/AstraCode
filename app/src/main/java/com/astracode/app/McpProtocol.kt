@@ -104,6 +104,8 @@ internal class McpConnection private constructor(
     val endpoint:HttpUrl,val protocol:McpProtocol,private val bearer:String,private val transport:McpWireTransport,private val localLabel:String?=null
 ) {
     private val lock=Mutex()
+    private val roundIdentity=UUID.randomUUID().toString()
+    private var activeRound:McpRoundRequest?=null
     private var negotiated=protocol.version
     private var sessionId:String?=null
     var capabilities:Set<String> = emptySet()
@@ -130,11 +132,11 @@ internal class McpConnection private constructor(
         if(protocol==McpProtocol.MODERN)values.put("_meta",JSONObject()
             .put("io.modelcontextprotocol/protocolVersion",negotiated)
             .put("io.modelcontextprotocol/clientInfo",JSONObject().put("name","AstraCode").put("version","1.0"))
-            .put("io.modelcontextprotocol/clientCapabilities",JSONObject()))
+            .put("io.modelcontextprotocol/clientCapabilities",JSONObject().put("elicitation",JSONObject().put("form",JSONObject()))))
         return JSONObject().put("jsonrpc","2.0").put("method",method).put("params",values)
             .apply{id?.let{put("id",it)}}.toString()
     }
-    private suspend fun rpc(method:String,params:JSONObject=JSONObject(),custom:Map<String,String> = emptyMap()):JSONObject=lock.withLock {
+    private suspend fun rpc(method:String,params:JSONObject=JSONObject(),custom:Map<String,String> = emptyMap(),originalParams:String=params.toString(),roundNumber:Int=1):JSONObject=lock.withLock {
         val id=UUID.randomUUID().toString()
         val response=transport.send(McpWireRequest(endpoint,headers(method,params,custom),payload(method,params,id),id))
         require(response.status in 200..299) { "MCP request failed with HTTP ${response.status}; no automatic retry." }
@@ -148,7 +150,12 @@ internal class McpConnection private constructor(
         if(message.has("error"))error("MCP server returned JSON-RPC error "+message.getJSONObject("error").optInt("code"))
         val result=message.getJSONObject("result")
         val resultType=result.optString("resultType",if(protocol==McpProtocol.LEGACY)"complete" else "")
-        require(resultType=="complete") { "MCP result incomplete or requires additional client input; no automatic fulfillment." }
+        if(resultType=="input_required" && protocol==McpProtocol.MODERN){
+            val pending=parseMcpRound(roundIdentity,method,originalParams,custom,result,roundNumber)
+            synchronized(this){activeRound=pending}
+            throw McpInputRequired(pending)
+        }
+        require(resultType=="complete") { "MCP result incomplete or unsupported; no automatic fulfillment." }
         result
     }
     private suspend fun initialize() {
@@ -170,10 +177,10 @@ internal class McpConnection private constructor(
                 }
         }
         val caps=result.getJSONObject("capabilities")
-        capabilities=setOf("tools","resources","prompts").filter{caps.optJSONObject(it)!=null}.toSet()
+        capabilities=setOf("tools","resources","prompts","completions").filter{caps.optJSONObject(it)!=null}.toSet()
     }
     suspend fun list(method:String,key:String):List<JSONObject> {
-        require(method in setOf("tools/list","resources/list","prompts/list"))
+        require(method in setOf("tools/list","resources/list","resources/templates/list","prompts/list"))
         require(method.substringBefore('/') in capabilities)
         val found=mutableListOf<JSONObject>()
         var cursor:String?=null
@@ -211,7 +218,36 @@ internal class McpConnection private constructor(
         for(i in 0 until messages.length())content.put(messages.getJSONObject(i).getJSONObject("content"))
         return mcpReferenceText(content)
     }
+    suspend fun listen(filter:McpNoticeFilter,subscriptionTransport:McpSubscriptionTransport=httpsMcpSubscriptionTransport):McpSubscriptionReceipt=lock.withLock{
+        require(protocol==McpProtocol.MODERN && filter.any)
+        val id=UUID.randomUUID().toString()
+        val method="subscriptions/listen"
+        val params=JSONObject().put("notifications",filter.encode())
+        val wire=McpWireRequest(endpoint,headers(method,params,emptyMap()),payload(method,params,id),id)
+        if(transport is LocalMcpStdioTransport)transport.listen(wire,filter) else subscriptionTransport.listen(wire,filter)
+    }
+    suspend fun complete(refType:String,refValue:String,argument:String,prefix:String,context:Map<String,String>):McpCompletionResult{
+        require("completions" in capabilities && refType in setOf("ref/prompt","ref/resource") && refValue.length in 1..1200 && cleaned(refValue)==refValue)
+        val key=Regex("[A-Za-z_][A-Za-z0-9_.-]{0,63}")
+        require(argument.matches(key) && prefix.length<=500 && cleaned(prefix)==prefix && prefix.none(Char::isISOControl))
+        require(context.size<=20 && context.all{(k,v)->k.matches(key)&&v.length<=500&&cleaned(v)==v&&v.none(Char::isISOControl)})
+        val params=JSONObject().put("ref",JSONObject().put("type",refType).put(if(refType=="ref/prompt")"name" else "uri",refValue))
+            .put("argument",JSONObject().put("name",argument).put("value",prefix))
+        if(context.isNotEmpty())params.put("context",JSONObject().put("arguments",JSONObject(context)))
+        return parseMcpCompletion(rpc("completion/complete",params))
+    }
+    suspend fun continueRound(round:McpRoundRequest,answers:Map<String,Pair<String,String>>):JSONObject{
+        require(protocol==McpProtocol.MODERN && round.connectionId==roundIdentity && round.number in 1..3)
+        val responses=round.responses(answers)
+        synchronized(this){require(activeRound===round){"MCP input continuation no longer current."};activeRound=null}
+        val params=JSONObject(round.originalParams)
+        if(round.forms.isNotEmpty())params.put("inputResponses",responses)
+        round.requestState?.let{params.put("requestState",it)}
+        return rpc(round.method,params,round.custom,round.originalParams,round.number+1)
+    }
+    fun discardRound(round:McpRoundRequest){synchronized(this){if(activeRound===round)activeRound=null}}
     suspend fun closeSession():Unit=lock.withLock {
+        synchronized(this){activeRound=null}
         if(transport is java.io.Closeable){transport.close();return@withLock}
         if(protocol==McpProtocol.LEGACY && sessionId!=null){
             try{transport.send(McpWireRequest(endpoint,headers("disconnect",JSONObject(),emptyMap()),null,null,"DELETE"))}
@@ -220,9 +256,9 @@ internal class McpConnection private constructor(
         Unit
     }
     companion object {
-        suspend fun connectLocal(label:String,transport:LocalMcpStdioTransport):McpConnection{
+        suspend fun connectLocal(label:String,transport:LocalMcpStdioTransport,protocol:McpProtocol=McpProtocol.LEGACY):McpConnection{
             require(label.length in 1..500 && cleaned(label)==label)
-            val client=McpConnection("https://astra-local.invalid/mcp".toHttpUrl(),McpProtocol.LEGACY,"",transport,label)
+            val client=McpConnection("https://astra-local.invalid/mcp".toHttpUrl(),protocol,"",transport,label)
             try{client.initialize();return client}catch(error:Throwable){transport.close();throw error}
         }
         suspend fun connect(raw:String,protocol:McpProtocol,bearer:String="",transport:McpWireTransport=httpsMcpTransport):McpConnection {

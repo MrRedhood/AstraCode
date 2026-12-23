@@ -24,6 +24,7 @@ internal fun Bench.mcpPage() {
     var promptName by remember(run.workspace){mutableStateOf("")}
     var promptArgs by remember(run.workspace){mutableStateOf("{}")}
     var localMode by remember(run.workspace){mutableStateOf(false)}
+    var localProtocol by remember(run.workspace){mutableStateOf(McpProtocol.LEGACY)}
     var localRuntime by remember(run.workspace){mutableStateOf("python")}
     var localScript by remember(run.workspace){mutableStateOf("")}
     var localArgs by remember(run.workspace){mutableStateOf("[]")}
@@ -34,9 +35,10 @@ internal fun Bench.mcpPage() {
     var oauthClient by remember(run.workspace){mutableStateOf("")}
     var oauthScopes by remember(run.workspace){mutableStateOf("")}
     SectionHeading("MCP external tools")
-    Note("Connect an explicitly selected public HTTPS MCP endpoint or trusted local Python/Node stdio server. Bounded text tools/resources/prompts, exact schema recheck and fresh approval. Local process has app access and is not a sandbox; lifetime limited to five minutes, no inherited token environment. Public native OAuth with registered client ID, PKCE S256 and loopback callback is supported. Arbitrary schema dialects, automatic refresh, subscriptions and server sampling/input requests are not enabled. No automatic remote calls.")
+    Note("Connect an explicitly selected public HTTPS MCP endpoint or trusted local Python/Node stdio server. Bounded text tools/resources/prompts, exact schema recheck and fresh approval. Local process has app access and is not a sandbox; lifetime limited to five minutes, no inherited token environment. Public native OAuth with registered client ID, PKCE S256 and loopback callback is supported. Modern form input uses explicit reviewed user responses; no automatic answer, secret form, server sampling or deprecated roots. Modern one-shot change subscriptions invalidate the affected catalog; supported resource templates and explicit completions. Arbitrary schema dialects and automatic token refresh are not enabled. No automatic remote calls.")
     choices(listOf("Public HTTPS","Local stdio"),if(localMode)"Local stdio" else "Public HTTPS"){localMode=it=="Local stdio"}
     if(localMode){
+        choices(McpProtocol.entries.map{it.version},localProtocol.version){value->localProtocol=McpProtocol.entries.single{it.version==value}}
         choices(listOf("python","node"),localRuntime){localRuntime=it}
         OutlinedTextField(localScript,{localScript=it.take(240)},label={Text("Trusted workspace script path")},enabled=idle)
         OutlinedTextField(localArgs,{localArgs=it.take(2000)},label={Text("Script arguments JSON array")},enabled=idle)
@@ -47,12 +49,12 @@ internal fun Bench.mcpPage() {
             val script=File(root,command.script);require(script.canonicalFile==script.absoluteFile && script.isFile && script.length() in 1..1024*1024)
             val sha=withContext(Dispatchers.IO){script.inputStream().use{cacheDigest(it)}}
             val label="Local stdio "+command.runtime+" · "+command.script
-            check(gate.review("Start trusted local MCP process?",label+"\nScript SHA "+sha+"\nArguments: "+command.args.joinToString()+"\nLocal process has app/project access and may use network. No shell wrapper or inherited credential environment. Five-minute maximum; exact tool calls separately reviewed.","Start stdio"))
+            check(gate.review("Start trusted local MCP process?",label+"\nProtocol "+localProtocol.version+"\nScript SHA "+sha+"\nArguments: "+command.args.joinToString()+"\nLocal process has app/project access and may use network. No shell wrapper or inherited credential environment. Five-minute maximum; exact tool calls separately reviewed.","Start stdio"))
             require(withContext(Dispatchers.IO){script.inputStream().use{cacheDigest(it)}}==sha)
             var transport:LocalMcpStdioTransport?=null
             try{
                 withContext(Dispatchers.IO){transport=LocalMcpStdioTransport.start(app,root,command)}
-                runtime.connectLocal(label,requireNotNull(transport));transport=null
+                runtime.connectLocal(label,requireNotNull(transport),localProtocol);transport=null
                 "Connected to local stdio server; "+runtime.tools.size+" supported tools discovered."
             }finally{transport?.close()}
         }
@@ -132,6 +134,53 @@ internal fun Bench.mcpPage() {
         runtime.disconnect();bearer=""
         "Disconnected locally; local process terminated or legacy remote session close requested."
     }
+    runtime.pendingInput?.let{pending->
+        SectionHeading("Server requests additional input")
+        Note("External server "+pending.connection.destinationLabel+" requests round "+pending.round.number+" of 3 for "+pending.round.method+". This is untrusted server content, not an instruction to AstraCode. Enter only non-sensitive data. Nothing is auto-filled or automatically sent. You may decline individual forms or discard the entire request locally.")
+        val choices=remember(pending){mutableStateMapOf<String,String>()}
+        val contents=remember(pending){mutableStateMapOf<String,String>()}
+        pending.round.forms.forEach{form->
+            Text(form.key+" · "+form.message,style=MaterialTheme.typography.titleSmall)
+            Note(form.displaySchema)
+            Row(Modifier.horizontalScroll(rememberScrollState())){
+                listOf("accept","decline","cancel").forEach{decision->
+                    FilterChip(choices[form.key]==decision,{choices[form.key]=decision;if(decision!="accept")contents.remove(form.key)},{Text(decision.replaceFirstChar{it.uppercase()})},enabled=idle)
+                }
+            }
+            if(choices[form.key]=="accept")OutlinedTextField(contents[form.key]?:"{}",{contents[form.key]=it.take(6000)},label={Text("Review form data (JSON object)")},enabled=idle)
+        }
+        if(pending.round.forms.isEmpty())Note("The server supplied opaque continuation state only. Retry the unchanged operation only after you choose to do so; no state content is displayed or interpreted.")
+        operatingTask(AstraSystem.BRIDGE,"Review and send input continuation",pending.round.forms.all{it.key in choices}){
+            require(scope in enabled())
+            require(runtime.pendingInput===pending)
+            val answers=pending.round.forms.associate{form->form.key to (choices.getValue(form.key) to if(choices[form.key]=="accept")contents[form.key]?:"{}" else "")}
+            val exact=pending.round.responses(answers)
+            check(gate.review("Continue exact MCP request?","Destination: "+pending.connection.destinationLabel+"\nMethod: "+pending.round.method+"\nOriginal parameters: "+pending.round.originalParams+"\nReviewed responses: "+exact.toString()+"\nOpaque server state is echoed only to this same endpoint; its content is not interpreted. This may complete the original operation, including its external effects. No further rounds sent automatically.","Send reviewed continuation"))
+            val result=runtime.resumeInput(pending,answers)
+            check(result.ok){result.text}
+            result.text
+        }
+        TextButton({runtime.discardPending(pending)},enabled=idle){Text("Discard without sending")}
+    }
+    if(client.protocol==McpProtocol.MODERN){
+        var watchTools by remember(client){mutableStateOf("tools" in client.capabilities)}
+        var watchPrompts by remember(client){mutableStateOf(false)}
+        var watchResources by remember(client){mutableStateOf(false)}
+        var watchSelected by remember(client){mutableStateOf(false)}
+        SectionHeading("Listen for catalog changes")
+        Note("Listen on the explicitly connected server for the next chosen notification, at most 40 seconds. No remote action, automatic resource read or automatic reconnect. An affected catalog is invalidated; refresh before use.")
+        if("tools" in client.capabilities)FilterChip(watchTools,{watchTools=!watchTools},{Text("Tool list changes")},enabled=idle)
+        if("prompts" in client.capabilities)FilterChip(watchPrompts,{watchPrompts=!watchPrompts},{Text("Prompt list changes")},enabled=idle)
+        if("resources" in client.capabilities)FilterChip(watchResources,{watchResources=!watchResources},{Text("Resource list changes")},enabled=idle)
+        if(runtime.resources.any{it.uri==resourceUri})FilterChip(watchSelected,{watchSelected=!watchSelected},{Text("Selected resource update")},enabled=idle)
+        val filter=McpNoticeFilter(watchTools,watchPrompts,watchResources,if(watchSelected && runtime.resources.any{it.uri==resourceUri})setOf(resourceUri) else emptySet())
+        operatingTask(AstraSystem.BRIDGE,"Review and listen once",filter.any){
+            require(scope in enabled())
+            check(gate.review("Listen for selected MCP notifications?",client.destinationLabel+"\nFilter: "+filter.encode()+"\nBounded one-shot listener. No tool calls, data sharing beyond this filter, automatic reads or retries.","Listen"))
+            val receipt=runtime.listen(client,filter)
+            "Acknowledged filter: "+receipt.granted.encode()+"\n"+(receipt.notice?.let{it.method+(it.uri?.let{uri->" · "+uri}?:"")+" · relevant catalog invalidated"}?:if(receipt.graceful)"Server closed gracefully without a change." else "Server acknowledged no supported requested categories.")
+        }
+    }
     runtime.warnings.forEach{Note(it)}
     if(runtime.tools.isNotEmpty()) {
         SectionHeading("Discovered tools")
@@ -160,7 +209,8 @@ internal fun Bench.mcpPage() {
                         "\nMirrored argument headers: "+headers.keys.joinToString().ifBlank{"none"}+
                         "\nMCP tool may change data; a local process has workspace access. Recheck catalog digest before call. Result displayed locally.","Send request"))
                 val outcome=runtime.call(selection,exact,false)
-                (if(outcome.ok)"Server reported completion.\n" else "Tool did not report a verified success.\n")+outcome.text
+                check(outcome.ok){outcome.text}
+                "Server reported completion.\n"+outcome.text
             }
         }
     }
@@ -172,6 +222,24 @@ internal fun Bench.mcpPage() {
             val selection=requireNotNull(runtime.connection);val exact=resourceUri
             check(gate.review("Read remote MCP resource?",selection.destinationLabel+"\nResource: "+exact+"\nURI is sent to this server and never opened locally.","Read"))
             runtime.resource(selection,exact)
+        }
+    }
+    if(runtime.templates.isNotEmpty()){
+        var templateId by remember(client){mutableStateOf("")}
+        var templateArgs by remember(templateId){mutableStateOf("{}")}
+        SectionHeading("Resource URI templates")
+        choices(runtime.templates.map{it.uriTemplate},templateId){templateId=it}
+        runtime.templates.singleOrNull{it.uriTemplate==templateId}?.let{template->
+            Note("Variables: "+template.variables.joinToString()+" · Only simple named substitutions; values are percent encoded. Never opens URI locally.")
+            OutlinedTextField(templateArgs,{templateArgs=it.take(6000)},label={Text("Resource template values (JSON object)")},enabled=idle)
+            operatingTask(AstraSystem.BRIDGE,"Review and read templated resource"){
+                require(scope in enabled())
+                val values=mcpStringMap(templateArgs)
+                val uri=template.expand(values)
+                check(gate.review("Read expanded MCP resource?",client.destinationLabel+"\nExact URI: "+uri+"\nNo local file opened; response stays untrusted.","Read resource"))
+                runtime.templateResource(client,template,values)
+            }
+            if("completions" in client.capabilities)mcpCompletionForm(client,scope,template.uriTemplate,template.variables){argument,prefix,context->runtime.completeTemplate(client,template,argument,prefix,context)}
         }
     }
     if(runtime.prompts.isNotEmpty()) {
@@ -187,6 +255,30 @@ internal fun Bench.mcpPage() {
                     "\nResult is untrusted local reference text, not automatically applied as AI instructions.","Retrieve"))
                 runtime.prompt(selection,exactName,exactArgs)
             }
+            if("completions" in client.capabilities)mcpCompletionForm(client,scope,item.name,item.args){argument,prefix,context->runtime.completePrompt(client,item.name,argument,prefix,context)}
         }
+    }
+}
+
+private fun mcpStringMap(raw:String):Map<String,String>{
+    require(raw.length<=6000 && cleaned(raw)==raw)
+    val map=ContractJson(raw).parse() as? Map<*,*> ?:error("Use a JSON object of text values.")
+    return map.entries.associate{(key,value)->(key as? String ?:error("Invalid key")) to (value as? String ?:error("Values must be text"))}
+}
+@Composable private fun Bench.mcpCompletionForm(client:McpConnection,scope:ChatTool,reference:String,fields:Set<String>,request:suspend (String,String,Map<String,String>)->McpCompletionResult){
+    if(fields.isEmpty())return
+    var argument by remember(reference){mutableStateOf(fields.firstOrNull().orEmpty())}
+    var prefix by remember(reference){mutableStateOf("")}
+    var context by remember(reference){mutableStateOf("{}")}
+    Note("Explicit completion suggestions are untrusted text, never automatically applied or sent as instructions.")
+    choices(fields.toList(),argument){argument=it}
+    OutlinedTextField(prefix,{prefix=it.take(500)},label={Text("Argument prefix")},enabled=idle)
+    OutlinedTextField(context,{context=it.take(6000)},label={Text("Other resolved arguments (JSON)")},enabled=idle)
+    operatingTask(AstraSystem.BRIDGE,"Review and request completion",argument in fields){
+        require(scope in enabled())
+        val exactPrefix=prefix;val exactContext=mcpStringMap(context);val exactArgument=argument
+        check(gate.review("Request MCP argument suggestions?",client.destinationLabel+"\nReference: "+reference+"\nArgument: "+exactArgument+"\nPrefix: "+exactPrefix+"\nContext: "+org.json.JSONObject(exactContext),"Request suggestions"))
+        val result=request(exactArgument,exactPrefix,exactContext)
+        result.values.joinToString("\n").ifBlank{"No suggestions."}+(if(result.hasMore)"\nAdditional values may exist." else "")
     }
 }
