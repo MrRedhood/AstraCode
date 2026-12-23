@@ -430,9 +430,12 @@ internal class DevelopmentRun(
 
         val strictRouting=missionRunning && mission?.spec?.capabilityRouter==true
         val specialty=currentCoroutineContext()[SpecialistRouting]?.specialty
+        val team=if(missionRunning)dynamicTeamForSettings(benchSettings)else null
+        val chosenMember=specialty?.let{team?.roster?.get(it)}
         var worker = if (!strictRouting && autoRoute && route.web == null && route.cli == null && media.isEmpty())
-            chooseWorker(prompt,approvedWorkers.filterNot { worker -> missionRunning && ((mission?.spec?.consensusReview==true && dedicatedReviewRole(worker)) || (mission?.spec?.allowFailover==true && fallbackRole(worker))) },
-                specialty) else null
+            if(chosenMember!=null){
+                if(chosenMember=="primary")null else requireNotNull(approvedWorkers.singleOrNull{dynamicWorkerKey(it)==chosenMember}){"Pinned team worker unavailable."}
+            }else chooseWorker(prompt,approvedWorkers.filterNot { worker -> missionRunning && ((mission?.spec?.consensusReview==true && dedicatedReviewRole(worker)) || (mission?.spec?.allowFailover==true && fallbackRole(worker))) },specialty) else null
         var model = worker?.let { ChatRoute(it.provider,it.model) } ?: route
         worker?.let { event(it.role+" · "+model.label+" · "+it.model) }
         val rulesContext = withContext(Dispatchers.IO) { runCatching { ProjectAiRuleMemory(app,workspace).read().context() }.getOrDefault("") }
@@ -462,7 +465,8 @@ internal class DevelopmentRun(
             if(need!=null) {
                 require(media.isEmpty()) { "Verified mission routing supports text requests only." }
                 if(!switched) {
-                    val decision=requireNotNull(selectMissionRoute(prompt,need,routeCandidates(),specialty)) {
+                    val eligible=if(chosenMember==null)routeCandidates()else routeCandidates().filter{if(chosenMember=="primary")it.primary else dynamicWorkerKey(it.worker)==chosenMember}
+                    val decision=requireNotNull(selectMissionRoute(prompt,need,eligible,specialty)) {
                         "No approved confirmed streaming/context route fits this mission request. Verify model capabilities or split the task."
                     }
                     val selected=decision.candidate
@@ -637,7 +641,9 @@ internal class DevelopmentRun(
         require(ChatTool.TERMINAL in enabled()) { "Enable terminal requests first" }
         authorize(ChatTool.READ,"Send relevant project sources and build diagnostics to " + route.label + " · " + route.modelLabel)
         val strictRouter=missionRunning && mission?.spec?.capabilityRouter==true
-        val workers = if ((autoRoute || strictRouter) && route.web == null && route.cli == null) configuredWorkers(prefs) else emptyList()
+        val configured=if ((autoRoute || strictRouter) && route.web == null && route.cli == null) configuredWorkers(prefs) else emptyList()
+        val team=if(missionRunning)dynamicTeamForSettings(benchSettings)else null
+        val workers=if(team==null)configured else (team.selectedWorkers(configured)+configured.filter{(mission?.spec?.consensusReview==true && dedicatedReviewRole(it)) || (mission?.spec?.allowFailover==true && fallbackRole(it))}).distinctBy(::dynamicWorkerKey)
         if (workers.isNotEmpty() || strictRouter) check(gate.review("Route project tasks", "Share relevant source, goals, memory and diagnostics with the selected API route and these workers. "+
             (if(strictRouter)"Capability routing also retrieves metadata from the approved providers; prices may be unknown and no provider quality is inferred. " else "") +
             workers.joinToString { it.role + " · " + it.provider.displayName + " / " + it.model + " " + it.baseUrl }, "Allow for this run"))

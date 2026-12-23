@@ -11,7 +11,8 @@ internal fun DevelopmentRun.missionIdentity(consensus:Boolean=false,failover:Boo
     retries,parallel,commandLimit,tokenLimit,minutes,autoRoute,rollbackOnFailure,lowPower,
     if (autoRoute || consensus || failover || capabilityRouter) configuredWorkers(prefs).joinToString() else ""
 ).let{ fields -> if(benchSettings["knowledgeShare"]=="on")fields+"knowledgeShare:on" else fields }
-    .let{fields->AgentBudgetConfig.from(benchSettings)?.let{fields+("agentBudget:"+it.identity())} ?:fields}.joinToString("\n").toByteArray())
+    .let{fields->AgentBudgetConfig.from(benchSettings)?.let{fields+("agentBudget:"+it.identity())} ?:fields}
+    .let{fields->dynamicTeamForSettings(benchSettings)?.let{fields+("dynamicTeam:"+contentId(it.encode().toByteArray()))} ?:fields}.joinToString("\n").toByteArray())
 
 internal suspend fun DevelopmentRun.saveMission(next: MissionState, line: String = "") {
     val proof = if (line.isEmpty()) next.evidence else (next.evidence + cleaned(line).take(900)).takeLast(48)
@@ -82,6 +83,12 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
     spec.validate()
     val request = prior?.request ?: goal.trim()
     require(request.isNotEmpty() && cleaned(request) == request) { "Enter a goal without secrets" }
+    dynamicTeamForSettings(benchSettings)?.let{team->
+        require(route.cli==null && route.web==null && (autoRoute || spec.capabilityRouter)){"Selected temporary team requires API routing."}
+        require(team.goalHash==contentId(request.trim().toByteArray())){"Team was assembled for another goal."}
+        if(prior==null)require(team.sourceHash==withContext(Dispatchers.IO){sourceFingerprint(projectSources(storage))}){"Team source inventory changed; reassemble before starting."}
+        team.selectedWorkers(configuredWorkers(prefs))
+    }
     val identity = missionIdentity(spec.consensusReview,spec.allowFailover,spec.capabilityRouter)
     if (prior != null) {
         require(prior.phase != MissionPhase.DONE && prior.identity == identity) { "Settings or provider changed. Start a new mission after reviewing the project." }

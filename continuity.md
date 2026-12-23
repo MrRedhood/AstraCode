@@ -591,7 +591,7 @@ The additional requested work is tracked independently of the original 60 items 
 
 | # | Feature | Status | Evidence, entry point and remaining scope |
 |---:|---|---|---|
-| 81 | Dynamic Agent Teams | Partial | Chat comparisons and Mission infer approved specialist roles from assigned paths; dynamic team assembly is bounded to configured workers. |
+| 81 | Dynamic Agent Teams | Implemented | Agents → Dynamic team assembles temporary specialist roster for actual goal and eligible source structure (development/test always, UI/build/docs as relevant) using connected configured roles or primary model; explicitly stage exact source/goal/route hashes. Actual Mission request routing restricted to pinned specialist member/primary plus separately authorized reviewer/fallback roles, verifies identity and source on fresh start; no automatic new accounts/providers. Unit roster and changed-route tests. |
 | 82 | Agent-to-Agent Negotiation | Partial | Workbench debate compares authorized peer proposals with a judge; no general conflict negotiation or edit arbitration. |
 | 83 | Independent Review Agents | Implemented | Mission option requires two configured reviewer-role API routes excluding every observed author/planner route. Approval shows both destinations and exact review input; no tools, no substitutions, separate recorded decisions, rejections block completion. |
 | 84 | Agent Skill Discovery | Implemented | Agents → Skill discovery ranks installed skills locally against task terms, shows matching words and workspace selection eligibility. The actual Chat/Development agent context uses the same deterministic ranking for selected skills only and retains the selected catalog; discovery never installs or silently grants skills, calls a model or executes tools. |
@@ -795,6 +795,8 @@ Cross-device advisory worker protocol uses private IPv4, one authenticated task 
 - BQ candidate: actual cross-workspace verified Python wheel dependency pool bound to hashed lock/runtime, public wheel downloads and offline new venv install/check; real local pure wheel fixture and strict pin validation. Exact gates pending.
 
 - BR candidate: complete guarded local release handoff pipeline, clean exact source, real fresh release test/lint/build, verified existing key signing and APK compatibility, zip containing only artifact/notes/receipt. Unit ZIP and fresh report tests; no public publish.
+
+- BS candidate: dynamic actual project/goal specialist team generation, source/goal-bound reviewed roster, pinned actual mission role routing and approved provider scope. Exact tests pending.
 
 - WAA API36 regression correction: actual workspace opened-file state enables the project index even when Files remains the underlying main destination. Existing sibling completion fixture retained; correction staged eec8e7b.
 
