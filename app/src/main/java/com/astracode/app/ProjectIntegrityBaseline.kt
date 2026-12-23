@@ -7,6 +7,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import com.astracode.app.storage.WorkspaceSafety
+import com.astracode.filesystem.FileManagementSystem
+import com.astracode.filesystem.WorkspaceStorage
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
+import java.nio.channels.Channels
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,6 +31,36 @@ internal fun integrityPaths(input: String): List<String> {
             isAiWorkspaceTextFile(path) && !isSigningMaterial(path)) { "Use safe source paths, not credential material." }
         safe
     }.sorted()
+}
+
+/** Fingerprints must use uncached bytes: an external same-size edit can share a filesystem timestamp. */
+internal fun readIntegrityText(storage: WorkspaceStorage,path: String): String? {
+    require(integrityPaths(path).single() == path)
+    val root = (storage as? FileManagementSystem)?.rootDirectory?.toFile()?.canonicalFile
+        ?: error("Use a private workspace for integrity monitoring.")
+    val file = File(root,path)
+    require(file.canonicalFile == file.absoluteFile) { "Symbolic links are not monitored." }
+    if (!file.exists()) return null
+    val length = file.length()
+    val at = file.lastModified()
+    require(file.isFile && length in 0L..524_288L)
+    val bytes = ByteArray(length.toInt())
+    Files.newByteChannel(file.toPath(),StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS).use { channel ->
+        Channels.newInputStream(channel).use { input ->
+            var read = 0
+            while (read < bytes.size) {
+                val n = input.read(bytes,read,bytes.size-read)
+                require(n > 0)
+                read += n
+            }
+            require(input.read() == -1)
+        }
+    }
+    require(file.length() == length && file.lastModified() == at)
+    val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
+    require(!text.startsWith('\uFEFF') && cleaned(text) == text) { "Protected source." }
+    return text
 }
 
 internal fun makeIntegrityBaseline(paths: List<String>,read: (String)->String?): Map<String,String> =
@@ -57,7 +96,7 @@ internal fun ProjectIntegrityBaseline(run: DevelopmentRun, owner: CoroutineScope
     OutlinedButton(onClick = { open = !open }) { Text("Important-file integrity baseline") }
     if (!open) return
     val idle = run.loaded && !run.active
-    Note("Opt in by naming saved source/config files. Stores encrypted path and text fingerprint only, not file contents. A changed fingerprint may be a legitimate edit; no automatic repair.")
+    Note("Opt in by naming saved private-workspace source/config files. Stores encrypted path and text fingerprint only, not file contents. A changed fingerprint may be a legitimate edit; no automatic repair.")
     OutlinedTextField(paths,{ paths = it.take(4_820) },label = { Text("Important relative file paths, one per line") },
         enabled = idle,modifier = Modifier.fillMaxWidth(),maxLines = 5)
     OutlinedButton(onClick = {
@@ -70,7 +109,7 @@ internal fun ProjectIntegrityBaseline(run: DevelopmentRun, owner: CoroutineScope
                 "\nThis does not edit source files or send data.", "Record baseline"))
             require(!dirty()) { "Save open source drafts before capturing the baseline." }
             val baseline = withContext(Dispatchers.IO) {
-                makeIntegrityBaseline(selected) { path -> projectText(storage,path) }.also { records.save(slot,it) }
+                makeIntegrityBaseline(selected) { path -> readIntegrityText(storage,path) }.also { records.save(slot,it) }
             }
             configureBench(mapOf("integrityWatchTime" to "0","integrityWatchResult" to ""))
             report = "Recorded ${baseline.size} important-file fingerprints."
@@ -81,7 +120,7 @@ internal fun ProjectIntegrityBaseline(run: DevelopmentRun, owner: CoroutineScope
             val compared = withContext(Dispatchers.IO) {
                 val saved = records.read(slot)
                 require(saved.isNotEmpty()) { "Record a baseline first." }
-                compareIntegrityBaseline(saved) { path -> projectText(storage,path) }
+                compareIntegrityBaseline(saved) { path -> readIntegrityText(storage,path) }
             }
             report = "Saved source comparison · " + compared.values.count { it == IntegrityFinding.Unchanged } +
                 " unchanged of ${compared.size}.\n" + compared.entries.joinToString("\n") { "${it.key} · ${it.value.name}" }
@@ -121,7 +160,7 @@ internal suspend fun DevelopmentRun.checkIntegrityWatch(now: Long) {
         val baseline = records.read("important-file-baseline")
         if (baseline.isEmpty()) "No recorded baseline."
         else {
-            val findings = compareIntegrityBaseline(baseline) { path -> projectText(storage,path) }
+            val findings = compareIntegrityBaseline(baseline) { path -> readIntegrityText(storage,path) }
             val changed = findings.filterValues { it != IntegrityFinding.Unchanged }
             if (changed.isEmpty()) "All ${findings.size} recorded fingerprints unchanged."
             else changed.entries.joinToString("\n") { "${it.key} · ${it.value.name}" }.take(6000)

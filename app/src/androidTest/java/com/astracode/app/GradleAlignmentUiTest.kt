@@ -33,12 +33,16 @@ class GradleAlignmentUiTest {
                     ExtensionShelf(context,id),Mutex()).apply { loaded = true }
                 kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Main) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        run.records.save("important-file-baseline",makeIntegrityBaseline(listOf("Important.kt")) { projectText(storage,it) })
+                        run.records.save("important-file-baseline",makeIntegrityBaseline(listOf("Important.kt")) { readIntegrityText(storage,it) })
                     }
                     run.configureBench(mapOf("integrityWatch" to "on"))
                     run.checkIntegrityWatch(60_000L)
                     assertEquals("All 1 recorded fingerprints unchanged.",run.benchSettings["integrityWatchResult"])
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { file.writeText("val value = 2") }
+                    val originalTimestamp = file.lastModified()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        file.writeText("val value = 2")
+                        check(file.setLastModified(originalTimestamp))
+                    }
                     run.checkIntegrityWatch(120_000L)
                     assertEquals("Important.kt · Changed",run.benchSettings["integrityWatchResult"])
                     val previous = run.events.size
