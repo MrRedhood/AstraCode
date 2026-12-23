@@ -41,7 +41,7 @@ class CalculatorActivity:Activity(){
         result=TextView(this).apply{text=state?.getString("result")?:"Choose an operation";textSize=22f}
         for(op in listOf("+","-","×","÷"))root.addView(Button(this).apply{
             text=op;contentDescription=when(op){"+"->"Add";"-"->"Subtract";"×"->"Multiply";else->"Divide"}
-            setOnClickListener{result.text=runCatching{calculateDecimal(left.text.toString().trim(),right.text.toString().trim(),op)}.getOrElse{it.message?:"Invalid input"}}
+            setOnClickListener{this@CalculatorActivity.result.text=runCatching{calculateDecimal(this@CalculatorActivity.left.text.toString().trim(),this@CalculatorActivity.right.text.toString().trim(),op)}.getOrElse{it.message?:"Invalid input"}}
         })
         root.addView(result);setContentView(root)
     }
