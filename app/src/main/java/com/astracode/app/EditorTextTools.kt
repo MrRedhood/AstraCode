@@ -67,6 +67,7 @@ internal data class CodeFoldRegion(
     val startOffset: Int,
     val endOffset: Int,
     val label: String,
+    val kind: String = "brace",
 ) {
     val hiddenLineCount: Int get() = endLine - startLine
 }
@@ -153,8 +154,15 @@ internal fun codeFoldingVisualTransformation(
     sourcePath: String? = null,
     highlightedLines: IntRange? = null,
     showLineNumbers: Boolean = true,
+    selectionHighlights: List<TextRange> = emptyList(),
+    appearance: LocalEditorAppearance = LocalEditorAppearance(),
+    cursorCell: Int? = null,
+    cursorTint: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color(0xFF55D8DC),
+    analysisHighlights: List<SyntaxHighlightSpan> = emptyList(),
+    inlayHints: List<EditorInlayHint> = emptyList(),
 ): VisualTransformation = VisualTransformation { input ->
     val text = input.text
+    val displayText=appearance.glyphs(text)
     val starts = mutableListOf(0)
     text.forEachIndexed { index, character -> if (character == '\n') starts += index + 1 }
     val lineCount = starts.size
@@ -162,36 +170,56 @@ internal fun codeFoldingVisualTransformation(
     val collapsedEnds = foldableRegions.filter {
         it.startLine in collapsedLineStarts && it.startLine in 1..lineCount &&
             it.endLine in (it.startLine + 1)..lineCount &&
-            text.getOrNull(it.startOffset) == '{' && text.getOrNull(it.endOffset) == '}'
+            (if(it.kind=="indent") text.getOrNull(it.startOffset)==':' && it.endOffset in it.startOffset+1 until text.length
+                else text.getOrNull(it.startOffset)=='{' && text.getOrNull(it.endOffset)=='}')
     }.associate { it.startLine to it.endLine }
 
     val offsets = IntArray(text.length + 1)
-    val syntaxSpans = sourcePath?.let {
+    val basicSpans = sourcePath?.takeIf{appearance.syntax}?.let {
         findSyntaxHighlightSpans(text, it, highlightedLines, starts)
     }.orEmpty()
+    val syntaxSpans=mergeEditorSyntaxSpans(basicSpans,analysisHighlights.filter{it.start in 0 until text.length&&it.end in it.start+1..text.length})
     val output = AnnotatedString.Builder()
+    val hintMap=inlayHints.filter{it.offset in 0..text.length}.associateBy{it.offset}
+    val hintOffsets=hintMap.keys.sorted()
+    val inserted=mutableSetOf<Int>()
+    fun emitHint(offset:Int){
+        val hint=hintMap[offset] ?:return
+        if(!inserted.add(offset))return
+        output.pushStyle(androidx.compose.ui.text.SpanStyle(color=androidx.compose.ui.graphics.Color(0xFF92A3BA),
+            fontStyle=androidx.compose.ui.text.font.FontStyle.Italic))
+        output.append(hint.label.take(48));output.pop()
+        offsets[offset]=output.length
+    }
+    fun untilHint(offset:Int,end:Int):Int {
+        val hit=hintOffsets.binarySearch(offset)
+        val next=if(hit>=0)hit+1 else -hit-1
+        return minOf(end,hintOffsets.getOrNull(next)?:end)
+    }
     var syntaxSpanIndex = 0
     fun appendStyledSource(start: Int, end: Int) {
         var offset = start
         while (offset < end) {
+            emitHint(offset)
+            val limit=untilHint(offset,end)
             while (syntaxSpanIndex < syntaxSpans.size && syntaxSpans[syntaxSpanIndex].end <= offset) {
                 syntaxSpanIndex++
             }
             val span = syntaxSpans.getOrNull(syntaxSpanIndex)
-            val plainEnd = if (span == null || span.start >= end) end
-                else if (span.start > offset) minOf(end, span.start) else offset
+            val plainEnd = if (span == null || span.start >= limit) limit
+                else if (span.start > offset) minOf(limit, span.start) else offset
             if (plainEnd > offset) {
                 val base = output.length
                 for (sourceOffset in offset until plainEnd) offsets[sourceOffset] = base + sourceOffset - offset
-                output.append(text.substring(offset, plainEnd))
+                output.append(displayText.substring(offset, plainEnd))
                 offsets[plainEnd] = output.length
                 offset = plainEnd
             } else if (span != null && span.start <= offset && span.end > offset) {
-                val styledEnd = minOf(end, span.end)
+                val styledEnd = minOf(limit, span.end)
                 val base = output.length
                 for (sourceOffset in offset until styledEnd) offsets[sourceOffset] = base + sourceOffset - offset
-                output.pushStyle(span.style)
-                output.append(text.substring(offset, styledEnd))
+                output.pushStyle(appearance.syntaxStyle(span.style))
+                output.append(displayText.substring(offset, styledEnd))
                 output.pop()
                 offsets[styledEnd] = output.length
                 offset = styledEnd
@@ -199,11 +227,12 @@ internal fun codeFoldingVisualTransformation(
             } else {
                 val base = output.length
                 offsets[offset] = base
-                output.append(text[offset].toString())
+                output.append(displayText[offset].toString())
                 offset++
                 offsets[offset] = output.length
             }
         }
+        emitHint(end)
     }
     var hiddenThrough = 0
     for (lineIndex in starts.indices) {
@@ -232,6 +261,19 @@ internal fun codeFoldingVisualTransformation(
         if (hasNewline) output.append('\n')
     }
     offsets[text.length] = output.length
+    selectionHighlights.forEach { selected ->
+        if (selected.min in 0..text.length && selected.max in selected.min..text.length) {
+            val from=offsets[selected.min];val to=offsets[selected.max]
+            if (from<to && to<=output.length) output.addStyle(
+                androidx.compose.ui.text.SpanStyle(background=androidx.compose.ui.graphics.Color(0x554C7BBD)),
+                from,to,
+            )
+        }
+    }
+    cursorCell?.takeIf { it in 0 until text.length && text[it]!='\n' }?.let {
+        val from=offsets[it];val to=offsets[it+1]
+        if(from<to && to<=output.length)output.addStyle(androidx.compose.ui.text.SpanStyle(background=cursorTint.copy(alpha=.5f)),from,to)
+    }
     val transformed = output.toAnnotatedString()
     TransformedText(transformed, object : OffsetMapping {
         override fun originalToTransformed(offset: Int): Int =

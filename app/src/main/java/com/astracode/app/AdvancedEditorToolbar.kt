@@ -1,0 +1,121 @@
+package com.astracode.app
+
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+
+private data class LocalEditorCommand(val name:String,val enabled:Boolean,val perform:()->Unit)
+@Composable
+internal fun AdvancedEditorToolbar(
+    path:String,value:TextFieldValue,session:AdvancedEditorSession,
+    readOnly:Boolean,smallBuffer:Boolean,commit:(TextFieldValue)->Boolean,
+    save:()->Unit,find:()->Unit,sourceTools:()->Unit,lsp:(Boolean)->Unit,peek:()->Unit,blameAvailable:Boolean,blame:()->Unit,preview:()->Unit,noteRecords:ProjectRecords?,
+    wrap:()->Unit,focus:()->Unit,message:(String)->Unit
+) {
+    var showCodeNotes by remember(path){mutableStateOf(false)}
+    val writable=!readOnly && smallBuffer
+    fun perform(action:()->Unit) {
+        runCatching{action()}.onFailure{message(it.message?:"Editor action unavailable")}
+        focus()
+    }
+    fun edit(newValue:TextFieldValue) {
+        session.resetSelections()
+        if(!commit(newValue))message("Editor edit refused")
+    }
+    val commands=listOf(
+        LocalEditorCommand("Save file",!readOnly,save),
+        LocalEditorCommand("Find and replace",true,find),
+        LocalEditorCommand("Source tools and refactoring",true,sourceTools),
+        LocalEditorCommand("Language server go to definition",true){lsp(false)},
+        LocalEditorCommand("Language server references",true){lsp(true)},
+        LocalEditorCommand("Language server peek definition",true,peek),
+        LocalEditorCommand("Show Git blame for current committed line",blameAvailable,blame),
+        LocalEditorCommand("Toggle live offline document preview",OfflineDocumentPreview.supports(path),preview),
+        LocalEditorCommand("Code annotations / bookmarks / TODOs",noteRecords!=null&&isAiWorkspaceTextFile(path)&&smallBuffer){showCodeNotes=true},
+        LocalEditorCommand("Toggle word wrap",true,wrap),
+        LocalEditorCommand("Select all identifier occurrences",writable){session.begin(value,false,commit)},
+        LocalEditorCommand("Rectangular column selection",writable){session.begin(value,true,commit)},
+        LocalEditorCommand("Expand structural selection",smallBuffer){edit(EditorAdvancedText.smartSelection(path,value))},
+        LocalEditorCommand("Surround with parentheses",writable){edit(EditorAdvancedText.surround(value,"(",")"))},
+        LocalEditorCommand("Surround with square brackets",writable){edit(EditorAdvancedText.surround(value,"[","]"))},
+        LocalEditorCommand("Surround with braces",writable){edit(EditorAdvancedText.surround(value,"{","}"))},
+        LocalEditorCommand("Surround with double quotes",writable){edit(EditorAdvancedText.surround(value,"\"","\""))},
+        LocalEditorCommand("Surround complete lines with condition",writable){session.wrapBlock(value,path,"if",commit)},
+        LocalEditorCommand("Surround complete lines with loop",writable){session.wrapBlock(value,path,"loop",commit)},
+        LocalEditorCommand("Surround complete lines with exception handler",writable){session.wrapBlock(value,path,"try",commit)},
+        LocalEditorCommand("Insert function template and placeholders",writable){session.insertTemplate(value,path,commit)},
+        LocalEditorCommand("Next template placeholder",writable&&session.placeholders!=null){session.nextPlaceholder(value,commit)},
+        LocalEditorCommand(if(session.recording)"Stop recording macro" else "Record local edit macro",writable){session.toggleRecord()},
+        LocalEditorCommand("Replay local macro",writable&&!session.recording&&session.macro.isNotEmpty()){session.playback(value,commit)},
+        LocalEditorCommand("End multi-selection or placeholder mode",session.multi!=null||session.placeholders!=null){session.resetSelections()}
+    )
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+        TextButton({session.palette=true},Modifier.testTag("editor-command-palette")){Text("Commands")}
+        if(smallBuffer){
+            TextButton({perform{session.begin(value,false,commit)}},enabled=writable,modifier=Modifier.testTag("editor-multi-select")){Text("Multi")}
+            session.multi?.let { active ->
+                Text("${active.ranges.size} selections")
+                TextButton({session.resetSelections()},Modifier.testTag("editor-multi-end")){Text("End")}
+            }
+            session.placeholders?.let {
+                TextButton({perform{session.nextPlaceholder(value,commit)}},Modifier.testTag("editor-next-placeholder")){Text("Next slot")}
+            }
+            if(session.recording)TextButton({session.toggleRecord()}){Text("Stop macro")}
+            val latestValue by rememberUpdatedState(value)
+            val latestCommit by rememberUpdatedState(commit)
+            var dragValue by remember { mutableStateOf<TextFieldValue?>(null) }
+            Surface(shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Box(Modifier.width(110.dp).height(38.dp).testTag("editor-cursor-pad").pointerInput(path) {
+                    var horizontal=0f;var vertical=0f
+                    detectDragGestures(onDragStart={dragValue=latestValue;horizontal=0f;vertical=0f;session.resetSelections()},
+                        onDragEnd={dragValue=null},onDragCancel={dragValue=null}){change,delta->
+                        change.consume();horizontal+=delta.x;vertical+=delta.y
+                        var next=dragValue?:latestValue
+                        if(kotlin.math.abs(horizontal)>=18f){
+                            next=EditorAdvancedText.move(next,if(horizontal>0)1 else -1,0);horizontal=0f
+                        }
+                        if(kotlin.math.abs(vertical)>=18f){
+                            next=EditorAdvancedText.move(next,0,if(vertical>0)1 else -1);vertical=0f
+                        }
+                        if(latestCommit(next))dragValue=next
+                    }
+                },contentAlignment=Alignment.Center){Text("Drag cursor")}
+            }
+        }
+    }
+    if(showCodeNotes&&noteRecords!=null){
+        val line=value.text.take(value.selection.end).count{it=='\n'}+1
+        EditorAnnotationsDialog(noteRecords,path,value.text,line,{target->
+            val offset=value.text.lineSequence().take(target-1).sumOf{it.length+1}.coerceAtMost(value.text.length)
+            commit(value.copy(selection=androidx.compose.ui.text.TextRange(offset),composition=null))
+        }){showCodeNotes=false}
+    }
+    if(session.palette) {
+        var query by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest={session.palette=false},title={Text("Command palette")},
+            text={
+                Column {
+                    OutlinedTextField(query,{query=it.take(100)},modifier=Modifier.fillMaxWidth().testTag("editor-command-search"),
+                        label={Text("Search commands")},singleLine=true)
+                    Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState())) {
+                        commands.filter{it.name.contains(query,true)}.forEach { command->
+                            TextButton({
+                                session.palette=false
+                                perform(command.perform)
+                            },enabled=command.enabled){Text(command.name)}
+                        }
+                    }
+                }
+            },confirmButton={TextButton({session.palette=false}){Text("Close")}})
+    }
+}

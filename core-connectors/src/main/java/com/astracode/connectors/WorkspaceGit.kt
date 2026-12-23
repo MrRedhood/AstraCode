@@ -14,6 +14,8 @@ import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.RefUpdate
 import org.eclipse.jgit.lib.RepositoryState
 import org.eclipse.jgit.treewalk.filter.PathFilter
+import org.eclipse.jgit.treewalk.TreeWalk
+import org.eclipse.jgit.lib.FileMode
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -33,6 +35,9 @@ data class GitGraphCommit(
 )
 
 data class GitGraphChange(val operation: String, val path: String)
+
+data class GitBlameLine(val line:Int,val commit:String,val author:String,val epochSeconds:Long,val summary:String)
+data class GitMergeInputs(val head:String,val base:String,val incoming:String)
 
 /** Local index and object database operations. No implicit network or shell commands. */
 class WorkspaceGit(directory: File) {
@@ -127,6 +132,48 @@ class WorkspaceGit(directory: File) {
                     }
                 }
             }
+        }
+    }
+
+    private fun readBlob(git:Git,commit:org.eclipse.jgit.revwalk.RevCommit,path:String):ByteArray{
+        return requireNotNull(TreeWalk.forPath(git.repository,path,commit.tree)){"File is absent in selected commit"}.use{walk->
+            require(walk.getFileMode(0) in setOf(FileMode.REGULAR_FILE,FileMode.EXECUTABLE_FILE)){"Only committed regular text files are supported"}
+            git.repository.open(walk.getObjectId(0),Constants.OBJ_BLOB).getBytes(512*1024)
+        }
+    }
+    /** Read one committed source line. No fetch, working-tree/index edits, or implicit rename traversal. */
+    fun blameLine(path:String,line:Int,expected:String):GitBlameLine = read { git ->
+        validate(path)
+        require(line in 1..100000 && expected.toByteArray().size<=524288)
+        val head=requireNotNull(git.repository.resolve(Constants.HEAD)){"No committed history"}
+        // Bound commit traversal rather than silently hanging a mobile editor.
+        require(git.log().add(head).setMaxCount(501).call().count()<=500){"History exceeds inline blame limit of 500 commits"}
+        RevWalk(git.repository).use{walk->
+            val commit=walk.parseCommit(head)
+            val blob=readBlob(git,commit,path)
+            require(blob.contentEquals(expected.toByteArray(Charsets.UTF_8))){"Save and commit the exact source before viewing committed blame"}
+            val result=git.blame().setFilePath(path).setStartCommit(head).setFollowFileRenames(false).call()
+                ?:error("No blame result for this file")
+            require(line<=result.resultContents.size()){"Line is outside committed source"}
+            val origin=result.getSourceCommit(line-1)?:error("No committed origin at this line")
+            GitBlameLine(line,origin.name,AiSecretRedactor.redact(origin.authorIdent.name).content.replace('\n',' ').take(80),
+                origin.commitTime.toLong(),AiSecretRedactor.redact(origin.shortMessage).content.replace('\n',' ').take(150))
+        }
+    }
+    /** Exact known common ancestor and incoming file bytes; does not merge or change any ref. */
+    fun mergeInputs(path:String,baseId:String,incomingId:String):GitMergeInputs=read{git->
+        validate(path)
+        require(baseId.matches(Regex("[0-9a-f]{40}"))&&incomingId.matches(Regex("[0-9a-f]{40}"))){"Use exact existing full commit IDs"}
+        val head=requireNotNull(git.repository.resolve(Constants.HEAD)){"No local committed history"}
+        RevWalk(git.repository).use{walk->
+            val base=walk.parseCommit(ObjectId.fromString(baseId))
+            val incoming=walk.parseCommit(ObjectId.fromString(incomingId))
+            val current=walk.parseCommit(head)
+            require(walk.isMergedInto(base,current)&&walk.isMergedInto(base,incoming)){"Selected base is not a common ancestor"}
+            fun text(commit:org.eclipse.jgit.revwalk.RevCommit):String=readBlob(git,commit,path).decodeToString(throwOnInvalidSequence=true).also{
+                require('\u0000' !in it && !it.startsWith('\ufeff') && it.length<=160000){"Unsupported binary, BOM or large source"}
+            }
+            GitMergeInputs(head.name,text(base),text(incoming))
         }
     }
 

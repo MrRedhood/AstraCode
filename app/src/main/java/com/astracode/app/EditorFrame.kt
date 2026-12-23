@@ -44,9 +44,20 @@ internal fun EditorFrame(
     secondaryReadOnly: Boolean = false,
     explorer: @Composable () -> Unit, editor: @Composable () -> Unit,
 ) {
-    var showTree by rememberSaveable { mutableStateOf(true) }
-    var panel by rememberSaveable { mutableIntStateOf(0) }
-    var expanded by rememberSaveable { mutableStateOf(true) }
+    val layoutContext=androidx.compose.ui.platform.LocalContext.current.applicationContext
+    var layout by remember(comparisonWorkspace){mutableStateOf(EditorWorkspaceLayouts.load(layoutContext,comparisonWorkspace))}
+    var layoutDialog by remember(comparisonWorkspace){mutableStateOf(false)}
+    var layoutMessage by remember(comparisonWorkspace){mutableStateOf("")}
+    var showTree by rememberSaveable(comparisonWorkspace) { mutableStateOf(layout.tree) }
+    var panel by rememberSaveable(comparisonWorkspace) { mutableIntStateOf(layout.activeDock) }
+    var expanded by rememberSaveable(comparisonWorkspace) { mutableStateOf(layout.dockExpanded) }
+    if(layoutDialog)EditorWorkspaceLayoutDialog(layout.copy(tree=showTree,dockExpanded=expanded,activeDock=panel),
+        {layoutDialog=false}){draft->
+        layoutMessage=runCatching{
+            EditorWorkspaceLayouts.save(layoutContext,comparisonWorkspace,draft)
+            layout=draft;showTree=draft.tree;expanded=draft.dockExpanded;panel=draft.activeDock;layoutDialog=false;""
+        }.getOrElse{it.message?:"Could not save workspace layout"}
+    }
     var referencePath by remember(comparisonWorkspace) { mutableStateOf<String?>(null) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 680.dp && !standalone
@@ -56,8 +67,8 @@ internal fun EditorFrame(
         val referenceOptions = if (canSplit) splitEditorTabs(comparisonTabs, path) else emptyList()
         val reference = referenceOptions.firstOrNull { it.path == referencePath }
         val showMinimap = reference == null && (wide || (compactMinimap && maxWidth >= 320.dp))
-        val dockHeight = (maxHeight * .30f).coerceIn(132.dp,260.dp)
-        val treeWidth = (maxWidth * .22f).coerceIn(170.dp,290.dp)
+        val dockHeight = (maxHeight * (layout.dockPercent/100f)).coerceIn(132.dp,360.dp)
+        val treeWidth = (maxWidth * (layout.treePercent/100f)).coerceIn(140.dp,360.dp)
         Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 3.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (wide) WorkspaceRail(true) {
@@ -66,15 +77,22 @@ internal fun EditorFrame(
                 else go(it)
             }
             Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                if(wide && !standalone && comparisonWorkspace.isNotBlank()) {
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        TextButton({layoutDialog=true},Modifier.testTag("editor-layout-button")){Text("Workspace layout")}
+                        if(layoutMessage.isNotBlank())Text(layoutMessage)
+                    }
+                }
                 if (canSplit && reference == null && referenceOptions.isNotEmpty()) {
                     SplitEditorPicker(referenceOptions) { referencePath = it }
                 }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (wide && showTree) Box(Modifier.width(treeWidth).fillMaxHeight()) { explorer() }
+                    if (wide && showTree && !layout.treeRight) Box(Modifier.width(treeWidth).fillMaxHeight()) { explorer() }
                     Row(Modifier.weight(1f).fillMaxHeight().glass(radius = 11)) {
                         Box(Modifier.weight(1f)) { editor() }
                         if (showMinimap && text.length in 1..160_000) CodeMap(text,caret,jump)
                     }
+                    if (wide && showTree && layout.treeRight) Box(Modifier.width(treeWidth).fillMaxHeight()) { explorer() }
                     if (reference != null) {
                         key(reference.path) {
                             SplitEditorReference(

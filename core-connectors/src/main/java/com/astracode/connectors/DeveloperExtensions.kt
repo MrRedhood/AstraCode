@@ -7,6 +7,9 @@ import java.util.zip.ZipInputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class SnippetSlot(val number:Int,val ranges:List<IntRange>)
+data class SnippetExpansion(val text:String,val slots:List<SnippetSlot>)
+
 data class Snippet(val title: String, val prefix: String, val body: String, val scope: String = "") {
     fun matches(path: String): Boolean {
         val ext = path.substringAfterLast('.', "").lowercase()
@@ -57,6 +60,44 @@ data class Snippet(val title: String, val prefix: String, val body: String, val 
         output.append(body, from, body.length)
         val caret = end ?: output.length
         return output.toString() to (highlight ?: (caret until caret))
+    }
+
+    /** Editable numbered fields in numeric order; repeated numbers link the same literal value. */
+    fun expandSlots(selection:String):SnippetExpansion{
+        val output=StringBuilder()
+        val positions=linkedMapOf<Int,MutableList<IntRange>>()
+        val values=mutableMapOf<String,String>()
+        val tokens=TOKEN.findAll(body).take(257).toList()
+        require(tokens.size<=256){"Too many snippet fields"}
+        var from=0
+        for(token in tokens){
+            val start=token.range.first
+            var slashes=0
+            var before=start-1
+            while(before>=from&&body[before]=='\\'){slashes++;before--}
+            if(slashes%2==1){
+                output.append(body,from,start-1).append(token.value)
+                from=token.range.last+1;continue
+            }
+            output.append(body,from,start)
+            val id=token.groupValues[1].ifEmpty{token.groupValues[3]}
+            val number=id.toIntOrNull()
+            val offset=output.length
+            val value=when{
+                id=="TM_SELECTED_TEXT"->selection
+                number!=null->values.getOrPut(id){token.groupValues[2]}
+                else->token.value
+            }
+            require(output.length+value.length<=128*1024)
+            output.append(value)
+            if(number!=null)positions.getOrPut(number){mutableListOf()}+=offset until output.length
+            from=token.range.last+1
+        }
+        output.append(body,from,body.length);require(output.length<=128*1024)
+        val slots=positions.entries.filter{it.key!=0}.sortedBy{it.key}.map{SnippetSlot(it.key,it.value.toList())}.toMutableList()
+        val end=positions[0]?.lastOrNull()?.first?:output.length
+        slots+=SnippetSlot(0,listOf(end until end))
+        return SnippetExpansion(output.toString(),slots)
     }
 
     private companion object {

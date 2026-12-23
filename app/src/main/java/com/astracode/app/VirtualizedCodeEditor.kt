@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -254,6 +255,7 @@ internal fun VirtualizedCodeEditor(
     modifier: Modifier = Modifier,
     testTag: String = "file-editor-input",
     fontSizeSp: Int = 14,
+    appearance: LocalEditorAppearance = LocalEditorAppearance(),
 ) {
     val source = value.text
     val clipboardManager = LocalClipboardManager.current
@@ -269,8 +271,8 @@ internal fun VirtualizedCodeEditor(
             syntaxHighlightWindow(firstVisible, lastVisible, lineIndex.lineCount)
         }
     }
-    val syntaxSpans = remember(path, source, syntaxLines) {
-        findSyntaxHighlightSpans(source, path, syntaxLines, lineIndex.lineStartsForSyntax())
+    val syntaxSpans = remember(path, source, syntaxLines,appearance) {
+        if(appearance.syntax)findSyntaxHighlightSpans(source, path, syntaxLines, lineIndex.lineStartsForSyntax()) else emptyList()
     }
     var hasInitializedCaretLine by remember(path) { mutableStateOf(false) }
 
@@ -317,7 +319,7 @@ internal fun VirtualizedCodeEditor(
                                 SyntaxHighlightSpan(
                                     start = (span.start - lineStart).coerceIn(0, lineText.length),
                                     end = (span.end - lineStart).coerceIn(0, lineText.length),
-                                    style = span.style,
+                                    style = appearance.syntaxStyle(span.style),
                                 )
                             }
                             .filter { it.end > it.start }
@@ -342,11 +344,19 @@ internal fun VirtualizedCodeEditor(
                         )
                     }
                     val isCaretLine = lineNumber == activeLine
+                    val blockCell=localSelection.end.takeIf{
+                        appearance.cursor=="Block"&&isCaretLine&&localSelection.collapsed&&localComposition==null&&
+                            lineText.getOrNull(it)?.let{char->!Character.isSurrogate(char)}==true
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
+                        if(appearance.showNumbers(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp>=680)){
+                            androidx.compose.material3.Text((lineNumber+1).toString(),Modifier.width(48.dp),
+                                style=MaterialTheme.typography.labelSmall)
+                        }
                         BasicTextField(
                             value = TextFieldValue(highlightedLine, localSelection, localComposition),
                             onValueChange = { changedLineValue ->
@@ -405,12 +415,20 @@ internal fun VirtualizedCodeEditor(
                                 }
                             },
                             readOnly = readOnly,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            textStyle = appearance.style(MaterialTheme.typography.bodyMedium.copy(
                                 color = textColor,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = fontSizeSp.sp,
-                            ),
-                            cursorBrush = SolidColor(cursorColor),
+                            )),
+                            cursorBrush = SolidColor(if(blockCell!=null)Color.Transparent else cursorColor),
+                            visualTransformation = VisualTransformation { original ->
+                                val marked=AnnotatedString(appearance.glyphs(original.text),original.spanStyles,original.paragraphStyles)
+                                val builder=AnnotatedString.Builder(marked)
+                                blockCell?.takeIf{it in 0 until marked.length}?.let{
+                                    builder.addStyle(androidx.compose.ui.text.SpanStyle(background=cursorColor.copy(alpha=.5f)),it,it+1)
+                                }
+                                androidx.compose.ui.text.input.TransformedText(builder.toAnnotatedString(),androidx.compose.ui.text.input.OffsetMapping.Identity)
+                            },
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.None,
                                 keyboardType = KeyboardType.Text,

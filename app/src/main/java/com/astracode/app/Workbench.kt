@@ -145,6 +145,9 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     localTextMatePanel()
     localStructurePanel{path,line->access.jump?.invoke(path,line)}
     offlineRegexPanel()
+    editorAppearancePanel()
+    threeWayEditorPanel()
+    editorProjectNotesPanel{path,line->access.jump?.invoke(path,line)}
     persistentKnowledgePanel()
     developmentHandoffPanel()
     crossDeviceSyncPage()

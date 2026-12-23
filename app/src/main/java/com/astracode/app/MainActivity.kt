@@ -100,6 +100,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -1263,6 +1264,7 @@ private fun FileManagementScreen(
     var editorCaretTextIndex by remember(storage) { mutableStateOf(0) }
     var botEditorActivity by remember(storage) { mutableStateOf(0) }
     var lspReferenceLocations by remember(storage) { mutableStateOf(emptyList<String>()) }
+    var lspPeekReceipt by remember(storage){mutableStateOf<LocalDefinitionPeek?>(null)}
     var showLspReferencesDialog by remember(storage) { mutableStateOf(false) }
     var lspHoverText by remember(storage) { mutableStateOf("") }
     var showLspHoverDialog by remember(storage) { mutableStateOf(false) }
@@ -1275,6 +1277,9 @@ private fun FileManagementScreen(
     var currentDirectory by remember(storage) { mutableStateOf("") }
     var openedFile by remember(storage) { mutableStateOf<String?>(null) }
     var editorTabs by remember(storage) { mutableStateOf(emptyList<EditorTab>()) }
+    var bufferedLargePath by remember(storage){mutableStateOf<String?>(null)}
+    var smartTabMetadata by remember(storage){mutableStateOf(SmartTabMetadata())}
+    var restoringSmartTabs by remember(storage){mutableStateOf(false)}
     val editorBuffers = remember(storage) { mutableMapOf<String, EditorBuffer>() }
     DisposableEffect(storage) {
         onDispose { lspManager?.close() }
@@ -2732,7 +2737,7 @@ private fun FileManagementScreen(
         pendingSourceJump = SourceJump(relativePath, targetLine)
     }
 
-    fun requestLspDefinition() {
+    fun requestLspDefinition(peek:Boolean=false) {
         val bridge = lspBridge
         val uri = lspDocumentUri
         val path = lspDocumentPath
@@ -2751,12 +2756,28 @@ private fun FileManagementScreen(
                     EditorBuffer(currentText).byteOffsetForTextIndex(caretIndex)
                 }
                 if (lspBridge !== bridge || lspDocumentVersion != version || openedFile != path) return@launch
+                val originStorage=storage
                 bridge.requestDefinition(uri, byteOffset, version) { result ->
                     scope.launch {
+                        if(lspBridge!==bridge||storage!==originStorage||lspDocumentVersion!=version||
+                            openedFile!=path||editorCaretTextIndex!=caretIndex||editorTabs.firstOrNull{it.path==path}?.text!=currentText)return@launch
                         result.onSuccess { locations ->
                             val first = locations.firstOrNull()
                             if (first == null) notify("No definition was found at the current caret.")
-                            else openLspLocation(first)
+                            else if(!peek)openLspLocation(first)
+                            else {
+                                try{
+                                    val local=originStorage as? FileManagementSystem?:error("Use a local workspace")
+                                    val resolved=withContext(Dispatchers.IO){resolveDefinitionPeek(local.rootDirectory.toFile(),first)}
+                                    require(editorTabs.none{it.path==resolved.path&&it.text!=it.savedText}){"Save the target tab before peeking its saved definition"}
+                                    val receipt=withContext(Dispatchers.IO){
+                                        createDefinitionPeek(resolved,requireNotNull(projectText(originStorage,resolved.path)){"Definition is not eligible saved text"})
+                                    }
+                                    if(lspBridge===bridge&&storage===originStorage&&lspDocumentVersion==version&&openedFile==path&&
+                                        editorCaretTextIndex==caretIndex&&editorTabs.firstOrNull{it.path==path}?.text==currentText)lspPeekReceipt=receipt
+                                }catch(cancel:CancellationException){throw cancel}
+                                catch(error:Exception){notify(error.message?:"Could not peek definition")}
+                            }
                         }.onFailure { error ->
                             notify("Go to Definition failed: " + (error.message ?: "Language-server request failed."))
                         }
@@ -2789,8 +2810,11 @@ private fun FileManagementScreen(
                     EditorBuffer(currentText).byteOffsetForTextIndex(caretIndex)
                 }
                 if (lspBridge !== bridge || lspDocumentVersion != version || openedFile != path) return@launch
+                val originStorage=storage
                 bridge.requestReferences(uri, byteOffset, version, includeDeclaration = true) { result ->
                     scope.launch {
+                        if(lspBridge!==bridge||storage!==originStorage||lspDocumentVersion!=version||
+                            openedFile!=path||editorCaretTextIndex!=caretIndex||editorTabs.firstOrNull{it.path==path}?.text!=currentText)return@launch
                         result.onSuccess { locations ->
                             lspReferenceLocations = locations
                             showLspReferencesDialog = true
@@ -2827,8 +2851,11 @@ private fun FileManagementScreen(
                     EditorBuffer(currentText).byteOffsetForTextIndex(caretIndex)
                 }
                 if (lspBridge !== bridge || lspDocumentVersion != version || openedFile != path) return@launch
+                val originStorage=storage
                 bridge.requestHover(uri, byteOffset, version) { result ->
                     scope.launch {
+                        if(lspBridge!==bridge||storage!==originStorage||lspDocumentVersion!=version||
+                            openedFile!=path||editorCaretTextIndex!=caretIndex||editorTabs.firstOrNull{it.path==path}?.text!=currentText)return@launch
                         result.onSuccess { hover ->
                             lspHoverText = hover ?: "No hover information is available at the current caret."
                             showLspHoverDialog = true
@@ -3226,6 +3253,7 @@ private fun FileManagementScreen(
     }
 
     fun updateWorkspacePathReferences(sourcePath: String, destinationPath: String) {
+        smartTabMetadata=smartTabMetadata.rewrite{rewriteWorkspacePath(it,sourcePath,destinationPath)}
         editorTabs = editorTabs.map { tab ->
             val next = rewriteWorkspacePath(tab.path, sourcePath, destinationPath)
             tab.copy(path = next, imported = tab.imported?.let { it.copy(original = it.original.copy(path = next)) })
@@ -3652,13 +3680,15 @@ private fun FileManagementScreen(
             return
         }
         if (sizeBytes > MAX_EDITOR_FILE_BYTES) {
-            notify("Files larger than 8 MiB cannot be opened in the editor yet.")
+            if(storage is FileManagementSystem && BufferedLargeFile.supports(path))bufferedLargePath=path
+            else notify("Large buffered source/log preview requires a private local workspace and recognized text file.")
             return
         }
 
         if (editorTabs.size >= MAX_OPEN_EDITOR_TABS) {
-            val oldest = editorTabs.first()
-            val remainingBufferBytes = editorTabs.drop(1).sumOf(::editorTabBufferBytes)
+            val oldest = editorTabs.firstOrNull{it.path !in smartTabMetadata.pinned}
+            if(oldest==null){notify("All tabs are pinned. Unpin or close one before opening another.");return}
+            val remainingBufferBytes = editorTabs.filterNot{it.path==oldest.path}.sumOf(::editorTabBufferBytes)
             if (remainingBufferBytes + sizeBytes * 2L > MAX_OPEN_EDITOR_BUFFER_BYTES) {
                 notify("The editor memory limit would still be exceeded after closing the oldest tab.")
                 return
@@ -3683,6 +3713,63 @@ private fun FileManagementScreen(
         currentDirectory = parentPath(path)
         openedFile = path
         recordRecentFile(path)
+    }
+
+    fun saveSmartTabSession() {
+        if(selectedDocument!=null||restoringSmartTabs)return
+        val paths=editorTabs.filterNot{it.isLoading}.map{it.path}
+        if(paths.isEmpty()){notify("Open saved workspace files first.");return}
+        val session=runCatching{SmartTabSession(paths,openedFile?.takeIf{it in paths},smartTabMetadata.limited(paths))}.getOrElse{notify(it.message?:"Invalid tab session");return}
+        val records=development.records
+        scope.launch{
+            try{withContext(Dispatchers.IO){SmartTabStore.save(records,session)}
+                notify("Saved ${paths.size} tab paths, pins and groups (not unsaved drafts).")
+            }catch(cancel:CancellationException){throw cancel}
+            catch(error:Exception){notify(error.message?:"Could not save tab session")}
+        }
+    }
+
+    fun restoreSmartTabSession(){
+        if(restoringSmartTabs||replacingOldestTab||selectedDocument!=null)return
+        restoringSmartTabs=true
+        val records=development.records
+        scope.launch{
+            try{
+                val saved=withContext(Dispatchers.IO){SmartTabStore.read(records)}?:error("No saved workspace tab session")
+                var restored=0
+                var interrupted=false
+                for(path in saved.paths){
+                    if(editorTabs.any{it.path==path&&!it.isLoading}){restored++;continue}
+                    if(editorTabs.size>=MAX_OPEN_EDITOR_TABS && editorTabs.none{it.path==path})continue
+                    val expectedActive=openedFile
+                    val entry=withContext(Dispatchers.IO){findWorkspaceEntry(storage,path)}
+                    if(openedFile!=expectedActive){interrupted=true;break}
+                    if(entry==null||entry.type!=FileEntryType.FILE||entry.sizeBytes>MAX_EDITOR_FILE_BYTES)continue
+                    // Never cause automatic eviction or save of an existing draft during restore.
+                    openFile(path,entry.sizeBytes)
+                    if(editorTabs.none{it.path==path})continue
+                    val loaded=withTimeoutOrNull(EDITOR_LOADING_TIMEOUT_MS+2000L){
+                        snapshotFlow{
+                            val target=editorTabs.firstOrNull{it.path==path}
+                            when{target==null->-1;openedFile!=path->-2;!target.isLoading->1;else->0}
+                        }.first{it!=0}
+                    }
+                    if(loaded==1)restored++
+                    else if(loaded==-2||openedFile!=path){interrupted=true;break}
+                }
+                if(interrupted){notify("Tab restore stopped after $restored files; existing drafts preserved.");return@launch}
+                val current=editorTabs.map{it.path}
+                val matching=saved.paths.filter{it in current}
+                smartTabMetadata=SmartTabMetadata(smartTabMetadata.pinned+saved.metadata.pinned.intersect(matching.toSet()),
+                    smartTabMetadata.groups+saved.metadata.groups.filterKeys{it in matching})
+                val order=(matching+current.filterNot{it in matching})
+                editorTabs=order.mapNotNull{path->editorTabs.firstOrNull{it.path==path}}
+                saved.active?.takeIf{path->editorTabs.any{it.path==path&&!it.isLoading}}?.let{openFile(it)}
+                notify("Restored $restored of ${saved.paths.size} saved tab paths; existing drafts preserved.")
+            }catch(cancel:CancellationException){throw cancel}
+            catch(error:Exception){notify(error.message?:"Could not restore tab session")}
+            finally{restoringSmartTabs=false}
+        }
     }
 
     fun openWorkspaceEditorPath(path: String) {
@@ -4181,7 +4268,7 @@ private fun FileManagementScreen(
         treeWorkspaceContextEntry != null || showCreateWorkspaceDialog || creatingProject || renameWorkspaceEntry != null ||
         pendingDeleteWorkspaceEntry != null || showDiscardDialog || showEditorTabDiscardDialog ||
         showWorkspaceManager || showSavedDocuments || showWorkspaceSafety ||
-        inspectorEntry != null || showLspHoverDialog || showLspReferencesDialog || showLspConfigureDialog ||
+        inspectorEntry != null || bufferedLargePath!=null || showLspHoverDialog || showLspReferencesDialog || lspPeekReceipt!=null || showLspConfigureDialog ||
         bulkActionKind != null || bulkActionInProgress || showAdvancedFiles || archiveBrowsePath != null ||
         showAiWorkspacePlanner || showAiChat || showTerminalPanel || showBuildPanel
     val canNavigateBack = inspectorEntry != null || openedFile != null || selectedDocument != null ||
@@ -4211,6 +4298,7 @@ private fun FileManagementScreen(
         selectedDocument==null && openedFile?.let(::isJvmProjectSource)==true)
     val projectCompletionReceipt=rememberJvmProjectSuggestions(jvmProjectIndex,openedFile,
         editorTabs.firstOrNull { it.path==openedFile }?.text,editorCaretTextIndex)
+    LaunchedEffect(lspBridge,lspDocumentVersion,openedFile,editorCaretTextIndex) { lspPeekReceipt=null }
     LaunchedEffect(lspBridge, lspDocumentUri, lspDocumentPath, lspDocumentVersion, openedFile, editorCaretTextIndex) {
         lspCompletionReceipt=null
         val bridge = lspBridge
@@ -4602,6 +4690,18 @@ private fun FileManagementScreen(
                                 text = editorText,
                                 readOnly = replacingOldestTab || selectedDocument?.writable == false,
                                 tabs = if (selectedDocument == null) editorTabs else emptyList(),
+                                smartTabActions=if(selectedDocument==null)SmartTabActions(smartTabMetadata,
+                                    {path->smartTabMetadata=smartTabMetadata.pin(path)},
+                                    {path,label->runCatching{smartTabMetadata=smartTabMetadata.group(path,label)}.onFailure{notify(it.message?:"Invalid tab group")}},
+                                    {path,offset->
+                                        if(!replacingOldestTab&&!restoringSmartTabs){
+                                            val from=editorTabs.indexOfFirst{it.path==path}
+                                            if(from>=0){val to=(from+offset).coerceIn(editorTabs.indices)
+                                                editorTabs=editorTabs.toMutableList().apply{add(to,removeAt(from))}}
+                                        }
+                                    },
+                                    {if(!replacingOldestTab&&!restoringSmartTabs)editorTabs=editorTabs.sortedBy{smartTabMetadata.groups[it.path].orEmpty()}},
+                                    ::saveSmartTabSession,::restoreSmartTabSession) else null,
                                 onSelectTab = { path -> openFile(path) },
                                 onCloseTab = ::requestCloseEditorTab,
                                 onTextChange = { newText ->
@@ -4638,6 +4738,12 @@ private fun FileManagementScreen(
                                 onLspAction = { findReferences ->
                                     if (findReferences) requestLspReferences() else requestLspDefinition()
                                 },
+                                onLspPeek = { requestLspDefinition(true) },
+                                editorNoteRecords=if(panelDocumentId==null)development.records else null,
+                                gitBlameProvider = if(panelDocumentId==null && storage is FileManagementSystem) { expected,line ->
+                                    val local=storage as FileManagementSystem
+                                    withContext(Dispatchers.IO){com.astracode.connectors.WorkspaceGit(local.rootDirectory.toFile()).blameLine(panelPath,line,expected)}
+                                } else null,
                                 lspCompletionReceipt=lspCompletionReceipt?.takeIf { selectedDocument==null && panelPath==lspDocumentPath },
                                 projectCompletionReceipt=projectCompletionReceipt?.takeIf { selectedDocument==null && panelPath==it.path },
                                 lspDiagnosticReceipt=lspDiagnosticReceipt?.takeIf { selectedDocument==null && panelPath==it.expected.path },
@@ -5469,6 +5575,17 @@ private fun FileManagementScreen(
             )
         }
 
+        lspPeekReceipt?.let{receipt->
+            AlertDialog(onDismissRequest={lspPeekReceipt=null},title={Text("Definition · saved source")},
+                text={
+                    Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
+                        Text(receipt.location.path+":"+receipt.location.line)
+                        Text(receipt.snippet,fontFamily=FontFamily.Monospace,fontSize=12.sp)
+                    }
+                },
+                confirmButton={TextButton({lspPeekReceipt=null;openLspLocation(receipt.location.original)}){Text("Open source")}},
+                dismissButton={TextButton({lspPeekReceipt=null}){Text("Close")}})
+        }
         if (showLspReferencesDialog) {
             AlertDialog(
                 onDismissRequest = { showLspReferencesDialog = false },
@@ -5579,6 +5696,9 @@ private fun FileManagementScreen(
             )
         }
 
+        bufferedLargePath?.let{largePath->
+            (storage as? FileManagementSystem)?.let{local->BufferedLargeFileDialog(local.rootDirectory.toFile(),largePath){bufferedLargePath=null}}
+        }
         if (showRecentFilesDialog) {
             AlertDialog(
                 onDismissRequest = { showRecentFilesDialog = false },
@@ -5606,6 +5726,7 @@ private fun FileManagementScreen(
                     }
                 },
                 confirmButton = { TextButton(onClick = { showRecentFilesDialog = false }) { Text("Close") } },
+                dismissButton = { TextButton(onClick={showRecentFilesDialog=false;restoreSmartTabSession()},enabled=selectedDocument==null&&!restoringSmartTabs){Text("Restore tabs")} },
             )
         }
 
@@ -8582,6 +8703,7 @@ private fun EditorPanel(
     text: String,
     readOnly: Boolean = false,
     tabs: List<EditorTab> = emptyList(),
+    smartTabActions:SmartTabActions?=null,
     onSelectTab: (String) -> Unit = {},
     onCloseTab: (String) -> Unit = {},
     onTextChange: (String) -> Boolean,
@@ -8589,6 +8711,9 @@ private fun EditorPanel(
     onHistoryAction: (Boolean) -> String?,
     onCaretChanged: (Int) -> Unit,
     onLspAction: (Boolean) -> Unit,
+    onLspPeek:()->Unit = {},
+    editorNoteRecords:ProjectRecords?=null,
+    gitBlameProvider:(suspend (String,Int)->com.astracode.connectors.GitBlameLine)? = null,
     lspCompletionReceipt:ProjectCompletionReceipt?=null,
     projectCompletionReceipt:ProjectCompletionReceipt?=null,
     lspDiagnosticReceipt:LiveLspDiagnosticReceipt?=null,
@@ -8603,11 +8728,33 @@ private fun EditorPanel(
     tabSpaces: Int = 0,
 ) {
     var editorFieldValue by remember(path) { mutableStateOf(TextFieldValue(text)) }
+    val advancedEditor = remember(path) { AdvancedEditorSession() }
+    var showOfflinePreview by remember(path){mutableStateOf(false)}
+    var showSmartTabManager by remember(path){mutableStateOf(false)}
+    val editorAppearanceContext=LocalContext.current.applicationContext
+    val editorAppearance=remember(path){EditorAppearancePrefs.load(editorAppearanceContext)}
+    val editorTint=editorAppearance.tint(MaterialTheme.colorScheme.primary)
+    var editorSemantic by remember(path){mutableStateOf<SemanticEditorReceipt?>(null)}
+    var firstEditorVisibleLine by remember(path){mutableIntStateOf(1)}
+    var localPeek by remember(path){mutableStateOf<Pair<SemanticEditorReceipt,Int>?>(null)}
+    val blameScope=rememberCoroutineScope()
+    var inlineBlame by remember(path){mutableStateOf<Pair<String,com.astracode.connectors.GitBlameLine>?>(null)}
     val useVirtualizedEditor = shouldUseVirtualizedEditor(editorFieldValue.text.length)
+    LaunchedEffect(path,editorFieldValue.text,editorAppearance){
+        localPeek=null;editorSemantic=null
+        if(!useVirtualizedEditor && (editorAppearance.semantic||editorAppearance.rainbow||editorAppearance.sticky||
+                editorAppearance.lenses||editorAppearance.inlays)){
+            val source=editorFieldValue.text
+            delay(160)
+            val result=withContext(Dispatchers.Default){runCatching{analyzeEditorSemantics(path,source)}.getOrNull()}
+            if(editorFieldValue.text==source)editorSemantic=result
+        }
+    }
+    val currentSemantic=editorSemantic?.takeIf{it.matches(path,editorFieldValue.text)}
     val editorHorizontalScrollState = rememberScrollState()
     var collapsedFoldStarts by remember(path, useVirtualizedEditor) { mutableStateOf(emptySet<Int>()) }
-    val foldableRegions = remember(editorFieldValue.text.takeUnless { useVirtualizedEditor }) {
-        if (useVirtualizedEditor) emptyList() else findCodeFoldRegions(editorFieldValue.text)
+    val foldableRegions = remember(path,editorFieldValue.text.takeUnless { useVirtualizedEditor }) {
+        if (useVirtualizedEditor) emptyList() else runCatching{findAdvancedFoldRegions(path,editorFieldValue.text)}.getOrElse{emptyList()}
     }
     val visibleFoldableRegions = foldableRegions.filter { candidate ->
         foldableRegions.none { parent ->
@@ -8620,6 +8767,19 @@ private fun EditorPanel(
     var findQuery by remember(path) { mutableStateOf("") }
     var replacementText by remember(path) { mutableStateOf("") }
     var editorToolMessage by remember(path) { mutableStateOf("") }
+    fun requestInlineBlame(){
+        val provider=gitBlameProvider?:return
+        val source=editorFieldValue.text
+        val caret=editorFieldValue.selection.end
+        val line=source.take(caret).count{it=='\n'}+1
+        blameScope.launch{
+            try{
+                val receipt=provider(source,line)
+                if(editorFieldValue.text==source&&editorFieldValue.selection.end==caret)inlineBlame=source to receipt
+            }catch(cancel:CancellationException){throw cancel}
+            catch(error:Exception){editorToolMessage=error.message?:"Cannot inspect committed blame"}
+        }
+    }
     var languageSymbolReference by remember(path) { mutableStateOf<LanguageSymbolReference?>(null) }
     val editorFocusRequester = remember(path) { FocusRequester() }
     var previousVirtualizedEditorMode by remember(path) { mutableStateOf(useVirtualizedEditor) }
@@ -8653,6 +8813,7 @@ private fun EditorPanel(
     val editorChromeHeightPx = with(density) { 44.dp.toPx() }
     val viewportTracker = remember(path, editorChromeHeightPx) {
         EditorViewportTracker(chromeHeightPx = editorChromeHeightPx) { firstLine, lastLine ->
+            firstEditorVisibleLine=firstLine
             val nextWindow = syntaxHighlightWindow(
                 firstVisibleLine = firstLine,
                 lastVisibleLine = lastLine,
@@ -8662,15 +8823,29 @@ private fun EditorPanel(
         }
     }
     val expandedEditor = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 680
+    val cursorCell=editorFieldValue.selection.end.takeIf{
+        editorAppearance.cursor=="Block" && editorFieldValue.selection.collapsed &&
+            editorFieldValue.text.getOrNull(it)?.let{c->c!='\n' && c!='\r' && !Character.isSurrogate(c)}==true
+    }
     val editorVisualTransformation = remember(
-        foldableRegions, collapsedFoldStarts, path, syntaxHighlightLines, expandedEditor,
+        foldableRegions, collapsedFoldStarts, path, syntaxHighlightLines, expandedEditor, advancedEditor.multi,editorAppearance,cursorCell,editorTint,currentSemantic,
     ) {
         codeFoldingVisualTransformation(
             foldableRegions,
             collapsedFoldStarts,
             path,
             syntaxHighlightLines,
-            showLineNumbers = expandedEditor,
+            showLineNumbers = editorAppearance.showNumbers(expandedEditor),
+            appearance = editorAppearance,
+            cursorCell = cursorCell,
+            cursorTint = editorTint,
+            analysisHighlights = currentSemantic?.let {
+                (if(editorAppearance.semantic)it.semantic else emptyList())+(if(editorAppearance.rainbow)it.rainbow else emptyList())
+            }.orEmpty(),
+            inlayHints = currentSemantic?.hints?.takeIf{editorAppearance.inlays}.orEmpty(),
+            selectionHighlights = advancedEditor.multi?.let { multi ->
+                multi.ranges.filterIndexed { index,_ -> index!=multi.primary }.map { it.selection() }
+            }.orEmpty(),
         )
     }
 
@@ -8678,6 +8853,15 @@ private fun EditorPanel(
         if (editorFieldValue.text != text) {
             editorFieldValue = TextFieldValue(text, selection = TextRange(text.length))
         }
+    }
+
+    LaunchedEffect(path, editorFieldValue.text, editorFieldValue.selection, useVirtualizedEditor) {
+        if (useVirtualizedEditor) advancedEditor.resetSelections()
+        else advancedEditor.reconcile(editorFieldValue)
+    }
+    LaunchedEffect(editorFieldValue.text) { collapsedFoldStarts=emptySet() }
+    LaunchedEffect(advancedEditor.multi) {
+        if (advancedEditor.multi != null) collapsedFoldStarts = emptySet()
     }
 
     LaunchedEffect(path, editorFieldValue.selection.end) {
@@ -8702,6 +8886,10 @@ private fun EditorPanel(
     Column(
         modifier = Modifier.fillMaxSize(),
     ) {
+        if(smartTabActions!=null&&tabs.isNotEmpty()){
+            TextButton({showSmartTabManager=true},modifier=Modifier.testTag("editor-manage-tabs")){Text("Manage tabs")}
+            if(showSmartTabManager)SmartTabManagerDialog(tabs,smartTabActions){showSmartTabManager=false}
+        }
         if (tabs.size > 1 || (expandedEditor && tabs.isNotEmpty())) {
             Row(
                 modifier = Modifier
@@ -8721,7 +8909,7 @@ private fun EditorPanel(
                                 modifier = Modifier.testTag("editor-tab-$tagSuffix"),
                             ) {
                                 val dirtyMarker = if (tab.text != tab.savedText) " •" else ""
-                                Text(fileName(tabPath) + dirtyMarker, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text((smartTabActions?.metadata?.label(tabPath)?:"")+fileName(tabPath)+dirtyMarker, maxLines=1,overflow=TextOverflow.Ellipsis)
                             }
                             TextButton(
                                 onClick = { onCloseTab(tabPath) },
@@ -8733,8 +8921,49 @@ private fun EditorPanel(
             }
         }
         if (!readOnly && !showFindReplace && LocalAppearance.current.keys) {
-            EditorKeys(path, editorFieldValue, shelf, ::commitEditorValue, sourceTools = sourceTools,
-                onFind = { showFindReplace = true }, onError = { editorToolMessage = it }, design = design, tabSpaces = tabSpaces, onSaveShortcut = onSave,onDesignShortcut=onDesignShortcut)
+            EditorKeys(path, editorFieldValue, shelf, { next ->
+                if (useVirtualizedEditor) commitEditorValue(next)
+                else advancedEditor.input(editorFieldValue,next,::commitEditorValue) { editorToolMessage=it }
+            }, sourceTools = sourceTools,
+                onFind = { showFindReplace = true }, onError = { editorToolMessage = it }, design = design, tabSpaces = tabSpaces, onSaveShortcut = onSave,onDesignShortcut=onDesignShortcut,
+                onReusableSnippet=if(useVirtualizedEditor)null else {snippet->advancedEditor.insertReusableSnippet(editorFieldValue,snippet,::commitEditorValue)})
+        }
+        if (LocalAppearance.current.tools && !showFindReplace) AdvancedEditorToolbar(
+            path,editorFieldValue,advancedEditor,readOnly,!useVirtualizedEditor,::commitEditorValue,
+            onSave,{showFindReplace=true},sourceTools,onLspAction,onLspPeek,gitBlameProvider!=null,::requestInlineBlame,{showOfflinePreview=!showOfflinePreview},editorNoteRecords,{onWordWrapChanged(!wordWrapEnabled)},
+            {runCatching{editorFocusRequester.requestFocus()}},{editorToolMessage=it},
+        )
+        inlineBlame?.takeIf{it.first==editorFieldValue.text&&it.second.line==editorFieldValue.text.take(editorFieldValue.selection.end).count{c->c=='\n'}+1}?.let{(_,blame)->
+            Text("Line ${blame.line} · ${blame.author} · ${blame.commit.take(8)} · ${blame.summary}",
+                style=MaterialTheme.typography.labelSmall)
+        }
+        if(editorAppearance.sticky && !useVirtualizedEditor){
+            currentSemantic?.scopeAt(firstEditorVisibleLine)?.let{node->
+                TextButton({editorFieldValue=editorFieldValue.copy(selection=TextRange(node.start))}){
+                    Text("Scope · ${node.kind} ${node.name} · line ${node.line}")
+                }
+            }
+        }
+        if(editorAppearance.lenses && !useVirtualizedEditor){
+            currentSemantic?.let{receipt->
+                receipt.declarationAt(editorFieldValue.selection.end)?.let{(decl,line)->
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text("${decl.name} · ${receipt.candidateReferenceCount(decl).coerceAtLeast(0)} local candidate references")
+                        TextButton({localPeek=receipt to line}){Text("Peek")}
+                    }
+                }
+            }
+        }
+        localPeek?.let{(receipt,line)->
+            if(receipt.matches(path,editorFieldValue.text)){
+                AlertDialog(onDismissRequest={localPeek=null},title={Text("Local definition · line $line")},
+                    text={Text(receipt.source.lines().drop((line-3).coerceAtLeast(0)).take(6).joinToString("\n").take(3000),
+                        fontFamily=FontFamily.Monospace)},
+                    confirmButton={TextButton({
+                        val offset=receipt.source.lineSequence().take(line-1).sumOf{it.length+1}.coerceAtMost(receipt.source.length)
+                        editorFieldValue=editorFieldValue.copy(selection=TextRange(offset));localPeek=null
+                    }){Text("Jump")}},dismissButton={TextButton({localPeek=null}){Text("Close")}})
+            }
         }
         Spacer(Modifier.height(2.dp))
         if (showFindReplace) {
@@ -8923,6 +9152,8 @@ private fun EditorPanel(
                 }
             },
         )
+        if(showOfflinePreview && OfflineDocumentPreview.supports(path)) LiveOfflineDocumentPreview(path,editorFieldValue.text){showOfflinePreview=false}
+        WithEditorSelectionTint(editorAppearance) {
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             if (useVirtualizedEditor) {
                 VirtualizedCodeEditor(
@@ -8950,7 +9181,8 @@ private fun EditorPanel(
                 focusRequester = editorFocusRequester,
                 interactionSource = editorInteractionSource,
                 textColor = MaterialTheme.colorScheme.onSurface,
-                cursorColor = MaterialTheme.colorScheme.primary,
+                cursorColor = editorTint,
+                appearance = editorAppearance,
                 modifier = Modifier.fillMaxSize(),
                 testTag = "file-editor-input",
             )
@@ -8958,36 +9190,20 @@ private fun EditorPanel(
             BasicTextField(
                 value = editorFieldValue,
                 onValueChange = { newValue ->
-                    if (newValue.text == editorFieldValue.text) {
-                        editorFieldValue = newValue
-                    } else {
-                        val edit = minimalEditorTextEdit(editorFieldValue.text, newValue.text)
-                        if (edit == null) {
-                            editorFieldValue = newValue
-                        } else {
-                            val updatedText = onTextEdit(edit.start, edit.end, edit.replacement)
-                            if (updatedText != null) {
-                                editorFieldValue = newValue.copy(text = updatedText)
-                            } else {
-                                editorFieldValue = TextFieldValue(
-                                    text,
-                                    selection = TextRange(newValue.selection.end.coerceIn(0, text.length)),
-                                )
-                                editorToolMessage = "Edit blocked by the editor memory limit."
-                            }
-                        }
+                    if (!advancedEditor.input(editorFieldValue,newValue,::commitEditorValue) { editorToolMessage=it }) {
+                        editorToolMessage = "Edit blocked or ambiguous; no change made."
                     }
                 },
                 readOnly = readOnly,
                 visualTransformation = editorVisualTransformation,
                 onTextLayout = viewportTracker::onTextLayout,
                 interactionSource = editorInteractionSource,
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                cursorBrush = SolidColor(if(cursorCell!=null)Color.Transparent else editorTint),
+                textStyle = editorAppearance.style(MaterialTheme.typography.bodyMedium.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                     fontFamily = FontFamily.Monospace,
                     fontSize = fontSizeSp.sp,
-                ),
+                )),
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     keyboardType = KeyboardType.Text,
@@ -9008,6 +9224,20 @@ private fun EditorPanel(
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) {
                             false
+                        } else if (event.key == Key.Tab && advancedEditor.placeholders!=null && !readOnly) {
+                            advancedEditor.nextPlaceholder(editorFieldValue,::commitEditorValue)
+                        } else if (event.key == Key.Escape && (advancedEditor.multi!=null || advancedEditor.placeholders!=null)) {
+                            advancedEditor.resetSelections(); true
+                        } else if (event.isCtrlPressed && event.key == Key.S && !readOnly) {
+                            onSave(); true
+                        } else if (event.isCtrlPressed && event.key == Key.F) {
+                            showFindReplace=true; true
+                        } else if (event.isCtrlPressed && event.isShiftPressed && event.key == Key.P) {
+                            advancedEditor.palette=true; true
+                        } else if (event.isCtrlPressed && event.key == Key.D && !readOnly) {
+                            runCatching{advancedEditor.begin(editorFieldValue,false,::commitEditorValue)}
+                                .onFailure{editorToolMessage=it.message?:"Multi-selection unavailable"}
+                            true
                         } else if (event.key == Key.F12) {
                             onLspAction(event.isShiftPressed)
                             true
@@ -9096,6 +9326,7 @@ private fun EditorPanel(
                     }
                 },
             )
+        }
         }
         LanguageSymbolReferenceDialog(languageSymbolReference) {
             languageSymbolReference = null

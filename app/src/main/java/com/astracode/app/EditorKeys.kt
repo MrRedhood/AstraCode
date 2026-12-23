@@ -21,7 +21,10 @@ internal fun EditorKeys(
     onChange: (TextFieldValue) -> Boolean, sourceTools: () -> Unit, onFind: () -> Unit, onError: (String) -> Unit,
     design: ScreenDesign = ScreenDesign(DesignScreen.Editor), tabSpaces: Int = 0, onSaveShortcut: () -> Unit = {},
     onDesignShortcut:((String)->Unit)?=null,
+    onReusableSnippet:((com.astracode.connectors.Snippet)->Boolean)?=null,
 ) {
+    val context=androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val symbols=remember(path){EditorAppearancePrefs.load(context).symbols}
     var showSnippets by remember(path) { mutableStateOf(false) }
     val selection = value.selection
     fun insert(text: String, range: IntRange = text.length until text.length) {
@@ -46,9 +49,9 @@ internal fun EditorKeys(
                 if (id in design.labels) TextButton(action, Modifier.testTag(tag)) { Text(design.label(id)) }
                 else IconButton(action, Modifier.testTag(tag)) { Icon(icon, description) }
             }
-            listOf("Tab", "{", "}", "(", ")", "[", "]", ";", "=", "/", "|", "\\", "\"", ":", "<", ">").forEach { key ->
+            symbols.forEach { key ->
                 TextButton({ insert(if (key == "Tab") if (tabSpaces == 0) "\t" else " ".repeat(tabSpaces) else key) },
-                    Modifier.width(46.dp).height(48.dp), contentPadding = PaddingValues(0.dp)) {
+                    Modifier.widthIn(min=46.dp,max=120.dp).height(48.dp), contentPadding = PaddingValues(0.dp)) {
                     Text(key, fontFamily = FontFamily.Monospace)
                 }
             }
@@ -60,8 +63,11 @@ internal fun EditorKeys(
         onInsert = { snippet ->
             showSnippets = false
             runCatching {
-                val (text, range) = snippet.expand(value.text.substring(selection.min, selection.max))
-                insert(text, range)
+                val accepted=onReusableSnippet?.let{handler->runCatching{handler(snippet)}.getOrDefault(false)}?:false
+                if(!accepted){
+                    val (text, range) = snippet.expand(value.text.substring(selection.min, selection.max))
+                    insert(text, range)
+                }
             }.onFailure { onError(it.message ?: "Cannot insert snippet") }
         },
     )

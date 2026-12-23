@@ -187,6 +187,28 @@ class MainActivityUiTest {
     }
 
     @Test
+    fun multiCursorTypingEditsBothOccurrencesAndSavesThroughEditor() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val workspace=context.filesDir.toPath().resolve("workspace")
+        Files.createDirectories(workspace)
+        val sourceFile=workspace.resolve("Multi.kt")
+        Files.write(sourceFile,"val foo = foo + foobar".toByteArray(Charsets.UTF_8))
+        recreateToFiles()
+        composeRule.waitUntil(timeoutMillis=5000){runCatching{composeRule.onNodeWithTag("entry-Multi.kt").assertIsDisplayed()}.isSuccess}
+        composeRule.onNodeWithTag("entry-Multi.kt").performClick()
+        val editor=composeRule.onNodeWithTag("file-editor-input")
+        composeRule.waitUntil(timeoutMillis=5000){runCatching{editor.assertIsDisplayed()}.isSuccess}
+        editor.performClick()
+        editor.performSemanticsAction(SemanticsActions.SetSelection){it(4,7,true)}
+        composeRule.onNodeWithTag("editor-multi-select").assertIsEnabled().performClick()
+        composeRule.onNodeWithText("2 selections").assertIsDisplayed()
+        editor.performTextInput("item")
+        composeRule.waitUntil(timeoutMillis=5000){runCatching{assertEquals("val item = item + foobar",currentEditableEditorText())}.isSuccess}
+        composeRule.onNodeWithTag("save-file-button").performClick()
+        composeRule.waitUntil(timeoutMillis=10000){String(Files.readAllBytes(sourceFile),Charsets.UTF_8)=="val item = item + foobar"}
+    }
+
+    @Test
     fun multipleWorkspaceEditorTabsKeepDraftsSeparateAndSaveCorrectFiles() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val workspace = context.filesDir.toPath().resolve("workspace")
