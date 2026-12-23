@@ -688,3 +688,8 @@ The additional requested work is tracked independently of the original 60 items 
 | Astra Unlimited Workflow | Partial | Existing local workflows, queues and scoped providers have budgets, retries and context compression. Need authorized provider scheduling/failover, deduplication and supported provider caching with transparent usage; never evade provider quotas or access restrictions. |
 
 Milestone order requested: 0.13 original; 0.14 Runtime/Mind; 0.15 Swarm/Bridge; 0.16 Canvas; 0.17 Cloud; 0.18 Shield; 0.19 Deploy; 0.20 Time Machine/Digital Twin; 1.0 stable integrated. A version label is not proof of functional completeness. Do not advertise or publish a completed release until the actual feature acceptance and regression gates are satisfied. Optional remote/provider flows require authorized configured infrastructure; local/offline operation remains available wherever supported.
+
+
+### Chat rendering lifecycle regression safeguard
+
+The API26 instrumentation run for `6d094380` observed Compose runtime slot-table disposal failure at the existing shell review tap test (no assertion failure). Short markdown now parses directly with remembered stable block keys, while large background parses remain bound to their exact source and cannot retain a stale clickable code-review control after message replacement. Added a replacement/review regression fixture; exact CI verification required.

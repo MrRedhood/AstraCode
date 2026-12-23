@@ -571,6 +571,22 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun replacingRenderedMessageNeverKeepsStaleCommandReview() {
+        val body=androidx.compose.runtime.mutableStateOf("~~~bash\npwd\n~~~")
+        val received=mutableListOf<String>()
+        composeRule.setContent {
+            AstraCodeTheme { MessageBody(body.value) { received += it } }
+        }
+        composeRule.onNodeWithText("Review command").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("pwd"),received); body.value="Plain replacement" }
+        composeRule.onNodeWithText("Plain replacement").assertExists()
+        composeRule.onAllNodesWithText("Review command").assertCountEquals(0)
+        composeRule.runOnIdle { body.value="~~~bash\necho next\n~~~" }
+        composeRule.onNodeWithText("Review command").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("pwd","echo next"),received) }
+    }
+
+    @Test
     fun restoredResponseDisplaysActivityAndRichText() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("chat_render_test",Context.MODE_PRIVATE)

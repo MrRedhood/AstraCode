@@ -116,23 +116,42 @@ internal fun parseChatMarkdown(content: String) = buildAnnotatedString {
     }
 }
 
+private const val IMMEDIATE_MARKDOWN_LIMIT = 4096
+private data class ParsedMessageBody(val source: String,val blocks: List<ResponseBlock>)
+
+private fun parseMessageBody(content: String): List<ResponseBlock> =
+    runCatching { responseBlocks(content) }.getOrElse { listOf(ResponseBlock(AnnotatedString(content))) }
+
 @Composable
 internal fun MessageBody(content: String, review: ((String) -> Unit)? = null) {
-    val blocks by produceState<List<ResponseBlock>?>(null,content) {
-        value = withContext(Dispatchers.Default) {
-            runCatching { responseBlocks(content) }.getOrElse { listOf(ResponseBlock(AnnotatedString(content))) }
+    // Small stable messages do not need an empty composition followed by an asynchronous
+    // structural insertion. Larger parses stay off the UI thread, but old parsed content
+    // must never retain a clickable shell-review action when the source has changed.
+    val blocks = if (content.length <= IMMEDIATE_MARKDOWN_LIMIT) {
+        remember(content) { parseMessageBody(content) }
+    } else {
+        val parsed by produceState<ParsedMessageBody?>(null,content) {
+            val source=content
+            value = withContext(Dispatchers.Default) { ParsedMessageBody(source,parseMessageBody(source)) }
         }
+        parsed?.takeIf { it.source==content }?.blocks.orEmpty()
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        blocks?.forEach { block ->
-            val language = block.language
-            if (language != null) {
-                val shell = language.lowercase() in setOf("sh","shell","bash","zsh")
-                CodeMessageCard(language,block.text.text,if (shell) review else null)
-            } else Text(block.text, modifier = if (block.table)
-                Modifier.fillMaxWidth().glass().horizontalScroll(rememberScrollState()).padding(10.dp) else Modifier,
-                color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp,lineHeight = 19.sp))
+        blocks.forEachIndexed { index,block ->
+            key(index,block.language,block.table) {
+                val language = block.language
+                when {
+                    language!=null -> {
+                        val shell=language.lowercase() in setOf("sh","shell","bash","zsh")
+                        CodeMessageCard(language,block.text.text,if(shell)review else null)
+                    }
+                    block.table -> Text(block.text,modifier=Modifier.fillMaxWidth().glass().horizontalScroll(rememberScrollState()).padding(10.dp),
+                        color=MaterialTheme.colorScheme.onSurface,
+                        style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=19.sp))
+                    else -> Text(block.text,color=MaterialTheme.colorScheme.onSurface,
+                        style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=19.sp))
+                }
+            }
         }
     }
 }
