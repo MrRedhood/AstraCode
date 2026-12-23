@@ -643,7 +643,7 @@ The additional requested work is tracked independently of the original 60 items 
 | 115 | Peer-to-Peer Project Transfer | Partial | Workspace archives and Git transfers move source via explicit share/import; no authenticated peer-to-peer transport. |
 | 116 | Real-Time Collaborative Editing | Open | Existing local editor and linked storage sync do not offer concurrent multi-user edit reconciliation. |
 | 117 | Remote Terminal Sessions | Partial | Termux/external and configured SSH commands work within their supported scopes; no reconnectable remote terminal protocol. |
-| 118 | Encrypted Project Backup | Partial | ProjectRecords and paired checkpoints store encrypted scoped source/recovery data; no full project backup bundle restore. |
+| 118 | Encrypted Project Backup | Implemented | Develop → Project health & dependencies → Encrypted project backup creates an authenticated AES-256-GCM project source/asset bundle (12–256 character passphrase, PBKDF2-HMAC-SHA256 with 600,000 iterations, fresh salt and nonce), verifies chosen document read-back, and authenticates before bounded transactional extraction into a new folder only. Offline, 16 MiB source / 5,000 entries, no plaintext ZIP on disk, excludes Git history, caches, signing/recovery/machine state; no account/chat/settings export. SAF destination availability is user/device-dependent. |
 | 119 | Hybrid Execution Scheduler | Partial | BuildProfiles.hybridBuild probes local requirements and can use authorized worker after review; no durable scheduler across projects/devices. |
 | 120 | Development Session Handoff | Partial | Mission and chat/source checkpoints resume locally; no portable authenticated cross-device session transfer. |
 

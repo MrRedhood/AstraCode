@@ -145,12 +145,25 @@ internal object WorkspaceArchive {
         destinationPath: String,
     ): List<String> {
         val sourcePath = validatePath(archivePath)
-        val destination = validatePath(destinationPath)
         val archiveEntry = findWorkspaceEntry(storage, sourcePath)
             ?: throw IOException("The ZIP archive does not exist: $sourcePath")
         if (archiveEntry.type != FileEntryType.FILE) throw IOException("The ZIP archive must be a regular file.")
 
-        val archiveBytes = storage.readBytes(sourcePath)
+        return extractZipBytes(storage, storage.readBytes(sourcePath), destinationPath)
+    }
+
+    /** Authenticate encrypted bundles before supplying their in-memory ZIP here. */
+    internal fun extractZipBytes(
+        storage: WorkspaceStorage,
+        archiveBytes: ByteArray,
+        destinationPath: String,
+        maxExtractedBytes: Long = MAX_EXTRACTED_BYTES,
+        maxEntries: Int = MAX_ENTRIES,
+        requireFiles: Boolean = false,
+        checkActive: () -> Unit = {},
+        entryAllowed: (String) -> Boolean = { true },
+    ): List<String> {
+        val destination = validatePath(destinationPath)
         if (archiveBytes.size > MAX_ARCHIVE_BYTES) throw IOException("The ZIP archive exceeds the 32 MiB limit.")
         if (storage.exists(destination)) throw IOException("Destination already exists: $destination")
         requireDirectory(storage, parentPath(destination))
@@ -165,10 +178,12 @@ internal object WorkspaceArchive {
             destinationCreated = true
             ZipInputStream(ByteArrayInputStream(archiveBytes)).use { zip ->
                 while (true) {
+                    checkActive()
                     val entry = zip.nextEntry ?: break
                     entryCount++
-                    if (entryCount > MAX_ENTRIES) throw IOException("The ZIP has too many entries.")
+                    if (entryCount > maxEntries) throw IOException("The ZIP has too many entries.")
                     val relative = validateArchiveEntry(entry.name, entry.isDirectory)
+                    if (!entryAllowed(relative)) throw SecurityException("The backup contains an excluded path.")
                     if (relative.split('/').size > MAX_PATH_DEPTH) throw IOException("The ZIP path is too deep.")
                     if (!seen.add(relative)) throw IOException("The ZIP contains a duplicate path: $relative")
 
@@ -181,12 +196,13 @@ internal object WorkspaceArchive {
                         val entryBytes = BoundedByteArrayOutputStream(MAX_ENTRY_BYTES)
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
+                            checkActive()
                             val read = zip.read(buffer)
                             if (read < 0) break
                             if (read == 0) continue
                             expandedBytes += read
-                            if (expandedBytes > MAX_EXTRACTED_BYTES) {
-                                throw IOException("The ZIP expands beyond the 256 MiB safety limit.")
+                            if (expandedBytes > maxExtractedBytes) {
+                                throw IOException("The ZIP expands beyond the allowed safety limit.")
                             }
                             entryBytes.write(buffer, 0, read)
                         }
@@ -196,6 +212,7 @@ internal object WorkspaceArchive {
                     zip.closeEntry()
                 }
             }
+            if (requireFiles && createdPaths.isEmpty()) throw IOException("The backup contains no files.")
         } catch (error: Exception) {
             if (destinationCreated) {
                 runCatching {

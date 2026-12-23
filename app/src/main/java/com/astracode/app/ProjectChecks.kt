@@ -125,6 +125,7 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
     @Composable fun action(title: String, block: suspend DevelopmentRun.() -> Unit) {
         OutlinedButton({ run.launch(owner,title,block) },enabled = idle) { Text(title) }
     }
+    ProjectBackupControls(run,owner)
     Note("Run trusted build/test commands from Develop. Android projects also run lint and check for a release bundle. Nothing runs on a schedule.")
     if (healthHistory.isNotEmpty()) {
         SectionHeading("Recent verification")
