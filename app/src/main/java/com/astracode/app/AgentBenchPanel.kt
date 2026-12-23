@@ -24,7 +24,7 @@ internal fun Bench.agentPage() {
     val library = run.shelf.library
     val context = run.app
     var tab by remember { mutableStateOf("Workflow") }
-    choices(listOf("Workflow","Marketplace","Debate","Benchmarks","Memory","Timeline"),tab) { tab=it }
+    choices(listOf("Workflow","Marketplace","Skill discovery","Interventions","Debate","Benchmarks","Memory","Timeline"),tab) { tab=it }
     when (tab) {
         "Marketplace" -> {
             SectionHeading("Agent marketplace")
@@ -172,6 +172,48 @@ internal fun Bench.agentPage() {
             }
             task("Run workflow",nodes.isNotEmpty()) { executeFlow(nodes) }
         }
+        "Skill discovery" -> {
+            SectionHeading("Find skills for an agent task")
+            Note("Ranks installed skills locally by matching task words. Selected skills are already eligible for agent context; unselected skills remain unavailable until selected in Skills.")
+            input("discoverSkills","Describe the agent task",1200,lines=3)
+            val task = get("discoverSkills")
+            if (task.isNotBlank()) {
+                val candidates = remember(task,run.shelf.installed) { rankTaskSkills(task,run.shelf.installed).filter { it.score > 0 }.take(10) }
+                val selected = run.shelf.skills.map { it.id }.toSet()
+                if (candidates.isEmpty()) Note("No meaningful installed skill match.")
+                candidates.forEach { item ->
+                    Note(item.extension.name + " · " + if (item.extension.id in selected) "Selected in this workspace" else "Not selected in this workspace")
+                    Note("Matches: " + item.matchingWords.sorted().take(8).joinToString())
+                }
+            }
+            Note("Agent context uses the same ranking for selected skills only. Discovery makes no model calls, installs or permission changes.")
+        }
+        "Interventions" -> {
+            SectionHeading("Human intervention queue")
+            Note("Active Chat and Development reviews are tracked locally. Interrupted reviews never imply approval: resume the original task to obtain a fresh review. Only titles and timestamps are retained, not review bodies. Up to 40 active or recent interrupted requests.")
+            var items by remember(run.workspace) { mutableStateOf(emptyList<Intervention>()) }
+            var queueError by remember(run.workspace) { mutableStateOf(false) }
+            LaunchedEffect(run.workspace) {
+                while (currentCoroutineContext().isActive) {
+                    try { items = run.interventions.list(); queueError = false }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_:Exception) { queueError = true }
+                    delay(5000)
+                }
+            }
+            if (queueError) Note("Queue could not be read.")
+            else if (items.isEmpty()) Note("No unresolved recorded decisions.")
+            items.forEach { item ->
+                Note(item.origin + " · " + item.title + " · " + if (item.interrupted) "Interrupted" else "Awaiting original review")
+                if (item.interrupted) button("Dismiss interrupted review " + item.id.take(6)) {
+                    owner.launch {
+                        try { run.interventions.dismiss(item.id); items = run.interventions.list(); queueError = false }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { queueError = true }
+                    }
+                }
+            }
+        }
         "Debate" -> {
             SectionHeading("Model debate")
             Note("Two configured workers propose and critique designs. Your selected API model judges them. The temporary roles end with this run.")
@@ -245,7 +287,7 @@ internal fun Bench.devicesPage() {
     }
     choices(devices,serial) { set("serial",it) }
     input("pkg","Installed application ID")
-    choices(listOf("Recorder","Test matrix","Performance","Files"),tab) { tab=it;report="" }
+    choices(listOf("Recorder","Test matrix","Performance","Accessibility","Files"),tab) { tab=it;report="" }
     when(tab) {
         "Recorder" -> {
             Note("Open the app on the selected device. Refresh, choose a unique visible label and tap or assert it. A tap performs the action and records it. End with Expect.")
@@ -321,6 +363,10 @@ internal fun Bench.devicesPage() {
                     ask("Analyze these measured Android performance samples. Separate evidence from hypotheses and suggest specific profiling tests. Do not assume missing metrics.\n"+stats)
                 }
             }
+        }
+        "Accessibility" -> {
+            Note("Open the selected app on the authorized test device. Inspect actual hierarchy labels, small tap targets, density and font scale, locally and read-only. No screen text is retained.")
+            task("Audit visible app accessibility",ready) { inspectAccessibility(serial,pkg) }
         }
         "Files" -> {
             Note("Browse the debuggable app’s private files directory using run-as. Text previews are temporary. Use test data only.")

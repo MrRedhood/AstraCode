@@ -261,7 +261,7 @@ internal fun AiChatScreen(
 
     var route by remember(activeWorkspaceId) { mutableStateOf(ChatRoute.read(preferences)) }
     val latestAccess by rememberUpdatedState(access)
-    val gate = remember(activeWorkspaceId) { ToolGate() }
+    val gate = remember(activeWorkspaceId) { ToolGate(InterventionLedger(ProjectRecords(context,activeWorkspaceId),"Chat")) }
     val planKey = "chat-plan-$activeWorkspaceId"
     var plannedReply by remember(planKey) { mutableStateOf(preferences.getLong("$planKey-reply",-1L)) }
     var planning by remember(planKey) { mutableStateOf(preferences.getBoolean(planKey,false)) }

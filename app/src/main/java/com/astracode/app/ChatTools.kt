@@ -121,14 +121,23 @@ internal data class ChatAccess(
 internal data class ToolReview(val title: String, val body: String, val action: String,
     val decision: CompletableDeferred<Boolean> = CompletableDeferred())
 
-internal class ToolGate {
+internal class ToolGate(private val intervention: InterventionLedger? = null) {
     private val lock = Mutex()
     var pending by mutableStateOf<ToolReview?>(null)
         private set
     suspend fun review(title: String, body: String, action: String): Boolean = lock.withLock {
         val item = ToolReview(title, body, action)
+        val ticket = try { intervention?.begin(title) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+        var resolved = false
         pending = item
-        try { item.decision.await() } finally { pending = null }
+        try { item.decision.await().also { resolved = true } } finally {
+            pending = null
+            if (ticket != null) withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching { intervention?.finish(ticket,interrupted=!resolved) }
+            }
+        }
     }
 }
 

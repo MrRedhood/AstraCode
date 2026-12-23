@@ -212,9 +212,7 @@ internal fun VisualStudio(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     Note("Preview common Compose and XML components from saved code. Tap a view to inspect it. This approximation skips logic and resource resolution. Use Preview for web pages.")
     if (error.isNotBlank()) Note(error)
     model?.let { node ->
-        Surface(Modifier.fillMaxWidth(),color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            VisualElement(node) { focus = it }
-        }
+        ResponsiveLayoutPreview { VisualElement(node) { focus = it } }
         focus?.let { selected ->
             Note(selected.tag + " · " + selected.properties)
             access.jump?.let { jump -> TextButton({ jump(path,selected.line) }) { Text("Open source · line " + selected.line) } }

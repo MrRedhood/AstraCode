@@ -594,11 +594,11 @@ The additional requested work is tracked independently of the original 60 items 
 | 81 | Dynamic Agent Teams | Partial | Chat comparisons and Mission infer approved specialist roles from assigned paths; dynamic team assembly is bounded to configured workers. |
 | 82 | Agent-to-Agent Negotiation | Partial | Workbench debate compares authorized peer proposals with a judge; no general conflict negotiation or edit arbitration. |
 | 83 | Independent Review Agents | Partial | AgentWorkbench and ProjectAutomation use separate reviewed worker/model requests; no guaranteed distinct author/reviewer in all workflows. |
-| 84 | Agent Skill Discovery | Partial | Selected workspace skills catalog and capability registry enforce availability; no automatic task-to-skill ranking. |
+| 84 | Agent Skill Discovery | Implemented | Agents → Skill discovery ranks installed skills locally against task terms, shows matching words and workspace selection eligibility. The actual Chat/Development agent context uses the same deterministic ranking for selected skills only and retains the selected catalog; discovery never installs or silently grants skills, calls a model or executes tools. |
 | 85 | Cross-Device Agents | Open | Configured remote build worker is not a remote agent transport with device identity and delegated tool scope. |
 | 86 | Agent Performance Ranking | Partial | Benchmarks and WorkerResult actual outcomes/duration are recorded; no durable evidence-only ranking across tasks. |
 | 87 | Agent Simulation | Implemented | Agents → Workflow editor → Simulate workflow runs a pure dry-run over actual validated draft recipes, selected skills, current tool permissions, Plan mode and review prerequisites. Optionally hypothesize one failed step to see dependent blocks and independent eligibility. No tool execution, approvals, model calls, charges or state changes. |
-| 88 | Human Intervention Queue | Partial | ToolGate, recovery cards and pending source review surface decisions; no durable multi-workflow intervention queue. |
+| 88 | Human Intervention Queue | Implemented | Agents → Interventions joins actual Chat/Development unresolved review titles in an encrypted workspace queue, distinguishes active requests from interrupted/restarted tasks, permits clearing interrupted entries only. Approval/rejection resolves the original gate; restarting can never inherit approval and requires a fresh review. No review bodies or secrets stored. |
 | 89 | Agent Budget Controller | Partial | Mission token/command/time limits and comparison concurrency work; per-agent monetary budget and global queue accounting remain. |
 | 90 | Continuous Integration Agents | Open | Local build diagnostics and repair exist; no authorized repository CI event ingestion and unattended investigation. |
 
@@ -627,10 +627,10 @@ The additional requested work is tracked independently of the original 60 items 
 | 104 | Bidirectional Code Synchronization | Partial | XML visual drafts and guarded source saves exist; no reverse round-trip for supported source trees without loss. |
 | 105 | Design System Generator | Partial | AstraUiDesigner controls app preferences and Release/Visual tools draft resources; no reusable project typography/color/component generator. |
 | 106 | Figma Integration | Open | No authorized Figma design/image transport with explicit token and scope. |
-| 107 | Responsive Layout Simulator | Partial | WorkspacePreview and static layout model preview exist; no verified phone/tablet/foldable parameterized simulator. |
+| 107 | Responsive Layout Simulator | Partial | Visual → Layout preview now renders supported saved Compose/XML component approximations under actual logical phone, landscape, tablet, folded and unfolded foldable viewport constraints, scales to fit and simulates 100/130/200% text. Does not emulate hinge/OS, source logic or Flutter/React runtime; full visual designer integration remains open. |
 | 108 | Animation Timeline Editor | Partial | AstraBot idle sequences can be authored and previewed offline; no general project UI animation timeline exporter. |
 | 109 | AI Asset Generator Integration | Open | Image attachments/vision review exist; no verified external asset generation integration and consent. |
-| 110 | Accessibility Simulator | Partial | ProjectLens static label/touch/contrast inspection and UI text scaling exist; no screen-reader simulation or actual runtime accessibility tree audit. |
+| 110 | Accessibility Simulator | Partial | Test bench → Devices → Accessibility inspects a complete actual foreground authorized Android app hierarchy locally for potential missing labels and sub-48dp tap targets at measured density, excludes passwords/other packages, reads font scale, reports only ordinal/class/counts. No screen text retained, commands/mutations/model use beyond explicit read-only ADB probe. Static contrast checks also exist; real TalkBack, merged semantics and contrast verification remain open. |
 
 ### 0.17 — AstraCloud
 
