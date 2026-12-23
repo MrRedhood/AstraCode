@@ -213,4 +213,5 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
             output?.delete(); output = null
         },enabled = idle && saved) { Text("Clear key from session") }
     }
+    PlayApiPanel(run,owner,output?.takeIf{it.extension=="aab"},cert)
 }
