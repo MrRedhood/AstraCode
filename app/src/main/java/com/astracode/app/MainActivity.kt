@@ -4150,7 +4150,7 @@ private fun FileManagementScreen(
         }
     }
     val jvmProjectIndex=rememberWorkspaceJvmIndex(storage,activeWorkspaceId,
-        activeMainScreen==Screen.Editor && selectedDocument==null && openedFile?.let(::isJvmProjectSource)==true)
+        selectedDocument==null && openedFile?.let(::isJvmProjectSource)==true)
     val projectCompletionReceipt=rememberJvmProjectSuggestions(jvmProjectIndex,openedFile,
         editorTabs.firstOrNull { it.path==openedFile }?.text,editorCaretTextIndex)
     LaunchedEffect(lspBridge, lspDocumentUri, lspDocumentPath, lspDocumentVersion, openedFile, editorCaretTextIndex) {

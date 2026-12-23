@@ -709,3 +709,5 @@ K–O gate correction: renamed only the newly introduced project token model to 
 - Preserved RV callback arity correction from 6a215901d8e4ff7943b14460a7740bb2b2b54d1a; grouped candidate changes staged onto corrected ancestry; exact push gates required.
 
 - WAA correction: exact CI51306571691 exposed suspend digestStream call in non-suspend migrationWrapperJarDigest. Mark helper suspend; both call sites already use withContext(IO). No behavior/test changes. Await corrected exact push gate.
+
+- Regression correction after WAA API 36 run 51307478915: the project completion index was incorrectly enabled only on `Screen.Editor`, but opening a file from Files keeps the previous main destination and renders the editor independently using `openedFile`. Enable indexing by the actual editor document identity, not the underlying navigation tab. Existing sibling autocomplete fixture and all five exact push gates retained.
