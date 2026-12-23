@@ -40,6 +40,7 @@ internal data class VerificationCoverage(val label: String, val missing: List<St
 internal fun MissionState.verificationCoverage(): VerificationCoverage {
     val missing = buildList {
         if (unmetExplicitRequirements(requirements).isNotEmpty()) add("Explicit acceptance checks")
+        if (spec.consensusReview && !consensusSatisfied(consensusReviews,authorRoutes)) add("Agreement of two distinct independent reviewer routes")
         if (!checks.buildExited) add("Successful build command")
         if (!checks.testsExited) add("Successful test command")
         if (spec.android && (checks.unitCount ?: 0) < 1) add("Fresh passing unit-test report")

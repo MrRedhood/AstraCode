@@ -5,17 +5,17 @@ import com.astracode.connectors.ActivityKind
 import kotlinx.coroutines.*
 import java.io.File
 
-internal fun DevelopmentRun.missionIdentity() = contentId(listOf(
+internal fun DevelopmentRun.missionIdentity(consensus:Boolean=false) = contentId(listOf(
     workspace,route.id,route.model,envScript(benchSettings),benchSettings["guard"],benchSettings["rules"],benchSettings["learn"],prefs.getString("base_url_" + route.id,""),permissions.level.name,permissions.grants.map { it.name }.sorted().joinToString(),
     enabled().map { it.name }.sorted().joinToString(),shelf.skills.map { it.id + contentId(it.skill.orEmpty().toByteArray()) }.sorted().joinToString(),
     retries,parallel,commandLimit,tokenLimit,minutes,autoRoute,rollbackOnFailure,lowPower,
-    if (autoRoute) configuredWorkers(prefs).joinToString() else ""
+    if (autoRoute || consensus) configuredWorkers(prefs).joinToString() else ""
 ).joinToString("\n").toByteArray())
 
 internal suspend fun DevelopmentRun.saveMission(next: MissionState, line: String = "") {
     val proof = if (line.isEmpty()) next.evidence else (next.evidence + cleaned(line).take(900)).takeLast(48)
     val state = next.copy(evidence = proof,calls = calls,commands = budget.commands,tokens = budget.estimatedTokens,
-        reasoningTier=activeReasoningPlan?.tier ?: next.reasoningTier)
+        reasoningTier=activeReasoningPlan?.tier ?: next.reasoningTier,authorRoutes=missionAuthorRoutes.toSet())
     withContext(Dispatchers.IO) { records.save("mission",state.snapshot()) }
     if (missionCompletionVerified(state) && mission?.phase != MissionPhase.DONE)
         missionVerifiedAt = android.os.SystemClock.elapsedRealtime()
@@ -80,7 +80,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
     spec.validate()
     val request = prior?.request ?: goal.trim()
     require(request.isNotEmpty() && cleaned(request) == request) { "Enter a goal without secrets" }
-    val identity = missionIdentity()
+    val identity = missionIdentity(spec.consensusReview)
     if (prior != null) {
         require(prior.phase != MissionPhase.DONE && prior.identity == identity) { "Settings or provider changed. Start a new mission after reviewing the project." }
         calls = prior.calls
@@ -91,6 +91,12 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
     val originalGoal = goal
     missionRunning = true
     try {
+        missionAuthorRoutes.clear()
+        missionAuthorRoutes+=prior?.authorRoutes.orEmpty()
+        missionAuthorRoutes+=reviewerRouteKey(route.id,route.model)
+        if(spec.consensusReview) require(eligibleConsensusReviewers(missionAuthorRoutes).size==2) {
+            "Configure two connected dedicated reviewer workers distinct from the author model before starting."
+        }
         activeReasoningPlan=if(spec.adaptiveBudget) {
             val initialPlan=prior?.reasoningTier?.let { ReasoningAllowance(it,tokenLimit) } ?:
                 initialReasoningAllowance(request,spec,tokenLimit)
@@ -137,6 +143,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         tests = originalTest
         missionRunning = false
         activeReasoningPlan=null
+        missionAuthorRoutes.clear()
     }
 }
 
@@ -154,7 +161,7 @@ internal suspend fun DevelopmentRun.verifyMission(respond: suspend (String) -> S
     val state = requireNotNull(mission)
     val spec = state.spec
     val artifacts = linkedMapOf<String,String>()
-    saveMission(state.copy(phase = MissionPhase.BUILD,artifacts = emptyMap(),checks = MissionCheckEvidence(),requirements = emptyList()),"Building · ${spec.target.title}")
+    saveMission(state.copy(phase = MissionPhase.BUILD,artifacts = emptyMap(),checks = MissionCheckEvidence(),requirements = emptyList(),consensusReviews=emptyList()),"Building · ${spec.target.title}")
     val started = System.currentTimeMillis()
     val built = missionCommand(build)
     if (!built.ok) return "Build failed\n" + built.text.takeLast(3700)

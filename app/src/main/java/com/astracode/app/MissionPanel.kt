@@ -56,6 +56,12 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                     if (coverage.missing.isNotEmpty()) Note("Not verified: " + coverage.missing.joinToString(", "))
                     Note("Coverage reflects recorded checks, not certainty about every code change.")
                     state.verificationLabels().forEach { Note(it) }
+                    if(state.spec.consensusReview) {
+                        SectionHeading("Independent reviewer opinions")
+                        if(state.consensusReviews.isEmpty()) Note("No paired reviewer results yet.")
+                        state.consensusReviews.forEach { row -> Note("${row.label} · ${row.verdict.name}\n${row.evidence}") }
+                        Note("Agreement is not proof of behavior. Review routes are distinct from recorded implementation routes.")
+                    }
                     if (state.requirements.isNotEmpty()) {
                         SectionHeading("Acceptance requirements")
                         val independentlyPassed = state.requirements.count { it.result == RequirementResult.PASSED }
@@ -112,6 +118,11 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     OutlinedTextField(spec.criteria,{ run.missionSpec = spec.copy(criteria = it.take(2000)) },modifier = Modifier.fillMaxWidth(),
         label = { Text("Acceptance criteria · optional") },maxLines = 5,enabled = idle)
     Note("One criterion per line, up to 40. Natural language gets model review only. Deterministic checks block completion until supported: @build, @test-exit, @tests 3 (counted Android reports), @file app/src/…, @contains app/src/… | literal marker, @device-launch, @journey Expect exact label (explicit reviewed device journey). File/marker checks do not prove behavior.")
+    option("Require two independent API reviewers",spec.consensusReview) { run.missionSpec=spec.copy(consensusReview=it) }
+    if(spec.consensusReview) {
+        val available=run.eligibleConsensusReviewers(setOf(reviewerRouteKey(run.route.id,run.route.model)))
+        Note("Reserve two of 24 model requests for distinct configured reviewer routes; both get a separately reviewed bounded diff/check excerpt with possible charges. Available: ${available.size}/2. Agreement never replaces tests.")
+    }
     option("Adaptive reasoning budget",spec.adaptiveBudget) { run.missionSpec=spec.copy(adaptiveBudget=it) }
     if(spec.adaptiveBudget) {
         val proposed=initialReasoningAllowance(run.goal,spec,run.tokenLimit)

@@ -21,7 +21,8 @@ internal data class MissionSpec(
     val module: String = "app",
     val criteria: String = "",
     val suggestChecks: Boolean = false,
-    val adaptiveBudget: Boolean = false
+    val adaptiveBudget: Boolean = false,
+    val consensusReview: Boolean = false
 ) {
     val android get() = target == GoalTarget.APK || target == GoalTarget.BUNDLE
     fun validate() {
@@ -72,12 +73,14 @@ internal data class MissionState(
     val assignmentGraph: List<MissionGraphTask> = emptyList(),
     val requirements: List<MissionRequirementEvidence> = emptyList(),
     val reasoningTier: ReasoningTier? = null,
+    val authorRoutes: Set<String> = emptySet(),
+    val consensusReviews: List<MissionConsensusEvidence> = emptyList(),
 ) {
     val canResumeAutomatically get() = running && spec.resume && phase in setOf(
         MissionPhase.PLAN, MissionPhase.IMPLEMENT)
     fun snapshot(): Map<String,String> = mapOf(
         "target" to spec.target.name,"setup" to spec.setup.toString(),"auto" to spec.resume.toString(),
-        "suggestChecks" to spec.suggestChecks.toString(),"adaptiveBudget" to spec.adaptiveBudget.toString(),"device" to spec.device.toString(),"journey" to spec.journey,"module" to spec.module,"criteria" to spec.criteria,
+        "suggestChecks" to spec.suggestChecks.toString(),"adaptiveBudget" to spec.adaptiveBudget.toString(),"consensusReview" to spec.consensusReview.toString(),"device" to spec.device.toString(),"journey" to spec.journey,"module" to spec.module,"criteria" to spec.criteria,
         "request" to request,"identity" to identity,"phase" to phase.name,"pass" to pass.toString(),
         "plan" to plan,"wave" to wave.toString(),"staged" to JSONObject(staged).toString(),
         "source" to sourceId,"failure" to failure,"evidence" to org.json.JSONArray(evidence).toString(),
@@ -88,13 +91,14 @@ internal data class MissionState(
         "checkUnitCount" to (checks.unitCount?.toString() ?: ""),"checkDevice" to checks.device.name,
         "validatedWorkers" to validatedWorkers.sorted().joinToString(","),
         "assignmentGraph" to encodeMissionGraph(assignmentGraph),
-        "requirements" to encodeMissionRequirements(requirements),"reasoningTier" to reasoningTier?.name.orEmpty())
+        "requirements" to encodeMissionRequirements(requirements),"reasoningTier" to reasoningTier?.name.orEmpty(),
+        "authorRoutes" to authorRoutes.sorted().joinToString(","),"consensusReviews" to encodeConsensusEvidence(consensusReviews))
     companion object {
         fun restore(map: Map<String,String>): MissionState? {
             if (map.isEmpty()) return null
             fun get(key: String) = map.getValue(key)
             val spec = MissionSpec(GoalTarget.valueOf(get("target")),get("setup").toBoolean(),get("auto").toBoolean(),
-                get("device").toBoolean(),get("journey"),get("module"),get("criteria"),map["suggestChecks"].toBoolean(),map["adaptiveBudget"]=="true")
+                get("device").toBoolean(),get("journey"),get("module"),get("criteria"),map["suggestChecks"].toBoolean(),map["adaptiveBudget"]=="true",map["consensusReview"]=="true")
             spec.validate()
             val files = JSONObject(get("staged"))
             val artifacts = JSONObject(map["artifacts"] ?: "{}")
@@ -110,7 +114,10 @@ internal data class MissionState(
                 map["validatedWorkers"].orEmpty().split(",").filter(String::isNotEmpty)
                     .map { it.toInt().also { ordinal -> require(ordinal in 0..3) } }.toSet(),
                 decodeMissionGraph(map["assignmentGraph"]),decodeMissionRequirements(map["requirements"]),
-                map["reasoningTier"]?.takeIf(String::isNotBlank)?.let { ReasoningTier.valueOf(it) })
+                map["reasoningTier"]?.takeIf(String::isNotBlank)?.let { ReasoningTier.valueOf(it) },
+                map["authorRoutes"].orEmpty().split(',').filter { it.isNotBlank() }.toSet().also { routes ->
+                    require(routes.size<=24 && routes.all { it.matches(Regex("[a-f0-9]{64}")) })
+                },decodeConsensusEvidence(map["consensusReviews"]))
         }
     }
 }
