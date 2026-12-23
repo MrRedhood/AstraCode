@@ -28,8 +28,11 @@ internal fun OlderChatMemoryDialog(store: AiConversationStore, workspace: String
     var enabled by remember(workspace) { mutableStateOf(false) }
     var busy by remember(workspace) { mutableStateOf(true) }
     var error by remember(workspace) { mutableStateOf("") }
+    var reload by remember(workspace) { mutableIntStateOf(0) }
     var excerpts by remember(thread) { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(workspace,thread) {
+    LaunchedEffect(workspace,thread,reload) {
+        busy = true
+        error = ""
         try {
             val (keep,previous) = withContext(Dispatchers.IO) {
                 store.keepsOlderUserExcerpts(workspace) to thread?.let { store.olderUserExcerpts(workspace,it) }.orEmpty()
@@ -61,7 +64,11 @@ internal fun OlderChatMemoryDialog(store: AiConversationStore, workspace: String
             }
             if (enabled && excerpts.isEmpty()) Note("No older excerpts recorded for this conversation yet.")
             excerpts.forEach { Note(it) }
-            if (error.isNotBlank()) Note(error)
+            if (busy) Note("Loading or saving older chat memory…")
+            if (error.isNotBlank()) {
+                Note(error)
+                TextButton(onClick = { reload++ },enabled = !busy) { Text("Retry memory settings") }
+            }
         }
     },confirmButton = { TextButton(onClick = close) { Text("Close") } })
 }
