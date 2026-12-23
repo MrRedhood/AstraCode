@@ -9,7 +9,9 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
     ANDROID("Android", "Kotlin · JDK 17 and Android SDK 36 · Build → Debug APK"),
     OFFLINE_NOTES("Offline Notes", "Editable note with private on-device save · Kotlin", "NotesActivity"),
     OFFLINE_TASKS("Offline Tasks", "Persistent checklist with progress · Kotlin", "TasksActivity"),
-    APP_FACTORY("Offline App Factory", "Generate independent Notes and Tasks Android apps together with a reviewed batch build script"),
+    OFFLINE_CALCULATOR("Offline Calculator", "Decimal arithmetic and local results · Kotlin", "CalculatorActivity"),
+    OFFLINE_INVENTORY("Offline Inventory", "Persistent inventory quantities · Kotlin", "InventoryActivity"),
+    APP_FACTORY("Offline App Factory", "Generate independent Android products from reusable offline templates"),
     WEB("Web", "HTML and CSS · Open Preview to see index.html"),
     CPP("C++", "Install C / C++ in Toolchains · Build → CMake"),
     NODE("Node.js", "Install Node.js in Toolchains · Build → npm ci & build");
@@ -28,8 +30,10 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
         populateAt(files,assets,"")
     }
 
-    private fun populateAt(files: FileManagementSystem, assets: AssetManager, prefix:String) {
+    internal fun populateAt(files: FileManagementSystem, assets: AssetManager, prefix:String,displayTitle:String=title) {
         require(this != APP_FACTORY && this != EMPTY)
+        require(prefix.isEmpty()||prefix.matches(Regex("products/[a-z][a-z0-9_-]{0,31}/")))
+        require(displayTitle.length in 1..80&&displayTitle.first().isLetterOrDigit()&&displayTitle.none(Char::isISOControl))
         val androidBased = this == ANDROID || activityTemplate != null
         val base = if (androidBased) "android" else name.lowercase()
         val data = assets.open("starters/$base.json").bufferedReader().use { JSONObject(it.readText()) }
@@ -39,21 +43,26 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
             val text = when {
                 androidBased && path == "app/build.gradle.kts" -> {
                     val suffix = java.util.UUID.randomUUID().toString().take(8)
-                    original.replace("applicationId = \"dev.astra.starter\"", "applicationId = \"dev.astra.starter.p$suffix\"")
+                    original.replace("applicationId = \"dev.astra.starter\"", "applicationId = \"dev.astra.starter.p$suffix\"")+(if(activityTemplate!=null)"\n\ndependencies { testImplementation(\"junit:junit:4.13.2\") }\n" else "")
                 }
                 activityTemplate != null && path == "app/src/main/AndroidManifest.xml" -> original
-                    .replace("First app",title).replace(".MainActivity",".$activityTemplate")
+                    .replace("First app",displayTitle.replace("&","&amp;").replace("\"","&quot;").replace("<","&lt;").replace(">","&gt;")).replace(".MainActivity",".$activityTemplate")
                 activityTemplate != null && path.endsWith("/MainActivity.kt") ->
                     assets.open("starter-products/$activityTemplate.kt").bufferedReader().use { it.readText() }
                 else -> original
             }
             val destination = if (activityTemplate != null && path.endsWith("/MainActivity.kt"))
                 path.substringBeforeLast('/') + "/$activityTemplate.kt" else path
-            files.writeText(prefix+destination, text)
+            require(!files.exists(prefix+destination));files.writeText(prefix+destination, text)
+        }
+        if(activityTemplate!=null){
+            val test=assets.open("starter-product-tests/"+activityTemplate+"Test.kt").bufferedReader().use{it.readText()}
+            val testPath=prefix+"app/src/test/java/dev/astra/starter/"+activityTemplate+"Test.kt"
+            require(!files.exists(testPath));files.writeText(testPath,test)
         }
         if (androidBased) {
             for (path in listOf("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties")) {
-                assets.open("starter-wrapper/$path").use { files.writeBytes(prefix+path, it.readBytes()) }
+                require(!files.exists(prefix+path));assets.open("starter-wrapper/$path").use { files.writeBytes(prefix+path, it.readBytes()) }
             }
         }
     }
@@ -71,7 +80,7 @@ Review and run from the factory root in an authorized Android build environment:
 
     sh build-products.sh
 
-The script builds both apps and runs their unit-test tasks sequentially and prints SHA-256 hashes of their fresh debug APKs.
+The script builds both apps, runs their generated runnable unit tests sequentially and prints SHA-256 hashes of their fresh debug APKs.
 Outputs: products/notes/app/build/outputs/apk/debug/app-debug.apk and products/tasks/app/build/outputs/apk/debug/app-debug.apk.
 No signing key, publishing, or provider request is included. Install/test the artifacts separately.
 """.trimIndent()
@@ -86,6 +95,7 @@ for product in notes tasks; do
         sh gradlew --no-daemon --build-cache clean assembleDebug testDebugUnitTest
         test -s "DOLLARapk"
         test "DOLLARapk" -nt "DOLLARmarker"
+        grep -Eq 'tests="[1-9][0-9]*"' app/build/test-results/testDebugUnitTest/TEST-*.xml
         printf '\nProduct %s complete: ' "DOLLARproduct"
         sha256sum "DOLLARapk"
     )

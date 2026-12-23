@@ -24,6 +24,7 @@ import org.junit.runners.Suite
     GitCommitGraphUiTest::class,
     VoiceMissionDraftUiTest::class,
     AndroidProductTemplateUiTest::class,
+    ReusableFactoryUiTest::class,
     PairedChatCheckpointUiTest::class,
     MissionDependenciesUiTest::class,
     AstraBotActualActivityUiTest::class,

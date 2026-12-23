@@ -12,6 +12,8 @@ import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun openTaskCount(values:List<Boolean>):Int=values.count{!it}
+
 class TasksActivity : Activity() {
     private data class Task(val label: String, var done: Boolean)
     private val tasks = mutableListOf<Task>()
@@ -40,7 +42,7 @@ class TasksActivity : Activity() {
             val json = JSONArray()
             tasks.forEach { json.put(JSONObject().put("label",it.label).put("done",it.done)) }
             prefs.edit().putString("entries",json.toString()).apply()
-            status.text = tasks.count { !it.done }.toString() + " open tasks"
+            status.text = openTaskCount(tasks.map{it.done}).toString() + " open tasks"
         }
         fun render() {
             entries.removeAllViews()
@@ -51,7 +53,7 @@ class TasksActivity : Activity() {
                     setOnCheckedChangeListener { _, checked -> task.done = checked; save() }
                 })
             }
-            status.text = tasks.count { !it.done }.toString() + " open tasks"
+            status.text = openTaskCount(tasks.map{it.done}).toString() + " open tasks"
         }
         root.addView(Button(this).apply {
             text = "Add task"

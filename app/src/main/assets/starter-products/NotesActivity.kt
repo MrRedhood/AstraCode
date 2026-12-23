@@ -9,6 +9,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 
+internal fun checkedNote(text:String):String=text.also{require(it.length<=20000)}
+
 class NotesActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -31,7 +33,7 @@ class NotesActivity : Activity() {
         root.addView(Button(this).apply {
             text = "Save note"
             setOnClickListener {
-                saved.edit().putString("note",note.text.toString()).apply()
+                saved.edit().putString("note",checkedNote(note.text.toString())).apply()
                 status.text = "Saved on this device"
             }
         })

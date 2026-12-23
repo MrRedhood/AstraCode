@@ -147,6 +147,7 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     timeMachinePage()
     contextGraphPanel()
     digitalTwinPage{path,line->access.jump?.invoke(path,line)}
+    productFactoryPage()
     functionalSearchPanel { path,line -> access.jump?.invoke(path,line) }
     scopedSymbolPanel { path,line -> access.jump?.invoke(path,line) }
     SectionHeading("Project map")

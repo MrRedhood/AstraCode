@@ -320,7 +320,7 @@ internal fun Bench.agentPage() {
         "Isolated worktrees" -> isolatedAgentsPage()
         "Budget" -> agentBudgetPage()
         "Peer agents" -> peerAgentsPage()
-        "Collab draft" -> collaborationPage()
+        "Collab draft" -> { collaborationPage();multiCollaborationPage() }
         "Plugin marketplace" -> pluginMarketplacePage()
         "Plugin packages" -> pluginPackagePage()
         "Custom tools" -> customToolPage()
