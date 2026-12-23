@@ -11,19 +11,21 @@ internal fun pluginSdkSample():AstraPluginPackage=AstraPluginPackage("local_read
     "Read a user-selected project file",emptyMap(),listOf(CustomToolDefinition("read","Read exact project path",
         listOf(CustomParameter("path",CustomParameterType.STRING)),ChatTool.READ,"{{path}}")))
 
+internal fun pluginSandboxSample():AstraPluginPackage=AstraPluginPackage("local_math",PluginVersion(1,0,0),"Isolated typed integer calculator",emptyMap(),listOf(CustomToolDefinition("add","Add integers in isolated JavaScript",listOf(CustomParameter("left",CustomParameterType.INTEGER),CustomParameter("right",CustomParameterType.INTEGER)),ChatTool.SANDBOX,"return String(args.left + args.right);")))
+
 internal fun pluginDesignPrompt(description:String):String {
     require(description.length in 1..1500 && cleaned(description)==description)
-    return "Propose ONE declarative AstraCode plugin package in JSON. Return JSON only, no Markdown, no executable code or shell. " +
-        "Use format astra-plugin-1, lowercase id max 15 characters, stable numeric major.minor.patch, short description, dependencies object of exact or caret stable plugin versions, and tools array 1–8. " +
-        "Each tool has id, description, operation (one of READ, LIST, FIND, SEARCH, WEB, CREATE, WRITE), inputTemplate, replacementTemplate (only for CREATE/WRITE), enabled=false, and fields array of {name,type} where type is STRING, INTEGER or BOOLEAN. " +
-        "Use only exact declared {{parameter}} placeholders; no eval or hidden instructions. All actions are reviewed later, no execution. Example:\n"+
-        pluginSdkSample().encode()+"\nUser requirement:\n"+description
+    return "Propose ONE declarative AstraCode plugin package in JSON. Return JSON only, no Markdown, no native binaries or shell. " +
+        "Use format astra-plugin-1 for declarative tools, or astra-plugin-2 for isolated JavaScript computation; lowercase id max 15 characters, stable numeric major.minor.patch, short description, dependencies object of exact or caret stable plugin versions, and tools array 1–8. " +
+        "Each tool has id, description, operation (one of READ, LIST, FIND, SEARCH, WEB, CREATE, WRITE, SANDBOX (format 2 only)), inputTemplate, replacementTemplate (only for CREATE/WRITE), enabled=false, and fields array of {name,type} where type is STRING, INTEGER or BOOLEAN. " +
+        "Declarative tools use exact {{parameter}} placeholders. Sandbox inputTemplate uses typed immutable args object and a return string; no files, DOM, network or shell. All actions reviewed later, no execution. Examples:\n"+
+        pluginSdkSample().encode()+"\n"+pluginSandboxSample().encode()+"\nUser requirement:\n"+description
 }
 
 @Composable
 internal fun Bench.pluginPackagePage() {
     SectionHeading("Astra declarative plugin packages")
-    Note("SDK astra-plugin-1 supports typed custom-tool contributions, dependency versions and workspace selection. Packages never load native binaries, JavaScript executables or shell plugins. Install and updates stay disabled until reviewed; actual tool use needs fresh approval and existing tool permissions. Dependencies are resolved against locally installed packages; no automatic downloads.")
+    Note("SDK 1 contributes typed reviewed project tools. SDK 2 adds bounded pure JavaScript computation through the Android isolated JavaScript engine: immutable typed args, no project files, network, DOM or shell, fresh isolate with memory/time limits. No arbitrary native plugins or fallback to a privileged runtime. Install/update disabled until reviewed; actual invocations require fresh approval and underlying tool scope. Dependencies resolved locally.")
     val registry=run.shelf.customTools
     var preview by remember(run.workspace) { mutableStateOf<AstraPluginPackage?>(null) }
     var installed by remember(run.workspace) { mutableStateOf<List<InstalledAstraPlugin>>(emptyList()) }
@@ -37,6 +39,9 @@ internal fun Bench.pluginPackagePage() {
         val sample=pluginSdkSample()
         set("pluginManifest",sample.encode())
         preview=sample
+    }
+    button("Load isolated computation SDK example") {
+        val sample=pluginSandboxSample();set("pluginManifest",sample.encode());preview=sample
     }
     input("pluginDescription","Describe a plugin you want",1500,lines=3)
     task("Review API-generated plugin proposal",get("pluginDescription").isNotBlank() &&

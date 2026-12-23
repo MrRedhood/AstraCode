@@ -10,7 +10,7 @@ import java.math.BigDecimal
 
 internal enum class CustomParameterType { STRING,INTEGER,BOOLEAN }
 internal data class CustomParameter(val name:String,val type:CustomParameterType)
-internal val customOperations=setOf(ChatTool.READ,ChatTool.LIST,ChatTool.FIND,ChatTool.SEARCH,ChatTool.WEB,ChatTool.CREATE,ChatTool.WRITE)
+internal val customOperations=setOf(ChatTool.READ,ChatTool.LIST,ChatTool.FIND,ChatTool.SEARCH,ChatTool.WEB,ChatTool.CREATE,ChatTool.WRITE,ChatTool.SANDBOX)
 private val identifier=Regex("[A-Za-z][A-Za-z0-9_]{0,31}")
 private val placeholder=Regex("\\{\\{([A-Za-z][A-Za-z0-9_]{0,31})\\}\\}")
 
@@ -22,10 +22,14 @@ internal data class CustomToolDefinition(
         require(id.matches(identifier) && description.length in 1..180 && description.none{it.isISOControl()} &&
             cleaned(description)==description && fields.size<=8 && fields.map { it.name }.distinct().size==fields.size &&
             fields.all { it.name.matches(identifier) } && operation in customOperations)
-        require(inputTemplate.length<=1000 && replacementTemplate.length<=4000 &&
+        require(inputTemplate.length<=(if(operation==ChatTool.SANDBOX)4000 else 1000) && replacementTemplate.length<=4000 &&
             cleaned(inputTemplate)==inputTemplate && cleaned(replacementTemplate)==replacementTemplate &&
             '\u0000' !in inputTemplate && '\u0000' !in replacementTemplate)
         require(operation in setOf(ChatTool.CREATE,ChatTool.WRITE) || replacementTemplate.isEmpty()) { "Only create/write tools accept replacement text." }
+        if(operation==ChatTool.SANDBOX){
+            require(inputTemplate.isNotBlank()){"Provide bounded isolated JavaScript using typed args and return a string."}
+            return
+        }
         val declared=fields.map { it.name }.toSet()
         val templates=listOf(inputTemplate,replacementTemplate)
         val used=templates.flatMap { template -> placeholder.findAll(template).map { it.groupValues[1] }.toList() }.toSet()
@@ -40,17 +44,25 @@ internal data class CustomToolDefinition(
         @Suppress("UNCHECKED_CAST")
         val args=ContractJson(raw).parse() as? Map<String,Any?> ?: error("Arguments must be a JSON object.")
         require(args.keys==fields.map { it.name }.toSet()) { "Arguments must match the exact declared parameter names." }
-        val values=fields.associate { field ->
+        val typed=fields.associate { field ->
             val value=when(field.type) {
                 CustomParameterType.STRING -> (args[field.name] as? String ?: error("Expected a string parameter.")).also {
                     require(it.length<=1000 && it.none { c -> c.isISOControl() && c!='\n' && c!='\t' } && cleaned(it)==it) { "Parameter too long or contains protected data." }
                 }
                 CustomParameterType.INTEGER -> ((args[field.name] as? BigDecimal ?: error("Expected an integer parameter."))
-                    .longValueExact().also { require(it in -1_000_000_000L..1_000_000_000L) }).toString()
-                CustomParameterType.BOOLEAN -> (args[field.name] as? Boolean ?: error("Expected a boolean parameter.")).toString()
+                    .longValueExact().also { require(it in -1_000_000_000L..1_000_000_000L) })
+                CustomParameterType.BOOLEAN -> (args[field.name] as? Boolean ?: error("Expected a boolean parameter."))
             }
             field.name to value
         }
+        if(operation==ChatTool.SANDBOX){
+            val data=JSONObject().apply{typed.forEach{(name,value)->put(name,value)}}.toString()
+            val literal=JSONObject.quote(data).replace("\u2028","\\u2028").replace("\u2029","\\u2029")
+            val script="(function(){\"use strict\";const args=Object.freeze(JSON.parse("+literal+"));\n"+inputTemplate+"\n})()"
+            require(script.length<=6000 && cleaned(script)==script)
+            return requireNotNull(ToolCall.decode(JSONObject().put("name",operation.name).put("input",script).toString()))
+        }
+        val values=typed.mapValues{it.value.toString()}
         fun render(template:String)=placeholder.replace(template){ match -> values.getValue(match.groupValues[1]) }
         val input=render(inputTemplate);val replacement=render(replacementTemplate)
         require(input.length<=4000 && input.none{it.isISOControl()} && replacement.length<=8000 && cleaned(input)==input && cleaned(replacement)==replacement) {

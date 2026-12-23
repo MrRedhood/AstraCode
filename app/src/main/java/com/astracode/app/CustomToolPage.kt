@@ -8,7 +8,7 @@ import kotlinx.coroutines.*
 @Composable
 internal fun Bench.customToolPage() {
     SectionHeading("Workspace custom AI tools")
-    Note("Build a typed named action over supported existing tools, not executable plugins. A selected custom tool appears in CATALOG; AI calls AGENT with input custom:<id> and one exact JSON argument object. Every invocation shows the compiled action for fresh approval; the underlying enabled tool and permissions still apply. Plan mode and read-only comparison cannot execute custom actions. No shell interpolation or arbitrary code.")
+    Note("Build typed named project actions or isolated JavaScript computation using supported existing tools. A selected custom tool appears in CATALOG; AI calls AGENT with input custom:<id> and one exact JSON argument object. Every invocation shows the compiled action for fresh approval; the underlying enabled tool and permissions still apply. Plan mode and read-only comparison cannot execute custom actions. No shell interpolation, privileged/native execution or sandbox fallback.")
     val registry=run.shelf.customTools
     var stored by remember(run.workspace) { mutableStateOf<List<CustomToolDefinition>>(emptyList()) }
     var registryError by remember(run.workspace) { mutableStateOf(false) }
@@ -23,8 +23,11 @@ internal fun Bench.customToolPage() {
     input("customFields","Parameters: one name:TYPE per line",1000,lines=3)
     Note("Example: path:STRING. Supported types STRING, INTEGER, BOOLEAN. Up to eight fields; empty is valid for a fixed action.")
     choices(customOperations.map { it.name },get("customOperation").ifBlank { "READ" }) { set("customOperation",it) }
-    input("customInput","Input template · e.g. {{path}}",1000,lines=3)
     val op=ChatTool.valueOf(get("customOperation").ifBlank { "READ" })
+    if(op==ChatTool.SANDBOX){
+        Note("Isolated computation: use immutable typed args, for example return String(args.value); No files, network, DOM or shell.")
+        input("customInput","Sandbox JavaScript body",4000,lines=5)
+    }else input("customInput","Input template · e.g. {{path}}",1000,lines=3)
     if(op in setOf(ChatTool.CREATE,ChatTool.WRITE)) input("customReplacement","Replacement text template",4000,lines=4)
     input("customExample","Example arguments JSON · e.g. {\"path\":\"README.md\"}",6000,lines=3)
     fun definition()=CustomToolDefinition(get("customId"),get("customDescription"),parseCustomParameters(get("customFields")),

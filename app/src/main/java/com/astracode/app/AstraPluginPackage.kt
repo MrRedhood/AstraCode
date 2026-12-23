@@ -48,7 +48,7 @@ internal data class AstraPluginPackage(
     }
     fun encode():String {
         validate()
-        return JSONObject().put("format","astra-plugin-1").put("id",id).put("version",version.toString())
+        return JSONObject().put("format",if(tools.any{it.operation==ChatTool.SANDBOX})"astra-plugin-2" else "astra-plugin-1").put("id",id).put("version",version.toString())
             .put("description",description).put("dependencies",JSONObject(dependencies.toSortedMap()))
             .put("tools",JSONArray().apply { tools.forEach { put(JSONObject(it.encode())) } }).toString(2)
     }
@@ -57,7 +57,7 @@ internal data class AstraPluginPackage(
         fun decode(raw:String):AstraPluginPackage {
             require(raw.length<=20000 && cleaned(raw)==raw) { "Use a bounded plugin JSON without secrets." }
             val strict=ContractJson(raw).parse() as? Map<String,Any?> ?: error("Plugin must be a JSON object.")
-            require(strict.keys==setOf("format","id","version","description","dependencies","tools") && strict["format"]=="astra-plugin-1") {
+            require(strict.keys==setOf("format","id","version","description","dependencies","tools") && strict["format"] in setOf("astra-plugin-1","astra-plugin-2")) {
                 "Unsupported plugin SDK format or executable package."
             }
             val deps=strict["dependencies"] as? Map<String,Any?> ?: error("Dependencies must be an object.")
@@ -78,6 +78,7 @@ internal data class AstraPluginPackage(
                         CustomParameter(string(field["name"]),CustomParameterType.valueOf(string(field["type"])))
                     },ChatTool.valueOf(string(tool["operation"])),string(tool["inputTemplate"]),string(tool["replacementTemplate"]),false)
                 })
+            if(strict["format"]=="astra-plugin-1")require(manifest.tools.none{it.operation==ChatTool.SANDBOX}){"Sandbox computation requires plugin SDK format 2."}
             manifest.validate()
             return manifest
         }

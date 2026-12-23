@@ -41,5 +41,6 @@ import org.junit.runners.Suite
     DatabaseMigrationUiTest::class,
     ProjectTransferUiTest::class,
     ProductionTaskUiTest::class,
+    SandboxPluginEngineUiTest::class,
 )
 class AstraCodeInstrumentationTestSuite
