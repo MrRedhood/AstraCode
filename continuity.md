@@ -693,3 +693,5 @@ Milestone order requested: 0.13 original; 0.14 Runtime/Mind; 0.15 Swarm/Bridge; 
 ### Chat rendering lifecycle regression safeguard
 
 The API26 instrumentation run for `6d094380` observed Compose runtime slot-table disposal failure at the existing shell review tap test (no assertion failure). Short markdown now parses directly with remembered stable block keys, while large background parses remain bound to their exact source and cannot retain a stale clickable code-review control after message replacement. Added a replacement/review regression fixture; exact CI verification required.
+
+Visual editor lifecycle guard: collapsing the motion/design panels retains unsaved in-memory previews; orientation uses bounded saveable state (motion draft remains explicitly unapplied until reviewed file creation), animation playback stops when collapsed/recreated. Encrypted motion draft still requires the separate Save draft action; neither panel writes automatically.

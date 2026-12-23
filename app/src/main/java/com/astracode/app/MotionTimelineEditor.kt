@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -13,22 +15,27 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
+private val motionDraftSaver=listSaver<MotionDraft,String>(
+    save={ draft -> listOf(draft.name,draft.duration.toString(),draft.save().getValue("frames")) },
+    restore={ parts -> runCatching { MotionDraft.restore(mapOf("version" to "1","name" to parts[0],"duration" to parts[1],"frames" to parts[2])) }.getOrNull() })
+
 @Composable
 internal fun MotionTimelineEditor(run:DevelopmentRun,owner:CoroutineScope) {
-    var opened by remember(run.workspace) { mutableStateOf(false) }
-    ActionRow("Animation timeline","Create and play a project keyframe animation offline",{ opened=!opened })
-    if(!opened)return
-    var draft by remember(run.workspace) { mutableStateOf(MotionDraft()) }
-    var name by remember(run.workspace) { mutableStateOf("astra_motion") }
-    var module by remember(run.workspace) { mutableStateOf("app") }
-    var css by remember(run.workspace) { mutableStateOf(false) }
-    var current by remember(run.workspace) { mutableFloatStateOf(0f) }
-    var selected by remember(run.workspace) { mutableIntStateOf(0) }
+    var opened by rememberSaveable(run.workspace) { mutableStateOf(false) }
+    var draft by rememberSaveable(run.workspace,stateSaver=motionDraftSaver) { mutableStateOf(MotionDraft()) }
+    var name by rememberSaveable(run.workspace) { mutableStateOf("astra_motion") }
+    var module by rememberSaveable(run.workspace) { mutableStateOf("app") }
+    var css by rememberSaveable(run.workspace) { mutableStateOf(false) }
+    var current by rememberSaveable(run.workspace) { mutableStateOf(0f) }
+    var selected by rememberSaveable(run.workspace) { mutableStateOf(0) }
     var playing by remember(run.workspace) { mutableStateOf(false) }
-    var ready by remember(run.workspace) { mutableStateOf(false) }
-    var message by remember(run.workspace) { mutableStateOf("") }
+    var ready by rememberSaveable(run.workspace) { mutableStateOf(false) }
+    var message by rememberSaveable(run.workspace) { mutableStateOf("") }
+    ActionRow("Animation timeline","Create and play a project keyframe animation offline",{ opened=!opened;playing=false })
+    if(!opened)return
     val idle=run.loaded && !run.active && !run.pending && ready
     LaunchedEffect(run.workspace) {
+        if(ready)return@LaunchedEffect
         try {
             withContext(Dispatchers.IO) { MotionDraft.restore(run.records.read("visual-motion-draft")) }?.let {
                 draft=it;name=it.name

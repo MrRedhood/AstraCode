@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,22 +18,22 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun ProjectDesignSystemEditor(run:DevelopmentRun,owner:CoroutineScope) {
-    var open by remember(run.workspace) { mutableStateOf(false) }
+    var open by rememberSaveable(run.workspace) { mutableStateOf(false) }
+    val defaults=remember { DesignPalette() }
+    var primary by rememberSaveable(run.workspace) { mutableStateOf(defaults.primary) }
+    var onPrimary by rememberSaveable(run.workspace) { mutableStateOf(defaults.onPrimary) }
+    var bg by rememberSaveable(run.workspace) { mutableStateOf(defaults.background) }
+    var onBg by rememberSaveable(run.workspace) { mutableStateOf(defaults.onBackground) }
+    var radius by rememberSaveable(run.workspace) { mutableStateOf(defaults.corner) }
+    var spacing by rememberSaveable(run.workspace) { mutableStateOf(defaults.padding) }
+    var body by rememberSaveable(run.workspace) { mutableStateOf(defaults.body) }
+    var heading by rememberSaveable(run.workspace) { mutableStateOf(defaults.heading) }
+    var web by rememberSaveable(run.workspace) { mutableStateOf(false) }
+    var module by rememberSaveable(run.workspace) { mutableStateOf("app") }
+    var pkg by rememberSaveable(run.workspace) { mutableStateOf("") }
+    var status by rememberSaveable(run.workspace) { mutableStateOf("") }
     ActionRow("Project design system","Reusable colors, typography, spacing and components",{open=!open})
     if(!open)return
-    val defaults=remember { DesignPalette() }
-    var primary by remember(run.workspace) { mutableStateOf(defaults.primary) }
-    var onPrimary by remember(run.workspace) { mutableStateOf(defaults.onPrimary) }
-    var bg by remember(run.workspace) { mutableStateOf(defaults.background) }
-    var onBg by remember(run.workspace) { mutableStateOf(defaults.onBackground) }
-    var radius by remember(run.workspace) { mutableIntStateOf(defaults.corner) }
-    var spacing by remember(run.workspace) { mutableIntStateOf(defaults.padding) }
-    var body by remember(run.workspace) { mutableIntStateOf(defaults.body) }
-    var heading by remember(run.workspace) { mutableIntStateOf(defaults.heading) }
-    var web by remember(run.workspace) { mutableStateOf(false) }
-    var module by remember(run.workspace) { mutableStateOf("app") }
-    var pkg by remember(run.workspace) { mutableStateOf("") }
-    var status by remember(run.workspace) { mutableStateOf("") }
     val idle=run.loaded && !run.active && !run.pending
     @Composable fun field(value:String,label:String,change:(String)->Unit) {
         OutlinedTextField(value,{change(it.take(7))},label={Text(label)},singleLine=true,enabled=idle)
