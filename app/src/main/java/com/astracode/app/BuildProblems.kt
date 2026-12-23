@@ -30,6 +30,36 @@ internal data class SourceJump(val path: String, val line: Int, val column: Int?
     }
 }
 
+/** Local, deterministic guidance: never run a fix or claim a diagnosis from model prose. */
+internal fun diagnosticAdvice(message: String): String? {
+    val normalized = message.take(8_000).lowercase()
+    return when {
+        "nullpointerexception" in normalized ->
+            "Inspect the linked frame for an unexpectedly null value; verify initialization and nullable inputs before changing code."
+        "indexoutofboundsexception" in normalized || "arrayindexoutofboundsexception" in normalized ->
+            "Check the linked collection access against its current length and validate its input index."
+        "unresolved reference" in normalized || "cannot find symbol" in normalized ->
+            "Check the highlighted identifier, its import and the dependency that defines it."
+        "type mismatch" in normalized || "incompatible types" in normalized ->
+            "Compare the declared type with the supplied value; inspect the highlighted expression before changing it."
+        "expecting " in normalized || "syntax error" in normalized || "unexpected token" in normalized ->
+            "Inspect the highlighted token and preceding line for a missing delimiter or invalid syntax."
+        "duplicate class" in normalized || "duplicate symbol" in normalized ->
+            "Compare declared dependencies and duplicate source declarations before removing anything."
+        "could not resolve" in normalized || "could not find" in normalized && "dependency" in normalized ->
+            "Inspect dependency coordinates and repository availability; avoid changing versions until the cause is known."
+        "429" in normalized && ("http" in normalized || "rate limit" in normalized || "status code" in normalized) ->
+            "The service may be throttling requests. Wait before retrying; check provider or repository limits."
+        Regex("""(?:http(?: status)?|status code)\s*[:=]?\s*401\b""").containsMatchIn(normalized) || "unauthorized" in normalized || "invalid api key" in normalized ->
+            "Review the selected connection and its credential in Settings. Do not paste a key into chat."
+        Regex("""(?:http(?: status)?|status code)\s*[:=]?\s*403\b""").containsMatchIn(normalized) || "forbidden" in normalized || "permission denied" in normalized ->
+            "Check the selected workspace or provider permissions; do not disable security controls to proceed."
+        "timed out" in normalized || "timeout" in normalized || "unable to resolve host" in normalized ->
+            "Check connectivity and service availability. Retry only after confirming the previous operation did not complete."
+        else -> null
+    }
+}
+
 @Composable
 internal fun BuildProblems(diagnostics: List<BuildDiagnostic>, onOpen: (BuildDiagnostic) -> Unit) {
     if (diagnostics.isEmpty()) return
@@ -55,6 +85,8 @@ internal fun BuildProblems(diagnostics: List<BuildDiagnostic>, onOpen: (BuildDia
 @Composable
 private fun ProblemRow(issue: BuildDiagnostic, onOpen: (BuildDiagnostic) -> Unit) {
     val error = issue.severity == BuildDiagnosticSeverity.ERROR
+    val advice = remember(issue.message) { diagnosticAdvice(issue.message) }
+    var expanded by remember(issue) { mutableStateOf(false) }
     val location = issue.path + ":" + issue.line + (issue.column?.let { ":" + it } ?: "")
     Surface(onClick = { onOpen(issue) }, shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth().testTag("build-problem-" + location),
@@ -63,8 +95,12 @@ private fun ProblemRow(issue: BuildDiagnostic, onOpen: (BuildDiagnostic) -> Unit
             Text(issue.severity.name.lowercase().replaceFirstChar { it.uppercase() } + " · " + location,
                 color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(issue.message, maxLines = 3, overflow = TextOverflow.Ellipsis,
+            Text(issue.message, maxLines = if (expanded) 12 else 3, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium)
+            if (advice != null) {
+                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide suggested check" else "Suggested check") }
+                if (expanded) Text(advice, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

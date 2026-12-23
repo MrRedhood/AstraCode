@@ -7,7 +7,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.astracode.ui.theme.AstraCodeTheme
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
 import org.junit.Rule
@@ -15,8 +19,20 @@ import com.astracode.ui.screens.FileOrder
 import org.junit.Assert.*
 import org.junit.Test
 
-class AstraWorkspaceSettingsTest {
+class AstraWorkspaceSettingsUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun buildProblemGuidanceExpandsWithoutReplacingSourceNavigation() {
+        val problem = com.astracode.buildengine.BuildDiagnostic("src/One.kt", 4, 2,
+            com.astracode.buildengine.BuildDiagnosticSeverity.ERROR, "Unresolved reference: Widget", "fixture")
+        var opened: com.astracode.buildengine.BuildDiagnostic? = null
+        compose.setContent { AstraCodeTheme { androidx.compose.foundation.layout.Column { BuildProblems(listOf(problem)) { opened = it } } } }
+        compose.onNodeWithText("Suggested check").performClick()
+        compose.onNodeWithText("Check the highlighted identifier, its import and the dependency that defines it.").assertExists()
+        compose.runOnIdle { assertNull(opened) }
+        compose.onNodeWithTag("build-problem-src/One.kt:4:2").performClick()
+        compose.runOnIdle { assertEquals(problem, opened) }
+    }
 
     @Test fun switchingDesignPaletteDoesNotReplaceRememberedInput() {
         val design = mutableStateOf(ScreenDesign(DesignScreen.Editor))
@@ -29,6 +45,61 @@ class AstraWorkspaceSettingsTest {
         compose.onNodeWithTag("desktop-design-draft").performTextInput("Keep this draft")
         compose.runOnIdle { design.value = design.value.copy(palette = DesignPalette.HighContrast) }
         compose.onNodeWithTag("desktop-design-draft").assertTextEquals("Keep this draft")
+    }
+
+    @Test fun dialogSwitchAndReopenRestoreOnlyTheUnappliedPreview() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("astra-design-dialog-draft-test", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        var opened by mutableStateOf(true)
+        var store by mutableStateOf(AstraDesignStore(prefs, "dialog"))
+        compose.setContent {
+            AstraCodeTheme { if (opened) AstraUiDesigner(store) { opened = false } }
+        }
+        compose.onNodeWithText("Zoom in").performScrollTo().performClick()
+        compose.onNodeWithTag("design-screen-Chat").performScrollTo().performClick()
+        compose.onNodeWithTag("design-screen-Editor").performScrollTo().performClick()
+        compose.onNodeWithText("Text zoom: 105%").assertExists()
+        compose.onNodeWithTag("astra-designer-close").performClick()
+        compose.runOnIdle {
+            assertEquals(100, store[DesignScreen.Editor].zoom)
+            store = AstraDesignStore(prefs, "dialog")
+            opened = true
+        }
+        compose.onNodeWithText("Text zoom: 105%").assertExists()
+        compose.onNodeWithText("Discard preview").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertNull(store.draft(DesignScreen.Editor))
+            assertEquals(100, store[DesignScreen.Editor].zoom)
+        }
+        compose.onNodeWithTag("astra-designer-close").performClick()
+    }
+
+    @Test fun previewDraftRemainsSeparateFromActiveDesignAndUndo() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("astra-design-draft-test", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val screen = DesignScreen.Editor
+        val initial = ScreenDesign(screen)
+        val draft = initial.copy(zoom = 120)
+        val store = AstraDesignStore(prefs, "first")
+        store.saveDraft(draft)
+        val reopened = AstraDesignStore(prefs, "first")
+        assertEquals(initial, reopened[screen])
+        assertEquals(draft, reopened.draft(screen))
+        assertFalse(reopened.canUndo(screen))
+        assertNull(reopened.draft(DesignScreen.Chat))
+        assertNull(AstraDesignStore(prefs, "second").draft(screen))
+        reopened.discardDraft(screen)
+        assertNull(AstraDesignStore(prefs, "first").draft(screen))
+        reopened.saveDraft(draft)
+        reopened.apply(draft)
+        assertNull(AstraDesignStore(prefs, "first").draft(screen))
+        assertEquals(draft, AstraDesignStore(prefs, "first")[screen])
+        reopened.saveDraft(draft.copy(zoom = 125))
+        assertTrue(reopened.undo(screen))
+        assertEquals(initial, AstraDesignStore(prefs, "first")[screen])
+        assertNull(AstraDesignStore(prefs, "first").draft(screen))
     }
 
     @Test fun settingsAndDesignArePersistedAndScoped() {

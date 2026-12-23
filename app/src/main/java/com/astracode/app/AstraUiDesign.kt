@@ -115,19 +115,34 @@ internal class AstraDesignStore(private val preferences: SharedPreferences, priv
     operator fun get(screen: DesignScreen): ScreenDesign = active.getValue(screen)
     fun canUndo(screen: DesignScreen): Boolean = screen in previous
 
+    // Separate from the live layout and undo history. Only validated preview state is stored.
+    fun draft(screen: DesignScreen): ScreenDesign? =
+        read(key(screen) + ":draft", screen)?.takeIf { it != get(screen) }
+
+    fun saveDraft(design: ScreenDesign) {
+        val editor = preferences.edit()
+        if (design == get(design.screen)) editor.remove(key(design.screen) + ":draft")
+        else editor.putString(key(design.screen) + ":draft", design.encode())
+        editor.apply()
+    }
+
+    fun discardDraft(screen: DesignScreen) {
+        preferences.edit().remove(key(screen) + ":draft").apply()
+    }
+
     fun apply(design: ScreenDesign) {
         val screen = design.screen
         val before = get(screen)
-        if (before == design) return
+        if (before == design) { discardDraft(screen); return }
         preferences.edit().putString(key(screen), design.encode())
-            .putString(key(screen) + ":undo", before.encode()).apply()
+            .putString(key(screen) + ":undo", before.encode()).remove(key(screen) + ":draft").apply()
         previous[screen] = before
         active[screen] = design
     }
 
     fun undo(screen: DesignScreen): Boolean {
         val back = previous[screen] ?: return false
-        preferences.edit().putString(key(screen), back.encode()).remove(key(screen) + ":undo").apply()
+        preferences.edit().putString(key(screen), back.encode()).remove(key(screen) + ":undo").remove(key(screen) + ":draft").apply()
         active[screen] = back
         previous.remove(screen)
         return true

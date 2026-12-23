@@ -144,6 +144,8 @@ import com.astracode.connectors.AiSecretRedactor
 import com.astracode.connectors.AiStreamEvent
 import com.astracode.connectors.AiTokenUsage
 import com.astracode.connectors.AiAgentUsage
+import com.astracode.connectors.AiComparisonReply
+import com.astracode.connectors.AiContextReceipt
 import com.astracode.connectors.WorkspaceAiAssistant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -322,6 +324,9 @@ internal fun AiChatScreen(
     val robotAccessory = ui.mascotAccessory
     var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var contextReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatContextReceipt?>(null) }
+    var retainContextReceipt by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var receiptRetentionBusy by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var receiptRetentionError by remember(activeWorkspaceId) { mutableStateOf(false) }
     var comparisonReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatComparisonReceipt?>(null) }
     var showComparisonReview by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     val decisionMemory = remember(context, activeWorkspaceId) { ProjectDecisionMemory(context, activeWorkspaceId) }
@@ -386,16 +391,32 @@ internal fun AiChatScreen(
     var activityEvents by remember { mutableStateOf(emptyList<String>()) }
     var agentProgress by remember(activeWorkspaceId) { mutableStateOf(emptyList<ComparisonAgentProgress>()) }
     var usage by remember { mutableStateOf<AiTokenUsage?>(null) }
+    var voiceCapture by remember { mutableStateOf<ChatVoiceTarget?>(null) }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val spoken = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!spoken.isNullOrBlank()) updateDraft((draft.trimEnd() + " " + spoken).trimStart())
+        val target = voiceCapture
+        voiceCapture = null
+        if (result.resultCode == android.app.Activity.RESULT_OK &&
+            target?.matches(activeWorkspaceId,currentThread?.id,threadGeneration,!opening && !isSending) == true) {
+            val spoken = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                val combined = mergeVoiceDraft(draft,spoken)
+                if (combined == null) chatError = "Dictation is too long; your existing draft was kept."
+                else updateDraft(combined)
+            }
+        }
     }
     fun dictate() {
+        if (opening || isSending || voiceCapture != null) return
+        voiceCapture = ChatVoiceTarget(activeWorkspaceId,currentThread?.id,threadGeneration)
         runCatching {
             voice.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-        }.onFailure { chatError = "Install a speech recognizer to dictate messages." }
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE,true))
+        }.onFailure {
+            voiceCapture = null
+            chatError = "Install a speech recognizer to dictate messages."
+        }
     }
     val slashSuggestions = remember(draft) {
         val token = draft.takeIf { it.startsWith("/") && !it.contains('\n') }
@@ -907,6 +928,9 @@ internal fun AiChatScreen(
                     }
                 }
             } else comparison
+            val comparisonReplies = team.mapNotNull { worker ->
+                teamReplies[worker]?.let { AiComparisonReply(worker.role + " · " + worker.label, it) }
+            }
             val assistantMessage = withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
                     threadId = thread.id,
@@ -914,6 +938,10 @@ internal fun AiChatScreen(
                     content = response,
                     usage = usage,
                     agentUsage = comparedUsage.toList(),
+                    comparisonReplies = comparisonReplies,
+                    contextReceipt = AiContextReceipt(contextLayers.recent,contextLayers.decisions,contextLayers.architecture,contextLayers.archived,
+                        continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
+                        if (team.isEmpty()) prepared.size else 0, readOnly),
                     activity = completed.toList() + if (team.isEmpty()) emptyList() else agentProgress.map {
                         MessageActivity(ActivityKind.TASK, it.wireLine(),
                             succeeded = it.stage == ComparisonAgentStage.Replied, operationLabel = "Comparison agent")
@@ -934,15 +962,11 @@ internal fun AiChatScreen(
             contextReceipt = ChatContextReceipt(workspaceId, thread.id, assistantMessage.id, contextLayers,
                 continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
                 if (team.isEmpty()) prepared.size else 0, readOnly)
-            if (team.size >= 2) {
+            if (comparisonReplies.size >= 2) {
                 val excerpts = withContext(Dispatchers.Default) {
-                    team.mapNotNull { worker ->
-                        teamReplies[worker]?.let { reviewedComparisonReply(worker.role + " · " + worker.label, it) }
-                    }
+                    comparisonReplies.map { reviewedComparisonReply(it.label,it.response) }
                 }
-                comparisonReceipt = excerpts.takeIf { it.size >= 2 }?.let {
-                    ChatComparisonReceipt(workspaceId, thread.id, assistantMessage.id, it)
-                }
+                comparisonReceipt = ChatComparisonReceipt(workspaceId, thread.id, assistantMessage.id, excerpts)
             }
             typing.raw = assistantMessage.content
             typing.finalId = assistantMessage.id
@@ -1211,10 +1235,13 @@ internal fun AiChatScreen(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (activityStatus == "Request failed") AstraBot(Expression.Confused,Modifier.size(40.dp),accessory = robotAccessory)
-                        Text(message, color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f).heightIn(max = 96.dp)
-                                .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(10.dp))
+                        Column(Modifier.weight(1f).heightIn(max = 130.dp)
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(10.dp)) {
+                            Text(message, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
+                            if (activityStatus == "Request failed") diagnosticAdvice(message)?.let { advice ->
+                                Text("Suggested check: " + advice, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                         IconButton({ chatError = null }) { Icon(Icons.Filled.Close, "Dismiss chat notice") }
                     }
                 }
@@ -1305,6 +1332,48 @@ internal fun AiChatScreen(
 
     if (showDesigner) AstraUiDesigner(designs) { showDesigner = false }
     gate.pending?.let { androidx.compose.runtime.key(it) { ReviewTool(it) } }
+    LaunchedEffect(activeWorkspaceId, currentThread?.id, messages.lastOrNull()?.id) {
+        val workspace = activeWorkspaceId
+        val thread = currentThread?.id
+        if (thread == null) {
+            comparisonReceipt = null
+        } else {
+            val saved = try {
+                withContext(Dispatchers.IO) { conversationStore.latestComparisonReview(workspace,thread) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { null }
+            comparisonReceipt = saved?.let { review ->
+                val replies = withContext(Dispatchers.Default) {
+                    review.replies.map { reply ->
+                        val displayed = reviewedComparisonReply(reply.label,reply.response)
+                        displayed.copy(responseClipped = reply.clipped || displayed.responseClipped)
+                    }
+                }
+                ChatComparisonReceipt(workspace,thread,review.messageId,replies)
+            }
+        }
+    }
+    LaunchedEffect(activeWorkspaceId) {
+        retainContextReceipt = try {
+            withContext(Dispatchers.IO) { conversationStore.keepsContextReceipts(activeWorkspaceId) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { receiptRetentionError = true; false }
+    }
+    LaunchedEffect(activeWorkspaceId,currentThread?.id,messages.lastOrNull()?.id,retainContextReceipt) {
+        if (!retainContextReceipt) return@LaunchedEffect
+        val thread = currentThread?.id ?: return@LaunchedEffect
+        val workspace = activeWorkspaceId
+        val saved = try { withContext(Dispatchers.IO) { conversationStore.latestContextReceipt(workspace,thread) } }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { receiptRetentionError = true; null }
+        if (saved != null) {
+            val data = saved.receipt
+            contextReceipt = ChatContextReceipt(workspace,thread,saved.messageId,
+                ChatContextLayers(data.recent,data.decisions,data.architecture,data.archived),
+                data.followUp,data.textFiles,data.mediaFiles,data.planOnly)
+        }
+    }
     val visibleComparison = comparisonReceipt?.takeIf { review ->
         review.workspaceId == activeWorkspaceId && review.threadId == currentThread?.id &&
             messages.any { it.id == review.replyId }
@@ -1429,6 +1498,26 @@ internal fun AiChatScreen(
             title = { Text("Chat context") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Keep last context receipt", style = MaterialTheme.typography.titleSmall)
+                            Text("Optional. Saves the latest redacted, bounded historical receipt per chat in this workspace, even if memory settings change. Turning off deletes all saved receipts.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = retainContextReceipt, enabled = !receiptRetentionBusy, onCheckedChange = { enabled ->
+                            receiptRetentionBusy = true
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { conversationStore.setContextReceipts(activeWorkspaceId,enabled) }
+                                    retainContextReceipt = enabled
+                                    receiptRetentionError = false
+                                    if (!enabled) contextReceipt = null
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                catch (_: Exception) { receiptRetentionError = true }
+                                finally { receiptRetentionBusy = false }
+                            }
+                        }, modifier = Modifier.testTag("keep-context-receipt"))
+                    }
+                    if (receiptRetentionError) Note("Saved context receipt settings could not be updated or loaded.")
                     if (receipt == null) Text("Send a message in this chat to inspect its context.")
                     else {
                         Text("Context AstraCode prepared for the latest completed turn. Provider formatting can differ. The current request, attachment contents, tool results and skill instructions are not shown.")
@@ -1688,6 +1777,18 @@ private fun HistoryDrawer(
 
         }
     }
+}
+
+/** Activity results never follow a later conversation or workspace selection. */
+internal data class ChatVoiceTarget(val workspace: String,val thread: String?,val generation: Int) {
+    fun matches(activeWorkspace: String,activeThread: String?,activeGeneration: Int,ready: Boolean): Boolean =
+        ready && workspace == activeWorkspace && thread == activeThread && generation == activeGeneration
+}
+
+internal fun mergeVoiceDraft(existing: String,spoken: String): String? {
+    if (existing.length > 30_000 || spoken.length > 30_000) return null
+    val combined = (existing.trimEnd() + " " + spoken).trimStart()
+    return combined.takeIf { it.length <= 30_000 }
 }
 
 private fun AiConversationMessage.displayText() =

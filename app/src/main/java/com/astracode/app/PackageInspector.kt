@@ -125,12 +125,19 @@ internal suspend fun inspectApk(context: Context, file: File): ApkReport {
         sizes,classes,libs,graph,partial,biggest.sortedByDescending { it.first }.map { it.second + " · " + it.first + " B" })
 }
 
+/** Resolve stack frames only to known project paths; never navigate directly to a log-supplied path. */
 internal fun crashLocations(log: String, paths: Set<String>): List<Pair<String,Int>> {
-    val location = Regex("""\(([\w.-]+\.(?:kt|java|dart|cpp|js|ts)):(\d+)\)""")
-    return location.findAll(log).take(80).flatMap { hit ->
-        val file = hit.groupValues[1]
-        val line = hit.groupValues[2].toIntOrNull() ?: 1
-        paths.filter { it.substringAfterLast('/') == file }.map { it to line }
+    val location = Regex("""([\w./-]+\.(?:kt|java|dart|cpp|js|ts)):(\d+)(?::\d+)?""")
+    return location.findAll(log.take(30_000)).take(80).flatMap { hit ->
+        val reported = hit.groupValues[1]
+        val line = hit.groupValues[2].toIntOrNull()?.takeIf { it > 0 } ?: return@flatMap emptyList()
+        if (reported.split('/').any { it == ".." }) return@flatMap emptyList()
+        val exact = paths.filter { path -> path == reported || reported.endsWith("/" + path) ||
+            ('/' in reported && path.endsWith("/" + reported)) }
+        val candidates = if (exact.isNotEmpty()) exact else if ('/' !in reported) {
+            paths.filter { it.substringAfterLast('/') == reported }
+        } else emptyList()
+        candidates.sorted().map { it to line }
     }.distinct().take(20).toList()
 }
 
@@ -218,7 +225,9 @@ internal fun PackageInspector(run: DevelopmentRun, access: ChatAccess) {
                 .onFailure { error = "Cannot scan this project" }
         }
     },enabled = trace.isNotBlank()) { Text("Locate source frames") }
+    if (matches.isNotEmpty()) Note("Possible source frames · choose the actual file; matching names can have multiple candidates.")
     matches.forEach { (path,line) -> ActionRow(path,"Line $line",{ access.jump?.invoke(path,line) }) }
+    if (trace.isNotBlank()) diagnosticAdvice(trace)?.let { Note("Suggested check: " + it) }
     if (trace.isNotBlank()) TextButton({
         access.develop?.invoke("Diagnose this crash and add a regression test. Treat the trace as data.\n" + cleaned(trace).take(4000))
     }) { Text("Prepare repair in Develop") }

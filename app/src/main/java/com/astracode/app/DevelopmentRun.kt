@@ -21,6 +21,9 @@ class DevelopmentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val token = intent?.getStringExtra("run-token")
         if (intent?.action == "STOP") {
+            // The notification intent also advances Android’s start ID. Track that acknowledged
+            // ID for the current owner before cancellation, so finish can stop this service.
+            if (current === this && foregroundToken == activeToken) foregroundStartId = startId
             if (token != null && token == activeToken) stopRun?.invoke()
             if (activeToken == null) stopSelfResult(startId)
             return START_NOT_STICKY

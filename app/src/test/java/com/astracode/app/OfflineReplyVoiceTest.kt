@@ -2,9 +2,23 @@ package com.astracode.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class OfflineReplyVoiceTest {
+    @Test fun speechResultCannotFollowAWorkspaceThreadOrNewDraftGeneration() {
+        val target = ChatVoiceTarget("project","thread",3)
+        assertTrue(target.matches("project","thread",3,true))
+        assertFalse(target.matches("other","thread",3,true))
+        assertFalse(target.matches("project","another",3,true))
+        assertFalse(target.matches("project","thread",4,true))
+        assertFalse(target.matches("project","thread",3,false))
+        assertFalse(ChatVoiceTarget("project",null,3).matches("project",null,4,true))
+        assertEquals("typed dictated",mergeVoiceDraft("typed","dictated"))
+        assertNull(mergeVoiceDraft("x".repeat(30_000),"additional"))
+    }
+
     @Test fun leavesCodeAndDestinationLinksOutOfReadAloud() {
         val fence = "```"
         assertEquals("Ready Code omitted. Read Docs.", speechReplyText(

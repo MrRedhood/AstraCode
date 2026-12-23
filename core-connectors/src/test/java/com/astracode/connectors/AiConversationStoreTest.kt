@@ -77,6 +77,66 @@ class AiConversationStoreTest {
         assertFalse(store.usageReport("primary").contains("Comparison agents"))
     }
 
+    @Test fun contextReceiptRetentionIsOptInScopedAndErasedOnDisable() {
+        val one = store.createThread("one")
+        val receipt = AiContextReceipt("Recent", "Decision", "Architecture", "Older", null, 1, 0, true)
+        store.appendMessage(one.id,AiConversationRole.ASSISTANT,"Not retained",contextReceipt = receipt)
+        assertNull(store.latestContextReceipt("one",one.id))
+        assertFalse(store.keepsContextReceipts("one"))
+        store.setContextReceipts("one",true)
+        assertTrue(store.keepsContextReceipts("one"))
+        val result = store.appendMessage(one.id,AiConversationRole.ASSISTANT,"Retained",contextReceipt = receipt)
+        store.close()
+        store = AiConversationStore(context)
+        assertEquals(AiSavedContextReceipt(result.id,receipt),store.latestContextReceipt("one",one.id))
+        assertNull(store.latestContextReceipt("two",one.id))
+        val fork = store.forkThread("one",one.id,result.id)
+        assertNull(store.latestContextReceipt("one",fork.id))
+        assertFalse(store.keepsContextReceipts("two"))
+        store.setContextReceipts("one",false)
+        assertNull(store.latestContextReceipt("one",one.id))
+        assertEquals(0,store.readableDatabase.rawQuery("SELECT count(*) FROM context_receipts",null).use { it.moveToFirst(); it.getInt(0) })
+        store.setContextReceipts("one",true)
+        assertNull(store.latestContextReceipt("one",one.id))
+        store.appendMessage(one.id,AiConversationRole.ASSISTANT,"New receipt",contextReceipt=receipt)
+        store.deleteThread(one.id)
+        assertEquals(0,store.readableDatabase.rawQuery("SELECT count(*) FROM context_receipts",null).use { it.moveToFirst(); it.getInt(0) })
+    }
+
+    @Test fun latestComparisonPreviewIsScopedRetainedAndNotReplayable() {
+        val thread = store.createThread("one")
+        val options = listOf(AiComparisonReply("Design", "Use a compact toolbar"),
+            AiComparisonReply("Review", "Compare accessibility"))
+        store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"Old comparison",comparisonReplies = options)
+        val newest = store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"New comparison",comparisonReplies = options)
+        store.close()
+        store = AiConversationStore(context)
+        assertEquals(AiComparisonReview(newest.id,options),store.latestComparisonReview("one",thread.id))
+        assertNull(store.latestComparisonReview("two",thread.id))
+        val branch = store.forkThread("one",thread.id,newest.id)
+        assertNull(store.latestComparisonReview("one",branch.id))
+        assertEquals(1,store.readableDatabase.rawQuery("SELECT count(*) FROM comparison_reviews",null).use { it.moveToFirst(); it.getInt(0) })
+        store.deleteThread(thread.id)
+        assertNull(store.latestComparisonReview("one",thread.id))
+        assertEquals(0,store.readableDatabase.rawQuery("SELECT count(*) FROM comparison_reviews",null).use { it.moveToFirst(); it.getInt(0) })
+    }
+
+    @Test fun versionTenMigrationPreservesTranscriptBeforeAddingComparisonPreviewTable() {
+        val old = store.createThread("migration-ten")
+        store.appendMessage(old.id,AiConversationRole.USER,"Existing note")
+        store.writableDatabase.execSQL("DROP TABLE comparison_reviews")
+        store.writableDatabase.execSQL("DROP TABLE context_receipts")
+        store.writableDatabase.execSQL("DROP TABLE workspace_context_receipts")
+        store.writableDatabase.version = 10
+        store.close()
+        store = AiConversationStore(context)
+        assertEquals(11,store.readableDatabase.version)
+        assertEquals("Existing note",store.loadMessages(old.id).single().content)
+        assertNull(store.latestComparisonReview("migration-ten",old.id))
+        assertFalse(store.keepsContextReceipts("migration-ten"))
+        assertNull(store.latestContextReceipt("migration-ten",old.id))
+    }
+
     @Test fun versionEightConversationsOpenWithoutLosingMessagesWhenUsageTableIsAdded() {
         val thread = store.createThread("migration")
         store.appendMessage(thread.id,AiConversationRole.USER,"Preserve this")
@@ -125,7 +185,7 @@ class AiConversationStoreTest {
         store.writableDatabase.version = 9
         store.close()
         store = AiConversationStore(context)
-        assertEquals(10,store.readableDatabase.version)
+        assertEquals(11,store.readableDatabase.version)
         assertFalse(store.keepsOlderUserExcerpts("migration-nine"))
         assertEquals("Existing note",store.loadMessages(old.id).single().content)
     }
@@ -383,7 +443,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(10, store.readableDatabase.version)
+        assertEquals(11, store.readableDatabase.version)
         assertEquals(original,store.loadMessages(thread.id).single())
         val usage = AiTokenUsage(inputTokens = 41L,outputTokens = 23L)
         store.writableDatabase.execSQL("UPDATE messages SET input_tokens=41, output_tokens=23")
@@ -436,7 +496,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(10, store.readableDatabase.version)
+        assertEquals(11, store.readableDatabase.version)
         assertEquals(original, store.loadMessages(thread.id).single())
         assertEquals("old", store.getThread(thread.id)?.workspaceId)
         assertNull(AiRecovery(store).load("old"))

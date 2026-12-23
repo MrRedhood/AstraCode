@@ -19,6 +19,23 @@ import java.util.UUID
 class DevelopmentUiTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
 
+    @Test fun staleForegroundOwnerCannotFinishNewerDevelopmentTask() {
+        val first = UUID.randomUUID().toString()
+        val second = UUID.randomUUID().toString()
+        assertTrue(DevelopmentService.begin(first) {})
+        try {
+            assertFalse(DevelopmentService.begin(second) {})
+            DevelopmentService.finish(first)
+            assertTrue(DevelopmentService.begin(second) {})
+            DevelopmentService.finish(first)
+            assertNotNull(DevelopmentService.stopRun)
+        } finally {
+            DevelopmentService.finish(first)
+            DevelopmentService.finish(second)
+        }
+        assertNull(DevelopmentService.stopRun)
+    }
+
     @Test fun workflowSkipsBlockedChildrenAndKeepsIndependentChecks() {
         val root = Files.createTempDirectory(context.cacheDir.toPath(),"workflow").toFile()
         try {

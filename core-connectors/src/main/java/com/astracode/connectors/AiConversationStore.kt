@@ -50,6 +50,16 @@ data class AiAgentUsage(
     val metered: AiTokenUsage?, val estimatedInputTokens: Long,
 )
 
+/** Redacted, clipped proposal preview attached to its existing assistant message. */
+data class AiComparisonReply(val label: String, val response: String, val clipped: Boolean = false)
+data class AiComparisonReview(val messageId: Long, val replies: List<AiComparisonReply>)
+
+data class AiContextReceipt(
+    val recent: String, val decisions: String, val architecture: String, val archived: String,
+    val followUp: String?, val textFiles: Int, val mediaFiles: Int, val planOnly: Boolean,
+)
+data class AiSavedContextReceipt(val messageId: Long, val receipt: AiContextReceipt)
+
 data class AiWorkspaceTask(val id: String, val body: String, val completed: Boolean)
 
 /**
@@ -117,6 +127,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         createWorkspaceTasks(db)
         createAgentUsage(db)
         createPrunedUserMemory(db)
+        createComparisonReviews(db)
     }
 
     private fun createForks(db: SQLiteDatabase) {
@@ -245,6 +256,113 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    private fun createComparisonReviews(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS comparison_reviews (
+            message_id INTEGER PRIMARY KEY NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+            replies TEXT NOT NULL
+        )""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS workspace_context_receipts (
+            workspace_id TEXT PRIMARY KEY NOT NULL
+        )""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS context_receipts (
+            message_id INTEGER PRIMARY KEY NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+            receipt TEXT NOT NULL
+        )""")
+    }
+
+    private fun keepsContextReceipts(db: SQLiteDatabase, workspaceId: String): Boolean =
+        db.rawQuery("SELECT 1 FROM workspace_context_receipts WHERE workspace_id=?",arrayOf(workspaceId))
+            .use { it.moveToFirst() }
+
+    fun keepsContextReceipts(workspaceId: String): Boolean {
+        validateWorkspaceId(workspaceId)
+        return keepsContextReceipts(readableDatabase,workspaceId)
+    }
+
+    fun setContextReceipts(workspaceId: String, enabled: Boolean) {
+        validateWorkspaceId(workspaceId)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (enabled) db.insertWithOnConflict("workspace_context_receipts",null,ContentValues().apply {
+                put("workspace_id",workspaceId)
+            },SQLiteDatabase.CONFLICT_IGNORE)
+            else {
+                db.delete("workspace_context_receipts","workspace_id=?",arrayOf(workspaceId))
+                db.delete("context_receipts","message_id IN (SELECT m.id FROM messages m JOIN conversations c ON c.id=m.thread_id WHERE c.workspace_id=?)",arrayOf(workspaceId))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    private fun saveContextReceipt(db: SQLiteDatabase, threadId: String, messageId: Long, receipt: AiContextReceipt) {
+        fun safe(value: String) = AiSecretRedactor.redact(value).content.take(32_000)
+        val json = JSONObject().put("recent",safe(receipt.recent)).put("decisions",safe(receipt.decisions))
+            .put("architecture",safe(receipt.architecture)).put("archived",safe(receipt.archived))
+            .put("followUp",receipt.followUp?.let(::safe) ?: JSONObject.NULL)
+            .put("textFiles",receipt.textFiles.coerceIn(0,100)).put("mediaFiles",receipt.mediaFiles.coerceIn(0,100))
+            .put("planOnly",receipt.planOnly)
+        db.delete("context_receipts","message_id IN (SELECT id FROM messages WHERE thread_id=?)",arrayOf(threadId))
+        db.insertOrThrow("context_receipts",null,ContentValues().apply { put("message_id",messageId); put("receipt",json.toString()) })
+    }
+
+    fun latestContextReceipt(workspaceId: String, threadId: String): AiSavedContextReceipt? {
+        validateWorkspaceId(workspaceId)
+        return readableDatabase.rawQuery("""
+            SELECT r.message_id,r.receipt FROM context_receipts r JOIN messages m ON m.id=r.message_id
+            JOIN conversations c ON c.id=m.thread_id JOIN workspace_context_receipts w ON w.workspace_id=c.workspace_id
+            WHERE c.workspace_id=? AND c.id=? AND m.role='assistant' ORDER BY m.created_at DESC,m.id DESC LIMIT 1
+        """.trimIndent(),arrayOf(workspaceId,threadId)).use { rows ->
+            if (!rows.moveToFirst()) return@use null
+            runCatching {
+                val json = JSONObject(rows.getString(1))
+                fun safe(key: String) = AiSecretRedactor.redact(json.getString(key)).content.take(32_000)
+                AiSavedContextReceipt(rows.getLong(0),AiContextReceipt(safe("recent"),safe("decisions"),
+                    safe("architecture"),safe("archived"),if (json.isNull("followUp")) null else safe("followUp"),
+                    json.getInt("textFiles"),json.getInt("mediaFiles"),json.getBoolean("planOnly")))
+            }.getOrNull()
+        }
+    }
+
+    private fun saveComparisonReview(db: SQLiteDatabase, threadId: String, messageId: Long, replies: List<AiComparisonReply>) {
+        if (replies.size < 2) return
+        val json = JSONArray()
+        replies.take(8).forEach { reply ->
+            val content = AiSecretRedactor.redact(reply.response).content
+            json.put(JSONObject()
+                .put("label", AiSecretRedactor.redact(reply.label.take(1024)).content.filterNot(Char::isISOControl).take(150))
+                .put("response", content.take(18_000))
+                .put("clipped", reply.clipped || content.length > 18_000))
+        }
+        // Retain only the latest comparison preview per conversation; full replies remain in the transcript.
+        db.delete("comparison_reviews","message_id IN (SELECT id FROM messages WHERE thread_id = ?)",arrayOf(threadId))
+        db.insertOrThrow("comparison_reviews",null,ContentValues().apply {
+            put("message_id",messageId)
+            put("replies",json.toString())
+        })
+    }
+
+    fun latestComparisonReview(workspaceId: String, threadId: String): AiComparisonReview? {
+        validateWorkspaceId(workspaceId)
+        return readableDatabase.rawQuery("""
+            SELECT r.message_id,r.replies FROM comparison_reviews r
+            JOIN messages m ON m.id=r.message_id JOIN conversations c ON c.id=m.thread_id
+            WHERE c.workspace_id=? AND c.id=? AND m.role='assistant'
+            ORDER BY m.created_at DESC,m.id DESC LIMIT 1
+        """.trimIndent(),arrayOf(workspaceId,threadId)).use { rows ->
+            if (!rows.moveToFirst()) return@use null
+            runCatching {
+                val data = JSONArray(rows.getString(1))
+                require(data.length() in 2..8)
+                AiComparisonReview(rows.getLong(0), List(data.length()) { index ->
+                    val item = data.getJSONObject(index)
+                    AiComparisonReply(AiSecretRedactor.redact(item.getString("label")).content.take(150),
+                        AiSecretRedactor.redact(item.getString("response")).content.take(18_000),item.getBoolean("clipped"))
+                })
+            }.getOrNull()
+        }
+    }
+
     private fun createPrunedUserMemory(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE IF NOT EXISTS workspace_user_memory (
             workspace_id TEXT PRIMARY KEY NOT NULL
@@ -322,7 +440,9 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..9 && newVersion == 10)
+        require(oldVersion in 1..10 && newVersion == 11)
+        createComparisonReviews(db)
+        if (oldVersion == 10) return
         createPrunedUserMemory(db)
         if (oldVersion == 9) return
         createAgentUsage(db)
@@ -574,6 +694,8 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         activity: List<MessageActivity> = emptyList(),
         usage: AiTokenUsage? = null,
         agentUsage: List<AiAgentUsage> = emptyList(),
+        comparisonReplies: List<AiComparisonReply> = emptyList(),
+        contextReceipt: AiContextReceipt? = null,
     ): AiConversationMessage {
         require(content.isNotBlank()) { "Conversation messages cannot be empty" }
         require(content.length <= MAX_MESSAGE_CHARS) { "Conversation message is too large" }
@@ -603,6 +725,9 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             }
             id = db.insertOrThrow("messages", null, values)
             if (role == AiConversationRole.ASSISTANT && agentUsage.isNotEmpty()) saveAgentUsage(db,id,agentUsage)
+            if (role == AiConversationRole.ASSISTANT && comparisonReplies.size >= 2) saveComparisonReview(db,threadId,id,comparisonReplies)
+            if (role == AiConversationRole.ASSISTANT && contextReceipt != null && keepsContextReceipts(db,threadBeforeInsert.workspaceId))
+                saveContextReceipt(db,threadId,id,contextReceipt)
             if (activity.size > PAGE_SIZE) writeActivity(db, id, activity)
             val title = if (
                 role == AiConversationRole.USER &&
@@ -875,7 +1000,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "astracode_ai_conversations.db"
-        const val DATABASE_VERSION = 10
+        const val DATABASE_VERSION = 11
         const val PAGED = "pages"
         const val PAGE_SIZE = 80
         const val DEFAULT_TITLE = "New conversation"

@@ -18,15 +18,20 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
-    var screen by remember { mutableStateOf(DesignScreen.Editor) }
-    var preview by remember(screen) { mutableStateOf(store[screen]) }
-    var request by remember(screen) { mutableStateOf("") }
-    var json by remember(screen) { mutableStateOf("") }
-    var showJson by remember { mutableStateOf(false) }
-    var message by remember(screen) { mutableStateOf("") }
+    var screen by remember(store) { mutableStateOf(DesignScreen.Editor) }
+    var preview by remember(store, screen) { mutableStateOf(store.draft(screen) ?: store[screen]) }
+    var request by remember(store, screen) { mutableStateOf("") }
+    var json by remember(store, screen) { mutableStateOf("") }
+    var showJson by remember(store) { mutableStateOf(false) }
+    var message by remember(store, screen) { mutableStateOf(if (store.draft(screen) != null) "Unapplied preview restored." else "") }
+    fun updatePreview(next: ScreenDesign) {
+        if (next.screen != screen) return
+        store.saveDraft(next)
+        preview = next
+    }
     fun applyProposal(change: () -> ScreenDesign) {
         runCatching(change).onSuccess {
-            preview = it
+            updatePreview(it)
             message = "Preview updated. Apply to change the selected screen."
         }.onFailure { message = it.message ?: "Unsupported design." }
     }
@@ -46,21 +51,21 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Text zoom: ${preview.zoom}%", Modifier.weight(1f))
-                TextButton(onClick = { preview = preview.copy(zoom = (preview.zoom - 5).coerceAtLeast(80)) },
+                TextButton(onClick = { updatePreview(preview.copy(zoom = (preview.zoom - 5).coerceAtLeast(80))) },
                     enabled = preview.zoom > 80) { Text("Zoom out") }
-                TextButton(onClick = { preview = preview.copy(zoom = (preview.zoom + 5).coerceAtMost(125)) },
+                TextButton(onClick = { updatePreview(preview.copy(zoom = (preview.zoom + 5).coerceAtMost(125))) },
                     enabled = preview.zoom < 125) { Text("Zoom in") }
             }
             Text("Android text scaling is preserved. Touch targets don’t shrink.", style = MaterialTheme.typography.bodySmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 DesignPalette.entries.forEach { tone ->
-                    FilterChip(selected = preview.palette == tone, onClick = { preview = preview.copy(palette = tone) },
+                    FilterChip(selected = preview.palette == tone, onClick = { updatePreview(preview.copy(palette = tone)) },
                         label = { Text(if (tone == DesignPalette.HighContrast) "High contrast" else tone.name) })
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 DesignSpacing.entries.forEach { option ->
-                    FilterChip(selected = preview.spacing == option, onClick = { preview = preview.copy(spacing = option) },
+                    FilterChip(selected = preview.spacing == option, onClick = { updatePreview(preview.copy(spacing = option)) },
                         label = { Text(option.name) })
                 }
             }
@@ -72,13 +77,13 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                     val originalLabel = displayed.screen.controls.getValue(id)
                     if (id !in displayed.screen.essential) Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = id !in displayed.hidden, onCheckedChange = { visible ->
-                            if (preview.screen == displayed.screen) preview = preview.visible(id, visible)
+                            if (preview.screen == displayed.screen) updatePreview(preview.visible(id, visible))
                         },
                             modifier = Modifier.testTag("design-visible-" + id))
                         Text((if (id in displayed.hidden) "Hidden: " else "Visible: ") + originalLabel)
                     }
                     Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val onMove by rememberUpdatedState<(Int) -> Unit>({ distance -> if (preview.screen == displayed.screen) preview = preview.move(id, distance) })
+                        val onMove by rememberUpdatedState<(Int) -> Unit>({ distance -> if (preview.screen == displayed.screen) updatePreview(preview.move(id, distance)) })
                         var dragging by remember { mutableStateOf(false) }
                         Text(if (dragging) "↕" else "≡", Modifier.sizeIn(minWidth=40.dp,minHeight=48.dp)
                             .semantics { contentDescription = "Drag " + originalLabel }
@@ -94,7 +99,7 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                             }.testTag("design-drag-" + id), style = MaterialTheme.typography.titleLarge)
                         OutlinedTextField(displayed.labels[id].orEmpty(), { label ->
                             if (preview.screen == displayed.screen) runCatching { preview.relabel(id, label.take(24)) }
-                                .onSuccess { preview = it }.onFailure { message = "Use a short, plain label." }
+                                .onSuccess { updatePreview(it) }.onFailure { message = "Use a short, plain label." }
                         }, placeholder = { Text(originalLabel) }, singleLine = true,
                             modifier = Modifier.weight(1f).testTag("design-label-" + id))
                         TextButton(onClick = { onMove(-1) }, enabled = index > 0, modifier = Modifier
@@ -128,9 +133,14 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
             if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("astra-designer-status"))
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 TextButton(onClick = {
-                    preview = ScreenDesign(screen)
+                    updatePreview(ScreenDesign(screen))
                     message = "Default layout previewed. Apply to reset this screen."
                 }) { Text("Reset preview") }
+                TextButton(onClick = {
+                    store.discardDraft(screen)
+                    preview = store[screen]
+                    message = "Unapplied preview discarded."
+                }, enabled = preview != store[screen]) { Text("Discard preview") }
 
             }
         }

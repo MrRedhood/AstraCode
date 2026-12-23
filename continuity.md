@@ -366,10 +366,10 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 23 | Chat checkpoints | Implemented | Explicit paired chat-and-source snapshot in private projects. Review each changed source path and optional Recovery moves. Restore through a checked transaction; a durable pairing journal can finish a verified branch after app shutdown. The original chat remains unchanged. |
 | 24 | Branching conversations | Implemented | Local chat message menu forks the selected prefix transactionally in the same workspace; keeps origin metadata and avoids replaying actions or charging duplicate usage. Project files are unchanged. |
 | 25 | Multi-model chat rooms | Partial | Independent model team replies and optional user-approved consensus review share a chat; not a persistent model-to-model room. |
-| 26 | AI response comparison | Partial | Chat can inspect the latest completed model comparison side by side with independent scrollable replies and complete proposed diff blocks, using no added model call. It does not execute proposed patches or tests, and does not persist the comparison preview. |
+| 26 | AI response comparison | Partial | Chat can inspect the latest completed model comparison side by side with independent scrollable replies and complete proposed diff blocks, using no added model call. The latest review persists as bounded redacted previews scoped to the owning conversation and is erased with the original message. It does not execute proposed patches or tests. |
 | 27 | Chat-to-task conversion | Implemented | Save as project task persists redacted message text per workspace; list, toggle completion, remove, or add to a draft. Nothing executes automatically. |
-| 28 | Intelligent error cards | Partial | BuildProblems.kt and ChatPanels.kt expose bounded error details; no unified stack trace navigation. |
-| 29 | Context inspector | Partial | AstraBot actions shows the last completed turn’s distinct recent/older-chat, project decisions and architecture layers, scoped to the current workspace and conversation. Attachment metadata and plan-only instructions are identified; provider wire formatting, raw inputs and persistent receipts are out of scope. |
+| 28 | Intelligent error cards | Implemented | BuildProblems provides bounded source-linked diagnostics and expandable local suggested checks for known error categories. Failed Chat requests show matching safe provider/network checks. PackageInspector imports/pastes stack traces, shows matching known workspace frame links with ambiguity preserved and local classified suggestions, and can draft a repair for review. Unknown formats remain unsupported; no automatic fixes. |
+| 29 | Context inspector | Partial | AstraBot actions shows the last completed turn’s distinct recent/older-chat, project decisions and architecture layers, scoped to the current workspace and conversation. Attachment metadata and plan-only instructions are identified. Explicit opt-in stores the latest bounded redacted historical receipt per chat; disable retention to erase workspace receipts. Provider wire formatting and raw attachment/skill contents are excluded. |
 | 30 | Token and cost dashboard | Partial | Workspace Resources & usage shows model/provider and saved comparison-agent usage, distinguishing estimated input, reported output and priced requests. Missions, other agents and failed unsaved turns still lack durable coverage. |
 | 31 | Project-wide symbol index | Partial | ProjectLens.kt indexes bounded sources and navigates exact saved Java/Kotlin/JS/TS token occurrences, distinguishing imports and known declarations; no scope-resolved indexing. |
 | 32 | Intelligent code completion | Partial | CodeCompletion.kt provides editor suggestions; no full language-server parity. |
@@ -500,7 +500,7 @@ Status labels are summarized in this document’s feature ledger. This map expla
 25. **Multi-model chat rooms** (Partial): Chat → Team/Compare answers. Use two to four independent model routes in one turn; no persistent freely conversing AI room.
 26. **AI response comparison** (Partial): After Team/Compare answers produces at least two replies, choose AstraBot actions → Review model comparison. Compare independent responses or proposed diff blocks side by side. The comparison does not run tests or apply patches.
 27. **Chat-to-task conversion** (Implemented): Chat message menu → Save as project task. Open AstraBot → Project tasks to reopen or draft a saved item.
-28. **Intelligent error cards** (Partial): Build and test exposes compiler problems and source jumps. Chat notices show errors; broader typed suggested-fix cards remain incomplete.
+28. **Intelligent error cards** (Implemented): Build and test exposes compiler problems, source jumps and expandable Suggested check guidance. Failed Chat requests show local guidance for recognized connection or permission errors. Analyze → APK & AAB inspector → Crash localization imports/pastes trace, locates candidate source frames and suggests checks without automatically modifying source.
 29. **Context inspector** (Partial): Chat → AstraBot → Inspect chat context after a completed turn. See separate recent/older chat, project decisions and project architecture layers with attachment counts; not raw prompt/provider logs.
 30. **Token and cost dashboard** (Partial): Project health & dependencies → Resources & usage. Read provider/model and saved comparison-agent costs where known; absent prices are not billed totals.
 31. **Project-wide symbol index** (Partial): Workbench → Project map → Scan project and compatibility. Pick a symbol, open References, and tap a saved source match to jump. Java, Kotlin and JavaScript/TypeScript matches are lexical, not scope-resolved.
@@ -551,3 +551,140 @@ Manual and opt-in daily maintenance scans now keep up to 12 encrypted workspace 
 Mission completion wording and artifact export only claim verification when actual build/test and target-required evidence exists. Historical or incomplete state without that evidence is labeled for review, not animated as a success.
 
 Phone builds, Mission bundles and selected APK previews now all verify complete bounded ZIP payloads and mandatory metadata before accepting them. Bundle validation requires both the nonempty manifest and BundleConfig.pb. This does not replace Android signing/trust checks. A requested matching-device UI journey cannot be satisfied by a launch-only result.
+
+
+## Expanded roadmap (features 61–140)
+
+The additional requested work is tracked independently of the original 60 items above. This is a scope and source inventory, not a claim that every system exists. Partial means an existing bounded route or component covers only part of the stated capability. Open means no verified implementation was found. Device/provider/remote service verification is tracked separately from code availability. Android permissions, kernel and architecture limits, data handling, explicit provider approval and dependency provenance remain mandatory; no quota, security or release-publication bypass.
+
+### 0.14 — AstraRuntime
+
+| # | Feature | Status | Evidence, entry point and remaining scope |
+|---:|---|---|---|
+| 61 | Universal Runtime Manager | Partial | Tools → Toolchains / PhoneRuntime package groups install and inspect compatible Android-hosted runtimes; no unified version lifecycle for every language. |
+| 62 | Isolated Linux Environments | Partial | Agent setup supports explicitly installed Debian through proot-distro; isolation is userspace, not a kernel security sandbox, and device testing is pending. |
+| 63 | Virtual Development Desktop | Open | ExtensionHost can open code-server; no verified graphical Linux desktop/session transport. |
+| 64 | Environment Snapshots | Open | Encrypted source snapshots exist; full runtime filesystem/configuration snapshot and compatible restore are not implemented. |
+| 65 | Automatic Runtime Selection | Partial | Develop profiles and hybridBuild probe requirements and choose configured compatible local/remote routes with review; broader runtime matching remains. |
+| 66 | Dependency Sharing | Partial | Existing Gradle/Termux caches reuse compatible downloads; no explicit cross-project dependency pool with verified compatibility. |
+| 67 | Environment Portability | Partial | Build profiles and build records describe commands/tool versions; no reproducible environment bundle import/export. |
+| 68 | Native Binary Compatibility Scanner | Open | PackageInspector examines APK structure; no verified ELF/native executable ABI scanner against device. |
+| 69 | Adaptive Resource Allocation | Partial | DevelopmentRun checks low memory and battery, comparison parallelism adapts under battery saver; no proactive allocation across workloads. |
+| 70 | Offline Development Packs | Open | Toolchains install network packages; no validated downloadable complete offline package bundle. |
+
+### 0.14 — AstraMind
+
+| # | Feature | Status | Evidence, entry point and remaining scope |
+|---:|---|---|---|
+| 71 | Intelligent Model Router | Partial | ProjectAutomation chooses configured workers from approved roles; no full complexity/capability/cost router. |
+| 72 | Model Failover | Partial | Bounded retry and configured worker selection exist; no automatic cross-provider failover with explicit authorization and redacted data boundary. |
+| 73 | AI Context Graph | Partial | ProjectLens, architecture memory, project decisions and context layers expose related facts; no maintained typed requirement/error/test graph. |
+| 74 | Adaptive Reasoning Budget | Partial | DevelopmentRun/Mission budgets enforce model calls, tokens and time; no task-difficulty allocator. |
+| 75 | AI Strategy Library | Partial | AgentWorkbench templates and verified repair lessons reuse scoped workflows; richer strategy evidence/versioning remains. |
+| 76 | Project-Specific AI Rules | Partial | Project decisions are stored and separately shared; no explicit typed coding/testing/architecture rule enforcement. |
+| 77 | AI Learning from Corrections | Partial | Project decisions and repair lessons are reviewable; no dedicated confirmed correction store and retrieval. |
+| 78 | Semantic Code Search | Partial | ProjectLens/discover and symbol occurrences search lexical names and links; no semantic embedding/functionality search. |
+| 79 | Predictive Impact Analysis | Partial | Project map Impact shows dependency links of selected files; not a verified predictive breakage or test selector. |
+| 80 | AI Requirement Validator | Partial | Mission has acceptance criteria and actual build/test/device evidence coverage; no structured requirement-by-requirement implementation verification. |
+
+### 0.15 — AstraSwarm
+
+| # | Feature | Status | Evidence, entry point and remaining scope |
+|---:|---|---|---|
+| 81 | Dynamic Agent Teams | Partial | Chat comparisons and Mission infer approved specialist roles from assigned paths; dynamic team assembly is bounded to configured workers. |
+| 82 | Agent-to-Agent Negotiation | Partial | Workbench debate compares authorized peer proposals with a judge; no general conflict negotiation or edit arbitration. |
+| 83 | Independent Review Agents | Partial | AgentWorkbench and ProjectAutomation use separate reviewed worker/model requests; no guaranteed distinct author/reviewer in all workflows. |
+| 84 | Agent Skill Discovery | Partial | Selected workspace skills catalog and capability registry enforce availability; no automatic task-to-skill ranking. |
+| 85 | Cross-Device Agents | Open | Configured remote build worker is not a remote agent transport with device identity and delegated tool scope. |
+| 86 | Agent Performance Ranking | Partial | Benchmarks and WorkerResult actual outcomes/duration are recorded; no durable evidence-only ranking across tasks. |
+| 87 | Agent Simulation | Partial | Workflow graph previews dependencies and manual approval steps; no dry-run operation simulator across tool schemas. |
+| 88 | Human Intervention Queue | Partial | ToolGate, recovery cards and pending source review surface decisions; no durable multi-workflow intervention queue. |
+| 89 | Agent Budget Controller | Partial | Mission token/command/time limits and comparison concurrency work; per-agent monetary budget and global queue accounting remain. |
+| 90 | Continuous Integration Agents | Open | Local build diagnostics and repair exist; no authorized repository CI event ingestion and unattended investigation. |
+
+### 0.15 — AstraBridge
+
+| # | Feature | Status | Evidence, entry point and remaining scope |
+|---:|---|---|---|
+| 91 | Full MCP Client | Open | No verified general MCP discovery/transport/schema/approval client integration. |
+| 92 | MCP Server | Open | No externally exposed authenticated MCP server; must not expose local workspace tools without per-resource authorization. |
+| 93 | ACP Integration | Open | Configured CLI routes are not a verified Agent Client Protocol adapter. |
+| 94 | Universal Plugin SDK | Partial | ExtensionShelf and declarative snippet generator install bounded editor contributions; no native plugin SDK/API. |
+| 95 | Plugin Dependency Manager | Open | Existing extension selection/import does not resolve plugin dependency DAG or version compatibility. |
+| 96 | Plugin Sandbox | Partial | SnippetSandbox constrains supported declarative snippets; executable third-party plugins are not isolated. |
+| 97 | Webhook Engine | Open | No verified authenticated external event intake or replay-resistant workflow triggering. |
+| 98 | External API Automation | Partial | Workbench service API flows review target and request sequence before actual HTTP requests; no broad external workflow connectors. |
+| 99 | Custom AI Tool Builder | Partial | Agent recipes compose known tools and validated snippets; no user-defined schema-to-executor registration with full scoped permissions. |
+| 100 | Plugin Marketplace | Partial | Exchange imports/exports/searches supported contributions; no general verified marketplace updating and plugin risk review. |
+
+### 0.16 — AstraCanvas
+
+| # | Feature | Status | Evidence, entry point and remaining scope |
+|---:|---|---|---|
+| 101 | Visual Compose Designer | Partial | VisualStudio can inspect supported layouts and LayoutDesigner generates XML; no verified editable native Compose component builder. |
+| 102 | Flutter Visual Designer | Open | No supported visual Flutter widget editor with live rendering. |
+| 103 | React Visual Designer | Open | No verified visual React component construction/synchronization. |
+| 104 | Bidirectional Code Synchronization | Partial | XML visual drafts and guarded source saves exist; no reverse round-trip for supported source trees without loss. |
+| 105 | Design System Generator | Partial | AstraUiDesigner controls app preferences and Release/Visual tools draft resources; no reusable project typography/color/component generator. |
+| 106 | Figma Integration | Open | No authorized Figma design/image transport with explicit token and scope. |
+| 107 | Responsive Layout Simulator | Partial | WorkspacePreview and static layout model preview exist; no verified phone/tablet/foldable parameterized simulator. |
+| 108 | Animation Timeline Editor | Partial | AstraBot idle sequences can be authored and previewed offline; no general project UI animation timeline exporter. |
+| 109 | AI Asset Generator Integration | Open | Image attachments/vision review exist; no verified external asset generation integration and consent. |
+| 110 | Accessibility Simulator | Partial | ProjectLens static label/touch/contrast inspection and UI text scaling exist; no screen-reader simulation or actual runtime accessibility tree audit. |
+
+### 0.17 — AstraCloud
+
+| # | Feature | Status | Evidence, entry point and remaining scope |
+|---:|---|---|---|
+| 111 | Remote Development Workspaces | Partial | BuildProfiles supports reviewed trusted SSH/container builds of selected files; no full remote workspace editor/session. |
+| 112 | Cross-Device Synchronization | Partial | WorkspaceSync links private and external SAF paths, Git transfer exists; cross-device project/settings/progress reconciliation remains. |
+| 113 | Distributed Build Workers | Partial | One configured reviewed trusted build worker runs compatible scripts and returns a requested artifact; no multi-worker scheduling. |
+| 114 | Remote Android Emulator | Open | ADB inspection supports authorized devices but no verified remote emulator provisioning/display/input session. |
+| 115 | Peer-to-Peer Project Transfer | Partial | Workspace archives and Git transfers move source via explicit share/import; no authenticated peer-to-peer transport. |
+| 116 | Real-Time Collaborative Editing | Open | Existing local editor and linked storage sync do not offer concurrent multi-user edit reconciliation. |
+| 117 | Remote Terminal Sessions | Partial | Termux/external and configured SSH commands work within their supported scopes; no reconnectable remote terminal protocol. |
+| 118 | Encrypted Project Backup | Partial | ProjectRecords and paired checkpoints store encrypted scoped source/recovery data; no full project backup bundle restore. |
+| 119 | Hybrid Execution Scheduler | Partial | BuildProfiles.hybridBuild probes local requirements and can use authorized worker after review; no durable scheduler across projects/devices. |
+| 120 | Development Session Handoff | Partial | Mission and chat/source checkpoints resume locally; no portable authenticated cross-device session transfer. |
+
+### 0.18 — AstraShield
+
+| # | Feature | Status | Evidence, entry point and remaining scope |
+|---:|---|---|---|
+| 121 | Static Security Analysis | Partial | ProjectLens import checks, ProjectAutomation review, source health scan report known risk patterns; no dedicated rule/evidence engine. |
+| 122 | Dependency Vulnerability Monitoring | Partial | ProjectChecks can explicitly query OSV after showing package names; no authorized periodic dependency/advisory monitor. |
+| 123 | Secret Scanner | Partial | AiSecretRedactor and source exclusion prevent common credential leakage; no dedicated bounded local source scan with redacted findings. |
+| 124 | Software Bill of Materials | Partial | ProjectChecks lists direct literal dependencies; no standard machine-readable SBOM inventory with declared limits. |
+| 125 | License Compatibility Checker | Open | No verified dependency license inventory and potential policy-conflict checks. |
+| 126 | Transactional AI Changes | Implemented | ProjectHistory applyRevisions/recoverTransaction journals reviewed coordinated source edits and interrupted recovery; paired chat/source checkpoints use these guarded transactions. External effects are not rolled back. |
+| 127 | Build Provenance | Partial | BuildProfiles buildRecord stores source hashes, command/tool versions and artifact fingerprints; no standard signed provenance across all build paths. |
+| 128 | AI Tool Injection Defense | Partial | ChatProtocol strict tool parsing, scoped permission gates and external-result untrusted treatment exist; no dedicated suspicious external instruction detection/labeling. |
+| 129 | Project Integrity Monitor | Partial | Stale revision checks, source snapshots and hash safeguards detect conflicting edits; no opt-in important-file baseline monitoring. |
+| 130 | Automatic Regression Bisector | Open | Read-only Git graph exists; no reproducible failure bisect in isolated reviewed checkout/worktree. |
+
+### 0.19 — AstraDeploy
+
+| # | Feature | Status | Evidence, entry point and remaining scope |
+|---:|---|---|---|
+| 131 | Deployment Pipeline Designer | Partial | WorkflowGraphDesigner real manual agent DAG and reviewed actions; no deployment-specific environment/target pipeline. |
+| 132 | Google Play Integration | Partial | ReleasePanel/Desk validate signing artifacts, draft and export listing, link Play Console; no authenticated Play publishing/testing API integration. |
+| 133 | Backend Deployment | Partial | ServicePanel generates local Flask starter/deployment files and supports reviewed service/API requests; no verified deployed backend workflow. |
+| 134 | Database Migration Manager | Partial | SQLite inspection and generated backend schema exist; no reviewed, reversible database migration lifecycle. |
+| 135 | Environment Configuration | Partial | Build profiles and per-toolchain environment options exist; no protected dev/staging/prod configuration and secret-reference store. |
+| 136 | Feature Flag Manager | Open | No project-scoped supported app feature flag storage/access integration; AstraCode UI settings are not client app flags. |
+| 137 | Crash Reporting Integration | Partial | DeviceInspection/logcat offers local diagnostic logs; no authenticated production crash service retrieval and triage. |
+| 138 | Automated Release Rollback | Open | No verified external deployment rollback; local project/source restore does not undo distribution. |
+| 139 | API Contract Testing | Partial | ApiExplorer and reviewed API request sequences check methods/status; no full saved schema compatibility and client/server test evidence. |
+| 140 | Production Feedback Loop | Open | Local tasks and development review exist; no authenticated production issue ingestion linked to development tasks. |
+
+### Flagship integration systems and release sequence
+
+| Flagship | Status | Evidence and remaining scope |
+|---|---|---|
+| Astra Time Machine | Partial | Encrypted source slots, paired chat/source checkpoints, transcript forks, project recovery records and history exist. Need complete recoverable configuration/progress coverage and explicit separation of irreversible external effects. |
+| Astra Autonomous Mode | Partial | Mission supports persisted goal, bounded worker graph, review, build/test evidence, correction/repair and recovery within supported local/approved routes. Need stronger interruption/limits handling, independent review guarantees and authorized remote worker parity. |
+| Astra AI Operating Layer | Partial | Chat tools, local agents, Workbench and Mission share many permission checks and source transaction primitives. Need unified typed capability/recovery/event APIs across Runtime/Mind/Swarm/Bridge/Canvas/Cloud/Shield/Deploy. |
+| Astra Digital Twin | Partial | Local architecture and dependency map, symbol occurrences, project decisions, test/build health and mission graph exist. Need unified typed requirement/schema/screen/error/test graph with incremental updates and evidence-based change impact. |
+| Astra Unlimited Workflow | Partial | Existing local workflows, queues and scoped providers have budgets, retries and context compression. Need authorized provider scheduling/failover, deduplication and supported provider caching with transparent usage; never evade provider quotas or access restrictions. |
+
+Milestone order requested: 0.13 original; 0.14 Runtime/Mind; 0.15 Swarm/Bridge; 0.16 Canvas; 0.17 Cloud; 0.18 Shield; 0.19 Deploy; 0.20 Time Machine/Digital Twin; 1.0 stable integrated. A version label is not proof of functional completeness. Do not advertise or publish a completed release until the actual feature acceptance and regression gates are satisfied. Optional remote/provider flows require authorized configured infrastructure; local/offline operation remains available wherever supported.
