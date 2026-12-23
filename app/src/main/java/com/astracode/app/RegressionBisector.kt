@@ -40,41 +40,9 @@ trap 'cleanup || printf "ASTRA_BISECT:CLEANUP_REQUIRED\n"' EXIT
 trap 'exit 130' INT TERM
 probe() {
   local sha="${'$'}1" code=0
-  git -c core.hooksPath=/dev/null -C "${' --detach "${'$'}tree" "${'$'}sha" >/dev/null 2>&1 || return 3
+  git -c core.hooksPath=/dev/null -C "${'$'}repo" worktree add --detach "${'$'}tree" "${'$'}sha" >/dev/null 2>&1 || return 3
   (cd "${'$'}tree" && timeout -k 5s 60s sh -c "${'$'}test_command") >/dev/null 2>&1 || code=${'$'}?
   git -C "${'$'}repo" worktree remove --force "${'$'}tree" >/dev/null 2>&1 || return 3
-  printf 'ASTRA_BISECT:RESULT:%s:%s\n' "${'$'}sha" "${'$'}code"
-  [ "${'$'}code" -eq 0 ] && return 0
-  [ "${'$'}code" -eq 1 ] && return 1
-  return 3
-}
-expect() {
-  local want="${'$'}1" sha="${'$'}2" got=0
-  probe "${'$'}sha" || got=${'$'}?
-  if [ "${'$'}got" -ne "${'$'}want" ]; then printf 'ASTRA_BISECT:INDETERMINATE:endpoint or retest mismatch\n'; exit 2; fi
-}
-expect 0 "${'$'}good"
-expect 1 "${'$'}bad"
-lo=0
-hi=${'$'}limit
-while [ "${'$'}((hi-lo))" -gt 1 ]; do
-  mid="${'$'}(((lo+hi)/2))"
-  code=0
-  probe "${'$'}{chain[mid]}" || code=${'$'}?
-  case "${'$'}code" in
-    0) hi=${'$'}mid ;;
-    1) lo=${'$'}mid ;;
-    *) printf 'ASTRA_BISECT:INDETERMINATE:unexpected exit or timeout\n'; exit 2 ;;
-  esac
-done
-# Repeat the adjacent actual candidates from completely fresh detached worktrees.
-expect 0 "${'$'}{chain[hi]}"
-expect 1 "${'$'}{chain[lo]}"
-printf 'ASTRA_BISECT:CANDIDATE:%s:%s\n' "${'$'}{chain[lo]}" "${'$'}{chain[hi]}"
-}repo" worktree add --detach "${'$'}tree" "${'$'}sha" >/dev/null 2>&1 || return 3
-  (cd "${'$'}tree" && timeout 60s sh -c "${'$'}test_command") >"${'$'}scratch/test.log" 2>&1 || code=${'$'}?
-  git -C "${'$'}repo" worktree remove --force "${'$'}tree" >/dev/null 2>&1 || return 3
-  rm -f -- "${'$'}scratch/test.log"
   printf 'ASTRA_BISECT:RESULT:%s:%s\n' "${'$'}sha" "${'$'}code"
   [ "${'$'}code" -eq 0 ] && return 0
   [ "${'$'}code" -eq 1 ] && return 1
