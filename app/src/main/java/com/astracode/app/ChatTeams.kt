@@ -52,12 +52,13 @@ internal fun teamChoices(preferences: SharedPreferences, active: ChatRoute): Lis
 @Composable
 internal fun ChatTeamPicker(
     prefs: SharedPreferences, route: ChatRoute, selected: List<ChatAgent>, manage: (() -> Unit)?,
-    requestSynthesis: Boolean, onSelect: (List<ChatAgent>, Boolean) -> Unit, onDismiss: () -> Unit,
+    requestSynthesis: Boolean, rememberRoom: Boolean = false, onSelect: (List<ChatAgent>, Boolean, Boolean) -> Unit, onDismiss: () -> Unit,
 ) {
     val external = PhoneRuntime.granted(androidx.compose.ui.platform.LocalContext.current)
     val choices = remember(route, external) { teamChoices(prefs, route).filter { external || it.route.cli == null } }
     val canSynthesize = route.cli == null && route.web == null && route.model.isNotBlank()
     var synthesize by remember(route) { mutableStateOf(requestSynthesis && canSynthesize) }
+    var saveRoom by remember { mutableStateOf(rememberRoom) }
     var pending by remember {
         mutableStateOf(if (selected.isEmpty()) choices.take(configuredWorkers(prefs).size) else selected)
     }
@@ -87,13 +88,19 @@ internal fun ChatTeamPicker(
                     }
                     if (synthesize) Note("After comparing, review what would be sent to the current API model. It is a separate request and may cost tokens.")
                 }
+                val apiTeam = pending.size in 2..4 && pending.all { it.route.cli == null && it.route.web == null }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = saveRoom && apiTeam,enabled=apiTeam) { saveRoom=it },verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(saveRoom && apiTeam,null,enabled=apiTeam)
+                    Text("Remember API team in this conversation")
+                }
+                if (saveRoom && apiTeam) Note("Reopening this room restores exact configured members only. Each explicit Send may call all members and cost tokens. Changed routes must be reviewed again.")
                 if (external) Note("External CLI agents run with their Termux account and tools. AstraCode does not sandbox that environment.")
                 if (manage != null) TextButton(manage) { Text("Manage team") }
             }
         },
-        confirmButton = { TextButton({ onSelect(pending,synthesize && canSynthesize) }, enabled = pending.size in 2..4) { Text("Use team") } },
+        confirmButton = { TextButton({ onSelect(pending,synthesize && canSynthesize,saveRoom && pending.all { it.route.cli == null && it.route.web == null }) }, enabled = pending.size in 2..4) { Text("Use team") } },
         dismissButton = {
-            if (selected.isNotEmpty()) TextButton({ onSelect(emptyList(),false) }) { Text("Use one model") }
+            if (selected.isNotEmpty()) TextButton({ onSelect(emptyList(),false,false) }) { Text("Use one model") }
             else TextButton(onDismiss) { Text("Cancel") }
         })
 }

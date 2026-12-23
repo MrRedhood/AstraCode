@@ -28,6 +28,9 @@ internal fun speechReplyText(message: String): String {
         .let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
 }
 
+internal fun shouldReadVoiceConversation(enabled: Boolean,foreground: Boolean,armedThread: String?,replyThread: String?,dictating: Boolean): Boolean =
+    enabled && foreground && !dictating && armedThread != null && armedThread == replyThread
+
 internal data class OfflineVoiceStatus(val reading: Boolean = false, val message: String = "")
 
 /** Calls only installed, local voices and is owned by the visible chat conversation. */

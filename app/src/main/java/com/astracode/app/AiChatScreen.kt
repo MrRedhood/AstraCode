@@ -294,6 +294,10 @@ internal fun AiChatScreen(
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var workers by remember(activeWorkspaceId) { mutableStateOf(emptyList<ChatAgent>()) }
     var offerSynthesis by remember(activeWorkspaceId) { mutableStateOf(false) }
+    val roomTeams = remember(context,activeWorkspaceId) { ChatRoomTeamMemory(context,activeWorkspaceId) }
+    var rememberRoomTeam by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var savingRoom by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var roomNeedsReview by remember(activeWorkspaceId) { mutableStateOf(false) }
     val compare = workers.isNotEmpty()
     var showTeam by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<AiConversationMessage?>(null) }
@@ -306,11 +310,22 @@ internal fun AiChatScreen(
 
     var currentThread by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
     var voiceStatus by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(OfflineVoiceStatus()) }
+    var voiceConversation by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var voiceConversationThread by remember(activeWorkspaceId) { mutableStateOf<String?>(null) }
+    var queuedVoice by remember(activeWorkspaceId) { mutableStateOf<AiConversationMessage?>(null) }
+    var voiceDictating by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var voiceForeground by remember(activeWorkspaceId) { mutableStateOf(context.voiceReplyLifecycle()?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false) }
     val offlineVoice = remember(context, activeWorkspaceId, currentThread?.id) { OfflineReplyVoice(context) { voiceStatus = it } }
     DisposableEffect(offlineVoice, context) {
         val lifecycle = context.voiceReplyLifecycle()
         val stopWhenHidden = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) offlineVoice.stop()
+            if (event == Lifecycle.Event.ON_START) voiceForeground = true
+            if (event == Lifecycle.Event.ON_STOP) {
+                voiceForeground = false
+                queuedVoice = null
+                offlineVoice.stop()
+                if (!voiceDictating) voiceConversation = false
+            }
         }
         lifecycle?.addObserver(stopWhenHidden)
         onDispose {
@@ -338,6 +353,9 @@ internal fun AiChatScreen(
     var showPairedCheckpoints by remember(activeWorkspaceId) { mutableStateOf(false) }
     val architectureMemory = remember(context,activeWorkspaceId) { ProjectArchitectureMemory(context,activeWorkspaceId) }
     var showProjectDecisions by remember(activeWorkspaceId) { mutableStateOf(false) }
+    val correctionMemory = remember(context,activeWorkspaceId) { ProjectCorrectionMemory(context,activeWorkspaceId) }
+    var includeCorrections by remember(activeWorkspaceId) { mutableStateOf(preferences.getBoolean(correctionShareKey(activeWorkspaceId),false)) }
+    var showProjectCorrections by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showWorkspaceTasks by remember(activeWorkspaceId) { mutableStateOf(false) }
     var taskRevision by remember(activeWorkspaceId) { mutableStateOf(0) }
     val memory = remember(activeWorkspaceId, currentThread?.id) { currentThread?.let { ThreadMemory(it.id) } }
@@ -396,6 +414,7 @@ internal fun AiChatScreen(
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val target = voiceCapture
         voiceCapture = null
+        voiceDictating = false
         if (result.resultCode == android.app.Activity.RESULT_OK &&
             target?.matches(activeWorkspaceId,currentThread?.id,threadGeneration,!opening && !isSending) == true) {
             val spoken = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -409,6 +428,8 @@ internal fun AiChatScreen(
     fun dictate() {
         if (opening || isSending || voiceCapture != null) return
         voiceCapture = ChatVoiceTarget(activeWorkspaceId,currentThread?.id,threadGeneration)
+        voiceDictating = true
+        offlineVoice.stop()
         runCatching {
             voice.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -416,6 +437,7 @@ internal fun AiChatScreen(
                 .putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE,true))
         }.onFailure {
             voiceCapture = null
+            voiceDictating = false
             chatError = "Install a speech recognizer to dictate messages."
         }
     }
@@ -431,11 +453,14 @@ internal fun AiChatScreen(
 
     suspend fun openThread(thread: AiConversationThread) {
         if (isSending) return
+        voiceConversation = false
+        queuedVoice = null
+        offlineVoice.stop()
         threadGeneration++
         val generation = threadGeneration
         opening = true
-        val loaded = try {
-            withContext(Dispatchers.IO) { conversationStore.loadMessages(thread.id) }
+        val (loaded,savedRoom) = try {
+            withContext(Dispatchers.IO) { conversationStore.loadMessages(thread.id) to (if (preferences.getBoolean(roomTeamEnabledKey(thread.id),false)) runCatching { roomTeams.read(thread.id) }.getOrNull() else null) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -447,7 +472,11 @@ internal fun AiChatScreen(
         if (isSending || generation != threadGeneration) return
         drafts.select(thread.id)
         route = ChatRoute.read(preferences, thread.id)
-        workers = emptyList()
+        val restoredRoom = savedRoom?.resolve(teamChoices(preferences,route))
+        workers = restoredRoom.orEmpty()
+        rememberRoomTeam = restoredRoom != null
+        roomNeedsReview = preferences.getBoolean(roomTeamEnabledKey(thread.id),false) && restoredRoom == null
+        offerSynthesis = restoredRoom != null && savedRoom?.synthesis == true
         usage = null
         activityEvents = emptyList()
         agentProgress = emptyList()
@@ -456,7 +485,7 @@ internal fun AiChatScreen(
         contextReceipt = null
         messages = loaded
         typing.reset(); streamedText = ""
-        chatError = null
+        chatError = if (roomNeedsReview) "Saved room team configuration changed. Review the team before sending." else null
         preferences.edit().putString("active_ai_thread_" + activeWorkspaceId, thread.id).apply()
         drawerState.close()
     }
@@ -500,6 +529,9 @@ internal fun AiChatScreen(
 
     fun createNewConversation() {
         if (isSending) return
+        voiceConversation = false
+        queuedVoice = null
+        offlineVoice.stop()
         threadGeneration++
         opening = false
         if (currentThread == null) {
@@ -508,6 +540,9 @@ internal fun AiChatScreen(
         }
         drafts.select(null)
         currentThread = null
+        rememberRoomTeam = false
+        roomNeedsReview = false
+        offerSynthesis = false
         contextReceipt = null
         messages = emptyList()
         typing.reset(); streamedText = ""
@@ -650,7 +685,14 @@ internal fun AiChatScreen(
         val model = selected.model
         val local = selected.cli
         val readOnly = planning
+        if (savingRoom) { chatError = "Wait for the room team settings to save."; return }
+        if (roomNeedsReview) { chatError = "Review the saved room team or choose one model before sending."; showTeam = true; return }
         val team = if (compare) workers else emptyList()
+        if (team.isNotEmpty() && !teamChoices(preferences,selected).containsAll(team)) {
+            chatError = "Team configuration changed. Review the model team before sending."
+            showTeam = true
+            return
+        }
         val synthesize = offerSynthesis && team.isNotEmpty() && !readOnly
         if (readOnly && (if (team.isEmpty()) local != null else team.any { it.route.cli != null })) {
             chatError = "Choose an API model for Plan mode. External CLI tools manage their own permissions."
@@ -684,6 +726,8 @@ internal fun AiChatScreen(
         val actualModel = if (team.isEmpty()) selected.modelLabel else team.joinToString { it.role }.take(200)
         val workspaceId = activeWorkspaceId
         val agentLedger = latestAccess?.agentLedger
+        queuedVoice = null
+        offlineVoice.stop()
         isSending = true
         chatError = null
         typing.reset(); streamedText = ""
@@ -731,7 +775,12 @@ internal fun AiChatScreen(
                 drafts.attachments[thread.id] = attached
             }
             drafts.select(thread.id)
+            if (voiceConversation && voiceConversationThread == null && currentThread == null) voiceConversationThread = thread.id
             currentThread = thread
+            if (rememberRoomTeam && team.isNotEmpty() && !preferences.getBoolean(roomTeamEnabledKey(thread.id),false)) withContext(Dispatchers.IO) {
+                roomTeams.save(thread.id,team,offerSynthesis)
+                check(preferences.edit().putBoolean(roomTeamEnabledKey(thread.id),true).commit()) { "Could not activate saved room team." }
+            }
             selected.persist(preferences, thread.id)
             preferences.edit().putString("active_ai_thread_" + workspaceId, thread.id).apply()
             val retry = messages.lastOrNull()?.takeIf {
@@ -742,6 +791,9 @@ internal fun AiChatScreen(
             val projectDecisions = if (includeDecisions) withContext(Dispatchers.IO) {
                 runCatching { decisionMemory.list() }.getOrDefault(emptyList())
             } else emptyList()
+            val correctionContext = if (includeCorrections) withContext(Dispatchers.IO) {
+                runCatching { projectCorrectionContext(correctionMemory.list(),safePrompt) }.getOrDefault("")
+            } else ""
             val (architectureContext, olderChatContext) = withContext(Dispatchers.IO) {
                 val architecture = if (ui.shareArchitectureMemory)
                     projectArchitectureContext(runCatching { architectureMemory.read() }.getOrNull(),safePrompt) else ""
@@ -752,7 +804,7 @@ internal fun AiChatScreen(
                 cache.sync(transcript, retry?.id)
                 ChatContextLayers(
                     recent = cache.context(safePrompt),
-                    decisions = projectDecisionContext(projectDecisions, safePrompt),
+                    decisions = projectDecisionContext(projectDecisions, safePrompt) + correctionContext,
                     architecture = architectureContext,
                     archived = olderChatContext,
                 ) to cache.context(safePrompt, followUp = true)
@@ -960,6 +1012,7 @@ internal fun AiChatScreen(
                 preferences.edit().putLong("$planKey-reply",plannedReply).apply()
             }
             messages = messages + assistantMessage
+            if (shouldReadVoiceConversation(voiceConversation,voiceForeground,voiceConversationThread,thread.id,voiceDictating)) queuedVoice = assistantMessage
             contextReceipt = ChatContextReceipt(workspaceId, thread.id, assistantMessage.id, contextLayers,
                 continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
                 if (team.isEmpty()) prepared.size else 0, readOnly)
@@ -1020,6 +1073,13 @@ internal fun AiChatScreen(
         showKeyDialog = false
         showModelSheet = false
         workers = emptyList()
+        offerSynthesis = false
+        rememberRoomTeam = false
+        roomNeedsReview = false
+        currentThread?.id?.let { id ->
+            preferences.edit().putBoolean(roomTeamEnabledKey(id),false).apply()
+            scope.launch { runCatching { withContext(Dispatchers.IO) { roomTeams.remove(id) } } }
+        }
         chatError = null
     }
 
@@ -1225,6 +1285,10 @@ internal fun AiChatScreen(
                 if (agentProgress.isNotEmpty()) AstraBotTeamStrip(agentProgress,robotAccent.color,robotAccessory)
             }
 
+            if (voiceConversation) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),verticalAlignment = Alignment.CenterVertically) {
+                Text("Voice conversation · dictate, review and send",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { voiceConversation = false; queuedVoice = null; offlineVoice.stop() }) { Text("End") }
+            }
             if (voiceStatus.message.isNotBlank()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(voiceStatus.message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -1375,6 +1439,15 @@ internal fun AiChatScreen(
                 data.followUp,data.textFiles,data.mediaFiles,data.planOnly)
         }
     }
+    LaunchedEffect(queuedVoice?.id,isSending,currentThread?.id,voiceConversation,voiceForeground) {
+        val message = queuedVoice ?: return@LaunchedEffect
+        if (isSending) return@LaunchedEffect
+        queuedVoice = null
+        if (shouldReadVoiceConversation(voiceConversation,voiceForeground,voiceConversationThread,currentThread?.id,voiceDictating) &&
+            message.threadId == currentThread?.id && message.role == AiConversationRole.ASSISTANT && !message.inherited) {
+            offlineVoice.read(cleaned(message.displayText()))
+        }
+    }
     val visibleComparison = comparisonReceipt?.takeIf { review ->
         review.workspaceId == activeWorkspaceId && review.threadId == currentThread?.id &&
             messages.any { it.id == review.replyId }
@@ -1405,6 +1478,14 @@ internal fun AiChatScreen(
                         BotSuggestion.OpenProjectTasks -> showWorkspaceTasks = true
                     }
                 }
+                Note("Voice conversation uses your Android recognizer for an editable draft; the installed offline voice reads new completed replies aloud only while visible. Dictation provider may use internet; Send remains explicit.")
+                TextButton(onClick = {
+                    showBotActions = false
+                    queuedVoice = null
+                    voiceConversation = !voiceConversation
+                    voiceConversationThread = currentThread?.id
+                    if (!voiceConversation) offlineVoice.stop()
+                },enabled = !isSending && !opening) { Text(if (voiceConversation) "End voice conversation" else "Start voice conversation") }
                 TextButton(onClick = { showBotActions = false; showTools = true }) { Text("Choose tools") }
                 TextButton(onClick = { showBotActions = false; showPermissions = true }) { Text("Review permissions") }
                 TextButton(onClick = { showBotActions = false; showModelSheet = true }) { Text("Choose a model") }
@@ -1417,6 +1498,7 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showDesigner = true }) { Text("AstraBot UI Designer") }
                 TextButton(onClick = { showBotActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
                 TextButton(onClick = { showBotActions = false; showProjectDecisions = true }) { Text("Project decisions") }
+                TextButton(onClick = { showBotActions = false; showProjectCorrections = true }) { Text("Saved AI corrections") }
                 TextButton(onClick = { showBotActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
                 TextButton(onClick = { showBotActions = false; showOlderChatMemory = true }) { Text("Older chat memory") }
                 if (access?.pairedCheckpoints != null) TextButton(onClick = { showBotActions = false; showPairedCheckpoints = true }) {
@@ -1443,6 +1525,10 @@ internal fun AiChatScreen(
         change = { share -> settings.save(settings.options.copy(shareArchitectureMemory = share)) },
         close = { showArchitectureMemory = false })
 
+    if (showProjectCorrections) ProjectCorrectionDialog(correctionMemory,includeCorrections,onInclude={ value ->
+        includeCorrections=value
+        preferences.edit().putBoolean(correctionShareKey(activeWorkspaceId),value).apply()
+    },close={showProjectCorrections=false})
     if (showProjectDecisions) ProjectDecisionDialog(decisionMemory, includeDecisions, onInclude = {
         includeDecisions = it
         preferences.edit().putBoolean(decisionKey, it).apply()
@@ -1577,8 +1663,27 @@ internal fun AiChatScreen(
     if (showTeam) {
         ChatTeamPicker(preferences, route, workers,
             manage = onManageAgents?.let { open -> { showTeam = false; open() } },
-            requestSynthesis = offerSynthesis,
-            onSelect = { selected, review -> workers = selected; offerSynthesis = review; showTeam = false; chatError = null },
+            requestSynthesis = offerSynthesis, rememberRoom = rememberRoomTeam,
+            onSelect = { selected, review, remember ->
+                workers = selected; offerSynthesis = review; rememberRoomTeam = remember; roomNeedsReview = false
+                showTeam = false; chatError = null
+                currentThread?.id?.let { id ->
+                    savingRoom = true
+                    preferences.edit().putBoolean(roomTeamEnabledKey(id),false).apply()
+                    scope.launch {
+                        try { withContext(Dispatchers.IO) {
+                            check(preferences.edit().putBoolean(roomTeamEnabledKey(id),false).commit())
+                            if (remember) {
+                                roomTeams.save(id,selected,review)
+                                check(preferences.edit().putBoolean(roomTeamEnabledKey(id),true).commit())
+                            } else roomTeams.remove(id)
+                        } }
+                        catch (cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_:Exception) { rememberRoomTeam=false; chatError="Room team could not be saved; this selection is temporary." }
+                        finally { savingRoom=false }
+                    }
+                }
+            },
             onDismiss = { showTeam = false })
     }
     deleting?.let { target ->
@@ -1640,13 +1745,13 @@ internal fun AiChatScreen(
                     scope.launch {
                         runCatching {
                             access?.pairedCheckpoints?.forgetForThread(target.id)
-                            withContext(Dispatchers.IO) { conversationStore.deleteThread(target.id) }
+                            withContext(Dispatchers.IO) { roomTeams.remove(target.id); conversationStore.deleteThread(target.id) }
                         }
                             .onSuccess {
                                 drafts.remove(target.id)
                                 if (currentThread?.id == target.id) createNewConversation()
                                 refreshHistory("")
-                                preferences.edit().remove("chat_route_" + target.id).remove("chat_model_" + target.id).apply()
+                                preferences.edit().remove("chat_route_" + target.id).remove("chat_model_" + target.id).remove(roomTeamEnabledKey(target.id)).apply()
                                 deleteTarget = null
                             }.onFailure { chatError = it.message ?: "Conversation could not be deleted." }
                     }

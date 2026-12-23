@@ -7,6 +7,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class OfflineReplyVoiceTest {
+    @Test fun automaticReplyVoiceRequiresActiveVisibleBoundConversation() {
+        assertTrue(shouldReadVoiceConversation(true,true,"a","a",false))
+        assertFalse(shouldReadVoiceConversation(false,true,"a","a",false))
+        assertFalse(shouldReadVoiceConversation(true,false,"a","a",false))
+        assertFalse(shouldReadVoiceConversation(true,true,"a","b",false))
+        assertFalse(shouldReadVoiceConversation(true,true,null,null,false))
+        assertFalse(shouldReadVoiceConversation(true,true,"a","a",true))
+    }
     @Test fun speechResultCannotFollowAWorkspaceThreadOrNewDraftGeneration() {
         val target = ChatVoiceTarget("project","thread",3)
         assertTrue(target.matches("project","thread",3,true))

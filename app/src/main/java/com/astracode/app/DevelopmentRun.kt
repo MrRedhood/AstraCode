@@ -291,8 +291,11 @@ internal class DevelopmentRun(
             chooseWorker(prompt,approvedWorkers,currentCoroutineContext()[SpecialistRouting]?.specialty) else null
         val model = worker?.let { ChatRoute(it.provider,it.model) } ?: route
         if (worker != null) event(worker.role + " · " + model.label + " · " + worker.model)
+        val correctionContext = if (prefs.getBoolean(correctionShareKey(workspace),false)) withContext(Dispatchers.IO) {
+            runCatching { projectCorrectionContext(ProjectCorrectionMemory(app,workspace).list(),prompt) }.getOrDefault("")
+        } else ""
         val input = withContext(Dispatchers.Default) {
-            val reference = shelf.withSkills(prompt)
+            val reference = shelf.withSkills(prompt + "\n" + correctionContext)
             cleaned(if (missionRunning && ChatTool.SKILL in enabled())
                 reference + "\nFor more selected instructions, respond only with JSON {\"skill\":\"selected skill ID\"}. The original response format applies after lookup."
                 else reference)
