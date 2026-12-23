@@ -136,6 +136,7 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
         val hits = withContext(Dispatchers.Default) { index.occurrences(name) }
         inspectedSymbol = name to hits
     }
+    contextGraphPanel()
     SectionHeading("Project map")
     Note("Search saved declarations, routes and SQL tables. Links are estimates from source references. Refresh after edits.")
     task("Scan project and compatibility") {
@@ -332,6 +333,7 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         set("compile",recipe.compile);set("verify",recipe.verify);set("output",recipe.output)
     }
     virtualDesktopPage()
+    offlinePackPanel()
     button("Open Develop") { open(StudioPage.AUTO) }
     SectionHeading("Reproducible builds")
     Note("Record source, dependency, toolchain and artifact hashes. Reproduction checks inputs before running and compares the new output. A qualified build must write a fresh output file.")
