@@ -62,7 +62,7 @@ internal class CollaborationServer(host:String,val draft:CollaborativeDraft,allo
         try {
             while(!closed && failures<8 && requests<600 && System.nanoTime()<deadline){
                 checkActive()
-                val socket=try{server.accept()}catch(_:SocketTimeoutException){continue}
+                val socket=try{server.accept()}catch(_:SocketTimeoutException){continue}catch(error:SocketException){if(closed)break else throw error}
                 active=socket
                 if(closed){socket.close();break}
                 try{socket.use{peer->

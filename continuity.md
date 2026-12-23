@@ -767,3 +767,5 @@ Cross-device advisory worker protocol uses private IPv4, one authenticated task 
 - AIAM compile correction preserved from adb5ead77a80ac0ac2cc68af4a8601fd68006ebe: separate generic return type closing bracket from expression assignment, same schema and tests. No relaxation.
 
 - Acceptance reachability audit: actual Workbench Builds entry point now invokes Offline development packs. Their definitions were previously present in staged code but not invoked. Android RuntimeWorkbenchReachabilityUiTest opens each actual panel without executing external tools; exact gates required.
+
+- Bridge/Peer gate correction: closing the collaboration server while awaiting a peer is normal stop, not an unhandled SocketException; unexpected socket failures still propagate. Existing real peer conflict fixture retained and explicit close regression added. Offline pack audit separates every filesystem guard into fail-fast checks, and uses no-clobber final cache publication with an actual existing-destination fixture.

@@ -1,6 +1,9 @@
 package com.astracode.app
 
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 
 class OfflineRuntimePackTest {
@@ -34,6 +37,26 @@ Inst libdep (1:2.0 repo [aarch64])"""
         assertTrue(offlineInstall(pack,true).contains("apt-get -s --no-download"))
         assertTrue(runCatching{offlineDownload("../bad",baseline,plan)}.isFailure)
         assertTrue(runCatching{offlineDownload(id,baseline,mapOf("x" to "1';bad"))}.isFailure)
+    }
+    @Test fun packagePackPublicationDoesNotOverwriteExistingCache(){
+        val root=Files.createTempDirectory("astra-offline-pack-publication").toFile()
+        try{
+            val destination=File(root,id).apply{mkdir()}
+            File(destination,"receipt").writeText("first")
+            val tmp=File(root,"candidate").apply{mkdir()}
+            File(tmp,"receipt").writeText("second")
+            val lines=offlineDownload(id,baseline,plan).lines()
+            val start=lines.indexOfFirst{it.startsWith("mv -T -n --")}
+            val script="set -eu\n"+lines.subList(start,start+3).joinToString("\n")
+            val p=ProcessBuilder("bash","-c",script).apply{
+                environment()["tmp"]=tmp.path
+                environment()["root"]=root.path
+            }.start()
+            assertTrue(p.waitFor(10,TimeUnit.SECONDS));assertNotEquals(0,p.exitValue())
+            assertTrue(tmp.isDirectory)
+            assertEquals("first",File(destination,"receipt").readText())
+            assertEquals(listOf("receipt"),destination.list()!!.toList())
+        }finally{root.deleteRecursively()}
     }
     @Test fun generatedShellParsesWithoutExecuting(){
         val pack=OfflineRuntimePack(id,baseline,manifest,plan)

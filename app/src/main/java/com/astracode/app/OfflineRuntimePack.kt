@@ -58,14 +58,14 @@ test "$(baseline)" = 'BASE'
 root="DOLLARHOME/.astracode-offline-packs"
 test ! -L "DOLLARroot"
 mkdir -p "DOLLARroot"
-test -d "DOLLARroot" && test ! -L "DOLLARroot/ID"
+test -d "DOLLARroot"; test ! -L "DOLLARroot/ID"
 test ! -e "DOLLARroot/ID"
 tmp=$(mktemp -d "DOLLARroot/.download-XXXXXXXX")
 trap 'rm -rf -- "DOLLARtmp"' EXIT
 cd "DOLLARtmp"
 apt-get download EXACT
 for file in ./*.deb; do
-  test -f "DOLLARfile" && test ! -L "DOLLARfile"
+  test -f "DOLLARfile"; test ! -L "DOLLARfile"
   p=$(dpkg-deb -f "DOLLARfile" Package)
   v=$(dpkg-deb -f "DOLLARfile" Version)
   a=$(dpkg-deb -f "DOLLARfile" Architecture)
@@ -79,7 +79,9 @@ rm inventory requested
 test "$(baseline)" = 'BASE'
 digest=$(sha256sum manifest.sha256 | cut -d ' ' -f 1)
 cd "DOLLARroot"
-mv -- "DOLLARtmp" "DOLLARroot/ID"
+mv -T -n -- "DOLLARtmp" "DOLLARroot/ID"
+test ! -e "DOLLARtmp"
+test ! -L "DOLLARtmp"
 trap - EXIT
 printf 'ASTRA_PACK:%s\n' "DOLLARdigest"
 """.trimIndent().replace("DOLLAR","$").replace("BASE",baseline).replace("ID",id).replace("EXACT",exact).replace("EXPECTED",expected)
@@ -90,11 +92,11 @@ internal fun offlineInstall(pack:OfflineRuntimePack,simulate:Boolean):String{
     return packShell+"\n"+"""
 test "$(baseline)" = 'BASE'
 root="DOLLARHOME/.astracode-offline-packs"
-test ! -L "DOLLARroot" && test ! -L "DOLLARroot/ID"
+test ! -L "DOLLARroot"; test ! -L "DOLLARroot/ID"
 cd "DOLLARroot/ID"
-test -f manifest.sha256 && test ! -L manifest.sha256
+test -f manifest.sha256; test ! -L manifest.sha256
 test "$(sha256sum manifest.sha256 | cut -d ' ' -f 1)" = 'HASH'
-for file in ./*.deb; do test -f "DOLLARfile" && test ! -L "DOLLARfile"; done
+for file in ./*.deb; do test -f "DOLLARfile"; test ! -L "DOLLARfile"; done
 test "$(find . -maxdepth 1 -type f -name '*.deb' | wc -l | tr -d ' ')" = 'COUNT'
 sha256sum -c manifest.sha256 >/dev/null
 apt-get SIM --no-download --no-upgrade --no-remove install ./*.deb

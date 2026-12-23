@@ -2,6 +2,7 @@ package com.astracode.app
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -34,6 +35,19 @@ class CollaborationTest {
             assertEquals("host merge",sync().revision.text)
         }finally{
             server.close();future.get(10,TimeUnit.SECONDS);invite.destroy();server.invite.destroy();executor.shutdownNow()
+        }
+    }
+    @Test fun explicitCloseWhileAwaitingPeerIsNormalCompletion(){
+        val server=CollaborationServer("127.0.0.1",CollaborativeDraft("src/Main.kt","initial"),true)
+        val executor=Executors.newSingleThreadExecutor()
+        val ready=CountDownLatch(1)
+        val future=executor.submit{server.serve(10){ready.countDown()}}
+        try{
+            assertTrue(ready.await(5,TimeUnit.SECONDS))
+            server.close()
+            future.get(5,TimeUnit.SECONDS)
+        }finally{
+            server.close();server.invite.destroy();executor.shutdownNow()
         }
     }
     @Test fun rejectsTraversalAndOversize(){
