@@ -5,6 +5,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.Alignment
 import com.astracode.app.storage.WorkspaceSafety
 import kotlinx.coroutines.*
@@ -13,8 +16,14 @@ import kotlinx.coroutines.*
 internal fun Bench.offlineServerPage(){
     val scope=rememberCoroutineScope()
     var mode by remember(run.workspace){mutableStateOf("Local services")}
-    choices(listOf("Local services","Node / Python"),mode){mode=it}
-    if(mode=="Node / Python"){pocketRuntimePage();return}
+    Row(Modifier.horizontalScroll(rememberScrollState())){
+        FilterChip(mode=="Local services",{mode="Local services"},{Text("Local services")},modifier=Modifier.testTag("pocket-local-service-mode"),enabled=idle)
+        FilterChip(mode=="Node / Python",{mode="Node / Python"},{Text("Node / Python")},modifier=Modifier.testTag("pocket-runtime-mode"),enabled=idle)
+    }
+    if(mode=="Node / Python"){
+        Column(Modifier.testTag("pocket-runtime-content")){ pocketRuntimePage() }
+        return
+    }
     var kinds by remember(run.workspace){mutableStateOf(setOf(PocketServiceKind.MOCK))}
     var mocks by remember(run.workspace){mutableStateOf(listOf(PocketMock("GET","/health",200,"{\"ok\":true}")))}
     var mockVerb by remember(run.workspace){mutableStateOf("GET")}

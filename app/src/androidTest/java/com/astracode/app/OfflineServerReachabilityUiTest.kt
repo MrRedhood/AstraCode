@@ -31,7 +31,8 @@ class OfflineServerReachabilityUiTest{
                 compose.onNodeWithText("Services").performScrollTo().performClick()
                 compose.onNodeWithText("Local servers").performScrollTo().performClick()
                 compose.onNodeWithText("Review and start local services").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithText("Node / Python").performScrollTo().performClick()
+                compose.onNodeWithTag("pocket-runtime-mode").performScrollTo().assertIsEnabled().performClick()
+                compose.waitUntil(timeoutMillis=10_000){runCatching{compose.onNodeWithTag("pocket-runtime-mode").assertIsSelected();compose.onNodeWithTag("pocket-runtime-content").assertExists()}.isSuccess}
                 compose.onNodeWithText("Review and run saved runtime server").performScrollTo().assertIsDisplayed()
             }
         }finally{root.deleteRecursively()}

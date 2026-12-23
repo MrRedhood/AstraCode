@@ -29,9 +29,17 @@ class PocketServiceSuiteTest{
             assets=mapOf("index.html" to "<p>static test</p>","style.css" to "p{color:red}"),
             mocks=listOf(PocketMock("GET","/health",200,"{\"ok\":true}"))
         )
-        val ports=mutableListOf<Int>()
-        PocketServiceSuite(config).use{suite->
-            ports+=suite.endpoints.values.map{URI(it).port}
+        val suite=PocketServiceSuite(config)
+        val probes=mutableListOf<Pair<URI,Socket>>()
+        try{suite.use{
+            // Reserve distinct source ports while the listeners still own their destinations.
+            // Linux can otherwise choose the just-freed destination as its own source port.
+            suite.endpoints.values.forEach{url->
+                val endpoint=URI(url)
+                val probe=Socket().apply{bind(InetSocketAddress("127.0.0.1",0))}
+                probes+=endpoint to probe
+                assertNotEquals(endpoint.port,probe.localPort)
+            }
             val web=suite.endpoints.getValue(PocketServiceKind.WEB)
             assertTrue(request(web).contains("static test"))
             assertTrue(request(web,suffix="style.css").contains("color:red"))
@@ -47,7 +55,29 @@ class PocketServiceSuiteTest{
             assertTrue(request(objects,"DELETE","objects/item").startsWith("HTTP/1.1 204"))
             assertTrue(request(objects,"GET","objects/item").startsWith("HTTP/1.1 404"))
         }
-        ports.forEach{port->assertTrue(runCatching{Socket("127.0.0.1",port).use{}}.isFailure)}
+        assertFalse(suite.active)
+        assertTrue("All actual owned server sockets must be closed",suite.ownedListenersClosed)
+        assertTrue("All local accept/connection workers must stop",suite.awaitStopped(3000))
+        probes.forEach{(endpoint,probe)->
+            val failure=runCatching{probe.connect(InetSocketAddress("127.0.0.1",endpoint.port),500)}.exceptionOrNull()
+            assertTrue("Closed listener still accepts a distinct source connection: "+endpoint.port,failure is IOException)
+        }
+        }finally{suite.close();probes.forEach{runCatching{it.second.close()}}}
+    }
+    @Test fun concurrentCloseTerminatesConnectedIncompleteRequest(){
+        val suite=PocketServiceSuite(PocketServiceConfig(setOf(PocketServiceKind.WEB),assets=mapOf("index.html" to "private fixture")))
+        val endpoint=URI(suite.endpoints.getValue(PocketServiceKind.WEB))
+        Socket("127.0.0.1",endpoint.port).use{client->
+            client.soTimeout=2000
+            try{
+                client.getOutputStream().apply{write(("GET "+endpoint.rawPath+" HTTP/1.1\r\nHost: 127.0.0.1:"+endpoint.port+"\r\n").toByteArray());flush()}
+                val threads=List(2){Thread{suite.close()}.apply{start()}}
+                threads.forEach{it.join(2000);assertFalse(it.isAlive)}
+                assertTrue(suite.ownedListenersClosed);assertTrue(suite.awaitStopped(3000))
+                val result=runCatching{client.getInputStream().read()}
+                assertTrue("Old authorized connection returned data or did not close",result.getOrNull()==-1||result.exceptionOrNull() is SocketException)
+            }finally{suite.close()}
+        }
     }
     @Test fun actualFailureSimulationAndPathValidation(){
         val conf=PocketServiceConfig(setOf(PocketServiceKind.MOCK),mocks=listOf(PocketMock("GET","/health",200,"{}")),delayMillis=100,failure=PocketFailure.UNAVAILABLE)

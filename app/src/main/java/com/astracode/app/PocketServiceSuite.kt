@@ -275,8 +275,11 @@ internal class PocketServiceSuite(private val config:PocketServiceConfig,private
         try{
             while(!closed.get() && connections<64){
                 val socket=try{server.accept()}catch(_:SocketTimeoutException){continue}
-                connections++;clients+=socket
-                if(closed.get()){clients-=socket;socket.close();break}
+                connections++
+                val accepted=synchronized(this){
+                    if(closed.get()){socket.close();false}else{clients+=socket;true}
+                }
+                if(!accepted)break
                 if(kind==PocketServiceKind.WEBSOCKET){
                     try{websocketWorkers.execute{serveClient(kind,server,socket)}}
                     catch(_:RejectedExecutionException){clients-=socket;socket.close()}
@@ -327,17 +330,29 @@ internal class PocketServiceSuite(private val config:PocketServiceConfig,private
                             }
                             PocketServiceKind.WEBSOCKET->error("Handled above.")
                         }
-                        pocketWriteReply(out,result,req.method=="HEAD",origin)
+                        if(!closed.get())pocketWriteReply(out,result,req.method=="HEAD",origin)
                     }catch(_:Exception){if(!upgraded&&!closed.get())runCatching{pocketWriteReply(out,pocketText(400,"Invalid bounded local request."))}}
                 }}catch(_:IOException){}finally{clients-=socket}
     }
     val active:Boolean get()=!closed.get()&&listeners.values.all{!it.isClosed}
-    override fun close(){
+    // Concurrent close callers wait for the same synchronous listener/socket closure.
+    // Do not join workers here: callers include Compose and the expiry executor itself.
+    @Synchronized override fun close(){
         if(closed.compareAndSet(false,true)){
             listeners.values.toList().asReversed().forEach{runCatching{it.close()}}
             clients.forEach{runCatching{it.close()}}
+            clients.clear()
             executor.shutdownNow();websocketWorkers.shutdownNow();expiry.shutdownNow();objects.clear()
         }
+    }
+    internal val ownedListenersClosed:Boolean get()=synchronized(this){closed.get()&&listeners.values.all{it.isClosed}}
+    /** Optional bounded worker-quiescence observation; call from a background thread only. */
+    internal fun awaitStopped(timeoutMillis:Long):Boolean{
+        require(timeoutMillis in 1..8000)
+        val deadline=System.nanoTime()+timeoutMillis*1_000_000L
+        fun remaining()=(deadline-System.nanoTime()).coerceAtLeast(0L)
+        return ownedListenersClosed&&executor.awaitTermination(remaining(),TimeUnit.NANOSECONDS)&&
+            websocketWorkers.awaitTermination(remaining(),TimeUnit.NANOSECONDS)&&clients.isEmpty()
     }
 }
 
