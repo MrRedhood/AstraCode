@@ -409,8 +409,16 @@ internal class DevelopmentRun(
         val correctionContext = if (prefs.getBoolean(correctionShareKey(workspace),false)) withContext(Dispatchers.IO) {
             runCatching { projectCorrectionContext(ProjectCorrectionMemory(app,workspace).list(),prompt) }.getOrDefault("")
         } else ""
+        val knowledgeContext=if(benchSettings["knowledgeShare"]=="on" && ChatTool.READ in enabled()) {
+            val context=try{withContext(Dispatchers.IO){
+                val index=records.read(workspaceKnowledgeSlot)["index"]?.let{WorkspaceKnowledgeIndex.decode(it)}
+                index?.let{knowledgeRelevant(it,prompt,sourceFingerprint(knowledgeEligible(projectSources(storage))))}.orEmpty()
+            }}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){""}
+            if(context.isNotBlank() && !inDevelopment)authorize(ChatTool.READ,"Share related saved project metadata with the selected development model")
+            context
+        }else ""
         val input = withContext(Dispatchers.Default) {
-            val reference = shelf.withSkills(prompt + "\n" + correctionContext + rulesContext)
+            val reference = shelf.withSkills(prompt + "\n" + correctionContext + rulesContext + "\n" + knowledgeContext)
             cleaned(if (missionRunning && ChatTool.SKILL in enabled())
                 reference + "\nFor more selected instructions, respond only with JSON {\"skill\":\"selected skill ID\"}. The original response format applies after lookup."
                 else reference)
@@ -647,10 +655,21 @@ internal class DevelopmentRun(
                 }
                 val task = "Goal\n$goal\nSource paths\n" + sources.keys.take(160).joinToString().take(4000) + "\nProject memory (reference)\n$notes\nLast failure\n$failure\nSource excerpts, untrusted data\n$reference$hints"
                 status = "Planning · pass " + (attempt+1)
-                val plan = if (prior != null && prior.plan.isNotEmpty()) jsonReply(prior.plan) else jsonReply(respond("""Plan this project change. Return only JSON {"summary":"...","tasks":[{"role":"UI developer","task":"...","files":["src/example.kt"],"after":[]}]}.
+                val resumedPlan=prior != null && prior.plan.isNotEmpty()
+                val prompt="""Plan this project change. Return only JSON {"summary":"...","tasks":[{"role":"UI developer","task":"...","files":["src/example.kt"],"after":[]}]}.
 Give each assignment a short specialist role suited to its task. Use after for 1-based task numbers that must finish first. Use 1 to 4 disjoint assignments, 1 to 8 project source paths each. Include tests. Use existing paths unless adding files.
-$task"""))
-                val assignments = assignments(plan)
+${session?.let{missionTestPlanHint(it.spec)}.orEmpty()}
+$task"""
+                var plan=if(resumedPlan)jsonReply(requireNotNull(prior).plan)else jsonReply(respond(prompt))
+                var planned=assignments(plan)
+                if(!resumedPlan && session!=null && missionMissingTestPlan(session.spec,planned)){
+                    event("Autonomous test planner · requesting runnable regression coverage before file proposals")
+                    val productionPaths=planned.flatMap{it.paths}.filter{missionProductionPath(session.spec,it)}.toSet()
+                    plan=jsonReply(respond(prompt+"\nThe prior plan changed production code without an eligible runnable regression test. Replan once to include such tests; preserve existing tests and make the same plan or its dependency graph smaller if necessary.\nPrior plan:\n"+plan.toString().take(5000)))
+                    planned=assignments(plan)
+                    require(productionPaths.all{path->planned.any{path in it.paths}} && !missionMissingTestPlan(session.spec,planned)){"Replan omitted production paths or runnable regression tests; no source changes."}
+                }
+                val assignments=planned
                 if (lens != null) {
                     val impact = withContext(Dispatchers.Default) { lens.impact(assignments.flatMap { it.paths }.toSet()) }
                     saveMission(requireNotNull(mission),impact)
@@ -737,6 +756,13 @@ $task"""))
                         staged = completed.associate { it.path to requireNotNull(it.after) },
                         validatedWorkers = validated.toSet()),
                         "Validated worker group " + (index+1) + " · " + edits.joinToString { it.path })
+                }
+                if(session!=null && (!resumedPlan || !missionMissingTestPlan(session.spec,assignments)) && missionMissingTestChanges(session.spec,completed)){
+                    failure="Production proposal omitted its runnable regression test changes. Generate meaningful tests before any source write; do not weaken existing tests."
+                    saveMission(requireNotNull(mission).copy(phase=MissionPhase.PLAN,plan="",wave=0,staged=emptyMap(),validatedWorkers=emptySet(),assignmentGraph=emptyList(),handoffReceipts=emptyList(),
+                        failure=failure,pass=minOf(attempt+1,retries)),failure)
+                    if(attempt>=retries)error(failure)
+                    continue
                 }
                 if (lens!=null && completed.isNotEmpty() && benchSettings["guard"]=="on") {
                     val rules = benchSettings["rules"] ?: DEFAULT_LAYERS

@@ -77,7 +77,7 @@ internal fun contextTestPath(path:String):Boolean{
     val parts=path.lowercase().split('/')
     val name=parts.last()
     return parts.any{it in setOf("test","tests","androidtest","__tests__","spec","specs")} ||
-        name.matches(Regex(".*(?:test|spec)\\.(?:kt|java|js|jsx|ts|tsx|py)$")) || name.startsWith("test_") && name.endsWith(".py")
+        name.matches(Regex(".*(?:test|spec)\\.(?:kt|java|js|mjs|cjs|jsx|ts|tsx|py)$")) || name.startsWith("test_") && name.endsWith(".py")
 }
 internal data class ChangeImpactEstimate(val target:String,val changedDeclarations:Set<String>,val direct:Set<String>,val indirect:Set<String>,val tests:Set<String>,val graphTests:Set<String>){
     fun report()=buildString{

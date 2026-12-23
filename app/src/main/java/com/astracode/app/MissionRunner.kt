@@ -10,7 +10,7 @@ internal fun DevelopmentRun.missionIdentity(consensus:Boolean=false,failover:Boo
     enabled().map { it.name }.sorted().joinToString(),shelf.skills.map { it.id + contentId(it.skill.orEmpty().toByteArray()) }.sorted().joinToString(),
     retries,parallel,commandLimit,tokenLimit,minutes,autoRoute,rollbackOnFailure,lowPower,
     if (autoRoute || consensus || failover || capabilityRouter) configuredWorkers(prefs).joinToString() else ""
-).joinToString("\n").toByteArray())
+).let{ fields -> if(benchSettings["knowledgeShare"]=="on")fields+"knowledgeShare:on" else fields }.joinToString("\n").toByteArray())
 
 internal suspend fun DevelopmentRun.saveMission(next: MissionState, line: String = "") {
     val proof = if (line.isEmpty()) next.evidence else (next.evidence + cleaned(line).take(900)).takeLast(48)

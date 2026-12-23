@@ -227,6 +227,19 @@ internal suspend fun DevelopmentRun.maintenanceWatch() {
         try { checkIntegrityWatch(System.currentTimeMillis()) }
         catch (e:CancellationException) { throw e }
         catch (_:Exception) { event("Integrity watch could not inspect the baseline.") }
+        if(!active && !pending && !dirty() && benchSettings["knowledgeRefresh"]=="on"){
+            val time=System.currentTimeMillis()
+            val last=benchSettings["knowledgeRefreshAt"]?.toLongOrNull() ?:0L
+            if(time-last !in 0L until 86_400_000L)try{
+                checkResources()
+                val files=readSources()
+                val index=withContext(Dispatchers.Default){buildWorkspaceKnowledge(files,time)}
+                if(!active && !pending && !dirty() && benchSettings["knowledgeRefresh"]=="on"){
+                    withContext(Dispatchers.IO){records.save(workspaceKnowledgeSlot,mapOf("index" to index.encode()))}
+                    configureBench(mapOf("knowledgeRefreshAt" to time.toString()))
+                }
+            }catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){event("Local knowledge refresh unavailable.");if(!active && !pending && benchSettings["knowledgeRefresh"]=="on")configureBench(mapOf("knowledgeRefreshAt" to time.toString()))}
+        }
         if (active || pending || benchSettings["watch"]!="on" || dirty()) continue
         val now=System.currentTimeMillis()
         val last=benchSettings["watchTime"]?.toLongOrNull() ?: 0L

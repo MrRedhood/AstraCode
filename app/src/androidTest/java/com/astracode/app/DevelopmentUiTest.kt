@@ -328,6 +328,50 @@ class DevelopmentUiTest {
         }finally{root.deleteRecursively()}
     }
 
+    @Test fun autonomousTestPlannerRejectsOmittedRegressionBeforeAnySourceWrites() {
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"test-planner").toFile()
+        val id=UUID.randomUUID().toString()
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+                val prefs=context.getSharedPreferences("development-test",Context.MODE_PRIVATE)
+                ChatPermissions(AccessLevel.FULL).save(prefs,id)
+                val run=DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex())
+                var commands=0
+                run.latest={ChatAccess(null,root.path,{error("unexpected tool")},{},command={_,_->commands++;"Exit 0"})}
+                runBlocking{
+                    run.load()
+                    run.lowPower=false
+                    run.retries=0
+                    run.goal="Add a production class and regression test"
+                    val spec=MissionSpec(GoalTarget.APK)
+                    run.mission=MissionState(spec,run.goal,"test-identity",phase=MissionPhase.PLAN)
+                    run.missionRunning=true
+                    var plans=0
+                    val result=runCatching{
+                        run.develop{prompt->
+                            when{
+                                prompt.startsWith("Plan this")->{
+                                    plans++
+                                    if(plans==1)"""{"summary":"missing regression","tasks":[{"task":"production","files":["app/src/main/java/Main.kt"]}]}"""
+                                    else """{"summary":"include regression","tasks":[{"task":"production","files":["app/src/main/java/Main.kt"]},{"task":"test","files":["app/src/test/java/MainTest.kt"],"after":[1]}]}"""
+                                }
+                                "\nAssigned\n" in prompt && "\nproduction\n" in prompt->"""{"files":{"app/src/main/java/Main.kt":"class Main"}}"""
+                                "\nAssigned\n" in prompt && "\ntest\n" in prompt->"""{"files":{}}"""
+                                else->error("Unexpected prompt "+prompt.take(80))
+                            }
+                        }
+                    }
+                    assertEquals(2,plans)
+                    assertTrue(result.isFailure)
+                    assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("omitted its runnable regression"))
+                    assertFalse(storage.exists("app/src/main/java/Main.kt"))
+                    assertFalse(storage.exists("app/src/test/java/MainTest.kt"))
+                    assertEquals(0,commands)
+                }
+            }
+        }finally{root.deleteRecursively()}
+    }
+
     @Test fun workerCannotWriteOutsideItsAssignmentOrReachBuild() {
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "worker-boundary").toFile()
         val id = UUID.randomUUID().toString()

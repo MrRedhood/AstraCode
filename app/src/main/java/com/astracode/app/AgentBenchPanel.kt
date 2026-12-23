@@ -440,7 +440,7 @@ internal fun Bench.devicesPage() {
     }
     choices(devices,serial) { set("serial",it) }
     input("pkg","Installed application ID")
-    choices(listOf("Recorder","Test matrix","Performance","Accessibility","Files","Remote emulator"),tab) { tab=it;report="" }
+    choices(listOf("Recorder","Test matrix","Performance","Debugger","Accessibility","Files","Remote emulator"),tab) { tab=it;report="" }
     when(tab) {
         "Remote emulator" -> remoteEmulatorPage(serial,pkg,ready)
         "Recorder" -> {
@@ -470,6 +470,7 @@ internal fun Bench.devicesPage() {
             }
         }
         "Performance" -> {
+            livePerformancePanel(serial,pkg,ready)
             flag("restart","Restart this app to measure launch time")
             task("Sample device",ready) {
                 if (get("restart")=="on") check(gate.review("Restart $pkg?","Unsaved state on $serial may be lost.","Restart"))
@@ -518,6 +519,7 @@ internal fun Bench.devicesPage() {
                 }
             }
         }
+        "Debugger" -> visualDebuggerPanel(serial,pkg,ready)
         "Accessibility" -> {
             Note("Open the selected app on the authorized test device. Inspect actual hierarchy labels, small tap targets, density and font scale, locally and read-only. No screen text is retained.")
             task("Audit visible app accessibility",ready) { inspectAccessibility(serial,pkg) }
