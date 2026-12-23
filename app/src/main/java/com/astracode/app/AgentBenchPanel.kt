@@ -24,7 +24,7 @@ internal fun Bench.agentPage() {
     val library = run.shelf.library
     val context = run.app
     var tab by remember { mutableStateOf("Workflow") }
-    choices(listOf("Workflow","Marketplace","Skill discovery","Interventions","Debate","Benchmarks","Memory","Timeline"),tab) { tab=it }
+    choices(listOf("Workflow","Marketplace","Skill discovery","Interventions","Debate","Benchmarks","Memory","Timeline","Rankings"),tab) { tab=it }
     when (tab) {
         "Marketplace" -> {
             SectionHeading("Agent marketplace")
@@ -187,6 +187,27 @@ internal fun Bench.agentPage() {
                 }
             }
             Note("Agent context uses the same ranking for selected skills only. Discovery makes no model calls, installs or permission changes.")
+        }
+        "Rankings" -> {
+            SectionHeading("Observed agent acceptance ranking")
+            Note("Only real local workflow steps with an explicit expected output phrase, at least one executed tool result and no quarantined/declined result are counted. A literal acceptance match is not behavioral proof. Different tasks and agent revisions are not equivalent; this ranks observed outcome rate, not model intelligence. Time includes any per-tool approval wait.")
+            task("Load observed ranking") {
+                val rows=withContext(Dispatchers.IO) { rankAgentRows(decodeAgentRankings(records.read("workflow-agent-rankings"))) }
+                if(rows.isEmpty()) "No eligible recorded workflow evaluations yet. Set an acceptance phrase when creating a step."
+                else buildString {
+                    var rank=0
+                    rows.forEach { row ->
+                        val position=if(row.attempts>=3) "#${++rank}" else "Insufficient sample"
+                        appendLine("$position · ${row.name} · recipe ${row.revision.take(10)}")
+                        appendLine("  ${row.passed}/${row.attempts} accepted · ${row.rate}% · average elapsed ${row.averageMs} ms")
+                    }
+                    appendLine("Up to 100 recipe revisions; a row starts a new accumulated window after 10,000 samples.")
+                }
+            }
+            task("Clear saved agent rankings") {
+                withContext(Dispatchers.IO) { records.save("workflow-agent-rankings",emptyMap()) }
+                "Cleared ranking history. Agent recipes and project files are unchanged."
+            }
         }
         "Interventions" -> {
             SectionHeading("Human intervention queue")

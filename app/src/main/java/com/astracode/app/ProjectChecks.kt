@@ -45,42 +45,6 @@ internal fun dependencyGraph(files: Map<String,String>): String = buildString {
     if (isEmpty()) append("No Gradle scripts found")
 }
 
-private fun advisoryReport(uses: List<LibraryUse>): String {
-    val entries = uses.distinctBy { it.artifact to it.version }.filterNot { '+' in it.version }
-    require(entries.isNotEmpty()) { "No literal Maven versions found" }
-    val selected = entries.take(100)
-    val queries = JSONArray()
-    selected.forEach { library ->
-        queries.put(JSONObject().put("package",JSONObject().put("ecosystem","Maven").put("name",library.artifact))
-            .put("version",library.version))
-    }
-    val body = JSONObject().put("queries",queries).toString().toRequestBody("application/json".toMediaType())
-    val request = Request.Builder().url("https://api.osv.dev/v1/querybatch").post(body).build()
-    val client = OkHttpClient.Builder().followRedirects(false).callTimeout(30,TimeUnit.SECONDS).build()
-    return client.newCall(request).execute().use { response ->
-        check(response.isSuccessful) { "OSV error " + response.code }
-        val source = requireNotNull(response.body).source()
-        check(!source.request(2_097_153)) { "OSV response too large" }
-        val rows = JSONObject(source.readUtf8()).getJSONArray("results")
-        check(rows.length() == selected.size)
-        buildString {
-            appendLine("OSV · ${selected.size} of ${entries.size} literal versions checked. Transitive dependencies and catalogs excluded.")
-            var matches = 0
-            selected.forEachIndexed { index,item ->
-                val result = rows.getJSONObject(index)
-                val problems = result.optJSONArray("vulns") ?: JSONArray()
-                if (problems.length() > 0) {
-                    matches++
-                    appendLine(item.artifact + ":" + item.version + " · " +
-                        (0 until problems.length()).joinToString { problems.getJSONObject(it).getString("id") })
-                }
-                if (result.has("next_page_token")) appendLine("More advisories available for " + item.artifact)
-            }
-            if (matches == 0) appendLine("No advisories returned for these versions.")
-        }
-    }
-}
-
 // Only Gradle's content-addressed task outputs are disposable. Never touch modules,
 // wrapper distributions, metadata, locks or paths redirected via a symlink.
 internal fun staleBuildEntries(home: File, now: Long): List<File> {
@@ -108,6 +72,7 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
     val idle = run.loaded && !run.active
     var opened by remember { mutableStateOf(false) }
     OutlinedButton({ opened = !opened },Modifier.fillMaxWidth()) { Text("Project health & dependencies") }
+    DependencyAdvisoryMonitor(run,owner,opened)
     if (!opened) return
     var report by remember { mutableStateOf("") }
     var library by remember { mutableStateOf("") }
