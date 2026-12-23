@@ -41,7 +41,7 @@ class McpToolScopeUiTest {
             {_,body,_ -> approvals++;assertTrue(body.contains("https://example.org/mcp"));assertTrue(body.contains("approved"));approveAction()},
             {},ChatPermissions(AccessLevel.FULL),{})
         try {
-            shelf.mcp.connect("https://example.org/mcp",McpProtocol.MODERN,transport=transport)
+            shelf.mcp.connect("https://example.org/mcp",McpProtocol.MODERN,bearer="",transport=transport)
             assertFalse(requireNotNull(session(allowed).run(call)).ok)
             assertEquals(0,approvals);assertEquals(0,calls)
             shelf.mcp.select("fixture",true)

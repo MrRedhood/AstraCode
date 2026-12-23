@@ -727,3 +727,5 @@ K–O gate correction: renamed only the newly introduced project token model to 
 - WAA API36 regression correction: actual workspace opened-file state enables the project index even when Files remains the underlying main destination. Existing sibling completion fixture retained; correction staged eec8e7b.
 
 - ABAH compile correction after CI 51315361447: explicitly import the existing core-connectors ExternalInstructionGuard in FigmaImport and ScreenshotCanvas. No policy, fixture or runtime behavior relaxed.
+
+- ABAH Android test compile correction after exact host tests succeeded: McpToolScopeUiTest explicitly passes empty bearer for anonymous fixture connection (API requires the bearer parameter). Same tool-scope/fresh-approval/workspace/schema assertions retained; all Android regressions rerun.
