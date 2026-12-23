@@ -39,7 +39,7 @@ private fun recordMap(raw:String):Map<String,String>{
     return obj.keys().asSequence().associateWith(obj::getString)
 }
 private val machineBenchKeys=setOf("rules","guard","compile","verify","output",ENV_PROFILE_KEY,ENV_ACTIVE_KEY)
-private val machineUiTypes=mapOf("tab" to "int","compact-minimap" to "bool","mini-editor-mascot" to "bool","local-syntax" to "bool","sort" to "text","dotfiles" to "bool",
+private val machineUiTypes=mapOf("tab" to "int","compact-minimap" to "bool","mini-editor-mascot" to "bool","terminal-mascot" to "bool","local-syntax" to "bool","sort" to "text","dotfiles" to "bool",
     "font" to "int","scrollback" to "int","keys" to "bool","tokens" to "bool","comparison-limit" to "int","idle" to "bool","accessory" to "text","idle-sequence" to "text")
 private fun machineUi(context:Context,workspace:String):Map<String,String>{
     val prefs=context.getSharedPreferences("astracode_ai_preferences",Context.MODE_PRIVATE)

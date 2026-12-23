@@ -46,15 +46,39 @@ internal fun expression(status: String, streaming: Boolean, code: Boolean, revie
     }
 }
 
-internal enum class UserBotActivity { Idle, Browse, Edit, Chat }
+internal enum class UserBotActivity { Idle, Browse, Edit, Chat, Terminal, Search }
 
 internal fun userBotExpression(activeAi: Expression?, activity: UserBotActivity): Expression =
     activeAi ?: when (activity) {
         UserBotActivity.Browse -> Expression.Scanning
         UserBotActivity.Edit -> Expression.Coding
         UserBotActivity.Chat -> Expression.Reading
+        UserBotActivity.Terminal -> Expression.Terminal
+        UserBotActivity.Search -> Expression.Scanning
         UserBotActivity.Idle -> Expression.Blink
     }
+
+internal enum class TerminalBotOutcome(val label:String){
+    ExitOk("Command exited 0"), ExitError("Command exited with error"), Timeout("Command timed out"),
+    Unavailable("Terminal unavailable"), ExecutionError("Command could not run"), DirectoryChanged("Directory changed"), DirectoryRejected("Directory unavailable")
+}
+internal data class TerminalBotReceipt(val outcome:TerminalBotOutcome,val time:Long)
+internal fun terminalBotExpression(reviewing:Boolean,busy:Boolean,activity:UserBotActivity,outcome:TerminalBotOutcome?):Expression=when{
+    reviewing->Expression.Waiting
+    busy->Expression.Terminal
+    outcome in setOf(TerminalBotOutcome.ExitError,TerminalBotOutcome.Timeout,TerminalBotOutcome.Unavailable,TerminalBotOutcome.ExecutionError,TerminalBotOutcome.DirectoryRejected)->Expression.Confused
+    outcome==TerminalBotOutcome.ExitOk||outcome==TerminalBotOutcome.DirectoryChanged->Expression.Waving
+    else->userBotExpression(null,activity)
+}
+@Composable internal fun rememberTerminalBotOutcome(receipt:TerminalBotReceipt?):TerminalBotOutcome?{
+    var visible by remember{mutableStateOf<TerminalBotOutcome?>(null)}
+    LaunchedEffect(receipt){
+        val age=receipt?.let{android.os.SystemClock.elapsedRealtime()-it.time} ?:Long.MAX_VALUE
+        visible=receipt?.outcome?.takeIf{age in 0..3200}
+        if(visible!=null){kotlinx.coroutines.delay((3200-age).coerceAtLeast(1));visible=null}
+    }
+    return visible
+}
 
 @Composable
 internal fun rememberUserBotActivity(activity: UserBotActivity, stamp: Any?): UserBotActivity {

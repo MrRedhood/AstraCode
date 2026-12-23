@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.astracode.ui.theme.AstraCodeTheme
@@ -119,6 +120,25 @@ class AstraWorkspaceSettingsUiTest {
         assertNull(AstraDesignStore(prefs, "first").draft(screen))
     }
 
+    @Test fun terminalMascotReflectsReviewAndRealBusyStateWithoutApi(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val terminal=EmbeddedTerminal(context,context.cacheDir)
+        var reviewing by mutableStateOf(true)
+        var busy by mutableStateOf(false)
+        var options by mutableStateOf(AstraWorkspaceOptions())
+        try{
+            compose.setContent{
+                AstraCodeTheme{TerminalWindow("Fixture",context.cacheDir.absolutePath,"Test shell",true,
+                    "",{},"",{},busy,reviewing,{},"",{},terminal,false,options=options)}
+            }
+            compose.onNodeWithContentDescription("AstraBot, Waiting").assertExists()
+            compose.runOnIdle{reviewing=false;busy=true}
+            compose.onNodeWithContentDescription("AstraBot, Terminal").assertExists()
+            compose.runOnIdle{busy=false;options=options.copy(terminalMascot=false)}
+            compose.onNodeWithTag("terminal-astrabot").assertDoesNotExist()
+        }finally{terminal.close()}
+    }
+
     @Test fun settingsAndDesignArePersistedAndScoped() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("astra-workspace-ui-unit", Context.MODE_PRIVATE)
@@ -126,7 +146,7 @@ class AstraWorkspaceSettingsUiTest {
         val first = AstraWorkspaceSettings(prefs, "first")
         assertEquals(AstraWorkspaceOptions(), first.options)
         val set = first.options.copy(tabSpaces = 4, compactMinimap = true, parallelComparisonLimit = 1, explorerSort = FileOrder.NAME, explorerDotfiles = false,
-            terminalScrollback = 5000, terminalFont = 17, terminalQuickKeys = false, chatTokens = false, idleGestures = false)
+            terminalScrollback = 5000, terminalFont = 17, terminalQuickKeys = false, terminalMascot=false, chatTokens = false, idleGestures = false)
         first.save(set)
         assertEquals(set, AstraWorkspaceSettings(prefs, "first").options)
         assertEquals(AstraWorkspaceOptions(), AstraWorkspaceSettings(prefs, "second").options)

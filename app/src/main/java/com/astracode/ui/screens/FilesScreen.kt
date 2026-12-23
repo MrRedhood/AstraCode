@@ -192,6 +192,11 @@ internal fun FilesScreen(
                                     "new_folder" -> onNewFolder()
                                     "open_file" -> onOpenStandaloneFile()
                                     "saved" -> onManageSavedDocuments()
+                                    "project_terminal" -> navigate(Destination.TERMINAL)
+                                    "project_chat" -> navigate(Destination.CHAT)
+                                    "workspace_tree" -> navigate(Destination.TREE)
+                                    "project_build" -> navigate(Destination.BUILD)
+                                    else -> Unit
                                 }
                             },
                             modifier = Modifier.testTag(when (id) {

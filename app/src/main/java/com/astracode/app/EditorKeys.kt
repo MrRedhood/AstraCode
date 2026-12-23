@@ -20,6 +20,7 @@ internal fun EditorKeys(
     path: String, value: TextFieldValue, shelf: ExtensionShelf,
     onChange: (TextFieldValue) -> Boolean, sourceTools: () -> Unit, onFind: () -> Unit, onError: (String) -> Unit,
     design: ScreenDesign = ScreenDesign(DesignScreen.Editor), tabSpaces: Int = 0, onSaveShortcut: () -> Unit = {},
+    onDesignShortcut:((String)->Unit)?=null,
 ) {
     var showSnippets by remember(path) { mutableStateOf(false) }
     val selection = value.selection
@@ -34,6 +35,10 @@ internal fun EditorKeys(
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy((design.spacing.gap - DesignSpacing.Standard.gap).coerceAtLeast(0).dp)) {
             design.visibleOrder.forEach { id ->
+                if(id in design.screen.addedInV3){
+                    TextButton({onDesignShortcut?.invoke(id)},Modifier.testTag("design-editor-action-"+id),enabled=onDesignShortcut!=null){Text(design.label(id))}
+                    return@forEach
+                }
                 val action: () -> Unit = when (id) { "snippets" -> ({ showSnippets = true }); "source" -> sourceTools; "save" -> onSaveShortcut; else -> onFind }
                 val icon = when (id) { "snippets" -> Icons.Filled.Extension; "source" -> Icons.Filled.AutoFixHigh; "save" -> Icons.Filled.Save; else -> Icons.Filled.Search }
                 val tag = when (id) { "snippets" -> "insert-snippet"; "source" -> "source-tools"; "save" -> "editor-save-shortcut"; else -> "editor-find-action" }

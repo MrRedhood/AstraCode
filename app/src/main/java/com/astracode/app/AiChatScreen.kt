@@ -245,6 +245,7 @@ internal fun AiChatScreen(
     onReviewCommand: ((AiConversationMessage, String) -> Unit)? = null,
     access: ChatAccess? = null,
     onClose: () -> Unit = {},
+    onDesignShortcut:((String)->Unit)?=null,
 ) {
     val context = LocalContext.current
     val designs = designer ?: remember(preferences, activeWorkspaceId) { AstraDesignStore(preferences, activeWorkspaceId) }
@@ -1173,6 +1174,7 @@ internal fun AiChatScreen(
                     providers = { showProviders = true }, models = { showModelSheet = true },
                     newChat = ::createNewConversation,
                     design = design,
+                    onDesignShortcut=onDesignShortcut,
                 )
             }
             LazyColumn(

@@ -35,7 +35,7 @@ internal fun deviceApkDigest(output: String): String? {
 }
 
 /** Only interact with labels explicitly listed in the mission on the selected test device. */
-internal suspend fun DevelopmentRun.deviceJourney(apk: PreviewPackage, root: File, journey: String): ToolOutcome {
+internal suspend fun DevelopmentRun.deviceJourney(apk: PreviewPackage, root: File, journey: String,requiredSerial:String?=null): ToolOutcome {
     val id = apk.packageName
     require(id.matches(Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")))
     val relative = apk.file.relativeTo(root).invariantSeparatorsPath
@@ -45,6 +45,7 @@ internal suspend fun DevelopmentRun.deviceJourney(apk: PreviewPackage, root: Fil
     require(devices.ok && serial != null && serial.matches(Regex("[a-zA-Z0-9_.:][a-zA-Z0-9_.:-]{0,127}")) && serial != "unknown") {
         "Pair one authorized test device in Analyze and retry."
     }
+    require(requiredSerial==null || serial==requiredSerial){"Pinned visual baseline belongs to a different device; no install attempted."}
     check(gate.review("Test $id on $serial?", "Installs or updates the debug APK and launches it. Use a test account. The listed taps can change app data. Review all steps, including any proposed by the model. Only test results and crash excerpts are returned to the model. A screenshot stays in build/astracode.\n$journey","Install and test")) {
         "Device test declined"
     }

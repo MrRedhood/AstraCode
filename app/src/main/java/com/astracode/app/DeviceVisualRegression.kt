@@ -61,6 +61,7 @@ internal fun deviceVisualCommand(serial:String,pkg:String,relative:String):Strin
     val focus=focusGuard(adb,pkg)
     return "$focus && $adb exec-out screencap -p > "+shellQuote(relative)+" && $focus"
 }
+internal suspend fun DevelopmentRun.readDeviceVisualBaseline():DeviceVisualSample?=withContext(Dispatchers.IO){DeviceVisualSample.restore(records.read(VisualBaselineSlot))}
 internal suspend fun DevelopmentRun.captureDeviceVisual(serial:String,pkg:String):DeviceVisualSample{
     val root=projectRoot()
     val dir=File(root,"build/astracode")

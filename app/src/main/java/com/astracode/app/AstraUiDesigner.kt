@@ -7,6 +7,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -18,7 +21,8 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
-    var screen by remember(store) { mutableStateOf(DesignScreen.Editor) }
+    var screen by rememberSaveable(store) { mutableStateOf(DesignScreen.Editor) }
+    val rowCenters=remember(store,screen){mutableStateMapOf<String,Float>()}
     var preview by remember(store, screen) { mutableStateOf(store.draft(screen) ?: store[screen]) }
     var request by remember(store, screen) { mutableStateOf("") }
     var json by remember(store, screen) { mutableStateOf("") }
@@ -37,7 +41,7 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
     }
     AlertDialog(onDismissRequest = close, title = { Text("AstraBot UI Designer") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Note("Works offline. It changes supported controls, text zoom and appearance, not shortcuts’ actions, files, navigation or app code.")
+            Note("Works offline. Reorder, rename, reveal or hide supported native shortcuts, including project tools. Appearance and controls change; the existing permission gates, actual shortcut actions, files and app code are unchanged.")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 DesignScreen.entries.forEach { item ->
                     FilterChip(selected = screen == item, onClick = { screen = item },
@@ -45,7 +49,7 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                 }
             }
             OutlinedTextField(request, { request = it.take(160) }, label = { Text("Ask AstraBot (offline)") },
-                placeholder = { Text("Make text bigger") }, modifier = Modifier.fillMaxWidth().testTag("design-local-request"))
+                placeholder = { Text("Add Project terminal to editor") }, modifier = Modifier.fillMaxWidth().testTag("design-local-request"))
             TextButton(onClick = { applyProposal { localDesignRequest(preview, request) } }, enabled = request.isNotBlank()) {
                 Text("Preview request")
             }
@@ -83,7 +87,7 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                 Text("Discard preview")
             }
             Text("Edit layout", style = MaterialTheme.typography.titleSmall)
-            Note("Long-press a handle and drag up or down, or use the move buttons. Essential controls remain available.")
+            Note("Long-press a handle and drag it to a measured row, or use the move buttons. Essential controls remain available. New supported shortcuts are hidden until you add them.")
             val displayed = preview
             displayed.order.forEachIndexed { index, id ->
                 key(displayed.screen, id) {
@@ -95,17 +99,20 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                             modifier = Modifier.testTag("design-visible-" + id))
                         Text((if (id in displayed.hidden) "Hidden: " else "Visible: ") + originalLabel)
                     }
-                    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).onGloballyPositioned{coords->rowCenters[id]=coords.positionInRoot().y+coords.size.height/2f}, verticalAlignment = Alignment.CenterVertically) {
                         val onMove by rememberUpdatedState<(Int) -> Unit>({ distance -> if (preview.screen == displayed.screen) updatePreview(preview.move(id, distance)) })
+                        val onDrop by rememberUpdatedState<(String)->Unit>({target->if(preview.screen==displayed.screen){val from=preview.order.indexOf(id);val to=preview.order.indexOf(target);if(from>=0 && to>=0)updatePreview(preview.move(id,to-from))}})
                         var dragging by remember { mutableStateOf(false) }
                         Text(if (dragging) "↕" else "≡", Modifier.sizeIn(minWidth=40.dp,minHeight=48.dp)
                             .semantics { contentDescription = "Drag " + originalLabel }
                             .pointerInput(id) {
-                                var distance = 0f
-                                detectDragGesturesAfterLongPress(onDragStart = { distance = 0f; dragging = true },
+                                var distance = 0f;var startCenter:Float?=null
+                                detectDragGesturesAfterLongPress(onDragStart = { distance = 0f; startCenter=rowCenters[id]; dragging = true },
                                     onDragCancel = { dragging = false }, onDragEnd = {
-                                        val step = (distance / 66.dp.toPx()).roundToInt()
-                                        if (step != 0) onMove(step)
+                                        val destination=startCenter?.let{center->rowCenters.entries.minByOrNull{kotlin.math.abs(it.value-(center+distance))}?.key}
+                                        if(destination!=null)onDrop(destination) else {
+                                            val step=(distance/66.dp.toPx()).roundToInt();if(step!=0)onMove(step)
+                                        }
                                         dragging = false
                                     }
                                 ) { event, step -> event.consume(); distance += step.y }

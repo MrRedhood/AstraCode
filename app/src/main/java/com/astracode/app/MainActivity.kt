@@ -1418,6 +1418,7 @@ private fun FileManagementScreen(
     }
     var terminalOutput by remember(storage) { mutableStateOf("") }
     var terminalBusy by remember(storage) { mutableStateOf(false) }
+    var terminalBotReceipt by remember(storage){mutableStateOf<TerminalBotReceipt?>(null)}
     var firstDirtyAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var lastEditedAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var autosaveRetryAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
@@ -2407,11 +2408,13 @@ private fun FileManagementScreen(
 
     fun executeTerminalCommand() {
         val command = terminalCommand.trim()
+        terminalBotReceipt=null
         if (command.isBlank()) {
             terminalOutput = (terminalOutput + "\nEnter a command first.\n").takeLast(96 * 1024)
             return
         }
         val runner = terminalRunner.getOrElse { error ->
+            terminalBotReceipt=TerminalBotReceipt(TerminalBotOutcome.Unavailable,android.os.SystemClock.elapsedRealtime())
             terminalOutput = (terminalOutput + "\nTerminal unavailable: " +
                 (error.message ?: "no supported shell was found") + "\n").takeLast(96 * 1024)
             return
@@ -2439,10 +2442,12 @@ private fun FileManagementScreen(
                 (targetPath != rootPath && !targetPath.startsWith(rootPath + File.separator)) ||
                 !target.isDirectory
             ) {
+                terminalBotReceipt=TerminalBotReceipt(TerminalBotOutcome.DirectoryRejected,android.os.SystemClock.elapsedRealtime())
                 terminalOutput = (terminalOutput + "\ncd: directory is outside the terminal workspace or does not exist.\n")
                     .takeLast(96 * 1024)
             } else {
                 terminalWorkingDirectory = targetPath
+                terminalBotReceipt=TerminalBotReceipt(TerminalBotOutcome.DirectoryChanged,android.os.SystemClock.elapsedRealtime())
                 terminalOutput = (terminalOutput + "\n$ cd " +
                     (if (rawTarget.isBlank()) "~" else rawTarget) + "\n").takeLast(96 * 1024)
             }
@@ -2470,6 +2475,8 @@ private fun FileManagementScreen(
                 }
             }
             if (storage === requestedStorage) {
+                val observed=result.fold(onSuccess={value->if(value.timedOut)TerminalBotOutcome.Timeout else if(value.exitCode==0)TerminalBotOutcome.ExitOk else TerminalBotOutcome.ExitError},onFailure={TerminalBotOutcome.ExecutionError})
+                terminalBotReceipt=TerminalBotReceipt(observed,android.os.SystemClock.elapsedRealtime())
                 val output = result.fold(
                     onSuccess = { commandResult ->
                         buildString {
@@ -4563,6 +4570,13 @@ private fun FileManagementScreen(
                             AstraScreenDesign(designStore[DesignScreen.Editor]) { EditorPanel(
                                 shelf = shelf,
                                 design = designStore[DesignScreen.Editor],
+                                onDesignShortcut={id->when(id){
+                                    "project_terminal"->navigate(Destination.TERMINAL)
+                                    "project_chat"->navigate(Destination.CHAT)
+                                    "workspace_tree"->navigate(Destination.TREE)
+                                    "project_build"->navigate(Destination.BUILD)
+                                    else->Unit
+                                }},
                                 tabSpaces = uiOptions.tabSpaces,
                                 sourceTools = { studioPage = StudioPage.SOURCE },
                                 path = panelPath,
@@ -5076,6 +5090,7 @@ private fun FileManagementScreen(
                 preferences = aiPreferences,
                 modifier = Modifier.fillMaxSize(),
                 activity = when {
+                    activeMainScreen == Screen.Search -> UserBotActivity.Search
                     activeMainScreen == Screen.Files -> UserBotActivity.Browse
                     openedFile != null || selectedDocument != null -> UserBotActivity.Edit
                     else -> UserBotActivity.Idle
@@ -5134,6 +5149,14 @@ private fun FileManagementScreen(
                     onClose = { if (!aiBusy) showAiChat = false },
                     shelf = shelf,
                     onManageAgents = { showAiChat = false; returnToChat = true; studioPage = StudioPage.AGENTS },
+                    onDesignShortcut={id->if(!aiBusy){
+                        when(id){
+                            "project_terminal"->if(terminalBusy||terminalSource!=null)notify("Finish the current terminal action first") else {showAiChat=false;returnToChat=true;interactiveTerminal=true;showTerminalPanel=true}
+                            "workspace_tree"->{showAiChat=false;showWorkspaceTree=true}
+                            "project_build"->{showAiChat=false;returnToChat=true;studioPage=StudioPage.BUILD}
+                            else->Unit
+                        }
+                    }},
                     onExport = ::exportAiConversation,
                 ) }
             }
@@ -6849,10 +6872,10 @@ private fun FileManagementScreen(
             }
             AstraScreenDesign(designStore[DesignScreen.Terminal]) { TerminalWindow(workspaceDisplayName, terminalWorkingDirectory,
                 terminalRunner.getOrNull()?.shellDescription ?: "unavailable", storage is FileManagementSystem,
-                terminalCommand, { terminalSource = null; terminalCommand = it },
-                terminalOutput, { terminalOutput = "" }, terminalBusy, terminalSource != null,
+                terminalCommand, { terminalSource = null; terminalCommand = it;terminalBotReceipt=null },
+                terminalOutput, { terminalOutput = "";terminalBotReceipt=null }, terminalBusy, terminalSource != null,
                 ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
-                design = designStore[DesignScreen.Terminal], options = uiOptions) }
+                design = designStore[DesignScreen.Terminal], options = uiOptions,botReceipt=terminalBotReceipt) }
         }
 
     }
@@ -8547,6 +8570,7 @@ private fun EditorPanel(
     goToLineRequest: SourceJump? = null,
     onGoToLineConsumed: () -> Unit = {},
     design: ScreenDesign = ScreenDesign(DesignScreen.Editor),
+    onDesignShortcut:((String)->Unit)?=null,
     tabSpaces: Int = 0,
 ) {
     var editorFieldValue by remember(path) { mutableStateOf(TextFieldValue(text)) }
@@ -8681,7 +8705,7 @@ private fun EditorPanel(
         }
         if (!readOnly && !showFindReplace && LocalAppearance.current.keys) {
             EditorKeys(path, editorFieldValue, shelf, ::commitEditorValue, sourceTools = sourceTools,
-                onFind = { showFindReplace = true }, onError = { editorToolMessage = it }, design = design, tabSpaces = tabSpaces, onSaveShortcut = onSave)
+                onFind = { showFindReplace = true }, onError = { editorToolMessage = it }, design = design, tabSpaces = tabSpaces, onSaveShortcut = onSave,onDesignShortcut=onDesignShortcut)
         }
         Spacer(Modifier.height(2.dp))
         if (showFindReplace) {

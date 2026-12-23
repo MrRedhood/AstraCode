@@ -23,9 +23,9 @@ internal data class AutonomousGoal(val id:String,val request:String,val spec:Mis
 }
 private fun autonomousSpecJson(spec:MissionSpec)=JSONObject().put("target",spec.target.name).put("setup",spec.setup).put("resume",spec.resume).put("device",spec.device)
     .put("journey",spec.journey).put("module",spec.module).put("criteria",spec.criteria).put("suggest",spec.suggestChecks).put("adaptive",spec.adaptiveBudget)
-    .put("consensus",spec.consensusReview).put("failover",spec.allowFailover).put("router",spec.capabilityRouter).put("worker",spec.remoteWorker)
+    .put("consensus",spec.consensusReview).put("failover",spec.allowFailover).put("router",spec.capabilityRouter).put("worker",spec.remoteWorker).apply{if(spec.visualBaselineSha.isNotBlank()){put("visualBaseline",spec.visualBaselineSha);put("visualTolerance",spec.visualChannelTolerance);put("visualAllowed",spec.visualChangedBps)}}
 private fun autonomousSpecDecode(o:JSONObject)=MissionSpec(GoalTarget.valueOf(o.getString("target")),o.getBoolean("setup"),o.getBoolean("resume"),
-    o.getBoolean("device"),o.getString("journey"),o.getString("module"),o.getString("criteria"),o.getBoolean("suggest"),o.getBoolean("adaptive"),o.getBoolean("consensus"),o.getBoolean("failover"),o.getBoolean("router"),o.optString("worker",""))
+    o.getBoolean("device"),o.getString("journey"),o.getString("module"),o.getString("criteria"),o.getBoolean("suggest"),o.getBoolean("adaptive"),o.getBoolean("consensus"),o.getBoolean("failover"),o.getBoolean("router"),o.optString("worker",""),o.optString("visualBaseline",""),o.optInt("visualTolerance",12),o.optInt("visualAllowed",200))
 internal fun autonomousGoalKey(request:String,spec:MissionSpec,build:String,tests:String,notes:String,source:String,identity:String)=
     contentId(listOf(request.trim(),autonomousSpecJson(spec).toString(),build,tests,notes,source,identity).joinToString("\u0000").toByteArray()).take(16)
 private const val autonomousQueueSlot="autonomous-goal-queue"

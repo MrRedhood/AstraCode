@@ -30,6 +30,7 @@ internal data class AstraWorkspaceOptions(
     val mascotAccent: RobotAccent = RobotAccent.Mint,
     val mascotAccessory: RobotAccessory = RobotAccessory.None,
     val idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
+    val terminalMascot:Boolean=true,
 )
 
 internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, workspace: String) {
@@ -45,6 +46,7 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
         terminalFont = prefs.getInt(key + "font",14).coerceIn(10,24),
         terminalScrollback = prefs.getInt(key + "scrollback",3000).takeIf { it in listOf(1000,3000,5000) } ?: 3000,
         terminalQuickKeys = prefs.getBoolean(key + "keys",true),
+        terminalMascot=prefs.getBoolean(key+"terminal-mascot",true),
         chatTokens = prefs.getBoolean(key + "tokens",true),
         parallelComparisonLimit = prefs.getInt(key + "comparison-limit",3).coerceIn(1,3),
         shareArchitectureMemory = prefs.getBoolean(key + "share-architecture",false),
@@ -64,6 +66,7 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
             .putInt(key + "tab",value.tabSpaces).putString(key + "sort",value.explorerSort.name)
             .putBoolean(key + "dotfiles",value.explorerDotfiles).putInt(key + "font",value.terminalFont)
             .putInt(key + "scrollback",value.terminalScrollback).putBoolean(key + "keys",value.terminalQuickKeys)
+            .putBoolean(key+"terminal-mascot",value.terminalMascot)
             .putBoolean(key + "tokens",value.chatTokens).putBoolean(key + "idle",value.idleGestures)
             .putString(key + "idle-sequence",idlePoseSequenceEncode(value.idleSequence))
             .putString(accentKey,value.mascotAccent.name)
@@ -121,6 +124,7 @@ internal fun AstraWorkspaceOptionsPanel(settings: AstraWorkspaceSettings, openDe
         WorkspaceOptionToggle("Interactive terminal quick keys", options.terminalQuickKeys, "settings-terminal-keys") {
             save(options.copy(terminalQuickKeys = it))
         }
+        WorkspaceOptionToggle("AstraBot in terminal",options.terminalMascot,"settings-terminal-mascot"){save(options.copy(terminalMascot=it))}
         Text("Chat and AstraBot", style = MaterialTheme.typography.titleSmall)
         WorkspaceOptionToggle("Show reply token counts", options.chatTokens, "settings-chat-tokens") { save(options.copy(chatTokens = it)) }
         Text("Parallel requests in model comparisons",style = MaterialTheme.typography.bodySmall)

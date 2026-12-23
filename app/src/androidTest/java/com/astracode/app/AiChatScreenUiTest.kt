@@ -42,6 +42,7 @@ import com.astracode.ui.theme.AstraCodeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 
@@ -272,6 +273,41 @@ class AiChatScreenUiTest {
         } finally {
             store.close()
         }
+    }
+
+    @Test
+    fun offlineDesignerAddsRealOptInChatShortcutWithoutProvider(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val preferences=context.getSharedPreferences("design-native-shortcut-ui",Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        val store=AiConversationStore(context);val assistant=WorkspaceAiAssistant(context)
+        val workspace="design-native-"+java.util.UUID.randomUUID()
+        val designs=AstraDesignStore(preferences,workspace)
+        val clicked=java.util.concurrent.atomic.AtomicReference<String?>(null)
+        try{
+            composeRule.setContent{
+                AstraCodeTheme{AiChatScreen(activeWorkspaceId=workspace,preferences=preferences,designer=designs,
+                    assistant=assistant,conversationStore=store,onDesignShortcut={clicked.set(it)})}
+            }
+            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
+            composeRule.onNodeWithText("AstraBot UI Designer").performScrollTo().performClick()
+            composeRule.onNodeWithTag("design-screen-Chat").performScrollTo().performClick()
+            composeRule.onNodeWithTag("design-local-request").performScrollTo().performTextInput("add Project terminal to chat")
+            composeRule.onNodeWithText("Preview request").performScrollTo().performClick()
+            composeRule.runOnIdle{
+                assertTrue("project_terminal" !in designs[DesignScreen.Chat].visibleOrder)
+                assertTrue("project_terminal" in requireNotNull(designs.draft(DesignScreen.Chat)).visibleOrder)
+                assertNull(clicked.get())
+            }
+            composeRule.onNodeWithText("Apply to screen").performClick()
+            composeRule.onNodeWithTag("astra-designer-close").performClick()
+            composeRule.onNodeWithContentDescription("Chat menu").performClick()
+            composeRule.onNodeWithTag("design-chat-action-project_terminal").performScrollTo().performClick()
+            composeRule.runOnIdle{
+                assertEquals("project_terminal",clicked.get())
+                assertTrue("project_terminal" in AstraDesignStore(preferences,workspace)[DesignScreen.Chat].visibleOrder)
+            }
+        }finally{store.close()}
     }
 
     @Test

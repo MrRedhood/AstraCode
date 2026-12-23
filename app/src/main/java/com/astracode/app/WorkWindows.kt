@@ -218,24 +218,51 @@ internal fun ConsoleText(output: String, modifier: Modifier = Modifier) {
 internal fun TerminalWindow(workspace: String, directory: String, shell: String, privateWorkspace: Boolean,
     command: String, edit: (String) -> Unit, output: String, clear: () -> Unit,
     busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit, terminal: EmbeddedTerminal, interactive: Boolean,
-    design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions()) {
+    design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions(),botReceipt:TerminalBotReceipt?=null) {
+    val shortcutContext=LocalContext.current
     var page by remember { mutableIntStateOf(if (interactive) 3 else 0) }
     var history by remember { mutableStateOf(emptyList<String>()) }
     var index by remember { mutableIntStateOf(0) }
     var help by remember { mutableStateOf(false) }
+    val botActivity=rememberUserBotActivity(if(page==0 && command.isNotBlank() || page==3 && terminal.activityStamp>0)UserBotActivity.Terminal else UserBotActivity.Idle,
+        Triple(page,if(page==0)command.hashCode() else 0,if(page==3)terminal.activityStamp else 0L))
+    val botOutcome=rememberTerminalBotOutcome(botReceipt)
     StudioWindow("Terminal","Run commands, build, and manage your project",Icons.Outlined.Terminal,close) {
         val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
         val availableTabs = design.visibleOrder
         val ids = design.screen.controls.keys.toList()
         val activeId = ids.getOrElse(page) { "quick" }
         LaunchedEffect(availableTabs) { if (activeId !in availableTabs) page = 0 }
-        if (!typing) SegmentBar(availableTabs.map(design::label), availableTabs.indexOf(activeId).coerceAtLeast(0)) {
-            page = ids.indexOf(availableTabs[it])
+        if(!typing){
+            if(availableTabs.none{it in design.screen.addedInV3})SegmentBar(availableTabs.map(design::label),availableTabs.indexOf(activeId).coerceAtLeast(0)){page=ids.indexOf(availableTabs[it])}
+            else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(design.spacing.gap.dp)){
+                availableTabs.forEach{id->
+                    val action=id in design.screen.addedInV3
+                    val allowed=when(id){"copy_output"->page==0 && output.isNotBlank() && !busy;"clear_output"->page==0 && !busy;"shell_details"->true;else->true}
+                    FilterChip(if(action)id=="shell_details"&&help else id==activeId,{
+                        when(id){
+                            "copy_output"->{
+                                val clipboard=shortcutContext.getSystemService(android.content.ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("AstraCode terminal output",cleaned(output)))
+                                android.widget.Toast.makeText(shortcutContext,"Copied redacted Quick Run output",android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                            "clear_output"->clear()
+                            "shell_details"->help=!help
+                            else->page=ids.indexOf(id)
+                        }
+                    },label={Text(design.label(id))},enabled=allowed,modifier=Modifier.heightIn(min=48.dp).testTag("design-terminal-action-"+id))
+                }
+            }
         }
         Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = (design.spacing.gap + 2).dp).glass()) {
             Row(Modifier.fillMaxWidth().background(Iris.copy(.08f)).padding(start = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("●  ",color = if (busy) Lilac else Mint)
+                if(options.terminalMascot && LocalAppearance.current.assistant){
+                    val visibleOutcome=if(page==0)botOutcome else if(page==3 && terminal.failure!=null)TerminalBotOutcome.Unavailable else null
+                    val face=terminalBotExpression(reviewing && page==0,busy && page==0,botActivity,visibleOutcome)
+                    AstraBot(face,Modifier.size(40.dp).testTag("terminal-astrabot"),accentColor=options.mascotAccent.color,idle=options.idleGestures && face==Expression.Blink,idleSequence=options.idleSequence,accessory=options.mascotAccessory)
+                    if(visibleOutcome!=null && !busy && !reviewing)Text(visibleOutcome.label,Modifier.padding(horizontal=3.dp).widthIn(max=88.dp),style=MaterialTheme.typography.labelSmall,maxLines=2)
+                }else Text("●  ",color = if (busy) Lilac else Mint)
                 Text(if (privateWorkspace) workspace else "Private terminal",Modifier.weight(1f),fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
                 IconButton({ help = !help }) { Icon(Icons.Outlined.Info,"Shell details") }

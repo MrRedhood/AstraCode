@@ -48,6 +48,7 @@ internal fun evaluateMissionRequirements(
                 else if (path !in sources) evidence(RequirementResult.UNVERIFIED,"File is missing or outside the verified eligible source scan.")
                 else predicate(marker in sources.getValue(path),"Literal marker found in exact saved source; behavior is not established.","Literal marker not found in saved source.")
             }
+            line == "@visual" -> if(spec.visualBaselineSha.isBlank())evidence(RequirementResult.UNVERIFIED,"Pin and explicitly enable a matching visual baseline in Mission first.") else predicate(missionVisualSatisfied(spec,checks),"Pinned device sampled visual regression comparison passed.","No passing exact pinned visual comparison.")
             line == "@device-launch" -> predicate(checks.device in setOf(MissionDeviceEvidence.SignedLaunch,MissionDeviceEvidence.SignedJourney),
                 "Matching APK launched on authorized test device.","No successful matching-APK device check.")
             line.startsWith("@journey ") -> {

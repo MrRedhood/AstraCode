@@ -16,15 +16,27 @@ import org.json.JSONTokener
 internal enum class DesignScreen(
     val title: String, val controls: Map<String, String>, val essential: Set<String>,
     val defaultHidden: Set<String> = emptySet(),
+    val addedInV3:Set<String> = emptySet(),
 ) {
     Editor("Editor", linkedMapOf("snippets" to "Snippets", "source" to "Source tools", "find" to "Find or replace",
-        "save" to "Save file"), setOf("find"), setOf("save")),
+        "save" to "Save file","project_terminal" to "Project terminal","project_chat" to "Project chat",
+        "workspace_tree" to "Workspace tree","project_build" to "Build tools"), setOf("find"),
+        setOf("save","project_terminal","project_chat","workspace_tree","project_build"),
+        setOf("project_terminal","project_chat","workspace_tree","project_build")),
     Explorer("File explorer", linkedMapOf("new_file" to "New file", "new_folder" to "New folder",
-        "open_file" to "Open device file", "saved" to "Saved documents"), setOf("new_file"), setOf("open_file", "saved")),
-    Terminal("Terminal", linkedMapOf("quick" to "Quick Run", "tasks" to "Tasks", "logs" to "Logs", "termux" to "Termux"), setOf("quick", "termux")),
+        "open_file" to "Open device file", "saved" to "Saved documents","project_terminal" to "Project terminal",
+        "project_chat" to "Project chat","workspace_tree" to "Workspace tree","project_build" to "Build tools"), setOf("new_file"),
+        setOf("open_file","saved","project_terminal","project_chat","workspace_tree","project_build"),
+        setOf("project_terminal","project_chat","workspace_tree","project_build")),
+    Terminal("Terminal", linkedMapOf("quick" to "Quick Run", "tasks" to "Tasks", "logs" to "Logs", "termux" to "Termux",
+        "copy_output" to "Copy output","clear_output" to "Clear output","shell_details" to "Shell details"),setOf("quick","termux"),
+        setOf("copy_output","clear_output","shell_details"),setOf("copy_output","clear_output","shell_details")),
     Chat("Chat", linkedMapOf("search" to "Search messages", "activity" to "Chat activity", "connection" to "Provider connection",
-        "settings" to "AI settings", "browser" to "Browser", "close" to "Close AI chat", "new_chat" to "New chat"),
-        setOf("settings", "close"), setOf("new_chat")),
+        "settings" to "AI settings", "browser" to "Browser", "close" to "Close AI chat", "new_chat" to "New chat",
+        "project_terminal" to "Project terminal","workspace_tree" to "Workspace tree","project_build" to "Build tools"),
+        setOf("settings", "close"), setOf("new_chat","project_terminal","workspace_tree","project_build"),
+        setOf("project_terminal","workspace_tree","project_build")),
+
 }
 
 internal enum class DesignPalette { Original, Mint, Lavender, Amber, HighContrast }
@@ -63,7 +75,7 @@ internal data class ScreenDesign(
         else labels + (id to text))
 
     fun encode(): String = JSONObject()
-        .put("version", 2).put("screen", screen.name).put("zoom", zoom)
+        .put("version", 3).put("screen", screen.name).put("zoom", zoom)
         .put("spacing", spacing.name).put("palette", palette.name)
         .put("order", JSONArray(order)).put("labels", JSONObject(labels)).put("hidden", JSONArray(hidden.toList())).toString()
 
@@ -71,6 +83,7 @@ internal data class ScreenDesign(
         fun decode(raw: String, expected: DesignScreen): ScreenDesign {
             require(raw.length <= 2_400) { "The design proposal is too long" }
             val s = raw.trim().removePrefix("```json").removeSuffix("```").trim()
+            require(ContractJson(s,maxChars=2400).parse() is Map<*,*>){"Paste a strict design JSON object."}
             val tokener = JSONTokener(s)
             val data = tokener.nextValue() as? JSONObject ?: error("Paste one JSON object")
             require(tokener.nextClean() == '\u0000') { "Paste only the design JSON object" }
@@ -78,19 +91,21 @@ internal data class ScreenDesign(
                 "Unexpected design fields"
             }
             val version = data.get("version") as? Int ?: error("Invalid design format")
-            require(version in 1..2 && data.get("screen") == expected.name) { "Proposal belongs to a different screen or format" }
-            val expectedIds = if (version == 1) expected.controls.keys - expected.defaultHidden else expected.controls.keys
+            require(version in 1..3 && data.get("screen") == expected.name) { "Proposal belongs to a different screen or format" }
+            val legacyHidden=expected.defaultHidden-expected.addedInV3
+            val expectedIds=when(version){1->expected.controls.keys-expected.addedInV3-legacyHidden;2->expected.controls.keys-expected.addedInV3;else->expected.controls.keys}
+            val migratedIds=when(version){1->legacyHidden+expected.addedInV3;2->expected.addedInV3;else->emptySet()}
             val rawOrder = data.getJSONArray("order")
             require(rawOrder.length() == expectedIds.size)
             val original = List(rawOrder.length()) { rawOrder.get(it) as? String ?: error("Invalid control ID") }
             require(original.toSet() == expectedIds) { "Keep every supported control exactly once" }
-            val order = original + if (version == 1) expected.defaultHidden else emptySet()
+            val order = original + migratedIds
             val rawLabels = data.getJSONObject("labels")
             val labels = rawLabels.keys().asSequence().associateWith { rawLabels.get(it) as? String ?: error("Invalid label") }
             val hidden = data.getJSONArray("hidden")
             require(hidden.length() <= expected.controls.size)
             val hiddenIds = List(hidden.length()) { hidden.get(it) as? String ?: error("Invalid control ID") }.toSet() +
-                if (version == 1) expected.defaultHidden else emptySet()
+                migratedIds
             return ScreenDesign(expected, order, labels, data.get("zoom") as? Int ?: error("Zoom must be an integer"),
                 DesignPalette.valueOf(data.getString("palette")), DesignSpacing.valueOf(data.getString("spacing")), hiddenIds)
         }
@@ -180,7 +195,7 @@ internal fun AstraScreenDesign(spec: ScreenDesign, content: @Composable () -> Un
     }
 }
 
-internal const val DESIGN_HELP = "Offline: try ‘make text bigger’, ‘compact layout’, ‘dark high contrast’, ‘move Find or replace before Snippets’, or ‘hide Snippets’. Only listed shortcuts can be shown or hidden."
+internal const val DESIGN_HELP = "Offline: try ‘make text bigger’, ‘compact layout’, ‘dark high contrast’, ‘move Find or replace before Snippets’, ‘add Project terminal to editor’, or ‘hide Snippets’. Only supported native shortcuts can be shown or hidden."
 
 internal fun localDesignRequest(base: ScreenDesign, raw: String): ScreenDesign {
     require(raw.length in 1..160) { DESIGN_HELP }
@@ -190,7 +205,8 @@ internal fun localDesignRequest(base: ScreenDesign, raw: String): ScreenDesign {
         DesignScreen.Terminal to "terminal", DesignScreen.Chat to "chat",
     ).filter { (_, word) -> Regex("\\b" + word + "\\b").containsMatchIn(request) }
     fun resolve(input: String): String {
-            val key = input.trim().trim('"', '\'')
+            val rawKey = input.trim().trim('"', '\'')
+            val key=when(rawKey){"terminal"->"project terminal";"chat"->"project chat";"project tree"->"workspace tree";"build"->"build tools";else->rawKey}
             return base.screen.controls.keys.singleOrNull { id ->
                 id.lowercase() == key || base.label(id).lowercase() == key ||
                     base.screen.controls.getValue(id).lowercase() == key
@@ -199,7 +215,9 @@ internal fun localDesignRequest(base: ScreenDesign, raw: String): ScreenDesign {
     val visibility = Regex("""(add|show|hide|remove) (.+)""").matchEntire(request)
     if (visibility != null) {
         val (action, control) = visibility.destructured
-        val id = resolve(control.removePrefix("the ").removeSuffix(" button").removeSuffix(" shortcut"))
+        val destination=base.screen.title.lowercase()
+        val local=control.removeSuffix(" to "+destination).removeSuffix(" in "+destination).removeSuffix(" from "+destination).removeSuffix(" on "+destination)
+        val id = resolve(local.removePrefix("the ").removeSuffix(" button").removeSuffix(" shortcut"))
         return base.visible(id, action == "add" || action == "show")
     }
     val move = Regex("""move (.+?) (before|after) (.+)""").matchEntire(request)

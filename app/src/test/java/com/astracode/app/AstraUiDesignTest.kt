@@ -20,7 +20,7 @@ class AstraUiDesignTest {
     @Test fun moveShowAndHideNeverRemoveEssentialSemantics() {
         val editor = ScreenDesign(DesignScreen.Editor)
         val moved = localDesignRequest(editor, "move Find or replace before Snippets")
-        assertEquals(listOf("find", "snippets", "source", "save"), moved.order)
+        assertEquals(listOf("find", "snippets", "source", "save")+DesignScreen.Editor.addedInV3, moved.order)
         val hidden = localDesignRequest(moved, "hide Snippets")
         assertEquals(listOf("find", "source"), hidden.visibleOrder)
         assertEquals(moved.order, hidden.order)
@@ -38,7 +38,7 @@ class AstraUiDesignTest {
         val imported = ScreenDesign.decode(legacy, DesignScreen.Editor)
         assertEquals(110, imported.zoom)
         assertEquals(listOf("find", "source"), imported.visibleOrder)
-        assertEquals(setOf("snippets", "save"), imported.hidden)
+        assertEquals(setOf("snippets", "save")+DesignScreen.Editor.addedInV3, imported.hidden)
     }
 
     @Test fun designRoundTripsAndRejectsUnexpectedOrMissingControls() {
@@ -50,5 +50,25 @@ class AstraUiDesignTest {
         assertTrue(runCatching { ScreenDesign.decode(spec.encode().replace("{", "{\"execute\":\"bad\",", ignoreCase = false), DesignScreen.Terminal) }.isFailure)
         assertEquals(1.5f, designerFontScale(1.5f, 80), .001f)
         assertEquals(1.875f, designerFontScale(1.5f, 125), .001f)
+    }
+    @Test fun versionTwoMigrationKeepsAppearanceAndNewNativeShortcutsHidden(){
+        val legacy="""{"version":2,"screen":"Editor","zoom":115,"spacing":"Compact","palette":"Lavender","order":["save","find","source","snippets"],"labels":{"find":"Search"},"hidden":["source"]}"""
+        val spec=ScreenDesign.decode(legacy,DesignScreen.Editor)
+        assertEquals(listOf("save","find","source","snippets")+DesignScreen.Editor.addedInV3,spec.order)
+        assertEquals(setOf("source")+DesignScreen.Editor.addedInV3,spec.hidden)
+        assertEquals("Search",spec.label("find"));assertEquals(115,spec.zoom)
+        assertEquals(spec,ScreenDesign.decode(spec.encode(),DesignScreen.Editor))
+    }
+    @Test fun actualNativeShortcutRegistryIsScopedAndOptIn(){
+        val editor=ScreenDesign(DesignScreen.Editor)
+        val added=localDesignRequest(editor,"add terminal button to editor")
+        assertTrue("project_terminal" in added.visibleOrder)
+        assertFalse("project_terminal" in editor.visibleOrder)
+        assertEquals(editor,localDesignRequest(added,"remove Project terminal from editor"))
+        assertTrue(runCatching{localDesignRequest(editor,"add terminal button to chat")}.isFailure)
+        val terminal=localDesignRequest(ScreenDesign(DesignScreen.Terminal),"add Copy output")
+        assertTrue("copy_output" in terminal.visibleOrder)
+        assertTrue(runCatching{localDesignRequest(terminal,"remove Quick Run")}.isFailure)
+        assertTrue(runCatching{localDesignRequest(editor,"add run arbitrary shell command")}.isFailure)
     }
 }

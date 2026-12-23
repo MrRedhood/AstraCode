@@ -29,6 +29,8 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     val pending = state != null && state.phase != MissionPhase.DONE
     var expanded by remember { mutableStateOf(false) }
     var forget by remember { mutableStateOf(false) }
+    var visualBaseline by remember(run.workspace){mutableStateOf<DeviceVisualSample?>(null)}
+    LaunchedEffect(run.workspace,spec.device,idle){if(spec.device && idle)try{visualBaseline=run.readDeviceVisualBaseline()}catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}catch(_:Exception){visualBaseline=null}}
     @Composable fun option(text: String,value: Boolean,change: (Boolean) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(value,change,enabled = idle)
@@ -111,7 +113,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     if (pending || run.active) return
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         GoalTarget.entries.forEach { target -> FilterChip(spec.target == target,{
-            run.missionSpec = spec.copy(target = target,device = false,setup = false,journey = "",suggestChecks = false,remoteWorker="")
+            run.missionSpec = spec.copy(target = target,device = false,setup = false,journey = "",suggestChecks = false,remoteWorker="",visualBaselineSha="",visualChannelTolerance=12,visualChangedBps=200)
         },{ Text(target.title) },enabled = idle) }
     }
     if (spec.android) {
@@ -133,7 +135,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     }
     OutlinedTextField(spec.criteria,{ run.missionSpec = spec.copy(criteria = it.take(2000)) },modifier = Modifier.fillMaxWidth(),
         label = { Text("Acceptance criteria · optional") },maxLines = 5,enabled = idle)
-    Note("One criterion per line, up to 40. Natural language gets model review only. Deterministic checks block completion until supported: @build, @test-exit, @tests 3 (counted Android reports), @file app/src/…, @contains app/src/… | literal marker, @device-launch, @journey Expect exact label (explicit reviewed device journey). File/marker checks do not prove behavior.")
+    Note("One criterion per line, up to 40. Natural language gets model review only. Deterministic checks block completion until supported: @build, @test-exit, @tests 3 (counted Android reports), @file app/src/…, @contains app/src/… | literal marker, @device-launch, @journey Expect exact label (explicit reviewed device journey), @visual (explicit pinned sampled visual baseline). File/marker checks do not prove behavior.")
     option("Capability and cost-aware API routing",spec.capabilityRouter) { run.missionSpec=spec.copy(capabilityRouter=it) }
     if(spec.capabilityRouter)Note("Before executing this mission, approve the configured API destinations and their model catalog checks. Uses verified streaming/context metadata, task output bounds and specialist role, then available reported prices. Unknown prices remain unknown. If no confirmed compatible route fits, pauses. Confirm missing capability metadata in Chat model settings.")
     option("Bounded alternate API provider on outage",spec.allowFailover) { run.missionSpec=spec.copy(allowFailover=it) }
@@ -158,7 +160,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         if (spec.android) TextButton({ context.openBrowser("https://developer.android.com/studio#downloads") }) { Text("Review SDK license") }
     } else if (!access.developer) Note("Use the direct build for automatic package setup.")
     if (spec.android) {
-        option("Test on one authorized ADB device",spec.device) { run.missionSpec = spec.copy(device = it,suggestChecks = false) }
+        option("Test on one authorized ADB device",spec.device) { run.missionSpec = spec.copy(device = it,suggestChecks = false,visualBaselineSha=if(it)spec.visualBaselineSha else "",visualChannelTolerance=if(it)spec.visualChannelTolerance else 12,visualChangedBps=if(it)spec.visualChangedBps else 200) }
         if (spec.device) {
             Note("AstraCode asks before installing or tapping. Use a test account and allow enough commands for each step.")
             option("Ask the reviewer to propose screen checks",spec.suggestChecks) {
@@ -167,6 +169,20 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
             if (!spec.suggestChecks) Note("Leave blank for a launch check or add one step per line and end with Expect.")
             if (!spec.suggestChecks) OutlinedTextField(spec.journey,{ run.missionSpec = spec.copy(journey = it.take(1000)) },
                 label = { Text("Screen checks") },placeholder = { Text("Tap Settings\nExpect Preferences") },minLines = 2,enabled = idle)
+            val pinned=visualBaseline
+            if(pinned!=null || spec.visualBaselineSha.isNotBlank()){
+                option("Require pinned visual regression check",spec.visualBaselineSha.isNotBlank()) { enabled->
+                    run.missionSpec=if(enabled&&pinned!=null)spec.copy(visualBaselineSha=pinned.sha)else spec.copy(visualBaselineSha="",visualChannelTolerance=12,visualChangedBps=200)
+                }
+                if(spec.visualBaselineSha.isNotBlank()){
+                    if(pinned==null || pinned.sha!=spec.visualBaselineSha)Note("Selected baseline is no longer current. Disable and re-enable after pinning the reviewed screen.")
+                    else Note("Pinned "+pinned.pkg+" · "+pinned.serial+" · "+pinned.width+"×"+pinned.height+" · SHA "+pinned.sha.take(16)+". Compare fresh final test screen after this mission; baseline remains unchanged.")
+                    Text("Visual channel tolerance: "+spec.visualChannelTolerance+"/255")
+                    Slider(spec.visualChannelTolerance.toFloat(),{run.missionSpec=spec.copy(visualChannelTolerance=it.toInt())},valueRange=0f..100f,steps=99,enabled=idle)
+                    Text("Maximum changed visual sample points: "+spec.visualChangedBps/100.0+"%")
+                    Slider((spec.visualChangedBps/100f),{run.missionSpec=spec.copy(visualChangedBps=it.toInt()*100)},valueRange=0f..100f,steps=99,enabled=idle)
+                }
+            }else Note("Pin a reviewed baseline in Workbench → Devices → Visual regression to require a real sampled screenshot comparison for this mission.")
         }
     }
     if (run.permissions.level == AccessLevel.FULL) option("Resume safe stages when reopening this trusted project",spec.resume) {

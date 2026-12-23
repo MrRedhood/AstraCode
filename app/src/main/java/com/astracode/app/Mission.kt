@@ -25,13 +25,17 @@ internal data class MissionSpec(
     val consensusReview: Boolean = false,
     val allowFailover:Boolean=false,
     val capabilityRouter:Boolean=false,
-    val remoteWorker:String=""
+    val remoteWorker:String="",
+    val visualBaselineSha:String="",val visualChannelTolerance:Int=12,val visualChangedBps:Int=200
 ) {
     val android get() = target == GoalTarget.APK || target == GoalTarget.BUNDLE
     val remoteBuild get()=remoteWorker.isNotBlank()
     fun validate() {
         require(module.matches(Regex("[A-Za-z0-9_-]{1,64}"))) { "Use a single Android module name" }
         require(!device || android)
+        require(visualChannelTolerance in 0..100 && visualChangedBps in 0..10000)
+        if(visualBaselineSha.isNotBlank())require(android&&device&&visualBaselineSha.matches(Regex("[a-f0-9]{64}"))){ "Visual regression requires a pinned baseline and an Android device check." }
+        else require(visualChannelTolerance==12 && visualChangedBps==200)
         if(remoteBuild){require(android&&!setup&&remoteWorker.length<=600);BuildWorkerDestination.decode(JSONObject(remoteWorker))}
         require(!suggestChecks || (device && journey.isBlank()))
         require(!device || journey.isBlank() || journey.lines().filter(String::isNotBlank).let { lines ->
@@ -100,13 +104,15 @@ internal data class MissionState(
         "validatedWorkers" to validatedWorkers.sorted().joinToString(","),
         "assignmentGraph" to encodeMissionGraph(assignmentGraph),
         "requirements" to encodeMissionRequirements(requirements),"reasoningTier" to reasoningTier?.name.orEmpty(),
-        "authorRoutes" to authorRoutes.sorted().joinToString(","),"consensusReviews" to encodeConsensusEvidence(consensusReviews),"failovers" to failovers.toString(),"handoffReceipts" to encodeMissionBusReceipts(handoffReceipts))
+        "authorRoutes" to authorRoutes.sorted().joinToString(","),"consensusReviews" to encodeConsensusEvidence(consensusReviews),"failovers" to failovers.toString(),"handoffReceipts" to encodeMissionBusReceipts(handoffReceipts)) +
+        (if(spec.visualBaselineSha.isNotBlank())mapOf("visualBaseline" to spec.visualBaselineSha,"visualTolerance" to spec.visualChannelTolerance.toString(),"visualAllowed" to spec.visualChangedBps.toString())else emptyMap())+
+        (checks.visual?.let{mapOf("checkVisual" to it.encode())} ?:emptyMap())
     companion object {
         fun restore(map: Map<String,String>): MissionState? {
             if (map.isEmpty()) return null
             fun get(key: String) = map.getValue(key)
             val spec = MissionSpec(GoalTarget.valueOf(get("target")),get("setup").toBoolean(),get("auto").toBoolean(),
-                get("device").toBoolean(),get("journey"),get("module"),get("criteria"),map["suggestChecks"].toBoolean(),map["adaptiveBudget"]=="true",map["consensusReview"]=="true",map["allowFailover"]=="true",map["capabilityRouter"]=="true",map["remoteWorker"].orEmpty())
+                get("device").toBoolean(),get("journey"),get("module"),get("criteria"),map["suggestChecks"].toBoolean(),map["adaptiveBudget"]=="true",map["consensusReview"]=="true",map["allowFailover"]=="true",map["capabilityRouter"]=="true",map["remoteWorker"].orEmpty(),map["visualBaseline"].orEmpty(),map["visualTolerance"]?.toInt() ?:12,map["visualAllowed"]?.toInt() ?:200)
             spec.validate()
             val files = JSONObject(get("staged"))
             val artifacts = JSONObject(map["artifacts"] ?: "{}")
@@ -118,7 +124,7 @@ internal data class MissionState(
                 artifacts.keys().asSequence().associateWith(artifacts::getString),
                 MissionCheckEvidence(map["checkBuild"] == "true",map["checkTests"] == "true",
                     map["checkUnitCount"]?.toIntOrNull()?.takeIf { it > 0 },
-                    MissionDeviceEvidence.entries.firstOrNull { it.name == map["checkDevice"] } ?: MissionDeviceEvidence.NotRecorded,map["checkWorker"]?.takeIf{it.isNotBlank()}),
+                    MissionDeviceEvidence.entries.firstOrNull { it.name == map["checkDevice"] } ?: MissionDeviceEvidence.NotRecorded,map["checkWorker"]?.takeIf{it.isNotBlank()},map["checkVisual"]?.let{MissionVisualEvidence.decode(it)}),
                 map["validatedWorkers"].orEmpty().split(",").filter(String::isNotEmpty)
                     .map { it.toInt().also { ordinal -> require(ordinal in 0..3) } }.toSet(),
                 decodeMissionGraph(map["assignmentGraph"]),decodeMissionRequirements(map["requirements"]),

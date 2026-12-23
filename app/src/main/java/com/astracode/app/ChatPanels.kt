@@ -38,6 +38,7 @@ internal fun ChatBar(
     settings: () -> Unit, browser: () -> Unit, close: () -> Unit, providers: () -> Unit, models: () -> Unit,
     newChat: () -> Unit,
     design: ScreenDesign = ScreenDesign(DesignScreen.Chat),
+    onDesignShortcut:((String)->Unit)?=null,
 ) {
     var more by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 6.dp),
@@ -71,10 +72,11 @@ internal fun ChatBar(
                         "settings" -> settings
                         "browser" -> browser
                         "new_chat" -> newChat
-                        else -> close
+                        "close" -> close
+                        else -> ({onDesignShortcut?.invoke(id);Unit})
                     }
                     DropdownMenuItem({ Text(design.label(id) + if (notices && id == "activity") " •" else "") },
-                        { more = false; action() }, enabled = enabled || id in setOf("search", "activity", "close"),
+                        { more = false; action() }, enabled = if(id in design.screen.addedInV3)enabled && onDesignShortcut!=null else enabled || id in setOf("search", "activity", "close"),
                         modifier = Modifier.testTag("design-chat-action-" + id))
                 }
             }

@@ -17,6 +17,18 @@ class AstraBotTest {
         assertEquals(Expression.Terminal, userBotExpression(Expression.Terminal, UserBotActivity.Edit))
     }
 
+    @Test fun terminalBotUsesOnlyObservedExecutionAndKeepsIdleSafe(){
+        assertEquals(Expression.Blink,terminalBotExpression(false,false,UserBotActivity.Idle,null))
+        assertEquals(Expression.Terminal,terminalBotExpression(false,false,UserBotActivity.Terminal,null))
+        assertEquals(Expression.Scanning,userBotExpression(null,UserBotActivity.Search))
+        assertEquals(Expression.Waiting,terminalBotExpression(true,true,UserBotActivity.Terminal,TerminalBotOutcome.ExitOk))
+        assertEquals(Expression.Terminal,terminalBotExpression(false,true,UserBotActivity.Idle,TerminalBotOutcome.ExitOk))
+        assertEquals(Expression.Confused,terminalBotExpression(false,false,UserBotActivity.Idle,TerminalBotOutcome.ExitError))
+        assertEquals(Expression.Confused,terminalBotExpression(false,false,UserBotActivity.Idle,TerminalBotOutcome.Timeout))
+        assertEquals(Expression.Waving,terminalBotExpression(false,false,UserBotActivity.Idle,TerminalBotOutcome.ExitOk))
+        assertFalse(TerminalBotOutcome.entries.any{terminalBotExpression(false,false,UserBotActivity.Idle,it)==Expression.Happy})
+    }
+
     @Test fun robotAccentFallsBackForMissingOrUnknownPreference() {
         assertEquals(RobotAccent.Mint, RobotAccent.read(null))
         assertEquals(RobotAccent.Mint, RobotAccent.read("unknown"))
