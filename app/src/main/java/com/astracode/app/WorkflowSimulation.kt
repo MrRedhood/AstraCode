@@ -18,13 +18,16 @@ internal data class WorkflowSimulation(val general: List<String>,val steps: List
 
 internal fun simulateWorkflow(nodes: List<FlowNode>,agents: List<AgentRecipe>,trusted: Set<String>,enabled: Set<ChatTool>,
     permissions: ChatPermissions,skills: List<DeveloperExtension>,planMode: Boolean,reviewAvailable: Boolean,
-    assumeFailure: Int? = null): WorkflowSimulation {
+    assumeFailure: Int? = null,apiPlan:SavedApiWorkflowPlan?=null): WorkflowSimulation {
     validateWorkflow(nodes)
     require(nodes.isNotEmpty() && (assumeFailure == null || assumeFailure in 1..nodes.size))
-    val missing = nodes.map { it.agent }.distinct().filter { name -> agents.none { it.name == name } }
+    val missing = nodes.filterNot { it.apiSequence }.map { it.agent }.distinct().filter { name -> agents.none { it.name == name } }
     val blockers = buildList {
         if (planMode) add("Leave Plan mode before running.")
         if (missing.isNotEmpty()) add("Missing agent definitions: " + missing.joinToString())
+        val api=nodes.filter { it.apiSequence }
+        if(api.isNotEmpty() && (apiPlan==null || api.any { it.argument!=apiPlan.digest } || api.size*apiPlan.requests.size>24))
+            add("Saved API sequence missing, stale or exceeds the workflow request limit.")
         if (nodes.any { it.review } && (!reviewAvailable || ChatTool.DELEGATE !in enabled || ChatTool.READ !in enabled))
             add("Model review requires an API route, delegation and read access.")
     }
@@ -36,9 +39,13 @@ internal fun simulateWorkflow(nodes: List<FlowNode>,agents: List<AgentRecipe>,tr
         if (blockers.isNotEmpty()) reasons += "Workflow-level prerequisites missing."
         if (unresolved.isNotEmpty()) reasons += "Depends on blocked or failed steps: " + unresolved.sorted().joinToString()
         val agent = agents.find { it.name == node.agent }
-        val actions = agent?.let { runCatching { it.calls(node.argument) }.getOrNull() }
-        if (actions == null) reasons += "Missing or invalid agent recipe."
-        if (ChatTool.AGENT !in enabled) reasons += "Agent tool disabled."
+        val actions = agent?.takeUnless { node.apiSequence }?.let { runCatching { it.calls(node.argument) }.getOrNull() }
+        if(node.apiSequence) {
+            if(ChatTool.WEB !in enabled)reasons+="Web tool disabled."
+        } else {
+            if (actions == null) reasons += "Missing or invalid agent recipe."
+            if (ChatTool.AGENT !in enabled) reasons += "Agent tool disabled."
+        }
         actions?.forEach { call ->
             val availability = toolAvailability(call.tool,enabled,permissions,node.agent in trusted)
             if (availability == ToolAvailability.Disabled) reasons += "Disabled tool: " + call.tool.label
@@ -47,7 +54,7 @@ internal fun simulateWorkflow(nodes: List<FlowNode>,agents: List<AgentRecipe>,tr
         }
         if(node.verifyCommand.isNotBlank() && ChatTool.TERMINAL !in enabled) reasons += "Independent verification command tool disabled."
         val blocked = reasons.isNotEmpty()
-        if (node.confirm) reasons += "Explicit step approval required."
+        if (node.confirm) reasons += if(node.apiSequence)"Each resolved external request requires fresh exact approval. No credentials, no requests in simulation." else "Explicit step approval required."
         if (node.review) reasons += "Separate API review and data-sharing approval required."
         if (node.expectedOutput.isNotBlank()) reasons += "Actual recorded output must match acceptance phrase."
         if(node.verifyCommand.isNotBlank()) reasons += "Independent trusted verification command requires fresh review, private project and exit 0."

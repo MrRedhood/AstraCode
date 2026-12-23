@@ -57,6 +57,7 @@ internal data class ReviewedRequestStep(val index:Int,val url:String,val method:
 
 internal suspend fun requestSequence(raw:String,steps:List<RequestStep>,bearer:String,
     review:suspend (ReviewedRequestStep)->Boolean,
+    observe:suspend (ReviewedRequestStep,Int)->Unit={_,_->},
     send:suspend (String,String,String,Map<String,String>)->Pair<Int,String> = ::requestJson):String {
     require(steps.isNotEmpty() && steps.size<=12)
     val root = httpsRoot(raw)
@@ -73,11 +74,13 @@ internal suspend fun requestSequence(raw:String,steps:List<RequestStep>,bearer:S
         val body = substitutePrevious(step.body,previous)
         require("{{previous." !in path && "{{previous." !in body) { "Unresolved request variable" }
         if (body.isNotBlank()) ContractJson(body).parse()
-        check(review(ReviewedRequestStep(i+1,url,step.method,body,step.expected,bearer.isNotBlank()))) {
+        val exact=ReviewedRequestStep(i+1,url,step.method,body,step.expected,bearer.isNotBlank())
+        check(review(exact)) {
             "Step ${i+1} declined. Earlier requests may already have completed. Stopped."
         }
         currentCoroutineContext().ensureActive()
         val (status,text) = send(url,step.method,body,headers)
+        observe(exact,status)
         log.add("${i+1} · ${step.method} · HTTP $status")
         check(status==step.expected) { log.joinToString("\n")+" · expected ${step.expected}. Stopped." }
         previous = runCatching {

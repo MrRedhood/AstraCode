@@ -166,7 +166,8 @@ internal fun Bench.agentPage() {
             nodes.forEachIndexed { i,n ->
                 Text("${i+1} · ${n.agent}"+(if (n.confirm) " · approval" else "")+(if (n.review) " · AI review" else ""))
                 val prerequisites = n.after.sorted().joinToString { id -> "$id · " + nodes[id-1].agent }.ifEmpty { "Start" }
-                Note(if (n.argument.isBlank()) "After: $prerequisites" else "Input: ${n.argument} · After: $prerequisites")
+                Note(if(n.apiSequence)"Saved API sequence · revision "+n.argument.take(12)+" · After: $prerequisites"
+                    else if (n.argument.isBlank()) "After: $prerequisites" else "Input: ${n.argument} · After: $prerequisites")
                 if (n.expectedOutput.isNotBlank()) Note("Expects exact text: " + n.expectedOutput)
                 if(n.verifyCommand.isNotBlank()) Note("Independent verification command: "+n.verifyCommand)
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -184,6 +185,11 @@ internal fun Bench.agentPage() {
                         FilterChip(index in after,{after=if(index in after) after-index else after+index},{ Text("Step $index") },enabled=idle)
                     }
                 }
+            }
+            val apiPlan=remember(cfg) { runCatching { savedApiWorkflowPlan(cfg) }.getOrNull() }
+            apiPlan?.let { sequence ->
+                Note("Add the saved Services API sequence as a workflow step · ${sequence.requests.size} requests. Each actual URL and payload requires fresh approval. Workflow runs without credentials and never sends raw API responses to models.")
+                button("Add saved API sequence step",nodes.size<16) { editGraph { nodes+sequence.node(after) } }
             }
             choices(names,get("agent")) { set("agent",it) }
             library.agents.firstOrNull { it.name==get("agent") }?.let { Note(it.purpose+"\n"+it.recipe) }
@@ -216,12 +222,13 @@ internal fun Bench.agentPage() {
                     simulation = runCatching {
                         simulateWorkflow(nodes,library.agents,library.agents.filter { library.automatic(it) }.map { it.name }.toSet(),
                             run.enabled(),run.permissions,run.shelf.skills,run.prefs.getBoolean("chat-plan-${run.workspace}",false),
-                            run.route.cli == null && run.route.web == null,simulateFailure).report()
+                            run.route.cli == null && run.route.web == null,simulateFailure,apiPlan).report()
                     }.getOrElse { "Workflow simulation unavailable." }
                 }
                 if (simulation.isNotBlank()) Text(simulation)
             }
-            flag("rememberStrategy","Remember successful verified workflow candidate (encrypted arguments)")
+            if(nodes.none { it.apiSequence })flag("rememberStrategy","Remember successful verified workflow candidate (encrypted arguments)")
+            else Note("Workflows with external side effects are not saved as automatically reusable AI strategies.")
             task("Run workflow",nodes.isNotEmpty()) { executeFlow(nodes,get("rememberStrategy")=="on") }
             task("Show last independent agent evaluation") {
                 val saved=withContext(Dispatchers.IO) { records.read(WORKFLOW_EVALUATION_SLOT) }
