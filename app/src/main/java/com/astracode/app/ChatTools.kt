@@ -168,6 +168,7 @@ internal fun toolGuide(enabled: Set<ChatTool>, developer: Boolean = false) = bui
         appendLine("Use CATALOG to discover agents and skills. Built-ins: " + specialists.joinToString { it.name })
         appendLine("Include a third JSON string key replacement wherever listed. AGENT runs the named recipe. DELEGATE asks a specialist using this model (up to twice). Read the returned result before continuing.")
     }
+    if (ChatTool.AGENT in enabled) appendLine("For a selected custom tool from CATALOG, use AGENT input custom:<id> and replacement = one argument JSON object matching its schema. Fresh approval and the underlying enabled tool are required.")
     if (ChatTool.SAVE_AGENT in enabled) appendLine("Agent recipe: one description line then 1-6 lines TOOL argument, optional ' => replacement', {input} for the user's value. Example: Read source\\nREAD {input}. Steps: " + recipeTools.joinToString { it.name })
     if (ChatTool.IMPORT_SKILLS in enabled) appendLine("Install only requested declarative skills. Never execute repository scripts. Consult SKILL when applicable.")
     if (ChatTool.INSTALL in enabled) appendLine("Use INSTALL for missing build dependencies, including openjdk-17 for Java. Check the result, then retry the build.")
@@ -205,6 +206,34 @@ internal class ToolSession(
         if (tool !in enabled) {
             recordPolicy(blockedTool(tool,ToolPolicyDecision.OutsideScope))
             return ToolOutcome("Disabled tool · " + tool.label, false)
+        }
+        if (tool == ChatTool.AGENT && call.input.startsWith("custom:")) {
+            val registry=access?.shelf?.customTools
+            val id=call.input.removePrefix("custom:")
+            val installed=registry?.list()?.firstOrNull { it.id==id }
+            val definition=installed?.takeIf { it.enabled }
+            val legacyAgent=access.agent(call.input)
+            if(installed!=null && legacyAgent!=null)return ToolOutcome("Custom tool alias conflicts with an existing agent; rename one before running.",false)
+            if(definition==null && legacyAgent==null)return ToolOutcome("Custom tool is not selected in this workspace. Use CATALOG.",false)
+            // Preserve a pre-existing agent whose name used the namespace before custom tools.
+            if(definition!=null) {
+            val action=try { definition.expand(call.replacement) } catch(error:Exception) {
+                return ToolOutcome("Invalid custom tool arguments · "+AiSecretRedactor.redact(error.message.orEmpty()).content.take(180),false)
+            }
+            if(action.tool !in enabled) {
+                recordPolicy(blockedTool(action.tool,ToolPolicyDecision.OutsideScope))
+                return ToolOutcome("The underlying tool is disabled: "+action.tool.label,false)
+            }
+            if(!approve("Run custom tool "+definition.id+"?",
+                "Workspace-scoped custom schema; one compiled "+action.tool.label+" action. Current tool permissions still apply.\n\n"+
+                    action.input+"\n"+action.replacement,"Allow once")) {
+                recordPolicy(blockedTool(tool,ToolPolicyDecision.Declined))
+                return null
+            }
+            if(registry?.resolve(id)!=definition) return ToolOutcome("Custom tool changed while awaiting review; run again.",false)
+            currentCoroutineContext().ensureActive()
+            return run(action,step,privateOutput)
+            }
         }
         if (tool == ChatTool.AGENT) {
             val agent = access.agent(call.input) ?: return ToolOutcome("Unknown agent. Use CATALOG to list agents.", false)
@@ -287,7 +316,9 @@ internal class ToolSession(
             }
             when (tool) {
                 ChatTool.RECALL -> withContext(Dispatchers.Default) { requireNotNull(access?.recall).invoke(call.input) }
-                ChatTool.CATALOG -> requireNotNull(access?.shelf).catalog(call.input)
+                ChatTool.CATALOG -> requireNotNull(access?.shelf).let { shelf ->
+                    shelf.catalog(call.input)+"\nSelected custom tools\n"+shelf.customTools.catalog(call.input)
+                }
                 ChatTool.SKILL -> requireNotNull(access?.shelf).readSkill(call.input)
                 ChatTool.SAVE_AGENT -> requireNotNull(access?.shelf).library.save(call.input, call.replacement)
                 ChatTool.SAVE_SKILL, ChatTool.IMPORT_SKILLS -> requireNotNull(access?.shelf)

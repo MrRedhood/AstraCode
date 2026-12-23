@@ -34,5 +34,6 @@ import org.junit.runners.Suite
     GradleAlignmentUiTest::class,
     CrashErrorCardUiTest::class,
     EncryptedProjectBackupInstrumentationTest::class,
+    CustomToolScopeUiTest::class,
 )
 class AstraCodeInstrumentationTestSuite
