@@ -615,11 +615,17 @@ internal fun AiChatScreen(
 
     val hasLiveTimeline = isSending && liveActions.any { it.kind != ActivityKind.SUMMARY }
     val hasActivityMetrics = isSending && (activityEvents.isNotEmpty() || usage != null)
-    LaunchedEffect(messages.size, streamedText.length / 128, hasLiveTimeline, hasActivityMetrics, route.web) {
-        if (route.web != null) return@LaunchedEffect
-        val count = messages.size + (if (streamedText.isNotBlank()) 1 else 0) +
-            (if (hasLiveTimeline) 2 else 0) + (if (hasActivityMetrics) 1 else 0)
-        if (count > 0) listState.animateScrollToItem(count - 1)
+    // Freeze the structure for each lazy interval provider; asynchronous restoration must not
+    // change the list or conditional item count while a prior measure/scroll is in progress.
+    val renderedMessages=messages.toList()
+    val renderedWelcome=renderedMessages.isEmpty()&&!isSending&&chatError==null
+    val renderedStream=streamedText.isNotBlank()
+    val renderedTimeline=hasLiveTimeline
+    val renderedMetrics=hasActivityMetrics
+    val renderedCount=renderedMessages.size+(if(renderedWelcome)1 else 0)+(if(renderedStream)1 else 0)+
+        (if(renderedTimeline)2 else 0)+(if(renderedMetrics)1 else 0)
+    LaunchedEffect(renderedMessages.size, streamedText.length / 128, renderedStream, renderedTimeline, renderedMetrics, route.web) {
+        if(route.web==null&&renderedCount>0&&!renderedWelcome)listState.requestScrollToItem(renderedCount-1)
     }
 
     suspend fun sendCurrentMessage() {
@@ -1183,8 +1189,8 @@ internal fun AiChatScreen(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 7.dp),
                 verticalArrangement = Arrangement.spacedBy((design.spacing.gap + 2).dp),
             ) {
-                if (messages.isEmpty() && !isSending && chatError == null) {
-                    item {
+                if (renderedWelcome) {
+                    item(key="chat-welcome") {
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if(rememberBotExperience().visible) {
@@ -1204,7 +1210,7 @@ internal fun AiChatScreen(
                         }
                     }
                 }
-                items(messages, key = { it.id }) { message ->
+                items(renderedMessages, key = { it.id }) { message ->
                     ChatMessageItem(
                         message = message,
                         latest = !isSending && message.id == messages.lastOrNull()?.id,
@@ -1289,15 +1295,15 @@ internal fun AiChatScreen(
                         },
                     )
                 }
-                if (streamedText.isNotBlank()) {
+                if (renderedStream) {
                     item(key = "streaming-response") { TypedBody(typing) }
                 }
-                if (hasLiveTimeline) {
+                if (renderedTimeline) {
                     val actions = liveActions.toList().filterNot { it.kind == ActivityKind.SUMMARY }
                     item(key = "live-tool-timeline") { ChatTrace(actions, live = true) }
                     item(key = "live-files") { ChatTrace(actions, files = true) }
                 }
-                if (hasActivityMetrics) {
+                if (renderedMetrics) {
                     item(key = "activity-metrics") { ActivityTray("", activityEvents, usage) }
                 }
             }
@@ -1741,7 +1747,7 @@ internal fun AiChatScreen(
     lookup?.let { activity ->
         ChatLookup(messages, activity, chatError ?: activityStatus, { lookup = null }) { index ->
             lookup = null
-            scope.launch { listState.animateScrollToItem(index) }
+            if(index in messages.indices)listState.requestScrollToItem(index)
         }
     }
     if (showTools) ToolSettings(options, enabledTools, { selected ->

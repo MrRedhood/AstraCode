@@ -13,17 +13,9 @@ import com.astracode.app.storage.WorkspaceSafety
 import kotlinx.coroutines.*
 
 @Composable
-internal fun Bench.offlineServerPage(){
+internal fun Bench.offlineServerPage(openRuntime:()->Unit){
     val scope=rememberCoroutineScope()
-    var mode by remember(run.workspace){mutableStateOf("Local services")}
-    Row(Modifier.horizontalScroll(rememberScrollState())){
-        FilterChip(mode=="Local services",{mode="Local services"},{Text("Local services")},modifier=Modifier.testTag("pocket-local-service-mode"),enabled=idle)
-        FilterChip(mode=="Node / Python",{mode="Node / Python"},{Text("Node / Python")},modifier=Modifier.testTag("pocket-runtime-mode"),enabled=idle)
-    }
-    if(mode=="Node / Python"){
-        Column(Modifier.testTag("pocket-runtime-content")){ pocketRuntimePage() }
-        return
-    }
+    OutlinedButton(openRuntime,enabled=idle,modifier=Modifier.testTag("pocket-runtime-mode")){Text("Open Node / Python servers")}
     var kinds by remember(run.workspace){mutableStateOf(setOf(PocketServiceKind.MOCK))}
     var mocks by remember(run.workspace){mutableStateOf(listOf(PocketMock("GET","/health",200,"{\"ok\":true}")))}
     var mockVerb by remember(run.workspace){mutableStateOf("GET")}
@@ -134,7 +126,7 @@ internal fun Bench.offlineServerPage(){
 }
 
 @Composable
-private fun Bench.pocketRuntimePage(){
+internal fun Bench.pocketRuntimePage(){
     val scope=rememberCoroutineScope()
     var kind by remember(run.workspace){mutableStateOf(PocketRuntimeKind.NODE)}
     var path by remember(run.workspace){mutableStateOf("astra-local-server.js")}
