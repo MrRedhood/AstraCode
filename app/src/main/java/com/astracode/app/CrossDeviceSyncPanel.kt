@@ -40,7 +40,7 @@ internal fun Bench.crossDeviceSyncPage(){
     }
     OutlinedButton({open=!open;if(open)addresses=localTransferAddresses()},enabled=idle){Text(if(open)"Hide cross-device sync" else "Cross-device project synchronization")}
     if(!open)return
-    Note("Private authenticated one-time device-to-device transfer of eligible saved text files, project rule text and development drafts/progress. Capture a common baseline on both devices and compare its fingerprint. Three-way reconciliation retains local-only changes and flags divergent edits instead of overwriting. Optional small recognized image/font assets (up to 16 and 256 KiB each, shared 2 MiB snapshot cap) carry exact bytes. Omitted or oversized assets are not inferred deleted; use encrypted backup for larger data. No background network, accounts, permissions, protected-path settings, credentials or active mission execution state. Send back merged source, then use authenticated baseline concordance to advance only when both exact snapshot digests match.")
+    Note("Private authenticated one-time device-to-device transfer of eligible saved text files, project rule text and development drafts/progress. Capture a common baseline on both devices and compare its fingerprint. Three-way reconciliation retains local-only changes and flags divergent edits instead of overwriting. Optional small recognized image/font assets (up to 16 and 256 KiB each, shared 2 MiB snapshot cap) carry exact bytes. Omitted, unsupported, protected, or oversized files are not inferred deleted; use encrypted backup for larger data. No background network, accounts, permissions, protected-path settings, credentials or active mission execution state. Send back merged source, then use authenticated baseline concordance to advance only when both exact snapshot digests match.")
     OutlinedTextField(pair,{pair=it.take(32);packet=null;setPlan(emptyList());baseline=emptyMap()},label={Text("Shared pair name")},enabled=idle&&invitation.isBlank())
     if(!valid)return
     FilterChip(includeAssets,{includeAssets=!includeAssets},{Text("Include small image/font assets")},enabled=idle && packet==null)
@@ -116,13 +116,14 @@ internal fun Bench.crossDeviceSyncPage(){
             require(assets || base.keys.none{it.startsWith("asset:")}){"Existing baseline includes assets; include them or explicitly capture a new text-only baseline."}
             val snapshot=crossSyncSnapshot(assets)
             val removed=if(assets)syncRemovedAssets(base,snapshot) else emptySet()
-            val exact=CrossDeviceSyncPacket(exactPair,base,snapshot,assets,removed).also{it.validate()}
+            val sourceRemovals=syncRemovedSources(base,snapshot)
+            val exact=CrossDeviceSyncPacket(exactPair,base,snapshot,assets,removed,true,sourceRemovals).also{it.validate()}
             check(gate.review("Share reviewed project sync snapshot?",address+" · pair "+exactPair+
                 "\nBaseline "+syncBaselineId(base)+"\nFiles:\n"+exact.current.keys.filter{it.startsWith("source:")}.joinToString("\n")+
                 "\nBinary assets:\n"+exact.current.filterKeys{it.startsWith("asset:")}.entries.joinToString("\n"){it.key+": "+syncAssetDescription(it.key,it.value)}+
-                "\nConfirmed absent tracked assets: "+exact.removedAssets.joinToString()+"\nSettings and progress:\n"+exact.current.filterKeys{!it.startsWith("source:")&&!it.startsWith("asset:")}.entries.joinToString("\n"){it.key+": "+it.value}+
+                "\nConfirmed absent tracked assets: "+exact.removedAssets.joinToString()+"\nConfirmed absent tracked sources: "+exact.removedSources.joinToString()+"\nSettings and progress:\n"+exact.current.filterKeys{!it.startsWith("source:")&&!it.startsWith("asset:")}.entries.joinToString("\n"){it.key+": "+it.value}+
                 "\nReview the project for secrets; one-time private invitation, no credentials or inherited approvals.","Create sync invitation"))
-            check(crossSyncSnapshot(assets)==snapshot && (!assets||syncRemovedAssets(base,snapshot)==removed)){"Snapshot changed while reviewing; refresh before sending."}
+            check(crossSyncSnapshot(assets)==snapshot && syncRemovedSources(base,snapshot)==sourceRemovals && (!assets||syncRemovedAssets(base,snapshot)==removed)){"Snapshot changed while reviewing; refresh before sending."}
             val server=withContext(Dispatchers.IO){ProjectTransferServer(address)}
             try{
                 val payload=sealCrossDeviceSync(server.invite,exact)
@@ -165,14 +166,14 @@ internal fun Bench.crossDeviceSyncPage(){
         diffs.drop(page*25).take(25).forEach{row->
             key(row.key){
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-                    Checkbox(selected[row.key]==true,{selected[row.key]=it},enabled=idle && (!row.key.startsWith("asset:")||row.remote!=null||row.key in exact.removedAssets))
+                    Checkbox(selected[row.key]==true,{selected[row.key]=it},enabled=idle && (row.remote!=null||row.key in exact.removedAssets||row.key in exact.removedSources))
                     TextButton({previewKey=if(previewKey==row.key)"" else row.key},modifier=Modifier.weight(1f)){
                         Text(row.key+" · "+row.decision.name)
                     }
                 }
                 if(previewKey==row.key)SelectionContainer{
                     val local=if(row.key.startsWith("asset:"))syncAssetDescription(row.key,row.local) else row.local?:"[absent]"
-                    val incoming=if(row.key.startsWith("asset:")){if(row.remote==null && row.key !in exact.removedAssets)"[not supplied; no deletion inferred]" else syncAssetDescription(row.key,row.remote)} else row.remote?:"[delete source]"
+                    val incoming=if(row.key.startsWith("asset:")){if(row.remote==null && row.key !in exact.removedAssets)"[not supplied; no deletion inferred]" else syncAssetDescription(row.key,row.remote)} else row.remote?:if(row.key in exact.removedSources)"[confirmed peer deletion]" else "[not supplied; no deletion inferred]"
                     Text("Local:\n"+local+"\n\nIncoming:\n"+incoming,Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState()))
                 }
             }
@@ -184,7 +185,7 @@ internal fun Bench.crossDeviceSyncPage(){
         operatingTask(AstraSystem.CLOUD,"Review selected source changes",sourceChanges.size in 1..20){
             val fresh=crossDeviceSyncDiff(crossSyncSnapshot(exact.assetsIncluded),syncBase(pair),exact)
             require(sourceChanges.all{it in fresh}){"Local project changed. Refresh reconciliation."}
-            applyCrossSyncSources(sourceChanges)
+            applyCrossSyncSources(sourceChanges,exact.removedSources)
             setPlan(crossDeviceSyncDiff(crossSyncSnapshot(exact.assetsIncluded),syncBase(pair),exact))
             "Reviewed source changes applied. Baseline unchanged; compare both devices after syncing back."
         }

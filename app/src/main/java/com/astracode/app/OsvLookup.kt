@@ -48,13 +48,23 @@ internal fun lookupOsv(selected: List<AdvisoryCoordinate>, query:(List<OsvReques
     return OsvLookup(entries,incomplete)
 }
 
-internal fun advisoryReport(uses: List<LibraryUse>): String {
+internal fun lookupOsvBatches(selected:List<AdvisoryCoordinate>,query:(List<OsvRequest>)->JSONObject):OsvLookup{
+    require(selected.size in 1..250 && selected.distinct().size==selected.size)
+    val allItems=linkedMapOf<AdvisoryCoordinate,Map<String,String>>()
+    val allIncomplete=linkedSetOf<AdvisoryCoordinate>()
+    for(batch in selected.chunked(100)){
+        val result=lookupOsv(batch,query);allItems.putAll(result.items);allIncomplete+=result.incomplete
+    }
+    return OsvLookup(allItems,allIncomplete)
+}
+internal fun advisoryReport(uses: List<LibraryUse>,resolved:Boolean=false): String {
     val all=fixedAdvisoryCoordinates(uses)
-    require(all.isNotEmpty()) { "No fixed direct Maven versions found." }
-    val selected=all.take(100)
+    require(all.isNotEmpty()) { "No eligible fixed Maven versions found." }
+    if(resolved)require(all.size<=250){"Resolved advisory scope exceeds 250 approved coordinates."}
+    val selected=all.take(if(resolved)250 else 100)
     val client=OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
         .callTimeout(30,TimeUnit.SECONDS).build()
-    val result=lookupOsv(selected) { page ->
+    val result=lookupOsvBatches(selected) { page ->
         val queries=JSONArray()
         page.forEach { item ->
             val coordinate=item.coordinate
@@ -75,7 +85,7 @@ internal fun advisoryReport(uses: List<LibraryUse>): String {
             result.items.getValue(coordinate).entries.joinToString(",") { it.key+"@"+it.value }
     }
     return buildString {
-        appendLine("OSV · ${selected.size} of ${all.size} fixed direct Maven versions checked. Dynamic, catalog and transitive versions excluded.")
+        appendLine(if(resolved)"OSV · ${selected.size} approved fixed Maven versions from one previously observed resolved Gradle configuration; source-pinned, not a new resolution." else "OSV · ${selected.size} of ${all.size} fixed direct Maven versions checked. Dynamic, catalog and transitive versions excluded.")
         appendLine("Returned advisory evidence SHA-256 · "+contentId(fingerprints.toByteArray()))
         val count=result.items.values.sumOf { it.size }
         appendLine("Returned advisory records · $count")
@@ -91,6 +101,6 @@ internal fun advisoryReport(uses: List<LibraryUse>): String {
             }
         }
         if(count>displayed) appendLine("Showing first $displayed returned records; fingerprint includes all bounded returned records.")
-        if(count==0 && result.incomplete.isEmpty()) appendLine("No advisories returned for these selected versions; coverage is limited to these declared coordinates.")
+        if(count==0 && result.incomplete.isEmpty()) appendLine("No advisories returned for these selected versions; coverage is limited to these exact queried coordinates.")
     }.take(24000)
 }

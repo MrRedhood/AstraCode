@@ -16,23 +16,25 @@ private val peerMagic="ASTRAAG1".toByteArray(Charsets.US_ASCII)
 private val peerRandom=SecureRandom()
 private const val peerMax=262144
 private fun peerUtf8(bytes:ByteArray)=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-internal data class PeerAdvisoryTask(val id:String,val request:String,val sources:Map<String,String>) {
+internal enum class PeerTaskMode{ADVISORY,PATCH}
+internal data class PeerAdvisoryTask(val id:String,val request:String,val sources:Map<String,String>,val mode:PeerTaskMode=PeerTaskMode.ADVISORY) {
     fun validate(){
         require(id.matches(Regex("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")) && request.isNotBlank() && request.length<=3000 && cleaned(request)==request)
         require(sources.size<=8 && sources.values.sumOf{it.length}<=100000)
+        if(mode==PeerTaskMode.PATCH)require(sources.size in 1..4 && sources.keys.all{isAiWorkspaceTextFile(it)&&!isSigningMaterial(it)&&it.matches(Regex("[A-Za-z0-9_./+-]{1,240}"))}){"Choose 1–4 exact eligible existing text files."}
         sources.forEach{(path,text)->WorkspaceSafety.validatePath(path);require(!WorkspaceSafety.isReservedPath(path) && path.length<=240 && text.length<=20000 && cleaned(text)==text)}
     }
     fun encode():ByteArray {
-        validate();return JSONObject().put("id",id).put("request",request).put("sources",JSONObject(sources.toSortedMap())).toString().toByteArray().also{require(it.size<=peerMax)}
+        validate();return JSONObject().put("id",id).put("request",request).put("sources",JSONObject(sources.toSortedMap())).apply{if(mode!=PeerTaskMode.ADVISORY)put("mode",mode.name)}.toString().toByteArray().also{require(it.size<=peerMax)}
     }
     companion object {
         fun decode(bytes:ByteArray):PeerAdvisoryTask {
             require(bytes.size<=peerMax)
             val root=ContractJson(peerUtf8(bytes)).parse() as? Map<*,*> ?:error("Invalid peer task.")
-            require(root.keys==setOf("id","request","sources"))
+            require(root.keys==setOf("id","request","sources") || root.keys==setOf("id","request","sources","mode"))
             val sources=(root["sources"] as? Map<*,*> ?:error("Sources missing.")).entries.associate{(k,v)->
                 (k as? String ?:error("Invalid path.")) to (v as? String ?:error("Invalid source."))}
-            return PeerAdvisoryTask(root["id"] as? String ?:error("Task ID missing."),root["request"] as? String ?:error("Request missing."),sources).also{it.validate()}
+            return PeerAdvisoryTask(root["id"] as? String ?:error("Task ID missing."),root["request"] as? String ?:error("Request missing."),sources,if(root.containsKey("mode"))PeerTaskMode.valueOf(root["mode"] as? String ?:error("Invalid task mode")) else PeerTaskMode.ADVISORY).also{it.validate()}
         }
     }
 }
@@ -152,4 +154,16 @@ internal class PeerAgentConnection(private val invite:ProjectTransferInvite,priv
         }finally{bytes.fill(0)}
     }
     override fun close(){runCatching{socket.close()}}
+}
+
+internal fun peerScopedPatch(task:PeerAdvisoryTask,raw:String):ComparisonPatch{
+    task.validate();require(task.mode==PeerTaskMode.PATCH)
+    require(raw.length in 1..24000 && cleaned(raw)==raw && com.astracode.connectors.ExternalInstructionGuard.detect(raw).isEmpty())
+    val reply=reviewedComparisonReply("Peer patch",raw)
+    val text=if(raw.trimStart().startsWith("diff --git "))raw.trimStart()else reply.patches.singleOrNull()?:error("Use one complete git diff.")
+    require(!reply.responseClipped)
+    val candidate=validateComparisonPatch(text)
+    require(candidate.text.length<=2000 && candidate.paths.all{it in task.sources.keys})
+    require(candidate.text.lines().none{it=="--- /dev/null" || it=="+++ /dev/null" || it.startsWith("new file mode ") || it.startsWith("deleted file mode ")}){"Peer patch may only modify the exact assigned existing source paths."}
+    return candidate
 }

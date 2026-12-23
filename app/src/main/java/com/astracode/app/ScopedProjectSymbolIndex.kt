@@ -13,8 +13,8 @@ private val jsFunction=Regex("""\b(?:function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const
 private val jsMethod=Regex("""^\s*(?:(?:public|private|protected|static|async|readonly|override)\s+)*([A-Za-z_$][\w$]*)\s*\([^;{}]*\)\s*(?::[^{}]+)?\s*\{""")
 private val pythonDeclaration=Regex("""^\s*(?:async\s+)?(class|def)\s+([A-Za-z_]\w*)""")
 private val excludedMethods=setOf("if","else","for","while","switch","when","catch","return","throw","new","super","this","try","with","synchronized")
-private fun scopedLanguage(path:String)=path.substringAfterLast('.',"").lowercase()
-private fun scopedMasked(path:String,body:String):String{
+internal fun scopedLanguage(path:String)=path.substringAfterLast('.',"").lowercase()
+internal fun scopedMasked(path:String,body:String):String{
     val lang=scopedLanguage(path)
     val masked=maskJvmSource(body,lang=="kt")
     return if(lang=="py")masked.lineSequence().joinToString("\n"){line->val hash=line.indexOf('#');if(hash<0)line else line.substring(0,hash)+" ".repeat(line.length-hash)} else masked

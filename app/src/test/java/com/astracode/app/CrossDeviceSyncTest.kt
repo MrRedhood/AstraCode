@@ -13,7 +13,7 @@ class CrossDeviceSyncTest{
         val hashes=syncHashes(base)
         val local=base+mapOf("source:A.kt" to "val a=2","source:C.kt" to "val c=3","settings:coding" to "Local style")
         val remote=base.filterKeys{it!="source:Delete.kt"}+mapOf("source:B.kt" to "val b=2","source:C.kt" to "val c=4","progress:notes" to "Peer update")
-        val packet=CrossDeviceSyncPacket("demo",hashes,remote)
+        val packet=CrossDeviceSyncPacket("demo",hashes,remote,sourceRemovalsDeclared=true,removedSources=setOf("source:Delete.kt"))
         val cases=crossDeviceSyncDiff(local,hashes,packet).associateBy{it.key}
         assertEquals(SyncDecision.KEEP_LOCAL,cases.getValue("source:A.kt").decision)
         assertEquals(SyncDecision.TAKE_REMOTE,cases.getValue("source:B.kt").decision)
@@ -106,5 +106,26 @@ class CrossDeviceSyncTest{
                 assertArrayEquals(syncAssetBytes(path,red),storage.readBytes(path))
             }
         }finally{folder.toFile().deleteRecursively()}
+    }
+    @Test fun omittedLegacyOrProtectedSourceNeverBecomesDeletionWithoutExplicitPrivateAbsence(){
+        val initial=meta()+mapOf("source:Private.kt" to "val old=1","source:Removed.kt" to "val old=2")
+        val base=syncHashes(initial)
+        val omitted=CrossDeviceSyncPacket("demo",base,meta())
+        assertTrue(crossDeviceSyncDiff(initial,base,omitted).filter{it.key.startsWith("source:")}.all{it.decision==SyncDecision.KEEP_LOCAL})
+        val root=java.nio.file.Files.createTempDirectory("sync-omission")
+        try{
+            com.astracode.filesystem.FileManagementSystem(root).use{storage->
+                storage.writeText("Private.kt","val changed=3")
+                val confirmed=confirmedSyncSourceRemovals(storage,base,meta())
+                assertEquals(setOf("source:Removed.kt"),confirmed)
+                val safe=CrossDeviceSyncPacket("demo",base,meta(),sourceRemovalsDeclared=true,removedSources=confirmed)
+                val decoded=CrossDeviceSyncPacket.decode(safe.encode())
+                assertEquals(safe,decoded)
+                val rows=crossDeviceSyncDiff(initial,base,decoded).associateBy{it.key}
+                assertEquals(SyncDecision.KEEP_LOCAL,rows.getValue("source:Private.kt").decision)
+                assertEquals(SyncDecision.TAKE_REMOTE,rows.getValue("source:Removed.kt").decision)
+                assertEquals(SyncDecision.CONFLICT,crossDeviceSyncDiff(initial+mapOf("source:Removed.kt" to "val changed=4"),base,decoded).single{it.key=="source:Removed.kt"}.decision)
+            }
+        }finally{root.toFile().deleteRecursively()}
     }
 }
