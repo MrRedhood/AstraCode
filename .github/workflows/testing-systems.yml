@@ -100,16 +100,19 @@ jobs:
         run: |
           set -euo pipefail
           sdk_version=3.32.8
-          origin=https://storage.googleapis.com/flutter_infra_release/flutter
+          origin=https://storage.googleapis.com/flutter_infra_release/releases
           archive=stable/linux/flutter_linux_"$sdk_version"-stable.tar.xz
-          curl --proto '=https' --tlsv1.2 --fail --show-error --silent --retry 3 --retry-max-time 120 "$origin/releases/releases_linux.json" -o "$RUNNER_TEMP/flutter-releases.json"
+          curl --proto '=https' --tlsv1.2 --fail --show-error --silent --retry 3 --retry-max-time 120 "$origin/releases_linux.json" -o "$RUNNER_TEMP/flutter-releases.json"
           read -r checksum < <(python3 - "$RUNNER_TEMP/flutter-releases.json" "$sdk_version" "$archive" <<'PY'
           import json, re, sys
           doc=json.load(open(sys.argv[1],encoding='utf-8'))
+          assert doc['base_url']=='https://storage.googleapis.com/flutter_infra_release/releases'
           matches=[r for r in doc['releases'] if r['channel']=='stable' and r['version']==sys.argv[2] and r['archive']==sys.argv[3]]
           assert len(matches)==1
           sha=matches[0]['sha256']
           assert re.fullmatch('[0-9a-f]{64}',sha)
+          assert matches[0]['dart_sdk_arch']=='x64'
+          assert sha=='c2c7d75f9be53f10f3fdba2f7e042b2ef0852cc088392b374bcec34c6204ed8c'
           print(sha)
           PY
           )
