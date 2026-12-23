@@ -157,6 +157,10 @@ printf 'ASTRA_WORKER_TOOLCHAIN %s\n' "${d}versions"
 }
 
 internal suspend fun DevelopmentRun.runWorker(cfg:Map<String,String>):String {
+    val evidence=runWorkerArtifact(cfg)
+    return "Verified worker artifact "+evidence.path+" · SHA-256 "+evidence.sha256+"\nObserved remote tools:\n"+evidence.versions.take(2000)
+}
+internal suspend fun DevelopmentRun.runWorkerArtifact(cfg:Map<String,String>):WorkerArtifactEvidence {
     val root=projectRoot()
     val worker=BuildWorkerDestination(cfg["host"].orEmpty().trim(),cfg["image"].orEmpty().trim(),cfg["engine"] ?: "podman")
     val script=cfg.getValue("compile")+"\n"+cfg.getValue("verify")
@@ -179,6 +183,17 @@ internal suspend fun DevelopmentRun.runWorker(cfg:Map<String,String>):String {
                     val dest=File(stage,path);dest.parentFile?.mkdirs();dest.writeBytes(bytes);if(source.canExecute())dest.setExecutable(true,true);files[path]=cacheDigest(bytes.inputStream())
                 }
             }
+            val entries=requireNotNull(chatSnapshot(storage)){"Could not inspect binary source assets."}
+            entries.forEach{(path,entry)->
+                val extension=path.substringAfterLast('.',"").lowercase()
+                if(path !in files && extension in setOf("png","jpg","jpeg","webp","gif","ttf","otf","woff","woff2","mp3","wav","ogg","mp4","aar") && runCatching{remoteDevPath(path)}.isSuccess){
+                    val source=File(root,path)
+                    require(source.canonicalFile==source.absoluteFile && source.isFile && entry.sizeBytes in 1..4L*1024*1024){"Unsupported or oversized binary build input: $path"}
+                    val bytes=java.nio.file.Files.newInputStream(source.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS).use{it.readBytes()}
+                    require(bytes.size.toLong()==entry.sizeBytes);total+=bytes.size;require(total<=16L*1024*1024)
+                    val dest=File(stage,path);dest.parentFile?.mkdirs();dest.writeBytes(bytes);files[path]=cacheDigest(bytes.inputStream())
+                }
+            }
             require(files.isNotEmpty() && files.size<=2000)
             files
         }
@@ -187,7 +202,7 @@ internal suspend fun DevelopmentRun.runWorker(cfg:Map<String,String>):String {
         check(gate.review("Send "+manifest.size+" reviewed files to "+worker.label+"?",
             "Trusted disposable worker; build scripts may access worker/network. Exact staged content fingerprint "+sourceFingerprint(sources)+"\n"+
                 script+"\n"+manifest.entries.joinToString("\n"){it.key+" · "+it.value}+
-                "\nBinary assets other than bounded Gradle wrappers excluded. No local project source mutation.","Run build"))
+                "\nIncludes bounded common image/font/media/AAR assets and Gradle wrapper when present; unsupported binary inputs excluded. No local project source mutation.","Run build"))
         withContext(Dispatchers.IO){manifest.forEach{(path,sha)->val file=File(stage,path);require(file.canonicalFile==file.absoluteFile && file.inputStream().use{cacheDigest(it)}==sha)}}
         val result=dispatchReviewedWorkerScript(root,stage,cmd)
         require(result.ok){"Worker build or artifact verification failed. No automatic retry."}
@@ -198,12 +213,13 @@ internal suspend fun DevelopmentRun.runWorker(cfg:Map<String,String>):String {
         withContext(Dispatchers.IO){
             val artifact=freshFile(root,evidence.path,0)
             require(artifact.inputStream().use{digestStream(it)}==evidence.sha256)
+            manifest.forEach{(path,sha)->val current=File(root,path);require(current.canonicalFile==current.absoluteFile&&current.isFile&&current.length()<=16L*1024*1024&&current.inputStream().use{cacheDigest(it)}==sha){"Local input changed during remote build: $path"}}
             val record=buildRecord(sources,script,evidence.versions,mapOf(evidence.path to evidence.sha256))+
-                mapOf("InputIntegrity" to "Exact reviewed source snapshot transferred; remote build input mutation not independently observed",
+                mapOf("InputIntegrity" to "Exact reviewed snapshot transferred; checked local input hashes unchanged after return; remote build input mutation not independently observed",
                     "Worker" to worker.label,"SourceTransferManifest" to manifest.toSortedMap().entries.joinToString("\n"){it.key+" · "+it.value}.let{full->"Snapshot manifest SHA-256 "+cacheDigest(full.byteInputStream())+" · "+manifest.size+" entries\n"+full.take(90000)+(if(full.length>90000)"\n[Manifest excerpt; digest covers complete reviewed manifest.]" else "")})
             records.save("build-record",record)
         }
-        return "Verified worker artifact "+evidence.path+" · SHA-256 "+evidence.sha256+"\nObserved remote tools:\n"+evidence.versions.take(2000)
+        return evidence
     }finally{withContext(NonCancellable+Dispatchers.IO){eraseCanvasPreview(stage)}}
 }
 

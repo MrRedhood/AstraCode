@@ -107,16 +107,26 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                 mission = null
             }
         }) { Text("Discard") } },dismissButton = { TextButton({ forget = false }) { Text("Keep") } })
+    AutonomousModePanel(run,owner)
     if (pending || run.active) return
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         GoalTarget.entries.forEach { target -> FilterChip(spec.target == target,{
-            run.missionSpec = spec.copy(target = target,device = false,setup = false,journey = "",suggestChecks = false)
+            run.missionSpec = spec.copy(target = target,device = false,setup = false,journey = "",suggestChecks = false,remoteWorker="")
         },{ Text(target.title) },enabled = idle) }
     }
     if (spec.android) {
         OutlinedTextField(spec.module,{ run.missionSpec = spec.copy(module = it.take(64)) },
             label = { Text("Android module") },singleLine = true,enabled = idle)
         Note("An empty project gets a Kotlin starter. Checks require a fresh debug APK and passing JVM tests. Bundle also builds a debug AAB.")
+        val candidates=remember(run.benchSettings){configuredMissionWorkers(run.benchSettings)}
+        Note("Execution destination: "+if(spec.remoteBuild)BuildWorkerDestination.decode(org.json.JSONObject(spec.remoteWorker)).label else "Local Android toolchain")
+        TextButton({run.missionSpec=spec.copy(remoteWorker="",setup=false)},enabled=idle&&spec.remoteBuild){Text("Use local build")}
+        candidates.forEach{worker->FilterChip(spec.remoteWorker==worker.encode().toString(),{
+            run.missionSpec=spec.copy(remoteWorker=worker.encode().toString(),setup=false)
+        },{Text("Remote "+worker.label)},enabled=idle)}
+        if(candidates.isEmpty())Note("Configure trusted SSH/container workers in Workbench → Builds to enable remote mission builds. Remote SDK/JDK/Python are preprovisioned.")
+        if(spec.remoteBuild)Note("Actual worker build and tests run in a disposable reviewed snapshot. Returned APK/AAB and passing XML reports are verified locally, optional device checks still use an authorized ADB device. No automatic redispatch on uncertainty.")
+
     } else if (spec.target == GoalTarget.CUSTOM) Note("Uses the build and test commands below. Only run trusted scripts.")
     VoiceMissionDraftControl(enabled = idle && !pending && access.privateProject,hasDraft = run.goal.isNotBlank()) {
         run.goal = it
@@ -141,7 +151,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         val proposed=initialReasoningAllowance(run.goal,spec,run.tokenLimit)
         Note("Initial ${proposed.tier.name.lowercase()} envelope: ${proposed.requestLimit} model requests / ~${proposed.tokenLimit} text tokens. Expands only as observed usage requires, up to existing 24-request and configured token limits. This is not hidden provider reasoning or a price promise.")
     }
-    if (access.developer && spec.target != GoalTarget.CUSTOM) {
+    if (access.developer && spec.target != GoalTarget.CUSTOM && !spec.remoteBuild) {
         option(if (spec.android) "Install missing tools and accept the Android SDK license" else "Install missing tools",spec.setup) {
             run.missionSpec = spec.copy(setup = it)
         }

@@ -5,12 +5,15 @@ import com.astracode.connectors.ActivityKind
 import kotlinx.coroutines.*
 import java.io.File
 
-internal fun DevelopmentRun.missionIdentity(consensus:Boolean=false,failover:Boolean=false,capabilityRouter:Boolean=false) = contentId(listOf(
+internal fun DevelopmentRun.missionIdentity(consensus:Boolean=false,failover:Boolean=false,capabilityRouter:Boolean=false,remoteWorker:String="") = contentId(listOf(
     workspace,route.id,route.model,envScript(benchSettings),benchSettings["guard"],benchSettings["rules"],benchSettings["learn"],prefs.getString("base_url_" + route.id,""),permissions.level.name,permissions.grants.map { it.name }.sorted().joinToString(),
     enabled().map { it.name }.sorted().joinToString(),shelf.skills.map { it.id + contentId(it.skill.orEmpty().toByteArray()) }.sorted().joinToString(),
     retries,parallel,commandLimit,tokenLimit,minutes,autoRoute,rollbackOnFailure,lowPower,
     if (autoRoute || consensus || failover || capabilityRouter) configuredWorkers(prefs).joinToString() else ""
 ).let{ fields -> if(benchSettings["knowledgeShare"]=="on")fields+"knowledgeShare:on" else fields }
+    .let{fields->if(benchSettings["digitalTwinShare"]=="on")fields+"digitalTwinShare:on" else fields}
+    .let{fields->if(benchSettings["providerCacheShare"]=="on")fields+"providerCacheShare:on" else fields}
+    .let{fields->if(remoteWorker.isNotBlank())fields+("remoteWorker:"+contentId(remoteWorker.toByteArray())) else fields}
     .let{fields->AgentBudgetConfig.from(benchSettings)?.let{fields+("agentBudget:"+it.identity())} ?:fields}
     .let{fields->dynamicTeamForSettings(benchSettings)?.let{fields+("dynamicTeam:"+contentId(it.encode().toByteArray()))} ?:fields}.joinToString("\n").toByteArray())
 
@@ -23,6 +26,7 @@ internal suspend fun DevelopmentRun.saveMission(next: MissionState, line: String
         missionVerifiedAt = android.os.SystemClock.elapsedRealtime()
     else if (state.phase != MissionPhase.DONE) missionVerifiedAt = null
     mission = state
+    if(!state.running||state.phase==MissionPhase.DONE)withContext(NonCancellable){runCatching{syncAutonomousMissionReceipt(state)}.onFailure{event("Autonomous queue receipt unavailable; inspect persisted mission evidence.")}}
     agentLedger.missionProgress(state,missionRunning)
     if (line.isNotEmpty()) event(line)
     status = "Mission · pass ${state.pass+1} · ${state.phase.title}"
@@ -89,7 +93,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         if(prior==null)require(team.sourceHash==withContext(Dispatchers.IO){sourceFingerprint(projectSources(storage))}){"Team source inventory changed; reassemble before starting."}
         team.selectedWorkers(configuredWorkers(prefs))
     }
-    val identity = missionIdentity(spec.consensusReview,spec.allowFailover,spec.capabilityRouter)
+    val identity = missionIdentity(spec.consensusReview,spec.allowFailover,spec.capabilityRouter,spec.remoteWorker)
     if (prior != null) {
         require(prior.phase != MissionPhase.DONE && prior.identity == identity) { "Settings or provider changed. Start a new mission after reviewing the project." }
         calls = prior.calls
@@ -146,7 +150,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
                 refresh(mapOf("app/build.gradle.kts" to ActivityKind.CREATED))
                 event("Android starter created")
             }
-            missionSetup(root,spec)
+            if(!spec.remoteBuild)missionSetup(root,spec) else event("Remote mission: local tool installation skipped, selected worker will be probed.")
         }
         val scripts = spec.commands(File(root,"gradlew").isFile,initial.build,initial.tests)
         build = scripts.first
@@ -196,28 +200,45 @@ internal suspend fun DevelopmentRun.verifyMission(respond: suspend (String) -> S
     val artifacts = linkedMapOf<String,String>()
     saveMission(state.copy(phase = MissionPhase.BUILD,artifacts = emptyMap(),checks = MissionCheckEvidence(),requirements = emptyList(),consensusReviews=emptyList()),"Building · ${spec.target.title}")
     val started = System.currentTimeMillis()
-    val built = missionCommand(build)
-    if (!built.ok) return "Build failed\n" + built.text.takeLast(3700)
-    var checks = MissionCheckEvidence(buildExited = true)
-    saveMission(requireNotNull(mission).copy(phase = MissionPhase.TEST,checks = checks),"Build command exited successfully")
-    val testStarted = System.currentTimeMillis()
-    val checked = missionCommand(tests)
-    if (!checked.ok) return "Tests failed\n" + checked.text.takeLast(3700)
-    checks = checks.copy(testsExited = true)
-    saveMission(requireNotNull(mission).copy(checks = checks))
-    val proof = mutableListOf("Build and test commands exited 0",checked.text.takeLast(1200))
+    var checks:MissionCheckEvidence
+    var testStarted:Long
+    val evidenceRoot:File
+    val proof:MutableList<String>
+    if(spec.remoteBuild){
+        val remote=try{remoteMissionEvidence(spec)}catch(cancelled:CancellationException){throw cancelled}catch(error:Exception){
+            // An uncertain remote operation is never automatically dispatched again.
+            throw IllegalStateException("Remote mission build/evidence not confirmed. Inspect selected worker and resume explicitly: "+cleaned(error.message.orEmpty()).take(300))
+        }
+        evidenceRoot=remote.root;testStarted=0
+        checks=MissionCheckEvidence(buildExited=true,testsExited=true,unitCount=remote.passingTests,remoteWorker=remote.worker)
+        proof=mutableListOf("Selected worker build and test commands exited 0; exact artifact/report bundle verified locally","Remote worker · "+remote.worker)
+        saveMission(requireNotNull(mission).copy(phase=MissionPhase.TEST,checks=checks),"Returned remote test reports verified · "+remote.passingTests+" passing")
+    }else{
+        evidenceRoot=root
+        val built = missionCommand(build)
+        if (!built.ok) return "Build failed\n" + built.text.takeLast(3700)
+        checks=MissionCheckEvidence(buildExited=true)
+        saveMission(requireNotNull(mission).copy(phase=MissionPhase.TEST,checks=checks),"Build command exited successfully")
+        testStarted=System.currentTimeMillis()
+        val checked=missionCommand(tests)
+        if(!checked.ok)return "Tests failed\n"+checked.text.takeLast(3700)
+        checks=checks.copy(testsExited=true)
+        saveMission(requireNotNull(mission).copy(checks=checks))
+        proof=mutableListOf("Build and test commands exited 0",checked.text.takeLast(1200))
+    }
     if (spec.android) {
         val (artifact, unitCount) = try {
             withContext(Dispatchers.IO) {
-                val passed = testReport(root,spec.module,testStarted)
+                val passed = testReport(evidenceRoot,spec.module,testStarted)
+                if(spec.remoteBuild)require(passed==checks.unitCount){"Returned test evidence changed."}
                 proof += "$passed unit tests passed"
                 if (spec.target == GoalTarget.BUNDLE) {
-                    val bundle = freshFile(root,"${spec.module}/build/outputs/bundle/debug/${spec.module}-debug.aab",started)
+                    val bundle = freshFile(evidenceRoot,"${spec.module}/build/outputs/bundle/debug/${spec.module}-debug.aab",if(spec.remoteBuild)0 else started)
                     checkBundle(bundle)
                     artifacts[bundle.relativeTo(root).invariantSeparatorsPath] = bundle.inputStream().use { digestStream(it) }
                     proof += "${bundle.relativeTo(root)} · " + bundle.length() + " bytes"
                 }
-                val apk = freshFile(root,"${spec.module}/build/outputs/apk/debug/${spec.module}-debug.apk",started)
+                val apk = freshFile(evidenceRoot,"${spec.module}/build/outputs/apk/debug/${spec.module}-debug.apk",if(spec.remoteBuild)0 else started)
                 val result = stagePreview(app) { apk.inputStream() }
                 result.file.delete()
                 artifacts[apk.relativeTo(root).invariantSeparatorsPath] = result.digest
@@ -262,7 +283,7 @@ internal suspend fun DevelopmentRun.verifyMission(respond: suspend (String) -> S
 }
 
 private fun missionArtifact(root: File, path: String): File {
-    require(path.matches(Regex("[a-zA-Z0-9_-]+/build/outputs/(apk|bundle)/debug/[a-zA-Z0-9_-]+-debug[.](apk|aab)")))
+    require(path.matches(Regex("(?:build/astracode/remote-mission-[a-f0-9]{12}/)?[a-zA-Z0-9_-]+/build/outputs/(apk|bundle)/debug/[a-zA-Z0-9_-]+-debug[.](apk|aab)")))
     return freshFile(root, path, 0)
 }
 

@@ -81,7 +81,7 @@ data class AiProviderConnectionResult(
 class WorkspaceAiAssistant(context: Context) {
     private val appContext = context.applicationContext
     private val vaults = AiProvider.entries.associateWith { ApiKeyVault(appContext, it.id) }
-    private val transport = AiProviderTransport()
+    private val transport = AiProviderTransport(ProviderCooldownStore(appContext))
 
     private val summaryPreferences = appContext.getSharedPreferences("astracode_ai_preferences", Context.MODE_PRIVATE)
 
@@ -284,6 +284,7 @@ class WorkspaceAiAssistant(context: Context) {
         userMessage: String,
         media: List<ChatMedia> = emptyList(),
         maxOutputTokens:Int=MAX_OUTPUT_TOKENS,
+        cacheScope:String?=null,
         onEvent: (AiStreamEvent) -> Unit = {},
     ): String {
         require(maxOutputTokens in 1..MAX_OUTPUT_TOKENS)
@@ -327,6 +328,7 @@ class WorkspaceAiAssistant(context: Context) {
             schema = null,
             onEvent = withUsagePricing(onEvent, pricing),
             maxOutputTokens = maxOutputTokens,
+            promptCacheKey = runCatching { officialOpenAiPromptCacheHint(appContext,provider,cacheScope,model,requestText.length) }.getOrNull(),
         )
         if (response.isBlank()) {
             throw AiProviderProtocolException(provider.displayName + " completed the request without returning text")
@@ -1092,6 +1094,7 @@ class WorkspaceAiAssistant(context: Context) {
         onEvent: (AiStreamEvent) -> Unit,
         maxOutputTokens: Int = MAX_OUTPUT_TOKENS,
         media: List<ChatMedia> = emptyList(),
+        promptCacheKey:String?=null,
     ): String {
         val content = mediaContent(provider,user,media)
         val response = when (provider) {
@@ -1106,6 +1109,7 @@ class WorkspaceAiAssistant(context: Context) {
                         ),
                     ))
                     .put("max_output_tokens", maxOutputTokens)
+                if(promptCacheKey!=null)body.put("prompt_cache_key",promptCacheKey)
                 includeSummary(body, AiProvider.OPENAI)
                 if (schema != null) body.put("text", JSONObject().put("format", JSONObject()
                     .put("type", "json_schema").put("name", "astracode_agent_plan")

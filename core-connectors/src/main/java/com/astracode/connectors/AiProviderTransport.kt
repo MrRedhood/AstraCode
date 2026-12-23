@@ -14,6 +14,7 @@ class AiProviderRequestException(
     val retryable: Boolean,
     cause: Throwable? = null,
     val initialHttpFailure:Boolean=false,
+    val retryAfterAt:Long?=null,
 ) : IOException(message, cause)
 
 class AiProviderProtocolException(
@@ -27,7 +28,7 @@ class AiRequestCancelledException(
 ) : IOException(message, cause)
 
 /** Small HTTP transport shared by all provider adapters. */
-internal class AiProviderTransport {
+internal class AiProviderTransport(private val cooldowns:ProviderCooldownStore?=null) {
     private val cancellationRequested = AtomicBoolean(false)
     private val activeConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
 
@@ -51,11 +52,12 @@ internal class AiProviderTransport {
         apiKey: String,
         provider: AiProvider,
     ): JSONObject {
+        cooldowns?.requireAvailable(provider)
         val connection = openConnection(url, "GET", apiKey, provider, false)
         try {
             val status = connection.responseCode
             val body = readResponse(connection, status)
-            if (status !in 200..299) throw requestError(provider, status, body)
+            if (status !in 200..299) throw requestError(provider, status, body, connection.getHeaderField("Retry-After"))
             return parseJson(body, provider)
         } catch (cancelled: AiRequestCancelledException) {
             throw cancelled
@@ -92,6 +94,7 @@ internal class AiProviderTransport {
         onEvent: (AiStreamEvent) -> Unit,
         pricing: AiModelPricing? = null,
     ): AiStreamResult {
+        cooldowns?.requireAvailable(provider)
         body.put("stream", true)
         val connection = openConnection(url, "POST", apiKey, provider, true)
         try {
@@ -103,7 +106,7 @@ internal class AiProviderTransport {
             val status = connection.responseCode
             if (status !in 200..299) {
                 val response = readResponse(connection, status)
-                throw requestError(provider, status, response)
+                throw requestError(provider, status, response, connection.getHeaderField("Retry-After"))
             }
             val accumulator = AiStreamAccumulator(provider)
             val input = connection.inputStream.bufferedReader(StandardCharsets.UTF_8)
@@ -239,7 +242,7 @@ internal class AiProviderTransport {
         return result
     }
 
-    private fun requestError(provider: AiProvider, status: Int, body: String): AiProviderRequestException {
+    private fun requestError(provider: AiProvider, status: Int, body: String, retryHeader:String?): AiProviderRequestException {
         val message = runCatching {
             val json = JSONObject(body)
             json.optJSONObject("error")?.optString("message")
@@ -248,11 +251,16 @@ internal class AiProviderTransport {
         }.getOrNull()
         val retryable = status == 408 || status == 409 || status == 425 ||
             status == 429 || status in 500..599
+        val now=System.currentTimeMillis()
+        val quotaBlocked=runCatching{JSONObject(body).optJSONObject("error")?.let{listOf(it.optString("code"),it.optString("type")).any{code->code.contains("quota",true)||code.contains("billing",true)||code.contains("insufficient",true)}}==true}.getOrDefault(false)
+        val retryAt=if(status==429&&!quotaBlocked)retryAfterEpochMillis(retryHeader,now) else null
+        if(status==429)runCatching{cooldowns?.record(provider,retryAt,now)}
         return AiProviderRequestException(
             message ?: (provider.displayName + " request failed with HTTP " + status),
             status,
             retryable,
             initialHttpFailure=true,
+            retryAfterAt=retryAt,
         )
     }
 

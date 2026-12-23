@@ -42,6 +42,7 @@ import org.junit.runners.Suite
     DeviceProvenanceKeyUiTest::class,
     TimeMachineUiTest::class,
     AstraOperationLedgerUiTest::class,
+    ProviderCooldownUiTest::class,
     DatabaseMigrationUiTest::class,
     ProjectTransferUiTest::class,
     ProductionTaskUiTest::class,

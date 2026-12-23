@@ -24,12 +24,15 @@ internal data class MissionSpec(
     val adaptiveBudget: Boolean = false,
     val consensusReview: Boolean = false,
     val allowFailover:Boolean=false,
-    val capabilityRouter:Boolean=false
+    val capabilityRouter:Boolean=false,
+    val remoteWorker:String=""
 ) {
     val android get() = target == GoalTarget.APK || target == GoalTarget.BUNDLE
+    val remoteBuild get()=remoteWorker.isNotBlank()
     fun validate() {
-        require(module.matches(Regex("[A-Za-z0-9_-]+"))) { "Use a single Android module name" }
+        require(module.matches(Regex("[A-Za-z0-9_-]{1,64}"))) { "Use a single Android module name" }
         require(!device || android)
+        if(remoteBuild){require(android&&!setup&&remoteWorker.length<=600);BuildWorkerDestination.decode(JSONObject(remoteWorker))}
         require(!suggestChecks || (device && journey.isBlank()))
         require(!device || journey.isBlank() || journey.lines().filter(String::isNotBlank).let { lines ->
             lines.size in 1..10 && lines.all { it.matches(Regex("(Tap|Expect) [^\\p{Cntrl}]{1,100}")) } && lines.last().startsWith("Expect ")
@@ -39,7 +42,7 @@ internal data class MissionSpec(
     fun commands(wrapper: Boolean, customBuild: String, customTest: String): Pair<String,String> {
         validate()
         val gradle = if (wrapper) "sh gradlew" else "gradle"
-        val flags = "--no-daemon --max-workers=2 --rerun-tasks -Pandroid.aapt2FromMavenOverride=\"\$PREFIX/bin/aapt2\""
+        val flags = "--no-daemon --max-workers=2 --rerun-tasks"+if(remoteBuild)"" else " -Pandroid.aapt2FromMavenOverride=\"\$PREFIX/bin/aapt2\""
         return when (target) {
             GoalTarget.APK, GoalTarget.BUNDLE -> "$gradle $flags :$module:assembleDebug" +
                 (if (target == GoalTarget.BUNDLE) " :$module:bundleDebug" else "") to "$gradle $flags :$module:testDebugUnitTest"
@@ -86,14 +89,14 @@ internal data class MissionState(
     fun snapshot(): Map<String,String> = mapOf(
         "target" to spec.target.name,"setup" to spec.setup.toString(),"auto" to spec.resume.toString(),
         "suggestChecks" to spec.suggestChecks.toString(),"adaptiveBudget" to spec.adaptiveBudget.toString(),"consensusReview" to spec.consensusReview.toString(),"allowFailover" to spec.allowFailover.toString(),"capabilityRouter" to spec.capabilityRouter.toString(),"device" to spec.device.toString(),"journey" to spec.journey,"module" to spec.module,"criteria" to spec.criteria,
-        "request" to request,"identity" to identity,"phase" to phase.name,"pass" to pass.toString(),
+        "remoteWorker" to spec.remoteWorker,"request" to request,"identity" to identity,"phase" to phase.name,"pass" to pass.toString(),
         "plan" to plan,"wave" to wave.toString(),"staged" to JSONObject(staged).toString(),
         "source" to sourceId,"failure" to failure,"evidence" to org.json.JSONArray(evidence).toString(),
         "running" to running.toString(),"calls" to calls.toString(),"commands" to commands.toString(),
         "tokens" to tokens.toString(),"recovered" to recovery.toString(),"build" to build,"tests" to tests,
         "artifacts" to JSONObject(artifacts).toString(),
         "checkBuild" to checks.buildExited.toString(),"checkTests" to checks.testsExited.toString(),
-        "checkUnitCount" to (checks.unitCount?.toString() ?: ""),"checkDevice" to checks.device.name,
+        "checkUnitCount" to (checks.unitCount?.toString() ?: ""),"checkDevice" to checks.device.name,"checkWorker" to checks.remoteWorker.orEmpty(),
         "validatedWorkers" to validatedWorkers.sorted().joinToString(","),
         "assignmentGraph" to encodeMissionGraph(assignmentGraph),
         "requirements" to encodeMissionRequirements(requirements),"reasoningTier" to reasoningTier?.name.orEmpty(),
@@ -103,7 +106,7 @@ internal data class MissionState(
             if (map.isEmpty()) return null
             fun get(key: String) = map.getValue(key)
             val spec = MissionSpec(GoalTarget.valueOf(get("target")),get("setup").toBoolean(),get("auto").toBoolean(),
-                get("device").toBoolean(),get("journey"),get("module"),get("criteria"),map["suggestChecks"].toBoolean(),map["adaptiveBudget"]=="true",map["consensusReview"]=="true",map["allowFailover"]=="true",map["capabilityRouter"]=="true")
+                get("device").toBoolean(),get("journey"),get("module"),get("criteria"),map["suggestChecks"].toBoolean(),map["adaptiveBudget"]=="true",map["consensusReview"]=="true",map["allowFailover"]=="true",map["capabilityRouter"]=="true",map["remoteWorker"].orEmpty())
             spec.validate()
             val files = JSONObject(get("staged"))
             val artifacts = JSONObject(map["artifacts"] ?: "{}")
@@ -115,7 +118,7 @@ internal data class MissionState(
                 artifacts.keys().asSequence().associateWith(artifacts::getString),
                 MissionCheckEvidence(map["checkBuild"] == "true",map["checkTests"] == "true",
                     map["checkUnitCount"]?.toIntOrNull()?.takeIf { it > 0 },
-                    MissionDeviceEvidence.entries.firstOrNull { it.name == map["checkDevice"] } ?: MissionDeviceEvidence.NotRecorded),
+                    MissionDeviceEvidence.entries.firstOrNull { it.name == map["checkDevice"] } ?: MissionDeviceEvidence.NotRecorded,map["checkWorker"]?.takeIf{it.isNotBlank()}),
                 map["validatedWorkers"].orEmpty().split(",").filter(String::isNotEmpty)
                     .map { it.toInt().also { ordinal -> require(ordinal in 0..3) } }.toSet(),
                 decodeMissionGraph(map["assignmentGraph"]),decodeMissionRequirements(map["requirements"]),

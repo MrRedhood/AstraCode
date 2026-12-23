@@ -9,12 +9,14 @@ internal data class MissionCheckEvidence(
     val testsExited: Boolean = false,
     val unitCount: Int? = null,
     val device: MissionDeviceEvidence = MissionDeviceEvidence.NotRecorded,
+    val remoteWorker:String?=null,
 )
 
 internal fun MissionState.verificationLabels(): List<String> {
     if (checks == MissionCheckEvidence() && artifacts.isEmpty() && phase == MissionPhase.DONE)
         return listOf("This older run has no structured evidence. See the recorded details below.")
     return buildList {
+        if(checks.remoteWorker!=null)add("Observed remote worker "+checks.remoteWorker+" · returned files independently checked locally")
         if (checks.buildExited) add("Build command exited 0")
         if (checks.testsExited) add("Test command exited 0")
         if (checks.unitCount != null) add("${checks.unitCount} passing unit tests in fresh reports")
@@ -43,6 +45,7 @@ internal fun MissionState.verificationCoverage(): VerificationCoverage {
         if (spec.consensusReview && !consensusSatisfied(consensusReviews,authorRoutes)) add("Agreement of two distinct independent reviewer routes")
         if (!checks.buildExited) add("Successful build command")
         if (!checks.testsExited) add("Successful test command")
+        if(spec.remoteBuild&&checks.remoteWorker.isNullOrBlank())add("Selected remote worker evidence")
         if (spec.android && (checks.unitCount ?: 0) < 1) add("Fresh passing unit-test report")
         if (spec.android && artifacts.none { (path, _) -> path.endsWith(".apk") }) add("Debug APK evidence")
         if (spec.target == GoalTarget.BUNDLE && artifacts.none { (path, _) -> path.endsWith(".aab") }) add("Bundle evidence")

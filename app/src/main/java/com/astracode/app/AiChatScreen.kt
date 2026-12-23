@@ -815,8 +815,12 @@ internal fun AiChatScreen(
             val (architectureContext, olderChatContext) = withContext(Dispatchers.IO) {
                 val architecture = if (ui.shareArchitectureMemory)
                     projectArchitectureContext(runCatching { architectureMemory.read() }.getOrNull(),safePrompt) else ""
+                val twinContext=if(ChatTool.READ in enabledTools)runCatching {
+                    val records=ProjectRecords(context,workspaceId)
+                    if(records.read("workbench")["digitalTwinShare"]=="on")records.read(digitalTwinSlot)["snapshot"]?.let{twinRelevant(DigitalTwinSnapshot.decode(it),safePrompt,null)}.orEmpty() else ""
+                }.getOrDefault("") else ""
                 val archived = runCatching { conversationStore.olderUserExcerpts(workspaceId,thread.id) }.getOrDefault(emptyList())
-                architecture to olderUserContext(archived)
+                (architecture+"\n"+twinContext).trim() to olderUserContext(archived)
             }
             val (contextLayers, continuation) = withContext(Dispatchers.Default) {
                 cache.sync(transcript, retry?.id)
@@ -827,6 +831,7 @@ internal fun AiChatScreen(
                     archived = olderChatContext,
                 ) to cache.context(safePrompt, followUp = true)
             }
+            val providerCacheEnabled=withContext(Dispatchers.IO){runCatching{ProjectRecords(context,workspaceId).read("workbench")["providerCacheShare"]=="on"}.getOrDefault(false)}
             val historyContext = contextLayers.wireText()
             val userMessage = retry ?: withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
@@ -951,7 +956,7 @@ internal fun AiChatScreen(
                         try {
                             withContext(Dispatchers.IO) {
                                 assistant.sendChatMessage(provider, model, baseUrl,
-                                    history, prompt, media = prepared) { event ->
+                                    history, prompt, media = prepared,cacheScope=if(providerCacheEnabled)workspaceId else null) { event ->
                                     if(event is AiStreamEvent.Usage) reported=event.usage
                                     ensureActive()
                                     channel.trySendBlocking(event)

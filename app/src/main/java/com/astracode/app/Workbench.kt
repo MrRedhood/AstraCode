@@ -114,7 +114,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             "Quality" -> b.qualityPage()
             "Maintenance" -> b.engineering(access)
             "Snapshots" -> b.revisions()
-            "Operating" -> b.operatingLayerPage{page=it}
+            "Operating" -> { b.operatingLayerPage{page=it};b.unlimitedWorkflowPage() }
         }
     }
 }
@@ -146,6 +146,7 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     crossDeviceSyncPage()
     timeMachinePage()
     contextGraphPanel()
+    digitalTwinPage{path,line->access.jump?.invoke(path,line)}
     functionalSearchPanel { path,line -> access.jump?.invoke(path,line) }
     scopedSymbolPanel { path,line -> access.jump?.invoke(path,line) }
     SectionHeading("Project map")

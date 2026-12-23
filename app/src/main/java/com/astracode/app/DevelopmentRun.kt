@@ -462,8 +462,15 @@ internal class DevelopmentRun(
             if(context.isNotBlank() && !inDevelopment)authorize(ChatTool.READ,"Share related saved project metadata with the selected development model")
             context
         }else ""
+        val twinContext=if(benchSettings["digitalTwinShare"]=="on" && ChatTool.READ in enabled()){
+            val context=try{withContext(Dispatchers.IO){
+                records.read(digitalTwinSlot)["snapshot"]?.let{DigitalTwinSnapshot.decode(it)}?.let{twinRelevant(it,prompt,sourceFingerprint(knowledgeEligible(projectSources(storage))))}.orEmpty()
+            }}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){""}
+            if(context.isNotBlank()&&!inDevelopment)authorize(ChatTool.READ,"Share bounded related Digital Twin metadata with the selected development model")
+            context
+        }else ""
         val input = withContext(Dispatchers.Default) {
-            val reference = shelf.withSkills(prompt + "\n" + correctionContext + rulesContext + "\n" + knowledgeContext)
+            val reference = shelf.withSkills(prompt + "\n" + correctionContext + rulesContext + "\n" + knowledgeContext + "\n" + twinContext)
             cleaned(if (missionRunning && ChatTool.SKILL in enabled())
                 reference + "\nFor more selected instructions, respond only with JSON {\"skill\":\"selected skill ID\"}. The original response format applies after lookup."
                 else reference)
@@ -525,7 +532,7 @@ internal class DevelopmentRun(
                     require(media.isEmpty()) { "Choose an image-capable API model" }
                     PhoneRuntime.ask(app,requestModel.cli,prefs.getBoolean("cli_debian",false),requestModel.model,message)
                 } else cancellableProviderRequest(ai::cancelActiveRequests) {
-                    ai.sendChatMessage(requestModel.provider,requestModel.model,requestWorker?.baseUrl ?: endpoint,"",message,media,maxOutputTokens=need?.outputLimit ?:12000) { streamEvent ->
+                    ai.sendChatMessage(requestModel.provider,requestModel.model,requestWorker?.baseUrl ?: endpoint,"",message,media,maxOutputTokens=need?.outputLimit ?:12000,cacheScope=if(benchSettings["providerCacheShare"]=="on")workspace else null) { streamEvent ->
                         if(streamEvent is AiStreamEvent.Usage) metered=streamEvent.usage
                     }
                 }
