@@ -674,12 +674,14 @@ $task"""))
                             "Review passed · " + evidence)
                         return
                     }
-                    failure = "Review did not pass · $evidence"
+                    failure = if(evidence.isBlank())"Reviewer evidence missing" else "Review did not pass · $evidence"
                 }
                 val state = requireNotNull(mission)
-                val next = if (attempt < retries) state.copy(phase = MissionPhase.PLAN,pass = attempt+1) else state
-                saveMission(next.copy(failure = failure),failure.takeLast(680))
-                if (attempt >= retries) error("Mission could not verify completion · " + failure.takeLast(350))
+                val recovery=recoveryDecision(failure,state.consensusReviews)
+                val repair=recovery.kind==MissionRecoveryKind.RepairSource && attempt<retries
+                val next=if(repair) state.copy(phase=MissionPhase.PLAN,pass=attempt+1) else state
+                saveMission(next.copy(failure=failure),"Recovery · "+recovery.explanation+" · "+failure.takeLast(500))
+                if(!repair) error((if(attempt>=retries)"Repair budget exhausted. " else "")+recovery.explanation+" "+failure.takeLast(260))
                 continue
             }
             status = "Building"

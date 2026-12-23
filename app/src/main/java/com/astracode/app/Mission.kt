@@ -129,7 +129,7 @@ internal fun sourceFingerprint(sources: Map<String,String>) = contentId(
 
 internal fun dependencyRetry(script: String, output: String): String? {
     val reason = output.lowercase()
-    if (listOf("unauthorized","forbidden","credentials","certificate","401","403").any { it in reason }) return null
+    if (listOf("unauthorized","forbidden","credentials","certificate","401","403","no space left","out of memory","permission denied","java heap space","command not found","sdk location not found").any { it in reason }) return null
     val dependency = listOf("could not resolve","could not download","zip end header","corrupt","could not find",
         "econnreset","timed out","eai_again","eintegrity").any { it in reason }
     if (!dependency) return null
