@@ -357,6 +357,42 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         preview = listOf(Revision(path,null,json))
         "Review the unsigned local build receipt before saving. It records observed inputs, tools, command and output hash; no signing or upload."
     }
+    task("Preview signed build provenance") {
+        val root=projectRoot()
+        val path="astra-build-provenance.dsse.json"
+        val record=withContext(Dispatchers.IO){
+            require(!storage.exists(path)){"Preserve or rename the existing provenance first."}
+            records.read("build-record")
+        }
+        val subjects=provenanceSubjects(record)
+        withContext(Dispatchers.IO){subjects.forEach{subject->
+            require(freshFile(root,subject.path,0).inputStream().use{digestStream(it)}==subject.sha256){"Recorded artifact changed; rebuild before signing."}
+        }}
+        val statement=observedBuildStatement(record)
+        check(gate.review("Sign local observed build provenance?",statement.take(16000)+(if(statement.length>16000)"\n[Excerpt; complete signed statement will appear in the review bundle.]" else "")+
+            "\nA dedicated Android Keystore key signs the complete statement locally. Not the APK signing key; no upload, no independent builder or SLSA level claim.","Sign local receipt"))
+        val json=withContext(Dispatchers.IO){
+            subjects.forEach{subject->require(freshFile(root,subject.path,0).inputStream().use{digestStream(it)}==subject.sha256)}
+            val key=deviceProvenanceKey()
+            signObservedProvenance(statement,key.private,key.public).also{verifyObservedProvenance(it,provenanceKeyId(key.public))}
+        }
+        reviewMode=null;preview=listOf(Revision(path,null,json))
+        "Signature verified against this installation's dedicated key. Review signed DSSE bundle before saving."
+    }
+    task("Verify saved signed provenance") {
+        val root=projectRoot()
+        val result=withContext(Dispatchers.IO){
+            val raw=requireNotNull(projectText(storage,"astra-build-provenance.dsse.json"))
+            val verified=verifyObservedProvenance(raw)
+            val localFingerprint=existingDeviceProvenanceFingerprint()
+            verified.subjects.forEach{subject->
+                require(freshFile(root,subject.path,0).inputStream().use{digestStream(it)}==subject.sha256){"Subject digest mismatch: "+subject.path}
+            }
+            verified to (verified.fingerprint==localFingerprint)
+        }
+        "Signature and "+result.first.subjects.size+" current artifact hashes verified. Fingerprint "+result.first.fingerprint+
+            if(result.second)" · matches this installation's key." else " · different installation's key; compare an independently trusted fingerprint."
+    }
     SectionHeading("Container and SSH worker")
     Note("Use a trusted SSH host with key authentication and a known host key. Leave the host blank for a local container runtime. Specify an image with sh and tar for isolation. Configure commands for that host.")
     LaunchedEffect(Unit) { listOf("host","image","engine").forEach { set(it,cfg[it].orEmpty()) } }

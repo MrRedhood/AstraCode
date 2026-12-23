@@ -39,6 +39,7 @@ import org.junit.runners.Suite
     McpToolScopeUiTest::class,
     ComponentCanvasUiTest::class,
     FrameworkCanvasPreviewUiTest::class,
+    DeviceProvenanceKeyUiTest::class,
     DatabaseMigrationUiTest::class,
     ProjectTransferUiTest::class,
     ProductionTaskUiTest::class,

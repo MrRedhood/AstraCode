@@ -76,7 +76,7 @@ internal fun checkedOutput(path:String):String {
 
 internal suspend fun DevelopmentRun.recordedBuild(cfg:Map<String,String>,reproduce:Boolean):String {
     val root = projectRoot()
-    val sources = withContext(Dispatchers.IO) { projectSources(storage) }
+    val sources = withContext(Dispatchers.IO) { projectSources(storage).filterKeys { it !in setOf("astra-build-receipt.json","astra-build-provenance.dsse.json") } }
     val old = withContext(Dispatchers.IO) { records.read("build-record") }
     val path = checkedOutput(cfg.getValue("output"))
     val configured = cfg + benchSettings.filterKeys { it in setOf(ENV_PROFILE_KEY,ENV_ACTIVE_KEY) }
@@ -97,7 +97,7 @@ internal suspend fun DevelopmentRun.recordedBuild(cfg:Map<String,String>,reprodu
     val current = withContext(Dispatchers.IO) {
         val output = freshFile(root,path,start)
         val digest = output.inputStream().use { digestStream(it) }
-        val after = projectSources(storage)
+        val after = projectSources(storage).filterKeys { it !in setOf("astra-build-receipt.json","astra-build-provenance.dsse.json") }
         buildRecord(sources,script,tools.text,mapOf(path to digest)) +
             ("InputIntegrity" to if (sourceFingerprint(sources)==sourceFingerprint(after)) "Unchanged at observed pre/post snapshots" else "Changed during build; not a reproducibility baseline") +
             ("SourceAfter" to sourceFingerprint(after))
