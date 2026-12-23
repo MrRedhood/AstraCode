@@ -120,6 +120,15 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     var results by remember { mutableStateOf<List<Landmark>>(emptyList()) }
     var selectedReference by remember(graph) { mutableStateOf<String?>(null) }
     var inspectedSymbol by remember(graph) { mutableStateOf<Pair<String, SymbolOccurrenceResult>?>(null) }
+    var qualifiedMatches by remember(graph) { mutableStateOf<List<JvmProjectSymbol>>(emptyList()) }
+    var selectedQualified by remember(graph) { mutableStateOf<JvmProjectSymbol?>(null) }
+    var qualifiedReferences by remember(graph) { mutableStateOf<Pair<JvmProjectSymbol,JvmReferenceResult>?>(null) }
+    LaunchedEffect(graph,selectedQualified) {
+        qualifiedReferences=null
+        val lens=graph ?:return@LaunchedEffect
+        val symbol=selectedQualified ?:return@LaunchedEffect
+        qualifiedReferences=symbol to withContext(Dispatchers.Default) { lens.qualifiedReferences(symbol) }
+    }
     LaunchedEffect(graph, selectedReference) {
         inspectedSymbol = null
         val index = graph ?: return@LaunchedEffect
@@ -131,9 +140,9 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     Note("Search saved declarations, routes and SQL tables. Links are estimates from source references. Refresh after edits.")
     task("Scan project and compatibility") {
         val files=readSources()
-        val lens = withContext(Dispatchers.Default) { ProjectLens(files).also { it.links } }
+        val lens = withContext(Dispatchers.Default) { ProjectLens(files).also { it.links;it.qualifiedJvm } }
         graph=lens
-        withContext(Dispatchers.Default) { "${lens.nodes.size} entries · ${lens.links.values.sumOf { it.size }} links\n"+importReport(files) }
+        withContext(Dispatchers.Default) { "${lens.nodes.size} entries · ${lens.qualifiedJvm.symbols.size} qualified JVM declarations · ${lens.links.values.sumOf { it.size }} links\n"+importReport(files) }
     }
     input("search","Symbol, path or concept")
     flag("concept","Include related terms")
@@ -143,6 +152,12 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     LaunchedEffect(lens,query,related) {
         delay(200)
         results = withContext(Dispatchers.Default) { lens?.let { if (related) it.discover(query) else it.matches(query) }?.take(30).orEmpty() }
+    }
+    LaunchedEffect(lens,query) {
+        qualifiedMatches=emptyList()
+        if(lens==null || query.isBlank())return@LaunchedEffect
+        delay(180)
+        qualifiedMatches=withContext(Dispatchers.Default) { lens.qualifiedJvm.matches(query).take(20) }
     }
     if (lens!=null) {
         if (results.isEmpty()) Note("No matches")
@@ -154,10 +169,38 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
                     TextButton({access.jump?.invoke(hit.path,hit.line)},enabled=idle) { Text("Open") }
                     TextButton({report=lens.impact(setOf(hit.path))+"\nUses\n"+lens.links[hit.path].orEmpty().joinToString("\n")},enabled=idle) { Text("Impact") }
                     if (hit.kind !in setOf("file", "API", "table")) {
-                        TextButton({ selectedReference = hit.name }, enabled=idle) { Text("References") }
+                        TextButton({ selectedQualified=null;selectedReference = hit.name }, enabled=idle) { Text("References") }
                     }
                 }
             }
+        }
+    }
+    if(qualifiedMatches.isNotEmpty()) {
+        SectionHeading("Qualified Java / Kotlin declarations")
+        Note("Bounded saved top-level declarations. Explicit import targets are resolved only when unique; token usage remains a candidate without compiler or language server context.")
+        Column(Modifier.fillMaxWidth().heightIn(max=240.dp).verticalScroll(rememberScrollState())) {
+            qualifiedMatches.forEach { symbol ->
+                Text(symbol.qualified+" · "+symbol.kind,style=MaterialTheme.typography.titleSmall)
+                Note(symbol.path+":"+symbol.line)
+                Row {
+                    TextButton({access.jump?.invoke(symbol.path,symbol.line)},enabled=idle && access.jump!=null) { Text("Open declaration") }
+                    TextButton({ selectedReference=null;selectedQualified=symbol },enabled=idle) { Text("Qualified references") }
+                }
+            }
+        }
+    }
+    if(selectedQualified!=null && qualifiedReferences==null)Note("Finding qualified reference candidates…")
+    qualifiedReferences?.let { (symbol,items) ->
+        SectionHeading("Qualified references · "+symbol.qualified)
+        TextButton({selectedQualified=null;qualifiedReferences=null}) { Text("Close qualified references") }
+        if(items.ambiguous)Note("Multiple saved declarations have this qualified name. No import resolution guessed.")
+        Column(Modifier.fillMaxWidth().heightIn(max=240.dp).verticalScroll(rememberScrollState())) {
+            items.hits.forEach { hit ->
+                TextButton({access.jump?.invoke(hit.path,hit.line)},enabled=idle && access.jump!=null) {
+                    Text(hit.label+" · "+hit.path+":"+hit.line+":"+hit.column)
+                }
+            }
+            if(items.truncated)Note("Showing bounded results; additional candidates may exist.")
         }
     }
     if (selectedReference != null && inspectedSymbol == null) Note("Finding saved source occurrences…")

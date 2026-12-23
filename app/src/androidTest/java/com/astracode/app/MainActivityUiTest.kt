@@ -160,6 +160,33 @@ class MainActivityUiTest {
 
 
     @Test
+    fun workspaceAutocompleteUsesSavedSiblingProjectDeclarations() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val workspace = context.filesDir.toPath().resolve("workspace")
+        Files.createDirectories(workspace)
+        Files.write(workspace.resolve("Registry.kt"),"class UniqueWorkspaceFormatter".toByteArray(Charsets.UTF_8))
+        val sourceFile=workspace.resolve("UseRegistry.kt")
+        Files.write(sourceFile,byteArrayOf())
+        recreateToFiles()
+        composeRule.waitUntil(timeoutMillis=5000) {
+            runCatching { composeRule.onNodeWithTag("workspace-file-list").assertIsDisplayed() }.isSuccess
+        }
+        composeRule.onNodeWithTag("workspace-file-list").performScrollToNode(hasTestTag("entry-UseRegistry.kt"))
+        composeRule.waitUntil(timeoutMillis=5000) { runCatching { composeRule.onNodeWithTag("entry-UseRegistry.kt").assertIsDisplayed() }.isSuccess }
+        composeRule.onNodeWithTag("entry-UseRegistry.kt").performClick()
+        val editor=composeRule.onNodeWithTag("file-editor-input")
+        composeRule.waitUntil(timeoutMillis=5000) { runCatching { editor.assertIsDisplayed() }.isSuccess }
+        editor.performClick().performTextInput("fun use() = UniqueWork")
+        composeRule.waitUntil(timeoutMillis=15000) {
+            runCatching { composeRule.onNodeWithTag("editor-completion-UniqueWorkspaceFormatter").assertIsDisplayed() }.isSuccess
+        }
+        composeRule.onNodeWithTag("editor-completion-UniqueWorkspaceFormatter").performClick()
+        composeRule.waitUntil(timeoutMillis=5000) { runCatching {
+            assertEquals("fun use() = UniqueWorkspaceFormatter",currentEditableEditorText())
+        }.isSuccess }
+    }
+
+    @Test
     fun multipleWorkspaceEditorTabsKeepDraftsSeparateAndSaveCorrectFiles() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val workspace = context.filesDir.toPath().resolve("workspace")

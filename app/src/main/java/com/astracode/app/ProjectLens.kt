@@ -47,6 +47,8 @@ internal class ProjectLens(private val files: Map<String,String>) {
         query.isBlank() || it.name.contains(query,true) || it.path.contains(query,true) || it.kind.equals(query,true)
     }
     fun occurrences(name: String) = findSymbolOccurrences(files, name, nodes)
+    val qualifiedJvm by lazy { JvmProjectIndex(files) }
+    fun qualifiedReferences(symbol:JvmProjectSymbol)=qualifiedJvm.references(symbol,files)
 
     fun affected(paths:Set<String>):Map<String,Int> {
         val dist = paths.associateWith { 0 }.toMutableMap()

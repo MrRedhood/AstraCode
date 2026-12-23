@@ -143,6 +143,15 @@ internal fun MissionAssignmentGraphPanel(
             }
             Note("Handoffs describe validated proposals and prerequisites, not completed builds or unseen provider messages.")
         }
+        if(state.handoffReceipts.isNotEmpty()) {
+            Text("Validated message receipts",style=MaterialTheme.typography.titleSmall)
+            state.handoffReceipts.forEach { row ->
+                Note("#${row.from+1} → #${row.to+1} · ${row.changedFiles} changed files · ${row.excerptChars} excerpt characters"+
+                    (if(row.truncated)" · excerpt truncated" else "")+(if(row.redacted)" · redacted" else "")+
+                    " · SHA-256 "+row.digest.take(12))
+            }
+            Note("Recorded only after the recipient returned a validated proposal. Messages include eligible declared prerequisite excerpts; no receipt claims the recipient used them correctly or that code built.")
+        }
         state.assignmentGraph.forEach { task ->
             Text("#" + (task.ordinal+1) + " · " + task.title,style = MaterialTheme.typography.labelLarge)
             val dependencies = task.after.joinToString { "#$it" }.ifBlank { "none" }

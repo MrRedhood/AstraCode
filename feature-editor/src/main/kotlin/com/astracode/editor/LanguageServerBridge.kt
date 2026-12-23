@@ -31,6 +31,14 @@ data class EditorDiagnostic(
     enum class Severity { ERROR, WARNING, INFORMATION, HINT }
 }
 
+data class EditorDiagnosticsUpdate(
+    val uri:String,
+    val documentVersion:Int,
+    val serverConfirmedVersion:Boolean,
+    val diagnostics:List<EditorDiagnostic>,
+    val truncated:Boolean=false,
+)
+
 interface LanguageServerBridge : AutoCloseable {
     fun openDocument(document: EditorDocument)
     fun changeDocument(uri: String, version: Int, changes: List<EditorTextChange>)
@@ -54,6 +62,7 @@ interface LanguageServerBridge : AutoCloseable {
         callback: (Result<Map<String, Any?>>) -> Unit,
     )
     fun setDiagnosticsListener(listener: (List<EditorDiagnostic>) -> Unit)
+    fun setVersionedDiagnosticsListener(listener:(EditorDiagnosticsUpdate)->Unit) {}
 
     override fun close()
 }

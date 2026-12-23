@@ -1213,7 +1213,10 @@ private fun FileManagementScreen(
     var lspErrorMessage by remember(storage) { mutableStateOf<String?>(null) }
     var lspErrors by remember(storage) { mutableStateOf(0) }
     var lspWarnings by remember(storage) { mutableStateOf(0) }
-    var lspCompletionSuggestions by remember(storage) { mutableStateOf(emptyList<String>()) }
+    var lspDiagnosticExpected by remember(storage) { mutableStateOf<LspDiagnosticSource?>(null) }
+    var lspDiagnosticReceipt by remember(storage) { mutableStateOf<LiveLspDiagnosticReceipt?>(null) }
+    var lspDiagnosticTicket by remember(storage) { mutableStateOf(0L) }
+    var lspCompletionReceipt by remember(storage) { mutableStateOf<ProjectCompletionReceipt?>(null) }
     var lspBusy by remember(storage) { mutableStateOf(false) }
     var showLspConfigureDialog by remember(storage) { mutableStateOf(false) }
     var lspConfigureError by remember(storage) { mutableStateOf<String?>(null) }
@@ -2464,27 +2467,10 @@ private fun FileManagementScreen(
         }
     }
 
-    fun syncLspDocument(path: String, text: String) {
-        val bridge = lspBridge ?: return
-        val uri = lspDocumentUri ?: return
-        if (path != lspDocumentPath) return
-        scope.launch {
-            lspSyncMutex.lock()
-            try {
-                if (lspBridge !== bridge || lspDocumentUri != uri || lspDocumentPath != path) return@launch
-                val nextVersion = lspDocumentVersion + 1
-                withContext(Dispatchers.IO) {
-                    bridge.replaceDocument(uri, nextVersion, text)
-                }
-                lspDocumentVersion = nextVersion
-            } catch (error: Throwable) {
-                lspStatus = "Error"
-                lspErrorMessage = error.message ?: "Language-server document sync failed."
-                notify("Language-server sync failed: " + lspErrorMessage)
-            } finally {
-                lspSyncMutex.unlock()
-            }
-        }
+    fun clearLspDiagnosticDisplay() {
+        lspDiagnosticTicket++
+        lspDiagnosticReceipt=null
+        lspErrors=0;lspWarnings=0;development.diagnostics=emptyList()
     }
 
     fun disconnectLanguageServer(showMessage: Boolean = true) {
@@ -2494,8 +2480,9 @@ private fun FileManagementScreen(
         lspDocumentUri = null
         lspDocumentPath = null
         lspDocumentVersion = 1
-        lspErrors = 0
-        lspWarnings = 0
+        lspDiagnosticExpected=null
+        clearLspDiagnosticDisplay()
+        lspCompletionReceipt=null
         lspErrorMessage = null
         lspStatus = when {
             storage.storageType == WorkspaceStorageType.DOCUMENT_TREE -> "Local only"
@@ -2505,6 +2492,36 @@ private fun FileManagementScreen(
         if (manager != null) scope.launch(Dispatchers.IO) { manager.close() }
         if (showMessage) notify("Language server disconnected.")
     }
+
+    fun syncLspDocument(path: String, text: String) {
+        val bridge = lspBridge ?: return
+        val uri = lspDocumentUri ?: return
+        if (path != lspDocumentPath) return
+        clearLspDiagnosticDisplay()
+        lspCompletionReceipt=null
+        scope.launch {
+            lspSyncMutex.lock()
+            try {
+                if (lspBridge !== bridge || lspDocumentUri != uri || lspDocumentPath != path) return@launch
+                val nextVersion = lspDocumentVersion + 1
+                lspDiagnosticExpected=LspDiagnosticSource(path,uri,nextVersion,text)
+                withContext(Dispatchers.IO) {
+                    bridge.replaceDocument(uri, nextVersion, text)
+                }
+                if(lspBridge===bridge && lspDocumentUri==uri)lspDocumentVersion = nextVersion
+            } catch (cancelled:CancellationException) { throw cancelled }
+            catch (error: Throwable) {
+                if(lspBridge!==bridge)return@launch
+                disconnectLanguageServer(showMessage=false)
+                lspStatus = "Error"
+                lspErrorMessage = error.message ?: "Language-server document sync failed."
+                notify("Language-server sync failed: " + lspErrorMessage)
+            } finally {
+                lspSyncMutex.unlock()
+            }
+        }
+    }
+
 
     fun connectLanguageServer() {
         if (lspBusy) return
@@ -2575,16 +2592,28 @@ private fun FileManagementScreen(
                 }
                 val latestText = editorTabs.firstOrNull { it.path == path }?.text
                     ?: throw IllegalStateException("The open editor tab was closed during LSP startup.")
-                if (storage !== localStorage || openedFile != path || selectedDocument != null) {
+                if (lspManager!==manager || storage !== localStorage || openedFile != path || selectedDocument != null) {
                     manager.close()
                     return@launch
                 }
                 var openedDocument = document.copy(text = latestText)
-                bridge.setDiagnosticsListener { diagnostics ->
+                clearLspDiagnosticDisplay()
+                lspDiagnosticExpected=LspDiagnosticSource(path,openedDocument.uri,openedDocument.version,openedDocument.text)
+                bridge.setVersionedDiagnosticsListener { update ->
                     scope.launch {
-                        development.diagnostics = diagnostics.take(50).map { it.severity.name + " · byte " + it.startOffset + " · " + it.message }
-                        lspErrors = diagnostics.count { it.severity == EditorDiagnostic.Severity.ERROR }
-                        lspWarnings = diagnostics.count { it.severity == EditorDiagnostic.Severity.WARNING }
+                        val expected=lspDiagnosticExpected ?:return@launch
+                        if(lspManager!==manager || storage!==localStorage || openedFile!=path || selectedDocument!=null ||
+                            editorTabs.firstOrNull { it.path==path }?.text!=expected.source)return@launch
+                        if(update.uri!=expected.uri || update.documentVersion!=expected.version)return@launch
+                        val ticket=++lspDiagnosticTicket
+                        val receipt=withContext(Dispatchers.Default){liveLspDiagnosticReceipt(expected,update)} ?:return@launch
+                        if(ticket!=lspDiagnosticTicket || lspManager!==manager || lspDiagnosticExpected!=expected || openedFile!=path || selectedDocument!=null ||
+                            editorTabs.firstOrNull{it.path==path}?.text!=expected.source)return@launch
+                        lspDiagnosticReceipt=receipt
+                        lspErrors=receipt.errors;lspWarnings=receipt.warnings
+                        development.diagnostics=receipt.rows.map { row ->
+                            row.severity.name+" · "+(row.line?.let {"line $it"} ?: "position unverified")+" · "+row.message
+                        }
                     }
                 }
                 withContext(Dispatchers.IO) { bridge.openDocument(openedDocument) }
@@ -2593,6 +2622,8 @@ private fun FileManagementScreen(
                 var openedVersion = openedDocument.version
                 if (textAfterOpen != openedDocument.text) {
                     openedVersion += 1
+                    clearLspDiagnosticDisplay()
+                    lspDiagnosticExpected=LspDiagnosticSource(path,openedDocument.uri,openedVersion,textAfterOpen)
                     withContext(Dispatchers.IO) {
                         bridge.replaceDocument(openedDocument.uri, openedVersion, textAfterOpen)
                     }
@@ -2613,6 +2644,8 @@ private fun FileManagementScreen(
                 if (lspManager === manager) {
                     lspManager = null
                     lspBridge = null
+                    lspDiagnosticExpected=null
+                    clearLspDiagnosticDisplay()
                     lspStatus = "Error"
                     lspErrorMessage = error.cause?.message ?: error.message ?: "Language-server startup failed."
                     notify("Language-server startup failed: " + lspErrorMessage)
@@ -4116,29 +4149,34 @@ private fun FileManagementScreen(
                 if (isActive) "" else "External", if (isActive) dirtyWorkspaceBufferCount else 0, isActive))
         }
     }
+    val jvmProjectIndex=rememberWorkspaceJvmIndex(storage,activeWorkspaceId,
+        activeMainScreen==Screen.Editor && selectedDocument==null && openedFile?.let(::isJvmProjectSource)==true)
+    val projectCompletionReceipt=rememberJvmProjectSuggestions(jvmProjectIndex,openedFile,
+        editorTabs.firstOrNull { it.path==openedFile }?.text,editorCaretTextIndex)
     LaunchedEffect(lspBridge, lspDocumentUri, lspDocumentPath, lspDocumentVersion, openedFile, editorCaretTextIndex) {
+        lspCompletionReceipt=null
         val bridge = lspBridge
         val uri = lspDocumentUri
         val path = lspDocumentPath
         if (bridge == null || uri == null || path == null || openedFile != path) {
-            lspCompletionSuggestions = emptyList()
+            lspCompletionReceipt = null
             return@LaunchedEffect
         }
         delay(140)
         lspSyncMutex.lock()
         try {
             if (lspBridge !== bridge || lspDocumentUri != uri || lspDocumentPath != path || openedFile != path) {
-                lspCompletionSuggestions = emptyList()
+                lspCompletionReceipt = null
                 return@LaunchedEffect
             }
             val currentText = editorTabs.firstOrNull { it.path == path }?.text
             if (currentText == null) {
-                lspCompletionSuggestions = emptyList()
+                lspCompletionReceipt = null
                 return@LaunchedEffect
             }
             val caretIndex = editorCaretTextIndex.coerceIn(0, currentText.length)
             if (codeCompletionPrefixRange(currentText, caretIndex, path) == null) {
-                lspCompletionSuggestions = emptyList()
+                lspCompletionReceipt = null
                 return@LaunchedEffect
             }
             val version = lspDocumentVersion
@@ -4152,16 +4190,16 @@ private fun FileManagementScreen(
                 scope.launch {
                     if (lspBridge === bridge && lspDocumentUri == uri &&
                         lspDocumentPath == path && lspDocumentVersion == version &&
-                        editorCaretTextIndex == caretIndex && openedFile == path
+                        editorCaretTextIndex == caretIndex && openedFile == path && editorTabs.firstOrNull { it.path==path }?.text==currentText
                     ) {
-                        lspCompletionSuggestions = result.getOrNull().orEmpty().distinct().take(32)
+                        lspCompletionReceipt=ProjectCompletionReceipt(path,currentText,caretIndex,result.getOrNull().orEmpty().distinct().take(32))
                     }
                 }
             }
         } catch (error: java.util.concurrent.CancellationException) {
             throw error
         } catch (_: Throwable) {
-            lspCompletionSuggestions = emptyList()
+            lspCompletionReceipt = null
         } finally {
             lspSyncMutex.unlock()
         }
@@ -4535,13 +4573,9 @@ private fun FileManagementScreen(
                                 onLspAction = { findReferences ->
                                     if (findReferences) requestLspReferences() else requestLspDefinition()
                                 },
-                                lspCompletionSuggestions = if (
-                                    selectedDocument == null && panelPath == lspDocumentPath
-                                ) {
-                                    lspCompletionSuggestions
-                                } else {
-                                    emptyList()
-                                },
+                                lspCompletionReceipt=lspCompletionReceipt?.takeIf { selectedDocument==null && panelPath==lspDocumentPath },
+                                projectCompletionReceipt=projectCompletionReceipt?.takeIf { selectedDocument==null && panelPath==it.path },
+                                lspDiagnosticReceipt=lspDiagnosticReceipt?.takeIf { selectedDocument==null && panelPath==it.expected.path },
                                 onSave = ::saveFile,
                                 fontSizeSp = editorFontSize,
                                 wordWrapEnabled = editorWordWrap,
@@ -8469,7 +8503,9 @@ private fun EditorPanel(
     onHistoryAction: (Boolean) -> String?,
     onCaretChanged: (Int) -> Unit,
     onLspAction: (Boolean) -> Unit,
-    lspCompletionSuggestions: List<String> = emptyList(),
+    lspCompletionReceipt:ProjectCompletionReceipt?=null,
+    projectCompletionReceipt:ProjectCompletionReceipt?=null,
+    lspDiagnosticReceipt:LiveLspDiagnosticReceipt?=null,
     onSave: () -> Unit,
     fontSizeSp: Int = 14,
     wordWrapEnabled: Boolean = true,
@@ -8761,19 +8797,27 @@ private fun EditorPanel(
             null
         }
         val completionSuggestions = remember(
-            path, readOnly, editorFieldValue.text, editorFieldValue.selection, lspCompletionSuggestions,
+            path, readOnly, editorFieldValue.text, editorFieldValue.selection, lspCompletionReceipt, projectCompletionReceipt,
         ) {
             if (completionPrefixRangeAtRender == null) {
                 emptyList()
             } else {
                 mergeCodeCompletionSuggestions(
-                    languageServerSuggestions = lspCompletionSuggestions,
-                    localSuggestions = codeCompletionSuggestions(
+                    languageServerSuggestions = lspCompletionReceipt?.takeIf { it.matches(path,completionValueAtRender.text,completionValueAtRender.selection.end) }?.labels.orEmpty(),
+                    localSuggestions = projectCompletionReceipt?.takeIf { it.matches(path,completionValueAtRender.text,completionValueAtRender.selection.end) }?.labels.orEmpty()+codeCompletionSuggestions(
                         sourceText = completionValueAtRender.text,
                         path = path,
                         caretOffset = completionValueAtRender.selection.end,
                     ),
                 )
+            }
+        }
+        lspDiagnosticReceipt?.let { receipt ->
+            LiveLspDiagnosticsPanel(receipt,path,editorFieldValue.text) { from,to ->
+                if(receipt.matches(path,editorFieldValue.text) && from in 0..editorFieldValue.text.length && to in from..editorFieldValue.text.length) {
+                    editorFieldValue=editorFieldValue.copy(selection=TextRange(from,to))
+                    runCatching { editorFocusRequester.requestFocus() }
+                }
             }
         }
         CodeCompletionRow(

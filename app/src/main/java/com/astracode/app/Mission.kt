@@ -78,7 +78,9 @@ internal data class MissionState(
     val authorRoutes: Set<String> = emptySet(),
     val consensusReviews: List<MissionConsensusEvidence> = emptyList(),
     val failovers:Int=0,
+    val handoffReceipts:List<MissionHandoffReceipt> = emptyList(),
 ) {
+    init { validateMissionBusReceipts(handoffReceipts,assignmentGraph,validatedWorkers) }
     val canResumeAutomatically get() = running && spec.resume && phase in setOf(
         MissionPhase.PLAN, MissionPhase.IMPLEMENT)
     fun snapshot(): Map<String,String> = mapOf(
@@ -95,7 +97,7 @@ internal data class MissionState(
         "validatedWorkers" to validatedWorkers.sorted().joinToString(","),
         "assignmentGraph" to encodeMissionGraph(assignmentGraph),
         "requirements" to encodeMissionRequirements(requirements),"reasoningTier" to reasoningTier?.name.orEmpty(),
-        "authorRoutes" to authorRoutes.sorted().joinToString(","),"consensusReviews" to encodeConsensusEvidence(consensusReviews),"failovers" to failovers.toString())
+        "authorRoutes" to authorRoutes.sorted().joinToString(","),"consensusReviews" to encodeConsensusEvidence(consensusReviews),"failovers" to failovers.toString(),"handoffReceipts" to encodeMissionBusReceipts(handoffReceipts))
     companion object {
         fun restore(map: Map<String,String>): MissionState? {
             if (map.isEmpty()) return null
@@ -120,7 +122,7 @@ internal data class MissionState(
                 map["reasoningTier"]?.takeIf(String::isNotBlank)?.let { ReasoningTier.valueOf(it) },
                 map["authorRoutes"].orEmpty().split(',').filter { it.isNotBlank() }.toSet().also { routes ->
                     require(routes.size<=24 && routes.all { it.matches(Regex("[a-f0-9]{64}")) })
-                },decodeConsensusEvidence(map["consensusReviews"]),map["failovers"]?.toInt()?.also { require(it in 0..MAX_MISSION_FALLBACKS) } ?:0)
+                },decodeConsensusEvidence(map["consensusReviews"]),map["failovers"]?.toInt()?.also { require(it in 0..MAX_MISSION_FALLBACKS) } ?:0,decodeMissionBusReceipts(map["handoffReceipts"]))
         }
     }
 }

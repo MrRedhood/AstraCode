@@ -227,3 +227,110 @@ internal fun previewAndroidSdkMigration(path: String, source: String, compile: I
     require(revised.toString() != source) { "SDK levels already match." }
     return Revision(path,source,revised.toString())
 }
+
+
+/** Insert one reviewed strict constraint for an observed transitive conflict, not a guessed version. */
+internal fun previewGradleResolutionConstraint(path:String,source:String,configuration:String,artifact:String,version:String):Revision {
+    require(path.endsWith(".gradle") || path.endsWith(".gradle.kts"))
+    require(artifact.length<=201 && gradleArtifact.matches(artifact) && version.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,89}")) && !version.endsWith(".+") &&
+        !version.contains("SNAPSHOT",true) && !version.startsWith("latest.",true))
+    require(configuration.matches(Regex("(?:implementation|api|compileOnly|runtimeOnly|[A-Za-z][A-Za-z0-9_]*(?:Implementation|Api|CompileOnly|RuntimeOnly))")))
+    val tokens=gradleTokens(source)
+    require(tokens.none{it.quoted && (it.contents==artifact || it.contents.startsWith("$artifact:"))}) {
+        "This artifact already appears in the build script. Use direct alignment or review its current policy manually."
+    }
+    var depth=0;var inDependencies=false;var candidates=0;var closing:Int?=null
+    tokens.forEachIndexed { index,token ->
+        if(token.quoted)return@forEachIndexed
+        when(token.contents) {
+            "{" -> {
+                depth++
+                if(depth==1 && tokens.getOrNull(index-1)?.let { it.contents=="dependencies" && !it.quoted }==true) {
+                    candidates++;inDependencies=true
+                }
+            }
+            "}" -> {
+                require(depth>0) { "Unbalanced Gradle blocks." }
+                if(depth==1 && inDependencies) {closing=token.offset;inDependencies=false}
+                depth--
+            }
+        }
+    }
+    require(depth==0 && candidates==1 && closing!=null) { "Need exactly one balanced top-level dependencies block." }
+    val at=requireNotNull(closing)
+    val block="\n    constraints {\n        add(\"$configuration\", \"$artifact:$version\") {\n            version { strictly(\"$version\") }\n            because(\"Reviewed dependency alignment in AstraCode\")\n        }\n    }\n"
+    return Revision(path,source,source.substring(0,at)+block+source.substring(at))
+}
+
+
+private data class LiteralPluginVersion(val id:String,val version:String,val start:Int,val end:Int)
+private fun migrationVersion(value:String)=value.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.+-]{0,89}")) &&
+    !value.endsWith(".+") && !value.contains("SNAPSHOT",true) && !value.startsWith("latest.",true)
+
+/** Only literal plugin ids and literal versions in recognized plugins blocks. */
+private fun literalPluginVersions(source:String,target:String):List<LiteralPluginVersion> {
+    val tokens=gradleTokens(source)
+    var depth=0;var management=0;var plugins=0
+    return buildList {
+        tokens.forEachIndexed { index,token ->
+            if(token.quoted)return@forEachIndexed
+            when(token.contents) {
+                "{" -> {
+                    depth++
+                    val before=tokens.getOrNull(index-1)
+                    if(depth==1 && before!=null && before.contents=="pluginManagement" && !before.quoted)management=depth
+                    if((depth==1 || management==1 && depth==2) && before!=null && before.contents=="plugins" && !before.quoted)plugins=depth
+                }
+                "}" -> { require(depth>0);if(depth==plugins)plugins=0;if(depth==management)management=0;depth-- }
+                else -> {
+                    if(plugins==0 || depth!=plugins || token.contents !in setOf("id","kotlin") || tokens.getOrNull(index-1)?.contents==".")return@forEachIndexed
+                    var next=index+1
+                    val call=tokens.getOrNull(next)?.let{it.contents=="(" && !it.quoted}==true
+                    if(call)next++
+                    val id=tokens.getOrNull(next)?.takeIf{it.quoted} ?:return@forEachIndexed
+                    val plugin=if(token.contents=="kotlin")"org.jetbrains.kotlin."+id.contents else id.contents
+                    if(plugin!=target)return@forEachIndexed
+                    next++
+                    if(call) {
+                        val close=tokens.getOrNull(next)
+                        require(close!=null && close.contents==")" && !close.quoted)
+                        next++
+                    }
+                    if(tokens.getOrNull(next)?.contents==".")next++
+                    if(tokens.getOrNull(next)?.contents!="version")return@forEachIndexed // inherits version
+                    next++
+                    val versionCall=tokens.getOrNull(next)?.let{it.contents=="(" && !it.quoted}==true
+                    if(versionCall)next++
+                    val literal=tokens.getOrNull(next)?.takeIf{it.quoted && migrationVersion(it.contents)}
+                        ?:error("Unsupported computed or non-fixed version for $target.")
+                    next++
+                    if(versionCall) {
+                        val close=tokens.getOrNull(next)
+                        require(close!=null && close.contents==")" && !close.quoted)
+                        next++
+                    }
+                    val following=tokens.getOrNull(next)
+                    require(following==null || following.contents in setOf("apply",";","}","id","kotlin","alias") ||
+                        following.contents=="." && tokens.getOrNull(next+1)?.contents=="apply") {
+                        "Unsupported plugin version expression."
+                    }
+                    add(LiteralPluginVersion(plugin,literal.contents,literal.offset+1,literal.end-1))
+                }
+            }
+        }
+        require(depth==0)
+    }
+}
+internal fun previewGradlePluginMigration(files:Map<String,String>,pluginId:String,targetVersion:String):List<Revision> {
+    require(pluginId.matches(Regex("[A-Za-z0-9_.-]{1,160}")) && migrationVersion(targetVersion))
+    val changes=files.entries.filter { it.key.endsWith(".gradle") || it.key.endsWith(".gradle.kts") }.mapNotNull { (path,source)->
+        val uses=literalPluginVersions(source,pluginId).filter{it.version!=targetVersion}
+        if(uses.isEmpty())null else {
+            val revised=StringBuilder(source)
+            uses.sortedByDescending{it.start}.forEach{revised.replace(it.start,it.end,targetVersion)}
+            Revision(path,source,revised.toString())
+        }
+    }
+    require(changes.size in 1..12) { "No supported changed literal plugin versions, or more than 12 scripts. Use a catalog migration or review manually." }
+    return changes
+}

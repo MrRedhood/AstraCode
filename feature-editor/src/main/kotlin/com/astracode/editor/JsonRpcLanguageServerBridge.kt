@@ -35,6 +35,7 @@ class JsonRpcLanguageServerBridge internal constructor(
     private val documents = ConcurrentHashMap<String, OpenDocumentState>()
     private val diagnosticsListener =
         AtomicReference<(List<EditorDiagnostic>) -> Unit>({})
+    private val versionedDiagnosticsListener=AtomicReference<(EditorDiagnosticsUpdate)->Unit>({})
     private val notificationSubscription = subscribeNotifications(::acceptNotification)
 
     constructor(session: LspProcessSession) : this(
@@ -253,6 +254,10 @@ class JsonRpcLanguageServerBridge internal constructor(
         diagnosticsListener.set(listener)
     }
 
+    override fun setVersionedDiagnosticsListener(listener:(EditorDiagnosticsUpdate)->Unit) {
+        versionedDiagnosticsListener.set(listener)
+    }
+
     internal fun acceptNotification(method: String, params: Map<String, Any?>) {
         if (closed.get() || method != "textDocument/publishDiagnostics") return
         val uri = params["uri"] as? String ?: return
@@ -260,14 +265,15 @@ class JsonRpcLanguageServerBridge internal constructor(
         val rawVersion = params["version"]
         val serverVersion = rawVersion?.let(::parseNonNegativeInt)
         if (rawVersion != null && serverVersion == null) return
-        val diagnostics = synchronized(state.lock) {
+        val update = synchronized(state.lock) {
             if (serverVersion != null && serverVersion != state.version) return
             val bytes = state.buffer.bytes()
-            (params["diagnostics"] as? List<*>)
-                .orEmpty()
-                .mapNotNull { parseDiagnostic(uri, it, bytes) }
+            val rows=params["diagnostics"] as? List<*> ?: return
+            val parsed=rows.take(300).mapNotNull { parseDiagnostic(uri,it,bytes) }
+            EditorDiagnosticsUpdate(uri,state.version,serverVersion!=null,parsed,rows.size>300 || parsed.size<rows.size.coerceAtMost(300))
         }
-        runCatching { diagnosticsListener.get().invoke(diagnostics) }
+        runCatching { diagnosticsListener.get().invoke(update.diagnostics) }
+        runCatching { versionedDiagnosticsListener.get().invoke(update) }
     }
 
     private fun positionFor(uri: String, offset: Int, version: Int): LspPosition {
@@ -290,7 +296,7 @@ class JsonRpcLanguageServerBridge internal constructor(
         val range = diagnostic["range"] as? Map<*, *> ?: return null
         val start = parsePosition(range["start"]) ?: return null
         val end = parsePosition(range["end"]) ?: return null
-        val message = diagnostic["message"] as? String ?: return null
+        val message = (diagnostic["message"] as? String)?.take(2000) ?: return null
         return runCatching {
             val startOffset = LspPositionCodec.byteOffsetForPosition(documentBytes, start)
             val endOffset = LspPositionCodec.byteOffsetForPosition(documentBytes, end)

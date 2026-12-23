@@ -249,6 +249,33 @@ class JsonRpcLanguageServerBridgeTest {
     }
 
     @Test
+    fun versionedDiagnosticsKeepObservedSnapshotAndExplicitlyIdentifyUnversionedUpdates() {
+        val endpoint = FakeEndpoint()
+        val bridge = endpoint.bridge()
+        val uri = "file:///workspace/Main.kt"
+        bridge.openDocument(EditorDocument(uri,"kotlin",2,"abc"))
+        val updates=mutableListOf<EditorDiagnosticsUpdate>()
+        bridge.setVersionedDiagnosticsListener { updates+=it }
+        val diagnostic=mapOf("range" to mapOf("start" to mapOf("line" to 0,"character" to 0),
+            "end" to mapOf("line" to 0,"character" to 1)),"message" to "Observed")
+        endpoint.publish("textDocument/publishDiagnostics",mapOf("uri" to uri,"version" to 2,"diagnostics" to listOf(diagnostic)))
+        assertEquals(2,updates.single().documentVersion)
+        assertTrue(updates.single().serverConfirmedVersion)
+        bridge.replaceDocument(uri,3,"xyz")
+        endpoint.publish("textDocument/publishDiagnostics",mapOf("uri" to uri,"version" to 2,"diagnostics" to listOf(diagnostic)))
+        assertEquals(1,updates.size)
+        endpoint.publish("textDocument/publishDiagnostics",mapOf("uri" to uri,"diagnostics" to List(301){diagnostic}))
+        assertEquals(3,updates.last().documentVersion)
+        assertFalse(updates.last().serverConfirmedVersion)
+        assertEquals(300,updates.last().diagnostics.size)
+        assertTrue(updates.last().truncated)
+        endpoint.publish("textDocument/publishDiagnostics",mapOf("uri" to uri,"version" to 3,"diagnostics" to emptyList<Any>()))
+        assertTrue(updates.last().serverConfirmedVersion)
+        assertTrue(updates.last().diagnostics.isEmpty())
+        bridge.close()
+    }
+
+    @Test
     fun closesDocumentsAndUnsubscribesFromServerNotifications() {
         val endpoint = FakeEndpoint()
         val bridge = endpoint.bridge()
