@@ -70,8 +70,36 @@ void main() {
   });
 }
 """)
-            val log=execute("flutter test --no-pub test/canvas_fixture_test.dart",app,180)
-            assertTrue(log,log.contains("All tests passed"))
+            val log=execute("flutter test --machine --no-pub test/canvas_fixture_test.dart",app,180)
+            assertTrue(log,exactFlutterFixturePassed(log,"generated widgets render and invoke action"))
         }finally{eraseCanvasPreview(temp)}
     }
+
+    @Test fun machineEvidenceRequiresTheActualVisibleNamedUnskippedTest(){
+        val good="""{"type":"testStart","test":{"id":1,"name":"loading fixture"}}
+{"type":"testDone","testID":1,"result":"success","hidden":true,"skipped":false}
+{"type":"testStart","test":{"id":2,"name":"wanted"}}
+{"type":"testDone","testID":2,"result":"success","hidden":false,"skipped":false}
+{"type":"done","success":true}"""
+        assertTrue(exactFlutterFixturePassed(good,"wanted"))
+        assertFalse(exactFlutterFixturePassed(good,"some other test"))
+        assertFalse(exactFlutterFixturePassed(good.replace("\"hidden\":false,\"skipped\":false","\"hidden\":false,\"skipped\":true"),"wanted"))
+        assertFalse(exactFlutterFixturePassed(good.substringBeforeLast('\n'),"wanted"))
+        assertFalse(exactFlutterFixturePassed(good.replace("{\"type\":\"done\"","{\"type\":\"error\",\"testID\":2}\n{\"type\":\"done\""),"wanted"))
+    }
 }
+
+/** Dart test's public machine-readable event protocol; never depend on a reporter's
+ * human-localized output. Require the actual expected widget test to complete. */
+private fun exactFlutterFixturePassed(log:String,name:String):Boolean=runCatching{
+    require(log.length<=1_048_576)
+    val events=log.lineSequence().map(String::trim).filter{it.startsWith("{")}.map{
+        ContractJson(it,1_048_576).parse() as? Map<*,*>?:error("Invalid event")
+    }.toList()
+    val exact=events.filter{it["type"]=="testStart"&&(it["test"] as? Map<*,*>)?.get("name")==name}.single()
+    val id=(exact["test"] as Map<*,*>)["id"] as? java.math.BigDecimal?:error("Missing exact test ID")
+    val completion=events.filter{it["type"]=="testDone"&&it["testID"]==id}.single()
+    val done=events.filter{it["type"]=="done"}.single()
+    val visible=events.filter{it["type"]=="testDone"&&it["hidden"]==false}
+    events.none{it["type"]=="error"}&&completion["result"]=="success"&&completion["hidden"]==false&&completion["skipped"]==false&&visible.size==1&&done["success"]==true&&events.last()==done
+}.getOrDefault(false)
