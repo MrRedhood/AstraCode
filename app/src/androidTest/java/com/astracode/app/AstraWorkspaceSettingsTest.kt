@@ -23,6 +23,21 @@ import org.junit.Test
 class AstraWorkspaceSettingsUiTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun mascotHandoffShowsValidatedDependencyChanges() {
+        val tasks = listOf(Assignment("Build data",listOf("Data.kt")),Assignment("Build UI",listOf("Ui.kt"),setOf(1)))
+        val graph = missionAssignmentGraph(tasks,assignmentWaves(tasks,2))
+        var state by mutableStateOf(MissionState(MissionSpec(),"Goal","id",phase = MissionPhase.IMPLEMENT,assignmentGraph = graph))
+        compose.setContent {
+            AstraCodeTheme { androidx.compose.foundation.layout.Column { MissionAssignmentGraphPanel(state,true) } }
+        }
+        compose.onNodeWithTag("mission-dependency-graph").performClick()
+        compose.onNodeWithText("Waiting for source proposal").assertExists()
+        compose.runOnIdle { state = state.copy(validatedWorkers = setOf(0),wave=1) }
+        compose.onNodeWithText("Prerequisite proposal available").assertExists()
+        compose.runOnIdle { state = state.copy(validatedWorkers = setOf(0,1)) }
+        compose.onNodeWithText("Dependent proposal validated").assertExists()
+    }
+
     @Test fun buildProblemGuidanceExpandsWithoutReplacingSourceNavigation() {
         val problem = com.astracode.buildengine.BuildDiagnostic("src/One.kt", 4, 2,
             com.astracode.buildengine.BuildDiagnosticSeverity.ERROR, "Unresolved reference: Widget", "fixture")

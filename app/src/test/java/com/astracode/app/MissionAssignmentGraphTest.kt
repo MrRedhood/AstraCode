@@ -18,6 +18,20 @@ class MissionAssignmentGraphTest {
         assertTrue(requireNotNull(MissionState.restore(initial.snapshot() - "assignmentGraph")).assignmentGraph.isEmpty())
     }
 
+    @Test fun handoffShowsOnlyActualPrerequisiteAndValidatedDependentStates() {
+        val tasks = listOf(Assignment("Build data",listOf("Data.kt")),Assignment("Build UI",listOf("Ui.kt"),setOf(1)))
+        val graph = missionAssignmentGraph(tasks,assignmentWaves(tasks,2))
+        val initial = MissionState(MissionSpec(),"Goal","id",phase = MissionPhase.IMPLEMENT,assignmentGraph = graph)
+        val edge = missionHandoffs(initial).single()
+        assertEquals(0,edge.source.ordinal)
+        assertEquals(1,edge.target.ordinal)
+        assertEquals(MissionHandoffStage.Waiting,edge.stage)
+        assertEquals(MissionHandoffStage.Available,missionHandoffs(initial.copy(validatedWorkers=setOf(0))).single().stage)
+        assertEquals(MissionHandoffStage.DependentValidated,missionHandoffs(initial.copy(validatedWorkers=setOf(0,1))).single().stage)
+        assertEquals(MissionHandoffStage.Waiting,missionHandoffs(initial.copy(validatedWorkers=setOf(1))).single().stage)
+        assertTrue(missionHandoffs(initial.copy(assignmentGraph=emptyList())).isEmpty())
+    }
+
     @Test fun mascotDescribesReadinessAndDoesNotTreatProposalsAsVerifiedBuild() {
         val tasks = listOf(Assignment("Build data", listOf("Data.kt")), Assignment("Build UI", listOf("Ui.kt"), setOf(1)))
         val graph = missionAssignmentGraph(tasks, assignmentWaves(tasks, 2))

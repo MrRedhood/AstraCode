@@ -4,6 +4,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GradleDependencyAlignmentTest {
+    @Test fun sdkMigrationChangesOnlyDirectAndroidLiteralsAndPreservesMinAndOtherScopes() {
+        val original = """
+            val note = "compileSdk = 19"
+            // targetSdk = 18
+            android {
+                compileSdk = 33
+                defaultConfig {
+                    minSdk = 26
+                    targetSdk = 32
+                }
+                productFlavors { create("demo") { targetSdk = 31 } }
+            }
+        """.trimIndent()
+        val result = previewAndroidSdkMigration("app/build.gradle.kts",original,36,35)
+        assertEquals(original,result.before)
+        assertEquals(original.replace("compileSdk = 33","compileSdk = 36").replace("targetSdk = 32","targetSdk = 35"),result.after)
+        val groovy = "android { compileSdkVersion 33; defaultConfig { minSdkVersion 26; targetSdkVersion(32) } }"
+        assertEquals(groovy.replace("Version 33","Version 36").replace("Version(32)","Version(35)"),
+            previewAndroidSdkMigration("app/build.gradle",groovy,36,35).after)
+    }
+
+    @Test fun sdkMigrationRejectsUnknownComputedAmbiguousAndDowngradeValues() {
+        val old = "android { compileSdk = 33; defaultConfig { minSdk = 26; targetSdk = 32 } }"
+        assertTrue(runCatching { previewAndroidSdkMigration("app/build.gradle.kts",old,34,35) }.isFailure)
+        assertTrue(runCatching { previewAndroidSdkMigration("app/build.gradle.kts",old,32,31) }.isFailure)
+        assertTrue(runCatching { previewAndroidSdkMigration("app/build.gradle.kts",old.replace("33","libs.versions.sdk.get()"),36,35) }.isFailure)
+        assertTrue(runCatching { previewAndroidSdkMigration("app/build.gradle.kts",old.replace("33","33 + 1"),36,35) }.isFailure)
+        assertTrue(runCatching { previewAndroidSdkMigration("app/build.gradle.kts",old.replace("33","33\n+ 1"),36,35) }.isFailure)
+        assertTrue(runCatching { previewAndroidSdkMigration("app/build.gradle.kts",old.replace("33","33\n to 34"),36,35) }.isFailure)
+        assertTrue(runCatching { previewAndroidSdkMigration("app/build.gradle.kts",old.replace("33;","33; compileSdk = 34;"),36,35) }.isFailure)
+        assertTrue(runCatching { previewAndroidSdkMigration("app/build.gradle.kts",old.replace("minSdk = 26;",""),36,35) }.isFailure)
+    }
+
     @Test fun alignsOnlySupportedQuotedDeclarationsInsideDependenciesBlocks() {
         val app = """
             val sample = "example:x:1"

@@ -2767,15 +2767,16 @@ private fun FileManagementScreen(
         editorPreferences.edit().putString("recent_files_" + activeWorkspaceId, JSONArray(updated).toString()).apply()
     }
 
-    fun updateCurrentEditorText(pathAtEdit: String, newText: String): Boolean {
+    fun updateCurrentEditorText(pathAtEdit: String, newText: String, secondary: Boolean = false): Boolean {
         if (selectedDocument != null) {
-            if (pathAtEdit != selectedDocument.name) return false
+            if (secondary || pathAtEdit != selectedDocument.name) return false
             standaloneEditorText = newText
             return true
         }
-        if (replacingOldestTab || pathAtEdit != openedFile) return false
+        if (replacingOldestTab || (!secondary && pathAtEdit != openedFile) ||
+            (secondary && (pathAtEdit == openedFile || newText.length > SPLIT_SOURCE_MAX_CHARS))) return false
         val path = pathAtEdit
-        val currentTab = editorTabs.firstOrNull { it.path == path } ?: return false
+        val currentTab = editorTabs.firstOrNull { it.path == path && !it.isLoading } ?: return false
         if (newText == currentTab.text) return true
         val otherBufferBytes = editorTabs.asSequence()
             .filterNot { it.path == path }
@@ -3650,6 +3651,16 @@ private fun FileManagementScreen(
         } else jump()
     }
 
+    fun saveSplitEditor(path: String) {
+        if (selectedDocument != null || replacingOldestTab || savingEditorPath != null || path == openedFile) return
+        val tab = editorTabs.firstOrNull { it.path == path && !it.isLoading } ?: return
+        scope.launch {
+            saveWorkspaceEditorTab(tab.path,tab.text)
+                .onSuccess { outcome -> notify(outcome.syncError?.let { "Saved locally; sync failed: " + it } ?: "Saved " + fileName(outcome.path)) }
+                .onFailure { notify(it.message ?: "Could not save split editor tab.") }
+        }
+    }
+
     fun saveFile() {
         val content = editorText
         val document = selectedDocument
@@ -4468,6 +4479,11 @@ private fun FileManagementScreen(
                             comparisonTabs = editorTabs,
                             comparisonWorkspace = activeWorkspaceId,
                             selectPrimary = { path -> openFile(path) },
+                            editSecondary = { path, newText ->
+                                updateCurrentEditorText(path,newText,secondary = true).also { if (it) botEditorActivity++ }
+                            },
+                            saveSecondary = ::saveSplitEditor,
+                            secondaryReadOnly = replacingOldestTab,
                             miniMascot = if (uiOptions.miniEditorMascot && LocalAppearance.current.assistant) EditorMascotState(
                                 uiOptions, botEditorActivity to editorCaretTextIndex,
                                 workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy)

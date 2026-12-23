@@ -113,6 +113,9 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
     var library by remember { mutableStateOf("") }
     var replacement by remember { mutableStateOf("") }
     var target by remember { mutableStateOf("app/build.gradle.kts") }
+    var migrationCompile by remember { mutableStateOf("") }
+    var migrationTarget by remember { mutableStateOf("") }
+    var showSdkMigration by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<List<LibraryUse>?>(null) }
     var snapshot by remember { mutableIntStateOf(1) }
     var healthHistory by remember(run.workspace) { mutableStateOf<List<HealthSample>>(emptyList()) }
@@ -242,6 +245,25 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
         reviewMode = null
         preview = proposed
         report = "Review ${proposed.size} Gradle script changes. This aligns direct literal declarations only; it does not run Gradle."
+    }
+    TextButton(onClick = { showSdkMigration = !showSdkMigration },enabled = idle) {
+        Text(if (showSdkMigration) "Hide Android SDK migration" else "Android SDK migration")
+    }
+    if (showSdkMigration) {
+    Note("Inspect the selected Gradle script’s direct compile/min/target literals before raising SDK levels. No installation or compatibility claim is made.")
+    OutlinedTextField(migrationCompile,{ migrationCompile = it.filter(Char::isDigit).take(3) },singleLine = true,
+        label = { Text("New compile SDK") },enabled = idle)
+    OutlinedTextField(migrationTarget,{ migrationTarget = it.filter(Char::isDigit).take(3) },singleLine = true,
+        label = { Text("New target SDK") },enabled = idle)
+    action("Preview Android SDK migration") {
+        val compile = migrationCompile.toIntOrNull() ?: error("Enter the new compile SDK.")
+        val desired = migrationTarget.toIntOrNull() ?: error("Enter the new target SDK.")
+        val old = withContext(Dispatchers.IO) { requireNotNull(projectText(storage,target)) }
+        val proposed = withContext(Dispatchers.Default) { previewAndroidSdkMigration(target,old,compile,desired) }
+        reviewMode = null
+        preview = listOf(proposed)
+        report = "Review SDK migration. Existing min SDK is preserved. Rebuild and test behavior; toolchain and plugin upgrades are separate."
+    }
     }
     Note("Three encrypted source snapshots. Excludes generated, binary and sensitive files. Maximum 4 MiB per slot.")
     Row(Modifier.horizontalScroll(rememberScrollState())) {

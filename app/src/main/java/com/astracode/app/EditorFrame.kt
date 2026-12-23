@@ -39,6 +39,9 @@ internal fun EditorFrame(
     comparisonTabs: List<EditorTab> = emptyList(),
     comparisonWorkspace: String = "",
     selectPrimary: (String) -> Unit = {},
+    editSecondary: ((String, String) -> Boolean)? = null,
+    saveSecondary: ((String) -> Unit)? = null,
+    secondaryReadOnly: Boolean = false,
     explorer: @Composable () -> Unit, editor: @Composable () -> Unit,
 ) {
     var showTree by rememberSaveable { mutableStateOf(true) }
@@ -82,6 +85,8 @@ internal fun EditorFrame(
                                     referencePath = old
                                 },
                                 close = { referencePath = null },
+                                onTextChange = editSecondary?.takeUnless { secondaryReadOnly }?.let { update -> { text: String -> update(reference.path,text) } },
+                                save = saveSecondary?.takeUnless { secondaryReadOnly }?.let { save -> { save(reference.path) } },
                                 modifier = Modifier.width(referenceWidth).fillMaxHeight(),
                             )
                         }

@@ -22,6 +22,47 @@ import java.util.UUID
 class GradleAlignmentUiTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun sdkMigrationReviewsLiteralChangesWithoutWritingOrChangingMinSdk() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "gradle-migrate-ui").toFile()
+        val app = root.resolve("app").apply { mkdirs() }
+        val original = "android { compileSdk = 33; defaultConfig { minSdk = 26; targetSdk = 32 } }"
+        val script = app.resolve("build.gradle.kts").apply { writeText(original) }
+        val show = mutableStateOf(true)
+        try {
+            FileManagementSystem(root.toPath()).use { storage ->
+                val id = UUID.randomUUID().toString()
+                val run = DevelopmentRun(context,id,storage,context.getSharedPreferences("sdk-migrate-fixture",Context.MODE_PRIVATE),
+                    ExtensionShelf(context,id),Mutex()).apply { loaded = true }
+                try {
+                    compose.setContent {
+                        AstraCodeTheme {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                if (show.value) ProjectChecks(run,rememberCoroutineScope())
+                            }
+                        }
+                    }
+                    compose.onNodeWithText("Project health & dependencies").performClick()
+                    compose.onNodeWithText("Android SDK migration").performScrollTo().performClick()
+                    compose.onNodeWithText("New compile SDK").performScrollTo().performTextReplacement("36")
+                    compose.onNodeWithText("New target SDK").performScrollTo().performTextReplacement("35")
+                    compose.onNodeWithText("Preview Android SDK migration").performScrollTo().performClick()
+                    compose.waitUntil(15_000) {
+                        compose.onAllNodesWithText("Review SDK migration.",substring = true).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    compose.runOnIdle {
+                        assertEquals(original,run.preview.single().before)
+                        assertEquals(original.replace("33","36").replace("32","35"),run.preview.single().after)
+                    }
+                    assertEquals(original,script.readText())
+                } finally {
+                    compose.runOnIdle { show.value = false }
+                    compose.waitForIdle()
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun alignmentEntersRealSourcePreviewAndDoesNotWriteScripts() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "gradle-align-ui").toFile()
