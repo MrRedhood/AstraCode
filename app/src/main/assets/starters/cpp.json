@@ -1,4 +1,4 @@
 {
-  "CMakeLists.txt": "cmake_minimum_required(VERSION 3.16)\nproject(Hello LANGUAGES CXX)\nadd_executable(hello main.cpp)\ntarget_compile_features(hello PRIVATE cxx_std_17)\nadd_custom_command(TARGET hello POST_BUILD COMMAND hello)\n",
+  "CMakeLists.txt": "cmake_minimum_required(VERSION 3.16)\nproject(Hello LANGUAGES CXX)\nadd_executable(hello main.cpp)\ntarget_compile_features(hello PRIVATE cxx_std_17)\nadd_custom_command(TARGET hello POST_BUILD COMMAND hello)\nenable_testing()\nadd_test(NAME hello_smoke COMMAND hello)\nset_tests_properties(hello_smoke PROPERTIES PASS_REGULAR_EXPRESSION \"Hello from AstraCode\")\n",
   "main.cpp": "#include <iostream>\n\nint main() {\n    std::cout << \"Hello from AstraCode\" << std::endl;\n    return 0;\n}\n"
 }

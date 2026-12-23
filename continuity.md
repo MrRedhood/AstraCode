@@ -887,30 +887,30 @@ Requested 2026-12-23. Builds on existing systems without duplication. Status bel
 
 | # | Feature | Status | Acceptance target and implementation notes |
 |---:|---|---|---|
-| 141 | Offline Build Engine | Partial | Compile supported projects without internet after setup. Feature-specific verified evidence pending. |
-| 142 | Local Package Registry | Partial | Store and reuse downloaded dependencies. Feature-specific verified evidence pending. |
-| 143 | Universal Compiler Manager | Partial | Manage compatible compilers for multiple languages. Feature-specific verified evidence pending. |
-| 144 | Local Gradle Distribution Manager | Partial | Install and switch between cached Gradle versions. Feature-specific verified evidence pending. |
-| 145 | Offline Android SDK Manager | Partial | Manage previously downloaded SDK components. Feature-specific verified evidence pending. |
-| 146 | Incremental Compilation | Partial | Recompile only affected components where supported. Feature-specific verified evidence pending. |
-| 147 | Build Artifact Cache | Partial | Reuse compatible compilation outputs. Feature-specific verified evidence pending. |
-| 148 | Native Build Scheduler | Partial | Queue builds according to device resources. Feature-specific verified evidence pending. |
-| 149 | Dependency Lock Manager | Partial | Maintain reproducible dependency versions. Feature-specific verified evidence pending. |
-| 150 | Offline Project Generator | Partial | Generate complete starter projects without internet. Feature-specific verified evidence pending. |
+| 141 | Offline Build Engine | Implemented | Workbench → Builds → Pocket offline build engine runs reviewed supported single app Android Gradle, cache-only npm, installed Python and disconnected CMake build/test commands with pinned source and exact output receipts. Host Python/CMake actual fixtures; compatible Android toolchain physical check remains. Arbitrary trusted build scripts can use sockets, airplane mode blocks external networking. Candidate exact gate pending. |
+| 142 | Local Package Registry | Implemented | Workbench Builds combines real offline APT exact closure packs, pinned Python wheel pool, verified Gradle local ZIP and wrapper cache registry, npm cached dependency integrity/lock maintenance. No unsupported private registry or arbitrary toolchain sharing. Candidate exact gates pending. |
+| 143 | Universal Compiler Manager | Implemented | Local compiler & SDK manager probes actual compatible installed executable versions (Java/Kotlin/C/C++/Node/Python/Rust/Go/Dart etc.; Flutter version omitted to avoid possible network) with explicit review, existing managed runtime/install/offline packs. Non-present/incompatible tools reported; no arbitrary native support. Candidate exact gates pending. |
+| 144 | Local Gradle Distribution Manager | Implemented | Local compiler & SDK manager imports selected bounded Gradle distribution ZIP with independently obtained SHA-256, strict prefix/path/count/size guard, actual private new distribution install, archives retained by checksum and existing wrapper cached versions listed/selected. Exact Gradle version checked by offline build; no overwrite/download or publisher authenticity claim, real ZIP fixtures. Candidate exact gates pending. |
+| 145 | Offline Android SDK Manager | Implemented | Same panel inspects/restores exact known pinned Android SDK36 locally cached platform/build tools ZIPs to new private component dirs after explicit license confirmation, SHA verifies and rejects malformed archive. No network, overwrite, cross-ABI native compatibility guarantee; actual compatible physical ARM runtime remains to verify. Candidate exact gates pending. |
+| 146 | Incremental Compilation | Implemented | Same queue enables pinned Gradle build-cache/incremental tasks and CMake incremental build directories, exact source and configured output evidence; unchanged output accepted only against matching prior verified receipt. Actual build still runs, no false fresh-compile claim. Candidate exact gate pending. |
+| 147 | Build Artifact Cache | Implemented | Same Workbench Smart verified build accelerator reuses compatible checksum-verified private APK/generated artifact cache under full input/toolchain/script fingerprint, explicitly reuses verified prior bytes; no universal cache claim. Existing real cache fixtures. Candidate exact gate pending. |
+| 148 | Native Build Scheduler | Implemented | Persistent reviewed local queue chooses supported target, exact input fingerprint, saved pinned tool settings and generated output, actual resources/worker allocation before and after review, one job at a time; cancellation records interrupted result, explicit requeue only. Actual build and tests. Candidate exact gate pending. |
+| 149 | Dependency Lock Manager | Implemented | Dependency locks & npm cache inventories known locks, actual reviewed cache-only public npm manifest/lock resolver inside private stage with lifecycle scripts disabled, exact stale-input validation and separately reviewed candidate diff, no source write until apply. Bounded 512KiB lock, no arbitrary ecosystem lock generation. Real npm lock fixture. Candidate exact gates pending. |
+| 150 | Offline Project Generator | Implemented | Existing offline project generator creates supported starters; Pocket actual host fixture runs shipped Node starter build/test offline to produce HTML, and compatible C/C++ starter now includes CTest. Existing Android/Python/offline product templates retained; compatible target toolchain setup required. Candidate exact gates pending. |
 
 ### AstraSystem — Android resource optimization
 
 | # | Feature | Status | Acceptance target and implementation notes |
 |---:|---|---|---|
-| 151 | Intelligent RAM Manager | Partial | Allocate memory between editor, terminal and build processes. Feature-specific verified evidence pending. |
-| 152 | Thermal Protection | Open | Reduce workloads when the device overheats. Feature-specific verified evidence pending. |
-| 153 | Battery-Aware Compilation | Partial | Adapt compilation workloads to battery conditions. Feature-specific verified evidence pending. |
-| 154 | Low-Memory Development Mode | Open | Optimize development for budget Android devices. Feature-specific verified evidence pending. |
-| 155 | Process Supervisor | Partial | Monitor and recover supported failed processes. Feature-specific verified evidence pending. |
-| 156 | Background Task Recovery | Partial | Restore interrupted development tasks. Feature-specific verified evidence pending. |
+| 151 | Intelligent RAM Manager | Partial | Pocket Builds uses actual measured free RAM to select per-build worker and optional managed heap limits; app dashboard shows PSS. Does not allocate OS-wide RAM or editor/terminal child memory envelope; broader integration pending. Candidate exact gate pending. |
+| 152 | Thermal Protection | Implemented | Resource policy reduces workers during thermal pressure and blocks critical thermal, rechecks periodically during actual app-owned build and cancels if capacity degrades. API29+ thermal status; older Android reports unavailable. Candidate exact gate pending. |
+| 153 | Battery-Aware Compilation | Implemented | Pocket Builds adapts worker count on battery saver/low charge, blocks critically low unplugged charge, rechecks during execution; charged device may proceed subject to other limits. Candidate exact gate pending. |
+| 154 | Low-Memory Development Mode | Partial | Explicit persisted low-memory build profile reduces workers and supported Gradle/Node heap, preflight and live resource cancellation; broader editor/terminal low-memory behavior remains separate. Candidate exact gate pending. |
+| 155 | Process Supervisor | Implemented | Pocket local queue supervises actual app-owned build process, observes resource threshold and command outcome, records blocked/interrupted and explicit reviewed recovery/requeue, no automatic replay of uncertain external effects. Not OS-wide arbitrary process monitor. Candidate exact gate pending. |
+| 156 | Background Task Recovery | Implemented | Durable encrypted local build queue restores interrupted RUNNING as INTERRUPTED after recreation/reopen, exact source rechecked before explicit requeue, no silent background execution or process-survival guarantee. Candidate exact gate pending. |
 | 157 | Storage Optimizer | Implemented | Workbench → Builds → Device resource dashboard: scans actual bounded project directories without following symlinks, separates generated/dependency/version-control/assets and other size categories, identifies generated output older than 30 days. No deletion; existing reviewed cleanup tools separate. Exact storage fixture and reachable UI. Candidate pending exact gates. |
 | 158 | Project Storage Analyzer | Implemented | Same dashboard measures actual project component byte/file counts, free/total app storage, unreadable/capped entries; no raw text read. Exact temporary directory/link fixture. Candidate pending exact gates. |
-| 159 | Adaptive CPU Scheduling | Partial | Adjust build concurrency based on device capabilities. Feature-specific verified evidence pending. |
+| 159 | Adaptive CPU Scheduling | Implemented | Pocket build allocation chooses bounded workers from available CPU cores, RAM, battery and thermal conditions; actual Gradle max-workers/CMake parallel setting, stops on reduced capacity, not OS scheduling control. Candidate exact gate pending. |
 | 160 | Resource Monitoring Dashboard | Implemented | Same dashboard samples Android RAM/cores, app process PSS and CPU delta, storage, battery/charging/saver and thermal status when available. Explicit limits: CPU/PSS app process not total OS/other child processes. Resource policy preview, no fabricated global process data. Candidate pending exact gates. |
 
 ### AstraCode Intelligence — Offline code analysis
@@ -977,13 +977,13 @@ Requested 2026-12-23. Builds on existing systems without duplication. Status bel
 
 | # | Feature | Status | Acceptance target and implementation notes |
 |---:|---|---|---|
-| 201 | Automatic Local Backups | Partial | Protect project files through scheduled snapshots. Feature-specific verified evidence pending. |
-| 202 | File Version History | Partial | Restore earlier versions of individual files. Feature-specific verified evidence pending. |
+| 201 | Automatic Local Backups | Implemented | Workbench → Snapshots → AstraVault local history: explicit private project read/schedule approval, encrypted rolling 3 snapshots of up to 2 MiB eligible saved text, foreground 15min/hour/day checks while Snapshots composed and idle, no duplicates, source/permission/schedule rechecked; page cancellation and no closed-app promise. Real Android encrypted capture fixture. Candidate exact gates pending. |
+| 202 | File Version History | Implemented | Same panel selects retained encrypted version and exact file, previews current-vs-historic diff, verifies selected snapshot and checked saved source, explicit one-file transactional restore/undo; untouched sibling and stale preview refusal verified by actual Android test. Candidate exact gates pending. |
 | 203 | Universal Undo System | Partial | Reverse supported multi-file development changes. Feature-specific verified evidence pending. |
 | 204 | Project Recovery Center | Partial | Recover interrupted or damaged projects. Feature-specific verified evidence pending. |
 | 205 | Encrypted Workspace | Open | Protect sensitive project data at rest. Feature-specific verified evidence pending. |
 | 206 | Local Credential Vault | Partial | Securely store development credentials. Feature-specific verified evidence pending. |
-| 207 | Duplicate File Optimizer | Partial | Identify redundant project files. Feature-specific verified evidence pending. |
+| 207 | Duplicate File Optimizer | Partial | Supported initial route is present; final feature-specific acceptance refinement and exact regression evidence remain pending. |
 | 208 | Project Integrity Verification | Partial | Detect unexpected source changes using hashes. Feature-specific verified evidence pending. |
 | 209 | Portable Project Archive | Partial | Export source, settings and compatible dependencies together. Feature-specific verified evidence pending. |
 | 210 | Transaction Journal | Partial | Recover incomplete multi-file operations after crashes. Feature-specific verified evidence pending. |
@@ -1054,26 +1054,26 @@ Final AstraCode 1.0.0 scope now includes all 300 numbered features. No intermedi
 
 | # | Feature | Status | Acceptance target and implementation notes |
 |---:|---|---|---|
-| 241 | Touch Interaction | Partial | React to tapping, dragging, double-tapping and long-pressing. Feature-specific verified evidence pending. |
+| 241 | Touch Interaction | Implemented | Floating AstraBot keeps clamped long-press drag with position persistence, tap AI actions and double-tap decorative wake; robot touch wakes idle and tracks separately. No prompts or tools from gestures. Actual chat/editor/floating privacy/navigation fixtures. Candidate exact gates pending. |
 | 242 | Gesture Recognition | Partial | Respond to supported swipe and touch gestures. Feature-specific verified evidence pending. |
-| 243 | Dynamic Eye Tracking | Partial | Follow touch positions and active interface elements. Feature-specific verified evidence pending. |
-| 244 | Personality Profiles | Partial | Choose professional, playful, calm, energetic or minimal behavior. Feature-specific verified evidence pending. |
+| 243 | Dynamic Eye Tracking | Partial | AstraBot eyes follow touch on its own rendered surface without consuming input; active-element tracking outside robot not yet implemented. Candidate exact gates pending. |
+| 244 | Personality Profiles | Implemented | Settings → Chat and AstraBot → Personality picks Professional, Playful, Calm, Energetic or Minimal with distinct idle interval/motion/rest policy; shared private local preference. Candidate exact gates pending. |
 | 245 | Robot Accessories | Partial | Customize antennas, glasses, helmets and other accessories. Feature-specific verified evidence pending. |
-| 246 | Dynamic Lighting | Partial | Adapt robot lighting to the current app theme. Feature-specific verified evidence pending. |
-| 247 | Idle Behavior Engine | Partial | Perform randomized animations when inactive. Feature-specific verified evidence pending. |
-| 248 | Sleep Mode | Partial | Fall asleep during extended inactivity and wake on interaction. Feature-specific verified evidence pending. |
-| 249 | Robot Sound Effects | Open | Play optional locally stored interaction sounds. Feature-specific verified evidence pending. |
-| 250 | Haptic Feedback | Open | Provide distinct vibration patterns for robot interactions. Feature-specific verified evidence pending. |
-| 251 | Development Progress Ring | Partial | Display actual task completion progress around AstraBot. Feature-specific verified evidence pending. |
+| 246 | Dynamic Lighting | Implemented | Same settings optionally follow current Material theme lighting, preserving typed warning/status accents and existing chosen appearance. Candidate exact gates pending. |
+| 247 | Idle Behavior Engine | Implemented | Optional randomized idle pose order, retained safe custom timing, no fabricated AI states; mandatory real activity overrides idle. Candidate exact gates pending. |
+| 248 | Sleep Mode | Implemented | Idle visible robot sleeps after 60 seconds, static sleep when reduced motion; surface touch wakes even when gaze disabled, actual activity overrides. Android timed state fixture. Candidate exact gates pending. |
+| 249 | Robot Sound Effects | Partial | Off-by-default local interaction synthesized tones; no downloaded asset or internet, no task success sound. Larger locally stored effects collection not yet implemented. Candidate exact gates pending. |
+| 250 | Haptic Feedback | Implemented | Optional interaction-only native haptic patterns distinct tap/double-tap; respects system haptic controls; no success inference. Candidate exact gates pending. |
+| 251 | Development Progress Ring | Implemented | Mission graph displays genuine validated worker proposal fraction ring from exact assignment graph/status, not build completion or fabricated task progress. Existing cycling progress bar replaced with indeterminate dots. Candidate exact gates pending. |
 | 252 | Contextual Tooltips | Partial | Explain IDE features based on the current screen. Feature-specific verified evidence pending. |
 | 253 | Error Assistance Mode | Partial | Display relevant local diagnostics and available fixes. Feature-specific verified evidence pending. |
 | 254 | Robot Notification Center | Partial | Communicate build results, errors and pending approvals. Feature-specific verified evidence pending. |
 | 255 | Robot Tutorial Guide | Partial | Guide new users through AstraCode interactively. Feature-specific verified evidence pending. |
-| 256 | Robot Agent Avatars | Partial | Give individual agents distinctive appearances and status indicators. Feature-specific verified evidence pending. |
+| 256 | Robot Agent Avatars | Implemented | Mission task graph displays distinct colored agent robot avatar with actual validated proposal/current live dependency wave/waiting status; privacy removes robot decoration while text remains. Candidate exact gates pending. |
 | 257 | Robot Status Synchronization | Partial | Reflect real activity across chat, editor, terminal and build screens. Feature-specific verified evidence pending. |
 | 258 | Interactive Robot Workshop | Partial | Customize robot colors, expressions and animation combinations. Feature-specific verified evidence pending. |
-| 259 | Adaptive Animation Quality | Partial | Reduce animation complexity when battery or RAM is limited. Feature-specific verified evidence pending. |
-| 260 | Robot Privacy Mode | Partial | Disable animations, sounds, notifications or the robot entirely. Feature-specific verified evidence pending. |
+| 259 | Adaptive Animation Quality | Implemented | Shared Bot render motion adapts to Android OS animator setting, low RAM, saver/low battery and supported severe thermal status, optional adaptive mode and Minimal personality; privacy always wins. Candidate exact gates pending. |
+| 260 | Robot Privacy Mode | Partial | Private local global preferences disable robot rendering/animation/sound/haptic; AI chat actions and permission prompts stay reachable via text fallback in chat/editor/floating. No separate robot notification center yet, notification opt-out to integrate. Candidate exact gates pending. |
 
 ### AstraEditor Pro — Mobile editor
 
@@ -1161,3 +1161,5 @@ Total required numbered features: 300. Offline setup may require downloading com
 - AstraVault security audit: new encrypted project backup, P2P source backup and Time Machine capture omit common credential paths/private-key formats and recognized sensitive text, bound inspection, preserve old authenticated archive restore for deliberate recovery, warn detection incomplete. Exact encrypted read-back and real Android alternative restore fixtures preserve original and verify sensitive entries absent. No automatic deletion or comprehensive secret detection claim.
 
 - Pocket resource and storage dashboard candidate, no model/network; actual UI reachability and measured storage fixtures. Offline scheduler enforcement separate.
+
+- AstraBot 3.0 first real experience candidate: private local personality/accessibility/privacy and actual task progress, touch wake and gaze, reduced-resource motion, interactive tone/haptic. Removed misleading cycling build progress. Actual chat permissions/actions navigation and persisted fallback settings/idle wake fixture; no external provider calls.

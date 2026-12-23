@@ -1187,8 +1187,11 @@ internal fun AiChatScreen(
                     item {
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if(rememberBotExperience().visible) {
                             AstraBot(userBotExpression(null, draftActivity), Modifier.size(92.dp).testTag("astrabot-quick-actions")
                                  .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color, idle = ui.idleGestures, idleSequence = ui.idleSequence, accessory = robotAccessory)
+                            } else TextButton(onClick={showBotActions=true},enabled=!opening,
+                                modifier=Modifier.testTag("astrabot-quick-actions")){Text("AI actions")}
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 WebChat.entries.forEach { site ->
@@ -2074,10 +2077,12 @@ private fun ChatMessageItem(
                     hasVerifiedMascotOutcome(message.activity) -> Expression.Happy
                     else -> Expression.Blink
                 }
+                if(rememberBotExperience().visible) {
                 AstraBot(face, Modifier.size(41.dp).clickable(onClickLabel = "Open AstraBot actions", onClick = onBotActions),
                     active = latest, accentColor = robotAccent, idle = latest && idleGestures,
                     accessory = robotAccessory, idleSequence = idleSequence,
                     pose = if (face == Expression.Happy) verifiedCelebration(true, message.id.toInt()) else null)
+                } else TextButton(onClick=onBotActions,modifier=Modifier.testTag("astrabot-message-actions")){Text("AI")}
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text("AstraBot", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

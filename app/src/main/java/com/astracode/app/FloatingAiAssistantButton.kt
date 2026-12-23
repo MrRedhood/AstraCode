@@ -1,7 +1,8 @@
 package com.astracode.app
 
 import android.content.SharedPreferences
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,7 +12,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FloatingAiAssistantButton(
     preferences: SharedPreferences,
@@ -44,6 +49,11 @@ internal fun FloatingAiAssistantButton(
     accessory: RobotAccessory = RobotAccessory.None,
     onOpenChat: (TransformOrigin) -> Unit,
 ) {
+    val experience=rememberBotExperience()
+    val feedback=rememberBotInteractionFeedback(experience)
+    var tapPose by remember{mutableStateOf<MascotPose?>(null)}
+    var tapStamp by remember{mutableIntStateOf(0)}
+    LaunchedEffect(tapStamp){if(tapPose!=null){kotlinx.coroutines.delay(1100);tapPose=null}}
     BoxWithConstraints(modifier = modifier) {
         val recentActivity = rememberUserBotActivity(activity, activityStamp)
         val face = userBotExpression(activeAi, recentActivity)
@@ -113,7 +123,8 @@ internal fun FloatingAiAssistantButton(
                         savedY = (savedY + dy).coerceIn(0f, maxY)
                     }
                 }
-                .clickable {
+                .combinedClickable(onClick = {
+                    feedback(false)
                     val width = maxWidth.value.coerceAtLeast(1f)
                     val height = maxHeight.value.coerceAtLeast(1f)
                     onOpenChat(
@@ -122,7 +133,7 @@ internal fun FloatingAiAssistantButton(
                             pivotFractionY = ((y + buttonSize.value / 2f) / height).coerceIn(0f, 1f),
                         ),
                     )
-                }
+                }, onDoubleClick = if(experience.visible) ({feedback(true);tapPose=MascotPose.TapWake;tapStamp++}) else null)
                 .semantics {
                     contentDescription = "Open AstraCode AI assistant"
                     customActions = listOf(
@@ -148,8 +159,10 @@ internal fun FloatingAiAssistantButton(
                 tonalElevation = 5.dp,
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AstraBot(face, Modifier.size(42.dp), announce = false, idle = idleGestures, idleSequence = idleSequence,
-                        accentColor = accentColor,accessory = accessory)
+                    if(experience.visible)AstraBot(face, Modifier.size(42.dp), announce = false, idle = idleGestures, idleSequence = idleSequence,
+                        accentColor = accentColor,accessory = accessory,
+                        pose=tapPose.takeIf{activeAi==null && recentActivity==UserBotActivity.Idle})
+                    else Text("AI")
                 }
             }
         }

@@ -30,8 +30,9 @@ internal fun EditorMiniAstraBot(state: EditorMascotState, open: () -> Unit) {
     Box(Modifier.size(48.dp).clickable(onClickLabel = "Open AstraBot",onClick = open)
         .semantics { contentDescription = "Mini AstraBot" }.testTag("editor-mini-astrabot"),
         contentAlignment = Alignment.Center) {
-        AstraBot(face,Modifier.size(32.dp),announce = false,accentColor = state.settings.mascotAccent.color,
+        if(rememberBotExperience().visible) AstraBot(face,Modifier.size(32.dp),announce = false,accentColor = state.settings.mascotAccent.color,
             idle = state.settings.idleGestures,idleSequence = state.settings.idleSequence,
             accessory = state.settings.mascotAccessory)
+        else androidx.compose.material3.Text("AI")
     }
 }

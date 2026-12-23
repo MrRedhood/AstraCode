@@ -1,5 +1,7 @@
 {
-  "package.json": "{\n  \"name\": \"first-project\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"scripts\": {\n    \"build\": \"node index.js\"\n  }\n}\n",
-  "package-lock.json": "{\n  \"name\": \"first-project\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": { \"name\": \"first-project\", \"version\": \"1.0.0\" }\n  }\n}\n",
-  "index.js": "const message = \"Hello from AstraCode\";\nconsole.log(message);\n"
+  "package.json": "{\n  \"name\": \"first-project\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"scripts\": {\n    \"build\": \"node build.js\",\n    \"test\": \"node --test\"\n  }\n}\n",
+  "package-lock.json": "{\n  \"name\": \"first-project\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"first-project\",\n      \"version\": \"1.0.0\"\n    }\n  }\n}\n",
+  "index.js": "const message = \"Hello from AstraCode\";\nconsole.log(message);\nmodule.exports = message;\n",
+  "build.js": "const fs = require('node:fs');\nconst message = require('./index.js');\nfs.mkdirSync('dist', { recursive: true });\nfs.writeFileSync('dist/index.html', '<!doctype html><title>AstraCode</title><p>' + message + '</p>\\n');\n",
+  "starter.test.js": "const test = require('node:test');\nconst assert = require('node:assert/strict');\nconst fs = require('node:fs');\ntest('offline starter message and generated page', () => {\n    assert.equal(require('./index.js'), 'Hello from AstraCode');\n    assert.match(fs.readFileSync('dist/index.html','utf8'), /Hello from AstraCode/);\n});\n"
 }

@@ -112,6 +112,7 @@ internal fun MissionAssignmentGraphPanel(
                 activity.expression, Modifier.size(35.dp), active = live && activity.expression == Expression.Team,
                 accentColor = workspaceUi.mascotAccent.color, announce = false,
                 accessory = workspaceUi.mascotAccessory,
+                taskProgress=RobotProgress(state.assignmentGraph.count{it.ordinal in state.validatedWorkers},state.assignmentGraph.size),
             )
             Text(activity.label, style = MaterialTheme.typography.bodySmall)
         }
@@ -153,10 +154,25 @@ internal fun MissionAssignmentGraphPanel(
             Note("Recorded only after the recipient returned a validated proposal. Messages include eligible declared prerequisite excerpts; no receipt claims the recipient used them correctly or that code built.")
         }
         state.assignmentGraph.forEach { task ->
-            Text("#" + (task.ordinal+1) + " · " + task.title,style = MaterialTheme.typography.labelLarge)
-            val dependencies = task.after.joinToString { "#$it" }.ifBlank { "none" }
-            Note(task.role + " · Wave " + (task.wave+1) + " · " + missionGraphStatus(task,state,live) +
-                "\nPrerequisites: " + dependencies + " · " + task.fileCount + " assigned files")
+            val status=missionGraphStatus(task,state,live)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                if(LocalAppearance.current.assistant && rememberBotExperience().visible) {
+                    val accent=RobotAccent.entries[Math.floorMod(task.ordinal,RobotAccent.entries.size)]
+                    val avatar=when(status){
+                        "Validated proposal"->Expression.Reading
+                        "Current wave"->Expression.Team
+                        else->Expression.Waiting
+                    }
+                    AstraBot(avatar,Modifier.size(30.dp),active=avatar==Expression.Team,
+                        accentColor=accent.color,announce=false)
+                }
+                Column {
+                    Text("#" + (task.ordinal+1) + " · " + task.title,style = MaterialTheme.typography.labelLarge)
+                    val dependencies = task.after.joinToString { "#$it" }.ifBlank { "none" }
+                    Note(task.role + " · Wave " + (task.wave+1) + " · " + status +
+                        "\nPrerequisites: " + dependencies + " · " + task.fileCount + " assigned files")
+                }
+            }
         }
     }
 }

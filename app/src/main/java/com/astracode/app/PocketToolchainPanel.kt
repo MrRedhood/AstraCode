@@ -1,0 +1,98 @@
+package com.astracode.app
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.file.Files
+
+@Composable
+internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:(String)->Unit,stageSdk:(String)->Unit){
+    var opened by remember{mutableStateOf(false)}
+    var archive by remember(run.workspace){mutableStateOf<Uri?>(null)}
+    var version by remember{mutableStateOf("")}
+    var sha by remember{mutableStateOf("")}
+    var known by remember(run.workspace){mutableStateOf<List<PocketGradleDistribution>>(emptyList())}
+    val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){archive=it}
+    OutlinedButton({opened=!opened},enabled=idle){Text(if(opened)"Hide local compiler & SDK manager" else "Local compiler & SDK manager")}
+    if(!opened)return
+    Note("Inspect supported installed compilers and cached tools locally. The existing Offline development packs and Shared verified dependency pool manage APT and Python package closure. This manager adds verified local Gradle distribution ZIP import, wrapper-cache reuse and pinned Android SDK cache restore. No download begins here.")
+    task("Probe installed compiler versions"){
+        val script=envScript(settings.filterKeys{it in pocketToolKeys})+pocketToolchainProbe()
+        check(gate.review("Review local compiler probes",script+"\nInstalled executables only, no package installation or update. Output is evidence of the probe, not project compatibility.","Probe"))
+        val result=command(script)
+        check(result.ok){"Compiler probe did not finish."}
+        result.text.take(18000)
+    }
+    task("Inspect local Gradle distribution registry"){
+        val home=withContext(Dispatchers.IO){pocketPrivateDirectory(app.filesDir.canonicalFile,"terminal/home",true)}
+        known=withContext(Dispatchers.IO){pocketGradleDistributions(home)}
+        val cache=withContext(Dispatchers.IO){
+            pocketPrivateDirectory(home,".astra-gradle/archives",false).listFiles().orEmpty().filter{
+                it.name.matches(Regex("[a-f0-9]{64}\\.zip"))&&it.isFile&&it.canonicalFile==it.absoluteFile
+            }.take(101).map{it.name+" · "+it.length()+" bytes"}
+        }
+        known.size.toString()+" available Gradle home candidates (actual version checked before offline execution).\nVerified import archive filenames / sizes:\n"+
+            cache.take(100).joinToString("\n")+(if(cache.size>100)"\nAdditional entries omitted." else "")
+    }
+    known.forEach{distribution->
+        Note(distribution.version+" · "+distribution.source)
+        button("Stage Gradle "+distribution.version+" · "+distribution.home.parentFile!!.name){
+            stageGradle(distribution.home.absolutePath)
+            report="Gradle home draft selected. Verify exact project version in offline readiness before use."
+        }
+    }
+    Note("Import a local Gradle ZIP with a SHA-256 obtained independently from a trusted source or the project's verified wrapper properties. Matching checksum detects changed bytes, not publisher identity. A compatible JDK and dependency cache are still required.")
+    OutlinedTextField(version,{version=it.take(24)},label={Text("Gradle version (example 8.14.3)")},enabled=idle,singleLine=true,modifier=Modifier.fillMaxWidth())
+    OutlinedTextField(sha,{sha=it.lowercase().trim().take(64)},label={Text("Expected SHA-256 (64 hex)")},enabled=idle,singleLine=true,modifier=Modifier.fillMaxWidth())
+    button(if(archive==null)"Choose cached Gradle ZIP" else "Change selected ZIP"){pick.launch(arrayOf("application/zip","application/octet-stream","*/*"))}
+    task("Review & install selected Gradle ZIP",archive!=null&&sha.matches(Regex("[a-f0-9]{64}"))&&version.matches(Regex("[0-9]+(?:\\.[0-9]+){1,2}"))){
+        val uri=requireNotNull(archive);val requestedVersion=version;val digest=sha
+        val staged=withContext(Dispatchers.IO){Files.createTempFile(app.cacheDir.canonicalFile.toPath(),"astra-gradle-import-",".zip").toFile()}
+        try{
+            val bytes=withContext(Dispatchers.IO){
+                val count=requireNotNull(app.contentResolver.openInputStream(uri)).use{copyPocketToolArchive(it,staged)}
+                require(staged.inputStream().use{cacheDigest(it)}==digest){"Selected archive differs from expected checksum."};count
+            }
+            check(gate.review("Install verified local Gradle distribution?","Gradle "+requestedVersion+"\n"+bytes+" bytes · SHA-256 "+digest+
+                "\nExtract bounded archive into a new private tool home only. Existing version never overwritten; no compiler or network run.","Install locally"))
+            val home=withContext(Dispatchers.IO){pocketPrivateDirectory(app.filesDir.canonicalFile,"terminal/home",true)}
+            val installed=withContext(Dispatchers.IO){installPocketGradleArchive(home,staged,requestedVersion,digest)}
+            known=withContext(Dispatchers.IO){pocketGradleDistributions(home)}
+            stageGradle(installed.home.absolutePath)
+            archive=null
+            "Local archive verified and installed; selected as Gradle profile draft. Exact local version and actual build still need a readiness check."
+        }finally{withContext(Dispatchers.IO){staged.delete()}}
+    }
+    SectionHeading("Cached Android SDK components")
+    Note("Restores only the known pinned SDK 36 archives originally acquired through AstraCode's SDK setup. No Google download or license bypass. Accept the applicable SDK license before installation. Host Linux native executables may not run on Android: compatible native tools/JDK are still checked separately.")
+    task("Inspect cached SDK 36 components"){
+        val home=withContext(Dispatchers.IO){pocketPrivateDirectory(app.filesDir.canonicalFile,"terminal/home",true)}
+        withContext(Dispatchers.IO){
+            pocketSdkComponents.joinToString("\n"){component->
+                val source=runCatching{cachedPocketSdkArchive(home,component)}.getOrNull()
+                val sdk=File(home,"android-sdk/"+component.destination)
+                val proof=File(sdk,component.proof)
+                component.destination+" · "+(if(proof.isFile&&proof.canonicalFile==proof.absoluteFile)"installed component file visible" else "not installed")+
+                    " · "+(if(source==null)"cached ZIP unavailable" else if(source.inputStream().use{cacheDigest(it)}==component.sha)"cached ZIP exact SHA verified" else "cached ZIP checksum differs")
+            }
+        }
+    }
+    pocketSdkComponents.forEach{component->
+        task("Restore cached "+component.destination){
+            val home=withContext(Dispatchers.IO){pocketPrivateDirectory(app.filesDir.canonicalFile,"terminal/home",true)}
+            val source=withContext(Dispatchers.IO){cachedPocketSdkArchive(home,component).also{require(it.inputStream().use{cacheDigest(it)}==component.sha){"Cached SDK ZIP checksum mismatch."}}}
+            check(gate.review("Restore verified cached Android SDK component?",component.destination+"\n"+source.length()+" bytes · SHA-256 "+component.sha+
+                "\nConfirm you accept the applicable Android SDK license. Restore the exact local cached archive to a new component directory; no network or overwrite.","Accept and restore locally"))
+            val installed=withContext(Dispatchers.IO){installPocketSdkArchive(home,component)}
+            stageSdk(File(home,"android-sdk").absolutePath)
+            "Restored local "+installed.name+". Android SDK home staged. Check real compiler compatibility and build before use."
+        }
+    }
+}

@@ -135,6 +135,7 @@ internal fun AstraWorkspaceOptionsPanel(settings: AstraWorkspaceSettings, openDe
         }
         Note("Battery Saver and low memory use one request at a time.")
         WorkspaceOptionToggle("AstraBot idle gestures", options.idleGestures, "settings-bot-idle") { save(options.copy(idleGestures = it)) }
+        BotExperienceSettingsPanel()
         Text("Accessibility and layout", style = MaterialTheme.typography.titleSmall)
         TextButton(onClick = openDesigner) { Text("AstraBot UI Designer") }
     }

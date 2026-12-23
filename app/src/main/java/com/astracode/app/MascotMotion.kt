@@ -71,3 +71,5 @@ internal fun hasVerifiedMascotOutcome(actions: List<MessageActivity>): Boolean =
     actions.none { !it.succeeded } && actions.any { it.kind in setOf(
         ActivityKind.COMMAND, ActivityKind.CREATED, ActivityKind.EDITED, ActivityKind.MOVED, ActivityKind.REMOVED,
     ) }
+
+internal val RobotVisualPoseKey=androidx.compose.ui.semantics.SemanticsPropertyKey<String>("AstraBotVisualPose")

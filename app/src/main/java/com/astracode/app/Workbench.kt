@@ -113,7 +113,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             "Services" -> b.servicesPage()
             "Quality" -> b.qualityPage()
             "Maintenance" -> b.engineering(access)
-            "Snapshots" -> b.revisions()
+            "Snapshots" -> { b.vaultHistoryPanel(); b.revisions() }
             "Operating" -> { b.operatingLayerPage{page=it};b.unlimitedWorkflowPage() }
         }
     }
@@ -347,6 +347,9 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         loadProfile(recipe.profile)
         set("compile",recipe.compile);set("verify",recipe.verify);set("output",recipe.output)
     }
+    pocketOfflineBuildPanel(keys.take(5).associateWith{get(it)})
+    pocketToolchainPanel(keys.take(5).associateWith{get(it)}, { path->set("advanced","on");set("gradle",path) }, { path->set("advanced","on");set("sdk",path) })
+    pocketLockPanel(keys.take(5).associateWith{get(it)})
     virtualDesktopPage()
     offlinePackPanel()
     isolatedLinuxPanel()

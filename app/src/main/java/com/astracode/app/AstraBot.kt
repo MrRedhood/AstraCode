@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -153,27 +155,74 @@ internal fun AstraBot(
     idle: Boolean = false,
     idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
     accessory: RobotAccessory = RobotAccessory.None,
+    taskProgress: RobotProgress? = null,
 ) {
-    var idlePose by remember { mutableStateOf(MascotPose.Blink) }
-    val motionEnabled = ValueAnimator.areAnimatorsEnabled()
-    LaunchedEffect(idle, active, face, motionEnabled, idleSequence) {
-        idlePose = MascotPose.Blink
-        if (idle && active && face == Expression.Blink && motionEnabled && idleSequence.isNotEmpty()) {
-            var next = 0
-            while (true) {
-                kotlinx.coroutines.delay(11_000)
-                val beat = idleSequence[next]
-                idlePose = beat.pose
-                next = (next + 1) % idleSequence.size
-                kotlinx.coroutines.delay(beat.milliseconds.toLong())
-                idlePose = MascotPose.Blink
+    val experience=rememberBotExperience()
+    if(!experience.visible)return
+    val device=rememberBotDeviceCondition(active && experience.adaptive)
+    val motionEnabled=botMotionAllowed(experience,device,ValueAnimator.areAnimatorsEnabled())
+    var idlePose by remember{mutableStateOf(MascotPose.Blink)}
+    var touchEpoch by remember{mutableIntStateOf(0)}
+    var look by remember { mutableStateOf<Offset?>(null) }
+    val themeAccent=if(experience.followTheme) MaterialTheme.colorScheme.primary else accentColor
+    LaunchedEffect(idle,active,face,motionEnabled,idleSequence,experience.sleep,experience.randomIdle,experience.personality,touchEpoch) {
+        idlePose=MascotPose.Blink
+        if(idle && active && face==Expression.Blink && touchEpoch>0){
+            if(motionEnabled){idlePose=MascotPose.TapWake;kotlinx.coroutines.delay(900);idlePose=MascotPose.Blink}
+        }
+        if(idle && face==Expression.Blink && active && !motionEnabled && experience.sleep){
+            kotlinx.coroutines.delay(60000);idlePose=MascotPose.Sleep
+        } else if(idle && face==Expression.Blink && motionEnabled && active) {
+            var elapsed=0L
+            val interval=experience.personality.idleIntervalMs
+            var next=0
+            var order=if(experience.randomIdle)idleSequence.shuffled() else idleSequence
+            while(true){
+                val wait=if(experience.sleep)(60_000L-elapsed).coerceIn(1,interval) else interval
+                kotlinx.coroutines.delay(wait)
+                elapsed+=wait
+                if(experience.sleep && elapsed>=60_000L){
+                    idlePose=MascotPose.Sleep
+                    break
+                }
+                if(order.isNotEmpty()){
+                    val beat=order[next]
+                    idlePose=beat.pose
+                    next++
+                    if(next>=order.size){next=0;if(experience.randomIdle)order=idleSequence.shuffled()}
+                    val hold=if(experience.sleep)beat.milliseconds.toLong().coerceAtMost(60_000L-elapsed) else beat.milliseconds.toLong()
+                    kotlinx.coroutines.delay(hold)
+                    elapsed+=hold
+                    idlePose=MascotPose.Blink
+                    if(experience.sleep && elapsed>=60_000L){idlePose=MascotPose.Sleep;break}
+                }
             }
         }
     }
-    val chosen = pose ?: if (idle && face == Expression.Blink) idlePose else mascotPoseFor(face)
-    val renderFace = pose?.let(::mascotFaceForPose) ?: face
-    val time = clock(active,3200)
-    Canvas(if (announce) modifier.semantics { contentDescription = "AstraBot, ${face.name}" } else modifier) {
+    val chosen=pose ?: if(idle && face==Expression.Blink) idlePose else mascotPoseFor(face)
+    val renderFace=pose?.let(::mascotFaceForPose) ?: face
+    val time=clock(active && motionEnabled,experience.personality.animationPeriod)
+    val trackedModifier=modifier.pointerInput(experience.touchTracking,idle) {
+    awaitPointerEventScope {
+        var wasPressed=false
+        while(true) {
+            val event=awaitPointerEvent(PointerEventPass.Initial)
+            val touch=event.changes.firstOrNull{it.pressed}
+            val pressed=touch!=null
+            if(idle && pressed!=wasPressed)touchEpoch++
+            wasPressed=pressed
+            look=if(experience.touchTracking)touch?.let{
+                Offset((it.position.x/size.width.coerceAtLeast(1)*2-1).coerceIn(-1f,1f),
+                    (it.position.y/size.height.coerceAtLeast(1)*2-1).coerceIn(-1f,1f))
+            }else null
+        }
+    }
+}
+
+    Canvas(trackedModifier.semantics {
+        this[RobotVisualPoseKey]=chosen.name
+        if(announce) contentDescription="AstraBot, ${face.name}" + (taskProgress?.let{"; ${it.completed} of ${it.total} proposals validated"} ?: "")
+    }) {
         val f = time.value
         val a = f * 2f * PI.toFloat()
         val beat = sin(a*2)
@@ -203,7 +252,7 @@ internal fun AstraBot(
             Expression.Idea, Expression.Waiting -> Color(0xFFFFD677)
             Expression.Confused -> Color(0xFFFF9CAC)
             Expression.Skill -> Color(0xFFE4ABFF)
-            else -> accentColor
+            else -> themeAccent
         }
         fun point(x:Float,y:Float) = Offset(x,y)
         fun stroke(x:Float,y:Float,u:Float,v:Float,w:Float=3f,c:Color=accent) =
@@ -287,13 +336,13 @@ internal fun AstraBot(
                         }
                     }
                     for (sign in listOf(-1,1)) {
-                        val x=50f+sign*14+dx
+                        val x=50f+sign*14+dx+(if(experience.touchTracking)look?.x?.times(4f) ?:0f else 0f)
                         val y=when(renderFace) {
                             Expression.Thinking -> 40f
                             Expression.Reading -> 47f
                             Expression.Confused -> 44f+sign*3
                             else -> 44f
-                        }
+                        }+(if(experience.touchTracking)look?.y?.times(3f) ?:0f else 0f)
                         val h=blink*(if (renderFace==Expression.Confused) 12f-sign*5 else 15f)
                         when (chosen) {
                             MascotPose.HeartEyes -> heart(x, y, 7f, rose)
@@ -442,7 +491,7 @@ internal fun AstraBot(
                         star(15f,19f,6f+beat*2,accent)
                         star(85f,17f,7f-beat*3,accent)
                     }
-                    Expression.Building -> repeat(4) { pill(33f+it*9,91f,8f,4f,2f,if (it<=f*4) ice else screen) }
+                    Expression.Building -> repeat(3){ drawCircle(ice.copy(alpha=(0.25f+0.65f*abs(sin(a-it))).coerceIn(0f,1f)),2.5f,point(43f+it*7,92f)) }
                     Expression.Confused -> {
                         drawArc(accent,190f,255f,false,point(78f,5f),Size(11f,11f),style=Stroke(3.5f,cap=StrokeCap.Round))
                         drawCircle(accent,2f,point(84f,21f))
@@ -452,6 +501,17 @@ internal fun AstraBot(
             }
         }
     }
+        taskProgress?.let { progress ->
+            val d=size.minDimension
+            if(d>0f) {
+                val line=(d*.035f).coerceAtLeast(1f)
+                val dim=(d-line*2).coerceAtLeast(0f)
+                val top=Offset((size.width-dim)/2,(size.height-dim)/2)
+                drawArc(themeAccent.copy(alpha=.25f),-90f,360f,false,top,Size(dim,dim),style=Stroke(line))
+                if(progress.completed>0)drawArc(themeAccent,-90f,360f*progress.fraction,false,top,Size(dim,dim),style=Stroke(line,cap=StrokeCap.Round))
+            }
+        }
+
     }
 }
 
