@@ -6,7 +6,7 @@ internal data class SupervisedWorkerResult<I,O:Any>(val assignment:I,val output:
 
 /** Independent assignments in one dependency wave may finish; failed prerequisites never run in later waves. */
 internal suspend fun <I,O:Any> superviseMissionWave(items:List<I>,work:suspend (I)->O,
-    onFailure:(I,String)->Unit={}):List<SupervisedWorkerResult<I,O>> = supervisorScope {
+    onFailure:(I,String)->Unit={ _, _ -> }):List<SupervisedWorkerResult<I,O>> = supervisorScope {
     items.map { item ->
         async {
             try { SupervisedWorkerResult(item,work(item),null) }

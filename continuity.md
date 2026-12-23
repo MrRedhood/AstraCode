@@ -701,3 +701,5 @@ External request automation safety regression: each saved API sequence action no
 Provider recovery safety audit: actual initial HTTP failures now carry explicit transport provenance distinct from SSE errors and ambiguous network failure. Both native proposal/agent planner fallback and Mission fallback reject quota/rate-limit, authentication, safety/policy and billing restrictions, and reject partial streamed failures; only approved distinct providers after explicit 502/503/504 or verified tooling-capability mismatch where applicable. Same-provider retry remains bounded for eligible initial transient HTTP errors, never blind 429 or restricted errors. Tests prove classification and no quota bypass.
 
 K–O gate correction: renamed only the newly introduced project token model to ProjectThemePalette to avoid collision with existing AstraCode DesignPalette UI enum; all original customization storage and tests retained. Corrected exact main commit cc1b21b.
+
+- RV correction: exact 51301345861 CI typed default failure callback needs two ignored parameters; fix only callback signature, no behavior/test changes. Exact corrected push gate pending.
