@@ -25,6 +25,7 @@ data class AiToolResult(
     val name: String,
     val content: String,
     val succeeded: Boolean,
+    val quarantined: Boolean = false,
 )
 
 /**
@@ -119,7 +120,13 @@ class AiToolRegistry(
                 "search_workspace_files" -> searchFiles(call.arguments)
                 else -> throw IllegalArgumentException("This tool is not available")
             }
-            AiToolResult(call.id, call.name, result, true)
+            val inspected = when (call.name) {
+                "read_workspace_file" -> snapshots[call.arguments.optString("path")]?.let { it.path + "\n" + it.content }.orEmpty()
+                else -> result
+            }
+            if (ExternalInstructionGuard.detect(inspected).isNotEmpty())
+                AiToolResult(call.id,call.name,JSONObject().put("error",ExternalInstructionGuard.NOTICE).toString(),false,true)
+            else AiToolResult(call.id, call.name, result, true)
         } catch (error: Exception) {
             AiToolResult(
                 call.id,

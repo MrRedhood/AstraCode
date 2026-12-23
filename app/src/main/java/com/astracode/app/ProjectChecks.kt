@@ -129,6 +129,7 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
     LicensePolicyPanel(run,owner)
     ProjectFlagPanel(run,owner)
     EnvironmentProfilePanel(run,owner)
+    StaticSecurityPanel(run,owner)
     Note("Run trusted build/test commands from Develop. Android projects also run lint and check for a release bundle. Nothing runs on a schedule.")
     if (healthHistory.isNotEmpty()) {
         SectionHeading("Recent verification")

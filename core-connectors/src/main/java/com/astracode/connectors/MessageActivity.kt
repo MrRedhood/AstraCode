@@ -15,6 +15,7 @@ enum class ToolPolicyDecision(val label: String) {
     Declined("Approval declined"),
     InvalidRequest("Invalid action"),
     LimitReached("Action limit reached"),
+    QuarantinedOutput("External instruction warning"),
 }
 
 /** Presentation metadata only. It is never included in a later provider request. */

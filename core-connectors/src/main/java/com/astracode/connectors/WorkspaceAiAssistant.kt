@@ -485,9 +485,17 @@ class WorkspaceAiAssistant(context: Context) {
     ): AiWorkspaceProposal {
         validateRequest(model, task, files, maxToolRounds)
         if (provider.customEndpoint) validateCustomBaseUrl(customBaseUrl)
-        val contextText = buildWorkspaceContext(task, files)
-        val registry = AiToolRegistry(files, allowedToolNames)
-        val writeProtectedPaths = files.filter { it.writeProtected }.map { it.path }.toSet()
+        val quarantined = files.filter { file ->
+            ExternalInstructionGuard.detect(file.path).isNotEmpty() || ExternalInstructionGuard.detect(file.content).isNotEmpty()
+        }
+        // Do not expose suspicious selected file contents or names to the provider. Prevent
+        // proposal edits to those exact paths even if another context item names them.
+        val safeFiles = files.filterNot { it in quarantined }
+        if (quarantined.isNotEmpty()) onEvent(AiStreamEvent.Status(
+            "${quarantined.size} selected files withheld by external-instruction screening. Review locally.",publicSummary=true))
+        val contextText = buildWorkspaceContext(task, safeFiles)
+        val registry = AiToolRegistry(safeFiles, allowedToolNames)
+        val writeProtectedPaths = files.filter { it.writeProtected || it in quarantined }.map { it.path }.toSet()
         val estimatedTokens = contextText.toByteArray(StandardCharsets.UTF_8).size.toLong() / 3L +
             MAX_OUTPUT_TOKENS + 4_000L
         val primaryCapabilities = getModelCapabilities(provider, model, customBaseUrl)
@@ -659,7 +667,10 @@ class WorkspaceAiAssistant(context: Context) {
         require(files.size <= MAX_FILES) { "Too many files were included in the agent context" }
         if (provider.customEndpoint) validateCustomBaseUrl(customBaseUrl)
 
-        val fileList = files.joinToString("\n") { "- " + it.path }
+        val safePlannerFiles = files.filter { ExternalInstructionGuard.detect(it.path).isEmpty() }
+        if (safePlannerFiles.size != files.size) onEvent(AiStreamEvent.Status(
+            "Suspicious workspace names withheld from planner.",publicSummary=true))
+        val fileList = safePlannerFiles.joinToString("\n") { "- " + it.path }
             .take(MAX_PLANNER_FILE_LIST_CHARS)
         val system = "You are AstraCode's task planner. Break a software development objective into " +
             "1 to $maximumTasks small, independently reviewable tasks. Use one task when work is tightly coupled. " +
@@ -730,7 +741,7 @@ class WorkspaceAiAssistant(context: Context) {
                 schema,
                 withUsagePricing(onEvent, selectedPricing),
             )
-            return parseAgentTasks(output, files.map { it.path }.toSet())
+            return parseAgentTasks(output, safePlannerFiles.map { it.path }.toSet())
         } catch (primaryError: AiProviderRequestException) {
             if (!primaryError.retryable || !fallbackPolicy.enabled) throw primaryError
 
@@ -763,7 +774,7 @@ class WorkspaceAiAssistant(context: Context) {
                         schema,
                         withUsagePricing(onEvent, fallback.capabilities.pricing),
                     )
-                    return parseAgentTasks(output, files.map { it.path }.toSet())
+                    return parseAgentTasks(output, safePlannerFiles.map { it.path }.toSet())
                 } catch (fallbackError: AiProviderRequestException) {
                     lastFallbackError = fallbackError
                     onEvent(AiStreamEvent.Status(
@@ -1189,7 +1200,9 @@ class WorkspaceAiAssistant(context: Context) {
                 } else "Workspace context"
                 else -> ""
             }
-            onEvent(AiStreamEvent.ToolFinished(call.name, result.succeeded, target = target, elapsedMs = elapsed))
+            onEvent(AiStreamEvent.ToolFinished(call.name, result.succeeded,
+                target = if (result.quarantined) "External instruction warning" else target, elapsedMs = elapsed))
+            if (result.quarantined) onEvent(AiStreamEvent.Status(ExternalInstructionGuard.NOTICE,publicSummary=true))
             result
         }
     }

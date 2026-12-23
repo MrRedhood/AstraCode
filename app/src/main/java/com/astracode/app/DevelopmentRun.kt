@@ -414,6 +414,7 @@ internal class DevelopmentRun(
         val session = ToolSession(enabled(),"Project task",access,gate::review,{ event(it.detail) },permissions,{ status = it },
             recordPolicy = { event("Tool policy · " + it.operationLabel + " · " + it.detail) })
         val result = session.run(ToolCall(ChatTool.TERMINAL,script),privateOutput = privateOutput) ?: error("Command declined")
+        check(!result.quarantined) { "Potential external instructions in command output. Automation stopped; review locally." }
         if (script == build || script == tests) replay = (replay + script).takeLast(12)
         if (!privateOutput) event(result.text)
         return result
