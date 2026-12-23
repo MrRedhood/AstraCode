@@ -40,6 +40,7 @@ internal fun envScript(settings:Map<String,String>):String = buildString {
         if (key=="sdk") appendLine("export ANDROID_SDK_ROOT=\"${'$'}ANDROID_HOME\" PATH=\"${'$'}ANDROID_HOME/platform-tools:${'$'}PATH\"")
         else appendLine("export PATH=\"${'$'}$variable/bin:${'$'}PATH\"")
     }
+    append(projectEnvironmentScript(settings))
 }
 
 internal const val VERSION_CHECK = """for tool in java javac node npm python gradle flutter; do
@@ -78,8 +79,9 @@ internal suspend fun DevelopmentRun.recordedBuild(cfg:Map<String,String>,reprodu
     val sources = withContext(Dispatchers.IO) { projectSources(storage) }
     val old = withContext(Dispatchers.IO) { records.read("build-record") }
     val path = checkedOutput(cfg.getValue("output"))
-    val script = envScript(cfg) + "set -e\n" + cfg.getValue("compile") + "\n" + cfg.getValue("verify")
-    val tools = command(envScript(cfg)+VERSION_CHECK)
+    val configured = cfg + benchSettings.filterKeys { it in setOf(ENV_PROFILE_KEY,ENV_ACTIVE_KEY) }
+    val script = envScript(configured) + "set -e\n" + cfg.getValue("compile") + "\n" + cfg.getValue("verify")
+    val tools = command(envScript(configured)+VERSION_CHECK)
     check(tools.ok) { tools.text }
     val pre = buildRecord(sources,script,tools.text,emptyMap())
     if (reproduce) {
