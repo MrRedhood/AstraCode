@@ -19,6 +19,9 @@ interface WorkspaceStorage : AutoCloseable {
     fun listDirectory(relativePath: String = ""): List<FileEntry>
     fun createDirectory(relativePath: String): FileEntry
     fun readText(relativePath: String): TextFileSnapshot
+
+    /** Fresh source bytes for integrity, transaction and credential guards. */
+    fun readTextFresh(relativePath: String): TextFileSnapshot = readText(relativePath)
     fun writeText(relativePath: String, text: String): TextFileWriteResult
 
     /** Read the exact bytes of a regular file without text decoding. */

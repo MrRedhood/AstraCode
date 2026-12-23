@@ -49,7 +49,7 @@ internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall): String {
         }
         ChatTool.WRITE -> {
             require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
-            val old = storage.readText(path).text
+            val old = storage.readTextFresh(path).text
             check(!AiSecretRedactor.redact(old).wasRedacted) { "File contains protected credentials" }
             storage.writeText(path, call.replacement)
             "Updated $path"

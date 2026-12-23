@@ -81,7 +81,7 @@ internal fun projectText(storage: WorkspaceStorage, path: String): String? {
     require(isAiWorkspaceTextFile(path)) { "Unsupported source path $path" }
     if (!storage.exists(path)) return null
     require((findWorkspaceEntry(storage,path)?.sizeBytes ?: -1L) in 0L..524288L) { "Source limit is 512 KiB per file" }
-    val file = storage.readText(path)
+    val file = storage.readTextFresh(path)
     require(!file.wasRepaired && !file.hadLeadingBom && file.text == cleaned(file.text)) { "Protected file $path" }
     return file.text
 }

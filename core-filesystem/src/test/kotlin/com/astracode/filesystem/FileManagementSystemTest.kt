@@ -14,6 +14,20 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
 
 class FileManagementSystemTest {
+    @Test
+    fun freshReadBypassesMetadataCacheForSameSizeSameTimestampExternalEdit() {
+        FileManagementSystem(temporaryDirectory).use { storage ->
+            storage.writeText("important.kt","val a = 1")
+            val target = temporaryDirectory.resolve("important.kt")
+            val timestamp = java.nio.file.Files.getLastModifiedTime(target)
+            assertEquals("val a = 1",storage.readText("important.kt").text)
+            java.nio.file.Files.write(target,"val a = 2".toByteArray())
+            java.nio.file.Files.setLastModifiedTime(target,timestamp)
+            assertEquals("val a = 2",storage.readTextFresh("important.kt").text)
+            assertEquals("val a = 2",storage.readText("important.kt").text)
+        }
+    }
+
     @TempDir
     lateinit var temporaryDirectory: Path
 

@@ -118,10 +118,15 @@ class FileManagementSystem(
     override fun readText(relativePath: String): TextFileSnapshot =
         readText(relativePath, options.defaultReadBufferSize)
 
+    override fun readTextFresh(relativePath: String): TextFileSnapshot =
+        readTextInternal(relativePath,options.defaultReadBufferSize,useCache=false)
+
     fun readText(
         relativePath: String,
         readBufferSize: Int,
-    ): TextFileSnapshot {
+    ): TextFileSnapshot = readTextInternal(relativePath,readBufferSize,useCache=true)
+
+    private fun readTextInternal(relativePath: String, readBufferSize: Int, useCache: Boolean): TextFileSnapshot {
         ensureOpen()
         require(readBufferSize in 1..FileSystemOptions.MAX_READ_BUFFER_SIZE_BYTES) {
             "readBufferSize must be between 1 and ${FileSystemOptions.MAX_READ_BUFFER_SIZE_BYTES} bytes"
@@ -139,7 +144,7 @@ class FileManagementSystem(
                 throw FileTooLargeException(path, before.size, options.maxFileBytes)
             }
             textCache[path]?.let { cached ->
-                if (cached.fingerprint == before) return cached.snapshot
+                if (useCache && cached.fingerprint == before) return cached.snapshot
                 textCache.remove(path)
             }
 
