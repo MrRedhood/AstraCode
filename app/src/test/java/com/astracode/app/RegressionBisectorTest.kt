@@ -19,7 +19,8 @@ class RegressionBisectorTest {
             run("git","config","user.name","Fixture")
             fun commit(value:String,message:String): String {
                 File(root,"value.txt").writeText(value)
-                run("git","add","value.txt")
+                File(root,"commit-marker.txt").writeText(message)
+                run("git","add","value.txt","commit-marker.txt")
                 run("git","commit","-m",message)
                 return run("git","rev-parse","HEAD")
             }
