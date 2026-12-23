@@ -31,7 +31,7 @@ internal class ProjectArchitectureMemory(context: Context, workspace: String) {
     fun remove() = records.save(ArchitectureSlot,emptyMap())
 }
 
-internal fun indexProjectArchitecture(paths: Iterable<String>, at: Long): ProjectArchitecture {
+internal fun indexProjectArchitecture(paths: Iterable<String>, at: Long, gradle: Map<String,String> = emptyMap()): ProjectArchitecture {
     val known = linkedSetOf<String>()
     val segment = Regex("[A-Za-z0-9_.-]{1,50}")
     for (path in paths) {
@@ -53,6 +53,14 @@ internal fun indexProjectArchitecture(paths: Iterable<String>, at: Long): Projec
     }.distinct().sorted()
     val android = known.filter { it.endsWith("/AndroidManifest.xml") }.size
     val tests = known.count { path -> path.split('/').any { it in setOf("test","tests","androidTest","__tests__") } }
+    val supported = known.filter { it.substringAfterLast('/') in setOf("build.gradle","build.gradle.kts") }
+    val scanned = supported.filter { it in gradle }.take(20).mapNotNull { path ->
+        val source = gradle.getValue(path)
+        if (source.length > 65_536) null
+        else runCatching { gradleLiteralUses(path,source) }.getOrNull()
+    }
+    val uses = scanned.flatten().map { it.artifact + ":" + it.version }.distinct().sorted()
+    val safeCoordinates = uses.filter { it.length <= 100 && '+' !in it && cleaned(it) == it }
     val facts = buildList {
         add("Eligible project files: ${known.size}.")
         if (sources.isNotEmpty()) add("File types: " + sources.take(12).joinToString(", ") + ".")
@@ -63,6 +71,10 @@ internal fun indexProjectArchitecture(paths: Iterable<String>, at: Long): Projec
         }
         if (android > 0) add("Android manifests: $android.")
         if (tests > 0) add("Files in conventional test directories: $tests.")
+        if (scanned.isNotEmpty()) {
+            add("Literal Gradle dependency scan: ${scanned.size} of ${supported.size} scripts; ${uses.size} distinct coordinates. Catalogs and transitive resolution excluded.")
+            safeCoordinates.take(5).forEach { add("Observed direct Gradle dependency: $it") }
+        }
     }
     return ProjectArchitecture(at,facts)
 }

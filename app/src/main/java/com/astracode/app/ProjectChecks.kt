@@ -181,7 +181,13 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
         action("Refresh architecture memory") {
             val snapshot = withContext(Dispatchers.IO) {
                 val paths = requireNotNull(chatSnapshot(storage)) { "The project scan did not finish. Existing memory was kept." }.keys
-                indexProjectArchitecture(paths,System.currentTimeMillis()).also {
+                val scripts = paths.filter { it.substringAfterLast('/') in setOf("build.gradle","build.gradle.kts") }
+                    .filter { path -> path.length <= 175 && path.split('/').all { it.matches(Regex("[A-Za-z0-9_.-]{1,50}")) &&
+                        !it.startsWith('.') && it !in setOf("build","node_modules","target","vendor") } && !isSigningMaterial(path) && cleaned(path) == path }
+                    .sorted().take(20).mapNotNull { path ->
+                        runCatching { projectText(storage,path) }.getOrNull()?.takeIf { it.length <= 65_536 }?.let { path to it }
+                    }.toMap()
+                indexProjectArchitecture(paths,System.currentTimeMillis(),scripts).also {
                     ProjectArchitectureMemory(app,workspace).save(it)
                 }
             }
