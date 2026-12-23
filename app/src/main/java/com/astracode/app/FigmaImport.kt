@@ -1,5 +1,7 @@
 package com.astracode.app
 
+import com.astracode.connectors.ExternalInstructionGuard
+
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request

@@ -1,5 +1,7 @@
 package com.astracode.app
 
+import com.astracode.connectors.ExternalInstructionGuard
+
 import android.graphics.Bitmap
 import com.astracode.connectors.ChatMedia
 import java.io.ByteArrayOutputStream
