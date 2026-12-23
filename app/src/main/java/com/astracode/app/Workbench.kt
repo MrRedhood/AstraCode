@@ -282,6 +282,16 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
     task("Run and record baseline") { recordedBuild(data,false) }
     task("Reproduce and compare") { recordedBuild(data,true) }
     task("View last baseline") { withContext(Dispatchers.IO) { JSONObject(records.read("build-record")).toString(2) } }
+    task("Preview build provenance receipt") {
+        val path = "astra-build-receipt.json"
+        val json = withContext(Dispatchers.IO) {
+            require(!storage.exists(path)) { "Preserve or rename the earlier receipt first." }
+            buildProvenanceReceipt(records.read("build-record"))
+        }
+        reviewMode = null
+        preview = listOf(Revision(path,null,json))
+        "Review the unsigned local build receipt before saving. It records observed inputs, tools, command and output hash; no signing or upload."
+    }
     SectionHeading("Container and SSH worker")
     Note("Use a trusted SSH host with key authentication and a known host key. Leave the host blank for a local container runtime. Specify an image with sh and tar for isolation. Configure commands for that host.")
     LaunchedEffect(Unit) { listOf("host","image","engine").forEach { set(it,cfg[it].orEmpty()) } }

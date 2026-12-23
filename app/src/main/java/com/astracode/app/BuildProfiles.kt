@@ -84,6 +84,7 @@ internal suspend fun DevelopmentRun.recordedBuild(cfg:Map<String,String>,reprodu
     val pre = buildRecord(sources,script,tools.text,emptyMap())
     if (reproduce) {
         require(old.isNotEmpty()) { "Record a baseline first" }
+        require(old["InputIntegrity"] == "Unchanged at observed pre/post snapshots") { "Record a new baseline with unchanged checked inputs." }
         val changed = pre.keys.filter { it!="Outputs" && old[it]!=pre[it] }
         require(changed.isEmpty()) { "Restore baseline inputs · " + changed.joinToString() }
         require(old["Outputs"]?.startsWith("$path · ") == true) { "Restore the original artifact path" }
@@ -94,8 +95,12 @@ internal suspend fun DevelopmentRun.recordedBuild(cfg:Map<String,String>,reprodu
     val current = withContext(Dispatchers.IO) {
         val output = freshFile(root,path,start)
         val digest = output.inputStream().use { digestStream(it) }
-        buildRecord(sources,script,tools.text,mapOf(path to digest))
+        val after = projectSources(storage)
+        buildRecord(sources,script,tools.text,mapOf(path to digest)) +
+            ("InputIntegrity" to if (sourceFingerprint(sources)==sourceFingerprint(after)) "Unchanged at observed pre/post snapshots" else "Changed during build; not a reproducibility baseline") +
+            ("SourceAfter" to sourceFingerprint(after))
     }
+    if (reproduce) require(current["InputIntegrity"] == "Unchanged at observed pre/post snapshots") { "Build changed checked sources; reproduction is not verified." }
     if (!reproduce) withContext(Dispatchers.IO) { records.save("build-record",current) }
     return compareRecords(old,current) + "\n" + JSONObject(current).toString(2)
 }
@@ -186,4 +191,19 @@ internal suspend fun DevelopmentRun.hybridBuild(profile:DevProfile,settings:Map<
     }
     event("Hybrid build · missing "+missing.joinToString())
     return "Worker result\n"+runWorker(settings)
+}
+
+/** Unsigned local receipt of observations, not a signed supply-chain attestation. */
+internal fun buildProvenanceReceipt(record: Map<String,String>): String {
+    require(record.keys.containsAll(setOf("Sources","Dependencies","Manifests","Commands","Toolchain","Outputs"))) { "Record a build first." }
+    require(record.values.sumOf { it.length } <= 160_000 && record.values.all { cleaned(it) == it })
+    val evidence = JSONObject()
+    listOf("Sources","Dependencies","Manifests","Commands","Toolchain","Outputs","SourceAfter","InputIntegrity").forEach { field ->
+        record[field]?.let { evidence.put(field,it) }
+    }
+    return JSONObject().put("format","astracode-build-receipt-1").put("issuer","AstraCode local recorder")
+        .put("verified","Observed local command success and artifact digest; not a signed or remote attestation")
+        .put("scope","Bounded eligible saved sources and observed tool version output. Untracked, generated, binary and unexamined inputs are not guaranteed.")
+        .put("sourceIntegrity",record["InputIntegrity"] ?: "Unknown: older receipt without a post-build source check")
+        .put("evidence",evidence).toString(2)
 }
