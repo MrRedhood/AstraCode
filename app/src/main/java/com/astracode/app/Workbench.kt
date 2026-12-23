@@ -216,6 +216,19 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
     SectionHeading("Development profile")
     choices(DevProfile.entries.map { it.title },profile.title) { title -> loadProfile(DevProfile.entries.first { it.title==title }) }
     Note(profile.tools+" · "+profile.roles)
+    task("Detect and select available runtime") {
+        val candidates = withContext(Dispatchers.IO) { detectRuntimeCandidates(projectSources(storage)) }
+        val candidate = candidates.singleOrNull()
+        if (candidate == null) runtimeSelectionReport(candidates,emptySet()) else {
+            val paths = keys.take(5).associateWith { cfg[candidate.profile.name+"."+it].orEmpty() }
+            val result = command(envScript(paths)+RUNTIME_PRESENCE_PROBE)
+            check(result.ok) { "Runtime probe did not complete." }
+            val present = runtimePresence(result.text)
+            val selected = selectedRuntime(candidates,present)
+            if (selected != null) loadProfile(selected.profile)
+            runtimeSelectionReport(candidates,present) + if (selected == null) "" else "\nSelected draft: " + selected.profile.title + ". Review commands and apply profile explicitly."
+        }
+    }
     Note("Apply sets commands, adds matching skills and enables configured worker routing with approval. Set up team roles in Agents. Android, Node and Python missions use their own check commands.")
     input("compile","Build command",1800,lines=3)
     input("verify","Test command",1800,lines=3)
