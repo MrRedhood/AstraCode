@@ -1287,6 +1287,9 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("confirm-create-folder").performClick()
         val parent = workspace.resolve("parent")
         composeRule.waitUntil(timeoutMillis = 5_000) { Files.isDirectory(parent) }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching { composeRule.onNodeWithTag("entry-parent").assertIsDisplayed() }.isSuccess
+        }
         composeRule.onNodeWithTag("entry-parent").assertIsDisplayed()
 
         composeRule.onNodeWithTag("entry-parent").performTouchInput { longClick() }
