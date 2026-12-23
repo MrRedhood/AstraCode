@@ -24,7 +24,7 @@ internal fun Bench.agentPage() {
     val library = run.shelf.library
     val context = run.app
     var tab by remember { mutableStateOf("Workflow") }
-    choices(listOf("Workflow","Marketplace","Skill discovery","Interventions","Debate","Benchmarks","Memory","Timeline","Rankings","Custom tools","Plugin packages","Plugin marketplace","MCP","Local MCP server","CI monitor","Webhooks","ACP"),tab) { tab=it }
+    choices(listOf("Workflow","Marketplace","Skill discovery","Interventions","Debate","Benchmarks","Memory","Timeline","Rankings","Custom tools","Plugin packages","Plugin marketplace","MCP","Local MCP server","CI monitor","Webhooks","ACP","Peer agents","Collab draft"),tab) { tab=it }
     when (tab) {
         "Marketplace" -> {
             SectionHeading("Agent marketplace")
@@ -266,6 +266,8 @@ internal fun Bench.agentPage() {
         "CI monitor" -> ciMonitorPage()
         "Webhooks" -> webhookEnginePage()
         "ACP" -> acpPage()
+        "Peer agents" -> peerAgentsPage()
+        "Collab draft" -> collaborationPage()
         "Plugin marketplace" -> pluginMarketplacePage()
         "Plugin packages" -> pluginPackagePage()
         "Custom tools" -> customToolPage()
@@ -389,8 +391,9 @@ internal fun Bench.devicesPage() {
     }
     choices(devices,serial) { set("serial",it) }
     input("pkg","Installed application ID")
-    choices(listOf("Recorder","Test matrix","Performance","Accessibility","Files"),tab) { tab=it;report="" }
+    choices(listOf("Recorder","Test matrix","Performance","Accessibility","Files","Remote emulator"),tab) { tab=it;report="" }
     when(tab) {
+        "Remote emulator" -> remoteEmulatorPage(serial,pkg,ready)
         "Recorder" -> {
             Note("Open the app on the selected device. Refresh, choose a unique visible label and tap or assert it. A tap performs the action and records it. End with Expect.")
             task("Refresh labels",ready) {

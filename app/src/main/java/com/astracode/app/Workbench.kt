@@ -331,6 +331,7 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         loadProfile(recipe.profile)
         set("compile",recipe.compile);set("verify",recipe.verify);set("output",recipe.output)
     }
+    virtualDesktopPage()
     button("Open Develop") { open(StudioPage.AUTO) }
     SectionHeading("Reproducible builds")
     Note("Record source, dependency, toolchain and artifact hashes. Reproduction checks inputs before running and compares the new output. A qualified build must write a fresh output file.")

@@ -161,6 +161,13 @@ internal object PhoneRuntime {
         return EditorCopyIndex.decode(raw)
     }
 
+    fun desktopSession(context: Context, setup:Boolean) {
+        val task=if(setup)DESKTOP_SETUP_COMMAND else desktopStartScript
+        val script="(\n"+task+"\n)\necho 'Press Enter to close'; read -r"
+        launch(context,intent("proot-distro",arrayOf("login","debian","--","bash","-lc",script),false))
+        openTerminal(context)
+    }
+
     fun startEditor(context: Context, project: String) {
         require(project.matches(Regex("project-[a-z0-9_]{6,64}")))
         val arguments = arrayOf("--bind-addr", "127.0.0.1:8080", "--auth", "password",
