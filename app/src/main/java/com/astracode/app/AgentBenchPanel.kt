@@ -444,9 +444,10 @@ internal fun Bench.devicesPage() {
     }
     choices(devices,serial) { set("serial",it) }
     input("pkg","Installed application ID")
-    choices(listOf("Recorder","Test matrix","Performance","Debugger","Accessibility","Files","Remote emulator"),tab) { tab=it;report="" }
+    choices(listOf("Recorder","Test matrix","Performance","Debugger","Accessibility","Visual regression","Files","Remote emulator"),tab) { tab=it;report="" }
     when(tab) {
         "Remote emulator" -> remoteEmulatorPage(serial,pkg,ready)
+        "Visual regression" -> deviceVisualPanel(serial,pkg,ready)
         "Recorder" -> {
             Note("Open the app on the selected device. Refresh, choose a unique visible label and tap or assert it. A tap performs the action and records it. End with Expect.")
             task("Refresh labels",ready) {

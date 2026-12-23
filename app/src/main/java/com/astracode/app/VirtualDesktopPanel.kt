@@ -14,6 +14,7 @@ internal fun Bench.virtualDesktopPage() {
     val context=LocalContext.current
     var open by remember{mutableStateOf(false)}
     var remote by remember{mutableStateOf("")}
+    var localStatus by remember{mutableStateOf("Not checked")}
     val companion=PhoneRuntime.installed(context) && PhoneRuntime.granted(context)
     OutlinedButton({open=!open},enabled=idle){Text(if(open)"Close virtual desktop" else "Virtual Linux development desktop")}
     if(!open)return
@@ -33,32 +34,39 @@ internal fun Bench.virtualDesktopPage() {
         action("Open reviewed local Linux desktop") {
             require(ChatTool.TERMINAL in enabled())
             check(gate.review("Start local graphical Linux desktop?",
-                "Private display :9, VNC 127.0.0.1:5909, noVNC 127.0.0.1:6089. Uses a unique password from the interactive terminal; no VNC credentials saved by AstraCode. Stops only the session it starts on Ctrl+C. Exact script:\n"+desktopStartScript,
+                "Private display :9, VNC 127.0.0.1:5909, noVNC 127.0.0.1:6089. Uses a unique password from the interactive terminal; no VNC credentials saved by AstraCode. Tracks the owned VNC/display/browser processes and stops only that session. Use AstraCode Stop or Ctrl+C. Exact script:\n"+desktopStartScript,
                 "Start desktop session"))
             PhoneRuntime.desktopSession(context,false)
-            "Opened interactive VNC desktop session. Wait for noVNC startup and finish any password prompt. Ctrl+C in that terminal stops this session."
+            "Opened interactive VNC desktop session. Finish any password prompt; then check the owned process and endpoint status here. Ctrl+C in that terminal or AstraCode Stop ends it."
         }
     },enabled=idle && companion){Text("Review start desktop")}
+    Note("Owned desktop · "+localStatus)
     TextButton({
-        action("Check fixed local noVNC page") {
-            val reachable=withContext(Dispatchers.IO){
-                runCatching{
-                    val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).callTimeout(3,TimeUnit.SECONDS).build()
-                    client.newCall(Request.Builder().url("http://127.0.0.1:6089/vnc.html").get().build()).execute().use{response->
-                        if(!response.isSuccessful)false else {
-                            val source=requireNotNull(response.body).source()
-                            val prefix=if(source.request(16384))source.readUtf8(16384) else source.readUtf8()
-                            prefix.contains("noVNC",ignoreCase=true)
-                        }
-                    }
-                }.getOrDefault(false)
-            }
-            if(reachable)"Local noVNC page responded. Actual VNC login/display still needs browser." else "Local page not verified. Check the interactive terminal and Android local network policy."
+        action("Check owned local desktop") {
+            require(ChatTool.TERMINAL in enabled())
+            localStatus=inspectLocalDesktop(context)
+            localStatus
         }
-    },enabled=idle && companion){Text("Check local desktop page")}
+    },enabled=idle && companion){Text("Check desktop status")}
     TextButton({
-        runCatching{context.openBrowser(DESKTOP_LOCAL_URL)}.onFailure{report="No compatible browser opened."}
+        action("Open owned desktop in browser"){
+            require(ChatTool.TERMINAL in enabled())
+            localStatus=inspectLocalDesktop(context)
+            require(localStatus==DESKTOP_VERIFIED){"No verified AstraCode desktop; check the terminal."}
+            context.openBrowser(DESKTOP_LOCAL_URL)
+            "Opened verified owned loopback desktop. Actual VNC login and graphical session remain under your control."
+        }
     },enabled=idle && companion){Text("Open local desktop in browser")}
+    TextButton({
+        action("Stop owned desktop"){
+            require(ChatTool.TERMINAL in enabled())
+            check(gate.review("Stop the owned AstraCode desktop?","Only the currently verified owning process is signaled; it terminates its exact VNC, desktop and noVNC processes. Unsaved graphical app changes may be lost. No unrelated display is killed.","Stop desktop"))
+            val reply=PhoneRuntime.desktopControl(context,true)
+            require(reply.lines().any{it.trim()=="ASTRA_DESKTOP_STOPPED"}){"Desktop stop not confirmed."}
+            localStatus="Owned desktop stopped"
+            localStatus
+        }
+    },enabled=idle && companion){Text("Review stop desktop")}
     SectionHeading("Authorized remote desktop")
     Note("If you already operate a secure HTTPS noVNC or compatible graphical desktop, open its exact address in your mobile browser. Sign in directly there. AstraCode does not provision the server, capture credentials, bypass certificates or expose your phone to the network.")
     OutlinedTextField(remote,{remote=it.take(1200)},label={Text("Authorized HTTPS desktop page")},singleLine=true,enabled=idle)
@@ -72,4 +80,28 @@ internal fun Bench.virtualDesktopPage() {
             "Opened the reviewed desktop URL; session login and connectivity are in the browser."
         }
     },enabled=idle && remote.isNotBlank()){Text("Review and open remote desktop")}
+}
+
+private const val DESKTOP_VERIFIED="Owned VNC, XFCE and noVNC processes plus both loopback endpoints verified"
+private suspend fun inspectLocalDesktop(context:android.content.Context):String{
+    val owned=PhoneRuntime.desktopControl(context,false).lines().any{it.trim()=="ASTRA_DESKTOP_OWNED"}
+    if(!owned)return "No matching owned desktop processes"
+    val reachable=withContext(Dispatchers.IO){
+        runCatching{
+            val rfb=java.net.Socket().use{socket->
+                socket.connect(java.net.InetSocketAddress("127.0.0.1",5909),2000);socket.soTimeout=2000
+                val bytes=ByteArray(4);java.io.DataInputStream(socket.getInputStream()).readFully(bytes);bytes.toString(Charsets.US_ASCII)=="RFB "
+            }
+            val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).callTimeout(3,TimeUnit.SECONDS).build()
+            val web=client.newCall(Request.Builder().url("http://127.0.0.1:6089/vnc.html").get().build()).execute().use{response->
+                if(!response.isSuccessful)false else{
+                    val source=requireNotNull(response.body).source()
+                    val prefix=if(source.request(16384))source.readUtf8(16384) else source.readUtf8()
+                    prefix.contains("noVNC",ignoreCase=true)
+                }
+            }
+            rfb&&web
+        }.getOrDefault(false)
+    }
+    return if(reachable)DESKTOP_VERIFIED else "Owned processes found, but one or both loopback endpoints did not verify"
 }

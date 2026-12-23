@@ -168,6 +168,8 @@ internal object PhoneRuntime {
         openTerminal(context)
     }
 
+    suspend fun desktopControl(context:Context,stop:Boolean):String = background(context,arrayOf("-lc",if(stop)desktopStopScript else desktopStatusScript),"",25_000L,linux=true)
+
     fun startEditor(context: Context, project: String) {
         require(project.matches(Regex("project-[a-z0-9_]{6,64}")))
         val arguments = arrayOf("--bind-addr", "127.0.0.1:8080", "--auth", "password",

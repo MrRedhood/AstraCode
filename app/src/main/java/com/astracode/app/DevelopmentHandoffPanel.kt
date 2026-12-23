@@ -13,6 +13,7 @@ import kotlinx.coroutines.*
 @Composable
 internal fun Bench.developmentHandoffPanel(){
     var expanded by remember{mutableStateOf(false)}
+    var includeCheckpoint by remember(run.workspace){mutableStateOf(false)}
     var addresses by remember{mutableStateOf(emptyList<String>())}
     var host by remember{mutableStateOf("")}
     var invitation by remember{mutableStateOf("")}
@@ -21,11 +22,12 @@ internal fun Bench.developmentHandoffPanel(){
     var matched by remember(run.workspace){mutableStateOf<Boolean?>(null)}
     OutlinedButton({expanded=!expanded;if(expanded)addresses=localTransferAddresses()},enabled=idle){Text(if(expanded)"Close development handoff" else "Development session handoff")}
     if(!expanded)return
-    Note("Continue a development goal on another AstraCode device through a private encrypted invitation. Carries reviewed goal, acceptance criteria, build/test command drafts, project notes and prior phase/status. Match the same bounded eligible source fingerprint on the receiving device before staging. Transfer project files separately if needed; no credentials, model accounts, inherited approvals, executable agent state, or falsely verified remote checks.")
+    Note("Continue a development goal on another AstraCode device through a private encrypted invitation. Carries reviewed goal, acceptance criteria, build/test command drafts, project notes and prior phase/status. Match the same bounded eligible source fingerprint on the receiving device before staging. Transfer project files separately if needed; no credentials, model accounts, inherited approvals, executable processes, or falsely verified remote checks. A bounded matching first-pass pre-commit checkpoint can continue the exact reviewed assignment graph and validated proposals.")
     TextButton({addresses=localTransferAddresses();if(host !in addresses)host=""},enabled=idle){Text("Refresh private addresses")}
     Row(Modifier.horizontalScroll(rememberScrollState())){
         addresses.forEach{address->FilterChip(host==address,{host=address},{Text(address)},enabled=idle)}
     }
+    FilterChip(includeCheckpoint,{includeCheckpoint=!includeCheckpoint},{Text("Include portable worker checkpoint")},enabled=idle && run.mission?.phase in setOf(MissionPhase.PLAN,MissionPhase.IMPLEMENT))
     Button({
         val address=host;val previousStatus=run.status
         val previous=run.mission;val request=previous?.request ?:run.goal
@@ -36,12 +38,18 @@ internal fun Bench.developmentHandoffPanel(){
             check(!dirty() && !pending)
             val files=withContext(Dispatchers.IO){projectSources(storage)}
             val scripts=previous?.let{it.spec.commands("gradlew" in files,it.build,it.tests)} ?: (build to tests)
+            val checkpoint=if(includeCheckpoint){
+                val state=requireNotNull(previous){"No mission checkpoint."}
+                require(state.identity==run.missionIdentity(state.spec.consensusReview,state.spec.allowFailover,state.spec.capabilityRouter,state.spec.remoteWorker)){"Original configuration changed; send draft only."}
+                require(AgentBudgetConfig.from(run.benchSettings)==null && dynamicTeamForSettings(run.benchSettings)==null){"Per-agent budget/team receipts cannot be transferred; send draft only."}
+                portableMissionCheckpoint(state,run.parallel)
+            }else ""
             val exact=DevelopmentHandoff(sourceFingerprint(files),files.size,goalDraft,scripts.first,scripts.second,
-                oldNotes,previous?.phase?.title.orEmpty(),previousStatus)
-            exact.validate()
+                oldNotes,previous?.phase?.title.orEmpty(),previousStatus,checkpoint,if(checkpoint.isBlank())0 else run.parallel)
+            exact.validate();exact.validateProposals(files)
             check(gate.review("Share development session with intended peer?",
                 "Private address "+address+" · eligible source SHA "+exact.sourceId+" ("+exact.sourceCount+" files).\nGoal:\n"+exact.goal+"\nBuild:\n"+exact.build+"\nTest:\n"+exact.tests+"\nNotes:\n"+exact.notes+
-                    "\nPrior phase: "+exact.phase+"\nNo source files, accounts or credentials. No approvals transferred.","Create one-time handoff"))
+                    "\nPrior phase: "+exact.phase+(if(checkpoint.isBlank())"\nNo source files." else "\nIncludes validated pre-commit proposal contents and assignment graph: "+requireNotNull(exact.portableMission()).staged.keys.joinToString())+"\nNo accounts, credentials or approvals transferred.","Create one-time handoff"))
             val server=withContext(Dispatchers.IO){ProjectTransferServer(address)}
             try{
                 val payload=sealDevelopmentHandoff(server.invite,exact)
@@ -84,6 +92,32 @@ internal fun Bench.developmentHandoffPanel(){
             require(ChatTool.READ in enabled())
             matched=exact.matches(withContext(Dispatchers.IO){projectSources(storage)})
             if(matched==true)"Eligible source fingerprint matches." else "Project does not match this handoff."
+        }
+        val portable=exact.portableMission()
+        if(portable!=null){
+            Note("Portable checkpoint · "+portable.phase.title+" · "+portable.validatedWorkers.size+" validated worker assignments · "+portable.calls+" prior model calls. Prior verification is never inherited. Review every plan and proposal below; receiving settings and provider approvals remain local.")
+            SelectionContainer{Text(portable.plan+"\n"+portable.staged.entries.joinToString("\n\n"){(path,content)->path+"\n"+content})}
+            operatingTask(AstraSystem.CLOUD,"Review and stage exact worker checkpoint",matched==true){
+                require(ChatTool.READ in enabled())
+                check(!dirty() && !pending && mission==null)
+                require(run.route.cli==null && run.route.web==null && run.ai.isConfigured(run.route.provider)){"Select a configured local API model first."}
+                require(!run.prefs.getBoolean("chat-plan-${run.workspace}",false))
+                require(AgentBudgetConfig.from(run.benchSettings)==null && dynamicTeamForSettings(run.benchSettings)==null){"Local team or per-agent accounting incompatible. Use the draft continuation instead."}
+                require(run.parallel==exact.slots && run.commandLimit>=portable.commands && run.tokenLimit>=portable.tokens){"Match the checkpoint's "+exact.slots+" parallel slots and sufficient remaining command/token limits."}
+                if(portable.spec.consensusReview)require(run.eligibleConsensusReviewers(portable.authorRoutes+reviewerRouteKey(run.route.id,run.route.model)).size==2){"Configure two independent local reviewers."}
+                val files=withContext(Dispatchers.IO){projectSources(storage)}
+                exact.validateProposals(files)
+                require(withContext(Dispatchers.IO){portable.staged.keys.all{it in files || !storage.exists(it)}}){"A proposal would replace a protected source."}
+                check(gate.review("Stage portable worker checkpoint?","Goal: "+portable.request+"\nAcceptance criteria: "+portable.spec.criteria+"\nValidated proposals: "+portable.staged.keys.joinToString()+"\n"+portable.calls+" prior requests, "+portable.commands+" commands and ~"+portable.tokens+" estimated tokens carry forward. The local selected model is "+run.route.label+" / "+run.route.modelLabel+". No files edited and no request sent. Resume separately with normal tool and destination reviews, new build/test verification and no inherited approvals. The source history checkpoint is replaced with the matching current baseline.","Stage reviewed checkpoint"))
+                check(exact.matches(withContext(Dispatchers.IO){projectSources(storage)}))
+                run.checkpoint()
+                val rebound=portable.copy(identity=run.missionIdentity(portable.spec.consensusReview,false,portable.spec.capabilityRouter))
+                withContext(Dispatchers.IO){run.records.save("mission",rebound.snapshot())}
+                run.mission=rebound;run.missionVerifiedAt=null;run.missionSpec=rebound.spec
+                goal=rebound.request;build=rebound.build;tests=rebound.tests;notes=exact.notes
+                received=null;matched=null
+                "Worker checkpoint staged, no source changed or provider request sent. Open Mission and resume after reviewing local configuration."
+            }
         }
         operatingTask(AstraSystem.CLOUD,"Review and stage continuation",matched==true){
             require(ChatTool.READ in enabled())
