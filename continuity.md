@@ -597,7 +597,7 @@ The additional requested work is tracked independently of the original 60 items 
 | 84 | Agent Skill Discovery | Partial | Selected workspace skills catalog and capability registry enforce availability; no automatic task-to-skill ranking. |
 | 85 | Cross-Device Agents | Open | Configured remote build worker is not a remote agent transport with device identity and delegated tool scope. |
 | 86 | Agent Performance Ranking | Partial | Benchmarks and WorkerResult actual outcomes/duration are recorded; no durable evidence-only ranking across tasks. |
-| 87 | Agent Simulation | Partial | Workflow graph previews dependencies and manual approval steps; no dry-run operation simulator across tool schemas. |
+| 87 | Agent Simulation | Implemented | Agents → Workflow editor → Simulate workflow runs a pure dry-run over actual validated draft recipes, selected skills, current tool permissions, Plan mode and review prerequisites. Optionally hypothesize one failed step to see dependent blocks and independent eligibility. No tool execution, approvals, model calls, charges or state changes. |
 | 88 | Human Intervention Queue | Partial | ToolGate, recovery cards and pending source review surface decisions; no durable multi-workflow intervention queue. |
 | 89 | Agent Budget Controller | Partial | Mission token/command/time limits and comparison concurrency work; per-agent monetary budget and global queue accounting remain. |
 | 90 | Continuous Integration Agents | Open | Local build diagnostics and repair exist; no authorized repository CI event ingestion and unattended investigation. |

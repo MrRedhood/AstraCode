@@ -92,6 +92,8 @@ internal fun Bench.agentPage() {
             var nodes by remember { mutableStateOf(emptyList<FlowNode>()) }
             var after by remember { mutableStateOf(setOf<Int>()) }
             var flowFeedback by remember { mutableStateOf("") }
+            var simulateFailure by remember(nodes) { mutableStateOf<Int?>(null) }
+            var simulation by remember(nodes) { mutableStateOf("") }
             fun editGraph(change: () -> List<FlowNode>) {
                 runCatching { validateWorkflow(change()) }.onSuccess {
                     nodes = it
@@ -150,6 +152,23 @@ internal fun Bench.agentPage() {
                 require(saved.size<24 || get("flowName") in saved)
                 configureBench(mapOf("flow."+get("flowName") to flowText(nodes)))
                 "Workflow saved"
+            }
+            if (nodes.isNotEmpty()) {
+                Note("Dry run: inspect permissions and dependencies without executing. Optionally model one failed step.")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    FilterChip(simulateFailure == null,{ simulateFailure = null; simulation = "" },{ Text("No assumed failure") })
+                    nodes.indices.forEach { i ->
+                        FilterChip(simulateFailure == i+1,{ simulateFailure = i+1; simulation = "" },{ Text("Fail step ${i+1}") })
+                    }
+                }
+                button("Simulate workflow") {
+                    simulation = runCatching {
+                        simulateWorkflow(nodes,library.agents,library.agents.filter { library.automatic(it) }.map { it.name }.toSet(),
+                            run.enabled(),run.permissions,run.shelf.skills,run.prefs.getBoolean("chat-plan-${run.workspace}",false),
+                            run.route.cli == null && run.route.web == null,simulateFailure).report()
+                    }.getOrElse { "Workflow simulation unavailable." }
+                }
+                if (simulation.isNotBlank()) Text(simulation)
             }
             task("Run workflow",nodes.isNotEmpty()) { executeFlow(nodes) }
         }

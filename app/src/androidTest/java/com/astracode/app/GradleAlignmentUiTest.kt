@@ -22,6 +22,38 @@ import java.util.UUID
 class GradleAlignmentUiTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun actualIntegrityWatchReportsChangedFileAndStaysQuietWhenResultUnchanged() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "integrity-watch-fixture").toFile()
+        val file = root.resolve("Important.kt").apply { writeText("val value = 1") }
+        try {
+            FileManagementSystem(root.toPath()).use { storage ->
+                val id = UUID.randomUUID().toString()
+                val run = DevelopmentRun(context,id,storage,context.getSharedPreferences("integrity-fixture",Context.MODE_PRIVATE),
+                    ExtensionShelf(context,id),Mutex()).apply { loaded = true }
+                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Main) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        run.records.save("important-file-baseline",makeIntegrityBaseline(listOf("Important.kt")) { projectText(storage,it) })
+                    }
+                    run.configureBench(mapOf("integrityWatch" to "on"))
+                    run.checkIntegrityWatch(60_000L)
+                    assertEquals("All 1 recorded fingerprints unchanged.",run.benchSettings["integrityWatchResult"])
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { file.writeText("val value = 2") }
+                    run.checkIntegrityWatch(120_000L)
+                    assertEquals("Important.kt · Changed",run.benchSettings["integrityWatchResult"])
+                    val previous = run.events.size
+                    run.checkIntegrityWatch(180_000L)
+                    assertEquals(previous,run.events.size)
+                    assertEquals("180000",run.benchSettings["integrityWatchTime"])
+                    run.configureBench(mapOf("integrityWatch" to "off"))
+                    run.checkIntegrityWatch(240_000L)
+                    assertEquals("180000",run.benchSettings["integrityWatchTime"])
+                    assertEquals("val value = 2",file.readText())
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun credentialScanReadsPrivateWorkspaceButDisplaysOnlyPathAndMatchCount() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "secret-scan-ui").toFile()
