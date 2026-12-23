@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun ProjectDesignSystemEditor(run:DevelopmentRun,owner:CoroutineScope) {
     var open by rememberSaveable(run.workspace) { mutableStateOf(false) }
-    val defaults=remember { DesignPalette() }
+    val defaults=remember { ProjectThemePalette() }
     var primary by rememberSaveable(run.workspace) { mutableStateOf(defaults.primary) }
     var onPrimary by rememberSaveable(run.workspace) { mutableStateOf(defaults.onPrimary) }
     var bg by rememberSaveable(run.workspace) { mutableStateOf(defaults.background) }
@@ -50,7 +50,7 @@ internal fun ProjectDesignSystemEditor(run:DevelopmentRun,owner:CoroutineScope) 
     number("Spacing dp / px",spacing,4..32){spacing=it}
     number("Body sp / base px",body,12..22){body=it;heading=maxOf(heading,body)}
     number("Heading sp / base px",heading,maxOf(body,20)..40){heading=it}
-    val p=runCatching { DesignPalette(primary,onPrimary,bg,onBg,radius,spacing,body,heading) }.getOrNull()
+    val p=runCatching { ProjectThemePalette(primary,onPrimary,bg,onBg,radius,spacing,body,heading) }.getOrNull()
     if(p==null)Note("Use four six-digit hexadecimal colors.")
     p?.let { palette ->
         fun color(hex:String)=Color(0xFF000000L or hex.substring(1).toLong(16))

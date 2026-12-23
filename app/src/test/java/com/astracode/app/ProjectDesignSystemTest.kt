@@ -7,15 +7,15 @@ class ProjectDesignSystemTest {
     @Test fun wcagContrastMathAndExportGuard() {
         assertEquals(21.0,designContrast("#000000","#FFFFFF"),.00001)
         assertEquals(1.0,designContrast("#888888","#888888"),.00001)
-        assertTrue(DesignPalette().acceptable())
-        val bad=DesignPalette(primary="#CCCCCC",onPrimary="#FFFFFF")
+        assertTrue(ProjectThemePalette().acceptable())
+        val bad=ProjectThemePalette(primary="#CCCCCC",onPrimary="#FFFFFF")
         assertFalse(bad.acceptable())
         assertTrue(runCatching { bad.webDesignSystem() }.isFailure)
         assertTrue(runCatching { bad.composeDesignSystem("com.example.app") }.isFailure)
-        assertTrue(runCatching { DesignPalette(primary="#123;{}") }.isFailure)
+        assertTrue(runCatching { ProjectThemePalette(primary="#123;{}") }.isFailure)
     }
     @Test fun reusableTokensAndComponentSourceReflectSelectedValues() {
-        val p=DesignPalette("#000000","#FFFFFF","#FFFFFF","#000000",18,20,18,32)
+        val p=ProjectThemePalette("#000000","#FFFFFF","#FFFFFF","#000000",18,20,18,32)
         val css=p.webDesignSystem()
         assertTrue(css.contains("--astra-radius: 18px"))
         assertTrue(css.contains("--astra-body: 1.125rem"))

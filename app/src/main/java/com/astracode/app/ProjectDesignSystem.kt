@@ -2,7 +2,7 @@ package com.astracode.app
 
 import kotlin.math.pow
 
-internal data class DesignPalette(
+internal data class ProjectThemePalette(
     val primary:String="#315DA8",val onPrimary:String="#FFFFFF",
     val background:String="#F7F8FC",val onBackground:String="#172030",
     val corner:Int=12,val padding:Int=16,val body:Int=16,val heading:Int=24
@@ -28,7 +28,7 @@ internal fun designContrast(first:String,second:String):Double {
     return (maxOf(x,y)+.05)/(minOf(x,y)+.05)
 }
 
-internal fun DesignPalette.webDesignSystem():String {
+internal fun ProjectThemePalette.webDesignSystem():String {
     require(acceptable()) { "Text color contrast must be at least 4.5:1." }
     return """
 :root {
@@ -50,7 +50,7 @@ internal fun DesignPalette.webDesignSystem():String {
 internal fun validDesignPackage(name:String)=name.length<=120 && name.split('.').size>=2 &&
     name.split('.').all { it.matches(Regex("[a-z][a-z0-9_]*")) && it !in setOf("as","break","class","continue","do","else","false","for","fun","if","in","interface","is","null","object","package","return","super","this","throw","true","try","typealias","typeof","val","var","when","while") }
 
-internal fun DesignPalette.composeDesignSystem(packageName:String):String {
+internal fun ProjectThemePalette.composeDesignSystem(packageName:String):String {
     require(acceptable()) { "Text color contrast must be at least 4.5:1." }
     require(validDesignPackage(packageName))
     return """
