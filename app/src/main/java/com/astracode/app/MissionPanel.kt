@@ -36,6 +36,11 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         }
     }
     SectionHeading("Mission")
+    var allocation by remember(run.workspace){mutableStateOf<AgentResourceAllocation?>(null)}
+    LaunchedEffect(run.workspace,run.parallel,run.active){
+        allocation=withContext(Dispatchers.IO){runCatching{adaptiveAgentAllocation(run.parallel.coerceIn(1,4),observeAgentResources(run.app))}.getOrNull()}
+    }
+    allocation?.let{Note("Resource scheduler · up to "+it.concurrent+" of "+run.parallel+" configured concurrent workers · "+it.reason+". Reassessed per dependency wave; Android OS resources are not exclusively reserved.")}
     if (state != null) {
         val verified = missionCompletionVerified(state)
         val label = missionPanelLabel(state,run.missionRunning)

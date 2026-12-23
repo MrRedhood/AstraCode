@@ -24,7 +24,7 @@ internal fun Bench.agentPage() {
     val library = run.shelf.library
     val context = run.app
     var tab by remember { mutableStateOf("Workflow") }
-    choices(listOf("Workflow","Marketplace","Skill discovery","Interventions","Debate","Benchmarks","Memory","Timeline","Rankings","Custom tools","Plugin packages","Plugin marketplace","MCP","Local MCP server","CI monitor","Webhooks","ACP","Peer agents","Collab draft"),tab) { tab=it }
+    choices(listOf("Workflow","Marketplace","Skill discovery","Interventions","Debate","Benchmarks","Memory","Timeline","Rankings","Custom tools","Plugin packages","Plugin marketplace","MCP","Local MCP server","CI monitor","Webhooks","ACP","Peer agents","Collab draft","Budget","Isolated worktrees"),tab) { tab=it }
     when (tab) {
         "Marketplace" -> {
             SectionHeading("Agent marketplace")
@@ -315,6 +315,8 @@ internal fun Bench.agentPage() {
         "CI monitor" -> ciMonitorPage()
         "Webhooks" -> webhookEnginePage()
         "ACP" -> acpPage()
+        "Isolated worktrees" -> isolatedAgentsPage()
+        "Budget" -> agentBudgetPage()
         "Peer agents" -> peerAgentsPage()
         "Collab draft" -> collaborationPage()
         "Plugin marketplace" -> pluginMarketplacePage()

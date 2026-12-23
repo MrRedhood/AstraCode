@@ -10,7 +10,8 @@ internal fun DevelopmentRun.missionIdentity(consensus:Boolean=false,failover:Boo
     enabled().map { it.name }.sorted().joinToString(),shelf.skills.map { it.id + contentId(it.skill.orEmpty().toByteArray()) }.sorted().joinToString(),
     retries,parallel,commandLimit,tokenLimit,minutes,autoRoute,rollbackOnFailure,lowPower,
     if (autoRoute || consensus || failover || capabilityRouter) configuredWorkers(prefs).joinToString() else ""
-).let{ fields -> if(benchSettings["knowledgeShare"]=="on")fields+"knowledgeShare:on" else fields }.joinToString("\n").toByteArray())
+).let{ fields -> if(benchSettings["knowledgeShare"]=="on")fields+"knowledgeShare:on" else fields }
+    .let{fields->AgentBudgetConfig.from(benchSettings)?.let{fields+("agentBudget:"+it.identity())} ?:fields}.joinToString("\n").toByteArray())
 
 internal suspend fun DevelopmentRun.saveMission(next: MissionState, line: String = "") {
     val proof = if (line.isEmpty()) next.evidence else (next.evidence + cleaned(line).take(900)).takeLast(48)
@@ -106,6 +107,15 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
             }
         } else null
         val initial = prior ?: MissionState(spec,request,identity,build = build,tests = tests)
+        val agentConfig=AgentBudgetConfig.from(benchSettings)
+        if(agentConfig!=null){
+            require(route.cli==null && route.web==null){"Per-agent budget controller requires a supported API route."}
+            if(agentConfig.estimatedCostMicros>0)require(spec.capabilityRouter){"Enable verified capability routing with known pricing metadata for spending limits."}
+            check(gate.review("Apply mission agent budget?",agentConfig.requests.toString()+" requests and "+agentConfig.tokens+" conservative reserved text envelope per worker/role; worker deadline "+agentConfig.seconds+" seconds. "+
+                (if(agentConfig.estimatedCostMicros>0)"Total estimated maximum-scale USD "+java.lang.String.format(java.util.Locale.ROOT,"%.6f",agentConfig.estimatedCostMicros/1_000_000.0)+". Unknown price stops requests. Provider actual charges may differ." else "No optional monetary estimate limit.")+
+                "\nExisting global request/token/command/time limits remain. Time-capped workers run serially for cancellation isolation; receipts persist across resume.","Apply budget"))
+            prepareAgentBudget(contentId((identity+"\u0000"+request).toByteArray()),resume,agentConfig)
+        }
         if (spec.target == GoalTarget.CUSTOM) require(listOf(initial.build,initial.tests).all { it.isNotBlank() && cleaned(it) == it })
         saveMission(initial.copy(running = true),if (resume) "Resumed · " + initial.phase.title else "Mission started · " + spec.target.title)
         if(spec.allowFailover) {
@@ -158,6 +168,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         activeReasoningPlan=null
         missionAuthorRoutes.clear()
         clearMissionFallback()
+        clearAgentBudget()
         agentLedger.finishMission()
     }
 }
