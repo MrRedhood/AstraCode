@@ -43,11 +43,27 @@ class CrossDeviceSyncTest{
             assertTrue(runCatching{CrossDeviceSyncPacket("demo",syncHashes(current),current+("settings:permissions" to "Full access")).validate()}.isFailure)
         }finally{payload.fill(0);client.destroy();server.invite.destroy();server.close();executor.shutdownNow()}
     }
+    // Produce a standards-valid RGB PNG using only Android/JVM portable APIs.
+    // The two colors yield distinct actual image payloads and CRC-checked chunks.
     private fun png(color:Int):String{
-        val image=java.awt.image.BufferedImage(3,3,java.awt.image.BufferedImage.TYPE_INT_RGB)
-        for(y in 0..2)for(x in 0..2)image.setRGB(x,y,color)
-        val out=java.io.ByteArrayOutputStream();javax.imageio.ImageIO.write(image,"png",out)
-        return java.util.Base64.getEncoder().encodeToString(out.toByteArray())
+        val bytes=java.io.ByteArrayOutputStream()
+        val out=java.io.DataOutputStream(bytes)
+        out.write(byteArrayOf(0x89.toByte(),0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a))
+        fun chunk(type:String,data:ByteArray){
+            val name=type.toByteArray(Charsets.US_ASCII)
+            val crc=java.util.zip.CRC32().apply{update(name);update(data)}
+            out.writeInt(data.size);out.write(name);out.write(data);out.writeInt(crc.value.toInt())
+        }
+        val header=java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(header).use{h->h.writeInt(3);h.writeInt(3);h.writeByte(8);h.writeByte(2);h.writeByte(0);h.writeByte(0);h.writeByte(0)}
+        chunk("IHDR",header.toByteArray())
+        val compressed=java.io.ByteArrayOutputStream()
+        java.util.zip.DeflaterOutputStream(compressed).use{z->
+            repeat(3){z.write(0);repeat(3){z.write((color ushr 16) and 255);z.write((color ushr 8) and 255);z.write(color and 255)}}
+        }
+        chunk("IDAT",compressed.toByteArray());chunk("IEND",byteArrayOf())
+        out.flush()
+        return java.util.Base64.getEncoder().encodeToString(bytes.toByteArray())
     }
     @Test fun binaryReconciliationRequiresExplicitAbsenceAndPreservesLocalAsset(){
         val key="asset:assets/logo.png";val original=png(0xff0000);val changed=png(0x00ff00)
