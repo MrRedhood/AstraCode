@@ -40,6 +40,7 @@ import com.astracode.connectors.AiConversationStore
 import com.astracode.connectors.WorkspaceAiAssistant
 import com.astracode.ui.theme.AstraCodeTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -308,6 +309,9 @@ class AiChatScreenUiTest {
             composeRule.waitUntil(5_000) {
                 composeRule.onAllNodesWithText("Done").fetchSemanticsNodes().isNotEmpty()
             }
+            val savedTask=store.loadWorkspaceTasks(workspace).single()
+            assertEquals("Branch at this answer",savedTask.body)
+            assertFalse(savedTask.completed)
             composeRule.onNodeWithText("Done").performClick()
             composeRule.waitUntil(5_000) {
                 composeRule.onAllNodesWithText("Reopen").fetchSemanticsNodes().isNotEmpty()

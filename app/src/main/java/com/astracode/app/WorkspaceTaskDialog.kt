@@ -28,17 +28,21 @@ internal fun WorkspaceTaskDialog(
     revision: Int,
     onDismiss: () -> Unit,
     onDraft: (String) -> Unit,
+    initialTask:AiWorkspaceTask?=null,
 ) {
     val scope = rememberCoroutineScope()
-    var tasks by remember(workspaceId) { mutableStateOf<List<AiWorkspaceTask>?>(null) }
+    var tasks by remember(workspaceId) { mutableStateOf<List<AiWorkspaceTask>?>(initialTask?.let{listOf(it)}) }
     var failure by remember(workspaceId) { mutableStateOf(false) }
     var saving by remember(workspaceId) { mutableStateOf(false) }
     var confirm by remember(workspaceId) { mutableStateOf<AiWorkspaceTask?>(null) }
     suspend fun refresh() {
         tasks = withContext(Dispatchers.IO) { store.loadWorkspaceTasks(workspaceId) }
     }
-    LaunchedEffect(workspaceId, revision) {
-        try { refresh() }
+    LaunchedEffect(workspaceId, revision,initialTask?.id) {
+        // A seed was returned only after the insert transaction committed. Show it while
+        // refreshing every saved task from the authoritative database.
+        initialTask?.let{saved->if(tasks.orEmpty().none{it.id==saved.id})tasks=listOf(saved)+tasks.orEmpty()}
+        try { refresh();failure=false }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { failure = true }
     }

@@ -362,6 +362,7 @@ internal fun AiChatScreen(
     val aiRuleMemory = remember(context,activeWorkspaceId) { ProjectAiRuleMemory(context,activeWorkspaceId) }
     var showAiRules by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showWorkspaceTasks by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var newlySavedTask by remember(activeWorkspaceId) { mutableStateOf<com.astracode.connectors.AiWorkspaceTask?>(null) }
     var taskRevision by remember(activeWorkspaceId) { mutableStateOf(0) }
     val memory = remember(activeWorkspaceId, currentThread?.id) { currentThread?.let { ThreadMemory(it.id) } }
     var messages by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationMessage>()) }
@@ -1264,6 +1265,7 @@ internal fun AiChatScreen(
                                     val task = withContext(Dispatchers.IO) {
                                         conversationStore.saveWorkspaceTask(activeWorkspaceId, message.content)
                                     }
+                                    newlySavedTask=task
                                     taskRevision++
                                     showWorkspaceTasks = true
                                     if (message.content.length > task.body.length && message.content.length > 6_000)
@@ -1615,11 +1617,13 @@ internal fun AiChatScreen(
         workspaceId = activeWorkspaceId,
         store = conversationStore,
         revision = taskRevision,
-        onDismiss = { showWorkspaceTasks = false },
+        initialTask=newlySavedTask,
+        onDismiss = { showWorkspaceTasks = false;newlySavedTask=null },
         onDraft = { task ->
             if (!isSending && !opening) {
                 updateDraft(if (draft.isBlank()) task else "$draft\n\n$task")
                 showWorkspaceTasks = false
+                newlySavedTask=null
             }
         },
     )
