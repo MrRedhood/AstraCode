@@ -207,6 +207,7 @@ internal fun VisualStudio(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         }
     }
     LayoutDesigner(run,owner) { path=it }
+    MotionTimelineEditor(run,owner)
     SectionHeading("Layout preview")
     OutlinedTextField(path,{ path = it },singleLine = true,label = { Text("Layout or source path") },enabled = !run.active)
     Note("Preview common Compose and XML components from saved code. Tap a view to inspect it. This approximation skips logic and resource resolution. Use Preview for web pages.")
