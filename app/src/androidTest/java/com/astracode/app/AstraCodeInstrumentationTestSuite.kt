@@ -39,5 +39,7 @@ import org.junit.runners.Suite
     McpToolScopeUiTest::class,
     ComponentCanvasUiTest::class,
     DatabaseMigrationUiTest::class,
+    ProjectTransferUiTest::class,
+    ProductionTaskUiTest::class,
 )
 class AstraCodeInstrumentationTestSuite

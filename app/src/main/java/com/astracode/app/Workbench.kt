@@ -260,16 +260,24 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
     choices(DevProfile.entries.map { it.title },profile.title) { title -> loadProfile(DevProfile.entries.first { it.title==title }) }
     Note(profile.tools+" · "+profile.roles)
     task("Detect and select available runtime") {
-        val candidates = withContext(Dispatchers.IO) { detectRuntimeCandidates(projectSources(storage)) }
-        val candidate = candidates.singleOrNull()
-        if (candidate == null) runtimeSelectionReport(candidates,emptySet()) else {
-            val paths = keys.take(5).associateWith { cfg[candidate.profile.name+"."+it].orEmpty() }
-            val result = command(envScript(paths)+RUNTIME_PRESENCE_PROBE)
-            check(result.ok) { "Runtime probe did not complete." }
-            val present = runtimePresence(result.text)
-            val selected = selectedRuntime(candidates,present)
-            if (selected != null) loadProfile(selected.profile)
-            runtimeSelectionReport(candidates,present) + if (selected == null) "" else "\nSelected draft: " + selected.profile.title + ". Review commands and apply profile explicitly."
+        val files=withContext(Dispatchers.IO){projectSources(storage)}
+        val candidates=detectRuntimeCandidates(files)
+        val candidate=candidates.singleOrNull()
+        if(candidate==null)runtimeSelectionReport(candidates,emptySet()) else {
+            val requirements=runtimeRequirements(candidate,files)
+            val paths=keys.take(5).associateWith { cfg[candidate.profile.name+"."+it].orEmpty() }
+            val result=command(envScript(paths)+runtimeVersionProbe(requirements),privateOutput=true)
+            check(result.ok) { "Runtime version probe did not complete." }
+            val observed=observedRuntimeVersions(result.text)
+            val compatibility=assessRuntime(requirements,observed)
+            if(compatibility.compatible)loadProfile(candidate.profile)
+            buildString {
+                appendLine(candidate.profile.title+" · "+candidate.evidence)
+                appendLine("Observed: "+observed.versions.toSortedMap().entries.joinToString{it.key+" "+it.value})
+                compatibility.details.forEach{appendLine(it)}
+                appendLine(if(compatibility.compatible)"Compatible profile draft selected. Review commands and apply explicitly." else "Manual selection required; no draft switched.")
+                appendLine("No tool installed or build performed.")
+            }
         }
     }
     Note("Apply sets commands, adds matching skills and enables configured worker routing with approval. Set up team roles in Agents. Android, Node and Python missions use their own check commands.")
@@ -319,6 +327,10 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         "Created ${profile.title} starter"
     }
     task("Check installed versions") { command(envScript(data)+VERSION_CHECK).text }
+    runtimeRecipePanel(profile) { recipe ->
+        loadProfile(recipe.profile)
+        set("compile",recipe.compile);set("verify",recipe.verify);set("output",recipe.output)
+    }
     button("Open Develop") { open(StudioPage.AUTO) }
     SectionHeading("Reproducible builds")
     Note("Record source, dependency, toolchain and artifact hashes. Reproduction checks inputs before running and compares the new output. A qualified build must write a fresh output file.")

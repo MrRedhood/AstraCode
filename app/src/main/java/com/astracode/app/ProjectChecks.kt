@@ -91,6 +91,7 @@ internal fun ProjectChecks(run: DevelopmentRun, owner: CoroutineScope) {
         OutlinedButton({ run.launch(owner,title,block) },enabled = idle) { Text(title) }
     }
     ProjectBackupControls(run,owner)
+    ProjectTransferPanel(run,owner)
     LicensePolicyPanel(run,owner)
     ProjectFlagPanel(run,owner)
     EnvironmentProfilePanel(run,owner)

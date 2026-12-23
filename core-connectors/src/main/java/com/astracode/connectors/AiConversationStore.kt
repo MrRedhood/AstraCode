@@ -196,6 +196,32 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /** Stable external issue identity; preserves existing task text/completion and avoids duplicate imports. */
+    fun saveExternalWorkspaceTask(workspaceId:String, externalKey:String, content:String): Pair<AiWorkspaceTask,Boolean> {
+        validateWorkspaceId(workspaceId)
+        require(externalKey.matches(Regex("[a-f0-9]{64}")))
+        val body=AiSecretRedactor.redact(content).content.trim().take(6000)
+        require(body.isNotBlank())
+        val digest=java.security.MessageDigest.getInstance("SHA-256").digest((workspaceId+"\u0000"+externalKey).toByteArray())
+            .joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
+        val id="external-"+digest
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            val prior=db.query("chat_workspace_tasks",arrayOf("body","completed"),"workspace_id=? AND id=?",arrayOf(workspaceId,id),null,null,null)
+                .use{cursor->if(cursor.moveToFirst())AiWorkspaceTask(id,cursor.getString(0),cursor.getInt(1)!=0) else null}
+            if(prior!=null){db.setTransactionSuccessful();return prior to false}
+            val count=db.rawQuery("SELECT COUNT(*) FROM chat_workspace_tasks WHERE workspace_id=?",arrayOf(workspaceId))
+                .use{cursor->cursor.moveToFirst();cursor.getInt(0)}
+            require(count<100){"Remove a task before saving another"}
+            db.insertOrThrow("chat_workspace_tasks",null,ContentValues().apply{
+                put("id",id);put("workspace_id",workspaceId);put("body",body);put("updated_at",System.currentTimeMillis())
+            })
+            db.setTransactionSuccessful()
+            return AiWorkspaceTask(id,body,false) to true
+        }finally{db.endTransaction()}
+    }
+
     fun loadWorkspaceTasks(workspaceId: String): List<AiWorkspaceTask> {
         validateWorkspaceId(workspaceId)
         return readableDatabase.query("chat_workspace_tasks", arrayOf("id", "body", "completed"),

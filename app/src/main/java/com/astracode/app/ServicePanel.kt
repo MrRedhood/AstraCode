@@ -22,9 +22,10 @@ import org.json.JSONArray
 @Composable
 internal fun Bench.servicesPage() {
     var tab by remember { mutableStateOf("Backend") }
-    choices(listOf("Backend","Firebase","Supabase","API workflow","API explorer","SQLite migrations"),tab) { tab=it; report=""; set("apiKey",""); set("pass",""); set("bearer","") }
+    choices(listOf("Backend","Firebase","Supabase","API workflow","API explorer","SQLite migrations","Production feedback"),tab) { tab=it; report=""; set("apiKey",""); set("pass",""); set("bearer","") }
     when(tab) {
         "SQLite migrations" -> databaseMigrationPage()
+        "Production feedback" -> productionFeedbackPage()
         "Backend" -> {
             Note("Generate a Flask REST API with SQLite, registration, expiring sessions, private CRUD endpoints, tests and a sample deployment file. Review the included README before deployment.")
             LaunchedEffect(Unit) { set("folder","backend");set("resource","items") }
