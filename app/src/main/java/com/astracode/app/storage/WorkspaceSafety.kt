@@ -103,11 +103,12 @@ internal object WorkspaceSafety {
         WorkspaceTrashRecord(id, original, timestamp)
     }.getOrNull()
 
-    fun moveToTrash(storage: WorkspaceStorage, path: String, nowMillis: Long = System.currentTimeMillis()): WorkspaceTrashRecord =
+    fun moveToTrash(storage: WorkspaceStorage, path: String, nowMillis: Long = System.currentTimeMillis(), expectedBytes:ByteArray?=null): WorkspaceTrashRecord =
         withPathLocks(storage, listOf(path)) {
             val normalized = validatePath(path)
             val item = entry(storage, normalized) ?: throw IOException("Selected item no longer exists: $normalized")
             if (item.type != FileEntryType.FILE && item.type != FileEntryType.DIRECTORY) throw IOException("This item type cannot be moved to Trash.")
+            if(expectedBytes!=null)require(item.type==FileEntryType.FILE && item.sizeBytes==expectedBytes.size.toLong() && storage.readBytes(normalized).contentEquals(expectedBytes)){"File changed since review; nothing moved to Trash."}
             ensureDirectory(storage, "$TRASH_DIRECTORY/items")
             val id = "$nowMillis-${UUID.randomUUID()}"
             val recordDir = "$TRASH_DIRECTORY/items/$id"

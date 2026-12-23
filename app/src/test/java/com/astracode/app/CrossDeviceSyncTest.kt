@@ -43,4 +43,52 @@ class CrossDeviceSyncTest{
             assertTrue(runCatching{CrossDeviceSyncPacket("demo",syncHashes(current),current+("settings:permissions" to "Full access")).validate()}.isFailure)
         }finally{payload.fill(0);client.destroy();server.invite.destroy();server.close();executor.shutdownNow()}
     }
+    private fun png(color:Int):String{
+        val image=java.awt.image.BufferedImage(3,3,java.awt.image.BufferedImage.TYPE_INT_RGB)
+        for(y in 0..2)for(x in 0..2)image.setRGB(x,y,color)
+        val out=java.io.ByteArrayOutputStream();javax.imageio.ImageIO.write(image,"png",out)
+        return java.util.Base64.getEncoder().encodeToString(out.toByteArray())
+    }
+    @Test fun binaryReconciliationRequiresExplicitAbsenceAndPreservesLocalAsset(){
+        val key="asset:assets/logo.png";val original=png(0xff0000);val changed=png(0x00ff00)
+        val initial=meta()+mapOf(key to original)
+        val base=syncHashes(initial)
+        val omitted=CrossDeviceSyncPacket("demo",base,meta(),true)
+        assertEquals(SyncDecision.KEEP_LOCAL,crossDeviceSyncDiff(initial,base,omitted).single{it.key==key}.decision)
+        val deleted=omitted.copy(removedAssets=setOf(key))
+        assertEquals(SyncDecision.TAKE_REMOTE,crossDeviceSyncDiff(initial,base,deleted).single{it.key==key}.decision)
+        assertEquals(SyncDecision.CONFLICT,crossDeviceSyncDiff(initial+mapOf(key to changed),base,deleted).single{it.key==key}.decision)
+        val exact=CrossDeviceSyncPacket("demo",base,meta()+mapOf(key to changed),true)
+        assertEquals(exact,CrossDeviceSyncPacket.decode(exact.encode()))
+        assertEquals(SyncDecision.TAKE_REMOTE,crossDeviceSyncDiff(initial,base,exact).single{it.key==key}.decision)
+        val legacy=CrossDeviceSyncPacket("demo",syncHashes(meta()),meta())
+        assertTrue(crossDeviceSyncDiff(initial,base,legacy).none{it.key==key})
+        assertTrue(runCatching{exact.copy(current=meta()+mapOf(key to "YQ==")).validate()}.isFailure)
+        assertTrue(runCatching{exact.copy(assetsIncluded=false).validate()}.isFailure)
+    }
+    @Test fun binaryAssetWriteUndoAndExactTrashGuard(){
+        val folder=java.nio.file.Files.createTempDirectory("sync-assets")
+        val path="assets/logo.png";val red=png(0xff0000);val green=png(0x00ff00)
+        try{
+            com.astracode.filesystem.FileManagementSystem(folder).use{storage->
+                storage.writeBytes(path,syncAssetBytes(path,red))
+                val change=SyncAssetJournal(path,red,green)
+                assertEquals(change,SyncAssetJournal.restore(change.encode()))
+                applySyncAsset(storage,change)
+                assertArrayEquals(syncAssetBytes(path,green),storage.readBytes(path))
+                applySyncAsset(storage,change,true)
+                assertArrayEquals(syncAssetBytes(path,red),storage.readBytes(path))
+                val remove=SyncAssetJournal(path,red,null)
+                storage.writeBytes(path,syncAssetBytes(path,green))
+                assertTrue(runCatching{applySyncAsset(storage,remove)}.isFailure)
+                assertArrayEquals(syncAssetBytes(path,green),storage.readBytes(path))
+                storage.writeBytes(path,syncAssetBytes(path,red))
+                applySyncAsset(storage,remove)
+                assertFalse(storage.exists(path))
+                assertTrue(com.astracode.app.storage.WorkspaceSafety.listTrash(storage).any{it.originalPath==path})
+                applySyncAsset(storage,remove,true)
+                assertArrayEquals(syncAssetBytes(path,red),storage.readBytes(path))
+            }
+        }finally{folder.toFile().deleteRecursively()}
+    }
 }

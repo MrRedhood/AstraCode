@@ -17,31 +17,43 @@ private val syncMetaLimits=mapOf("settings:architecture" to 600,"settings:coding
 internal fun syncPairName(raw:String):String=raw.also{require(it.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,31}")))}
 internal fun syncItemKey(key:String):String{
     if(key in syncMetaLimits)return key
+    if(key.startsWith("asset:")){syncAssetPath(key.removePrefix("asset:"));return key}
     require(key.startsWith("source:") && isAiWorkspaceTextFile(remoteDevPath(key.removePrefix("source:"))))
     return key
 }
 internal fun syncHash(value:String)=cacheDigest(value.byteInputStream())
 internal fun syncHashes(values:Map<String,String>)=values.mapValues{syncHash(it.value)}
 internal fun syncBaselineId(hashes:Map<String,String>)=sourceFingerprint(hashes)
-internal data class CrossDeviceSyncPacket(val pair:String,val base:Map<String,String>,val current:Map<String,String>){
+internal data class CrossDeviceSyncPacket(val pair:String,val base:Map<String,String>,val current:Map<String,String>,val assetsIncluded:Boolean=false,val removedAssets:Set<String> = emptySet()){
     fun validate(){
-        syncPairName(pair);require(base.size in 1..2010 && current.size in 1..2010 && syncMetaLimits.keys.all{it in current})
+        syncPairName(pair);require(base.size in 1..2030 && current.size in 1..2030 && syncMetaLimits.keys.all{it in current})
+        require(assetsIncluded || (base.keys+current.keys).none{it.startsWith("asset:")})
+        require(removedAssets.size<=16 && (assetsIncluded || removedAssets.isEmpty()) && removedAssets.all{it.startsWith("asset:") && it in base && it !in current})
+        require(current.keys.count{it.startsWith("asset:")}<=16 && base.keys.count{it.startsWith("asset:")}<=16)
         base.forEach{(key,hash)->syncItemKey(key);require(hash.matches(Regex("[a-f0-9]{64}")))}
         require(current.values.sumOf{it.toByteArray().size.toLong()}<=2L*1024*1024)
         current.forEach{(key,value)->
-            syncItemKey(key);require(cleaned(value)==value && value.toByteArray().size<=524288)
-            syncMetaLimits[key]?.let{limit->require(value.length<=limit && ExternalInstructionGuard.detect(value).isEmpty())}
+            syncItemKey(key)
+            if(key.startsWith("asset:"))syncAssetBytes(key.removePrefix("asset:"),value)
+            else{
+                require(cleaned(value)==value && value.toByteArray().size<=524288)
+                syncMetaLimits[key]?.let{limit->require(value.length<=limit && ExternalInstructionGuard.detect(value).isEmpty())}
+            }
         }
     }
-    fun encode():ByteArray{validate();return JSONObject().put("format","astra-sync-v1").put("pair",pair).put("base",JSONObject(base)).put("current",JSONObject(current)).toString().toByteArray().also{require(it.size<=4*1024*1024)}}
+    fun encode():ByteArray{validate();return JSONObject().put("format",if(assetsIncluded)"astra-sync-v2" else "astra-sync-v1").put("pair",pair).put("base",JSONObject(base)).put("current",JSONObject(current)).apply{if(assetsIncluded)put("removedAssets",org.json.JSONArray(removedAssets.sorted()))}.toString().toByteArray().also{require(it.size<=4*1024*1024)}}
     companion object{
         fun decode(bytes:ByteArray):CrossDeviceSyncPacket{
             require(bytes.size in 1..4*1024*1024)
             val raw=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
             require(ContractJson(raw,maxChars=4*1024*1024).parse() is Map<*,*>)
-            val doc=JSONObject(raw);require(doc.getString("format")=="astra-sync-v1")
-            fun map(name:String):Map<String,String>{val obj=doc.getJSONObject(name);require(obj.length()<=2010);return obj.keys().asSequence().associateWith(obj::getString)}
-            return CrossDeviceSyncPacket(doc.getString("pair"),map("base"),map("current")).also{it.validate()}
+            val doc=JSONObject(raw);val format=doc.getString("format");require(format in setOf("astra-sync-v1","astra-sync-v2"))
+            val v2=format=="astra-sync-v2"
+            val requiredKeys=setOf("format","pair","base","current")+(if(v2)setOf("removedAssets") else emptySet())
+            require(doc.keys().asSequence().toSet()==requiredKeys)
+            fun map(name:String):Map<String,String>{val obj=doc.getJSONObject(name);require(obj.length()<=2030);return obj.keys().asSequence().associateWith(obj::getString)}
+            val deleted=if(v2){val rows=doc.getJSONArray("removedAssets");require(rows.length()<=16);List(rows.length()){rows.getString(it)}.also{require(it.distinct().size==it.size)}.toSet()}else emptySet()
+            return CrossDeviceSyncPacket(doc.getString("pair"),map("base"),map("current"),v2,deleted).also{it.validate()}
         }
     }
 }
@@ -52,11 +64,13 @@ internal fun crossDeviceSyncDiff(local:Map<String,String>,localBase:Map<String,S
     val current=packet.current
     return (local.keys+current.keys+localBase.keys+packet.base.keys).sorted().mapNotNull{key->
         syncItemKey(key)
+        if(key.startsWith("asset:") && !packet.assetsIncluded)return@mapNotNull null
         val l=local[key];val r=current[key]
         if(l==r)return@mapNotNull null
         val a=localBase[key];val b=packet.base[key]
         val lh=l?.let(::syncHash);val rh=r?.let(::syncHash)
         val decision=when{
+            key.startsWith("asset:") && r==null && key !in packet.removedAssets->SyncDecision.KEEP_LOCAL
             a!=b->SyncDecision.CONFLICT
             rh==b->SyncDecision.KEEP_LOCAL
             lh==a->SyncDecision.TAKE_REMOTE
@@ -86,15 +100,19 @@ internal fun crossSyncInvite(invite:ProjectTransferInvite)=invite.encode().repla
 internal fun parseCrossSyncInvite(raw:String,allowLoopback:Boolean=false):ProjectTransferInvite{
     require(raw.startsWith("astra-sync-1:"));return ProjectTransferInvite.parse(raw.replaceFirst("astra-sync-1:","astra-p2p-1:"),allowLoopback)
 }
-internal suspend fun DevelopmentRun.crossSyncSnapshot():Map<String,String>{
+internal suspend fun DevelopmentRun.crossSyncSnapshot(includeAssets:Boolean=false):Map<String,String>{
     check(!dirty() && !pending)
     val rules=withContext(Dispatchers.IO){ProjectAiRuleMemory(app,workspace).read()}
     val source=withContext(Dispatchers.IO){projectSources(storage).filterKeys{runCatching{remoteDevPath(it)}.isSuccess && it !in setOf("astra-build-receipt.json","astra-build-provenance.dsse.json")}}
-    val snapshot=source.mapKeys{"source:"+it.key}+mapOf("settings:architecture" to rules.architecture,"settings:coding" to rules.coding,"settings:testing" to rules.testing,
+    val assets=if(includeAssets)withContext(Dispatchers.IO){syncAssetInventory(storage)} else emptyMap()
+    val snapshot=source.mapKeys{"source:"+it.key}+assets+mapOf("settings:architecture" to rules.architecture,"settings:coding" to rules.coding,"settings:testing" to rules.testing,
         "settings:quality" to benchSettings["rules"].orEmpty(),"progress:goal" to goal,"progress:build" to build,"progress:tests" to tests,"progress:notes" to notes,
         "progress:phase" to (mission?.phase?.title ?: withContext(Dispatchers.IO){records.read("cross-sync-history")["phase"]} ?: "Draft"))
-    CrossDeviceSyncPacket("validate",syncHashes(snapshot),snapshot).validate()
+    CrossDeviceSyncPacket("validate",syncHashes(snapshot),snapshot,includeAssets).validate()
     return snapshot
+}
+internal suspend fun DevelopmentRun.syncRemovedAssets(base:Map<String,String>,snapshot:Map<String,String>):Set<String> = withContext(Dispatchers.IO){
+    base.keys.filter{it.startsWith("asset:") && it !in snapshot && !storage.exists(syncAssetPath(it.removePrefix("asset:")))}.toSet()
 }
 internal suspend fun DevelopmentRun.syncBase(pair:String):Map<String,String> = withContext(Dispatchers.IO){records.read("cross-sync-"+syncPairName(pair))}
 internal suspend fun DevelopmentRun.saveSyncBase(pair:String,snapshot:Map<String,String>):String{
