@@ -10,6 +10,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+import re
 import unittest
 import zipfile
 
@@ -23,6 +25,22 @@ def starter(name):
 def has_android_sdk():
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
     return sdk and Path(sdk, "platforms/android-36/android.jar").is_file() and shutil.which("javac")
+
+
+# Only retry a dependency-resolution failure explicitly identified as Maven Central
+# throttling. Compiler, runtime, transport and artifact failures must fail normally.
+def is_maven_central_throttle(frames):
+    if not frames or frames[-1][0] != b"E" or any(kind == b"A" for kind, _ in frames):
+        return False
+    output = b"".join(data for kind, data in frames if kind in (b"L", b"E"))
+    errors = re.findall(rb"Could not (?:GET|HEAD) '([^']+)'. Received status code (\d+) from server", output)
+    return (
+        b"Could not resolve all artifacts for configuration" in output
+        and bool(errors)
+        and all(url.startswith(b"https://repo.maven.apache.org/maven2/") and status == b"429"
+                for url, status in errors)
+        and b"Execution failed for task" not in output
+    )
 
 
 class PhoneBuildTest(unittest.TestCase):
@@ -74,12 +92,26 @@ class PhoneBuildTest(unittest.TestCase):
         for name in ("gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties"):
             files[name] = (WORKER.parents[4] / name).read_bytes()
         frames = self.run_worker(files, "debug", timeout=480)
+        if is_maven_central_throttle(frames):
+            time.sleep(30)
+            frames = self.run_worker(files, "debug", timeout=480)
         output = b"".join(data for kind, data in frames if kind in (b"L", b"E"))
         self.assertEqual(frames[-1][0], b"D", output[-2500:])
         with zipfile.ZipFile(io.BytesIO(dict(frames)[b"A"])) as apk:
             self.assertIn("AndroidManifest.xml", apk.namelist())
             self.assertIn("classes.dex", apk.namelist())
             self.assertIsNone(apk.testzip())
+
+    def test_only_explicit_maven_throttling_can_retry(self):
+        warning = (b"Could not resolve all artifacts for configuration 'classpath'.\n"
+                   b"Could not GET 'https://repo.maven.apache.org/maven2/a/b.pom'. "
+                   b"Received status code 429 from server: Too Many Requests")
+        self.assertTrue(is_maven_central_throttle([(b"E", warning)]))
+        self.assertFalse(is_maven_central_throttle([(b"E", warning.replace(b"429", b"503"))]))
+        self.assertFalse(is_maven_central_throttle([(b"E", warning.replace(b"repo.maven.apache.org", b"example.org"))]))
+        self.assertFalse(is_maven_central_throttle([(b"E", warning + b"\nExecution failed for task :app:compileDebugKotlin")]))
+        self.assertFalse(is_maven_central_throttle([(b"A", b"bad zip"), (b"E", warning)]))
+        self.assertFalse(is_maven_central_throttle([(b"D", warning)]))
 
     def test_editor_exports_independent_workspaces(self):
         with tempfile.TemporaryDirectory() as home:
