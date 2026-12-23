@@ -68,3 +68,74 @@ jobs:
             **/build/reports/tests/test*/**
           if-no-files-found: ignore
           retention-days: 14
+
+  framework-previews:
+    name: Real Flutter and React canvas framework fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6
+      - name: Prepare pinned React runtime dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/astra-framework-project"
+          printf '%s\n' '{"name":"astra-canvas-fixture","version":"1.0.0","private":true}' > "$RUNNER_TEMP/astra-framework-project/package.json"
+          npm --prefix "$RUNNER_TEMP/astra-framework-project" install --save-exact --ignore-scripts --no-audit --no-fund react@19.1.0 react-dom@19.1.0 esbuild@0.25.5
+          node --version
+          google-chrome --version
+      - name: Download and verify official pinned Flutter SDK
+        run: |
+          set -euo pipefail
+          sdk_version=3.32.8
+          origin=https://storage.googleapis.com/flutter_infra_release/flutter
+          archive=stable/linux/flutter_linux_"$sdk_version"-stable.tar.xz
+          curl --proto '=https' --tlsv1.2 --fail --show-error --silent --retry 3 --retry-max-time 120 "$origin/releases/releases_linux.json" -o "$RUNNER_TEMP/flutter-releases.json"
+          read -r checksum < <(python3 - "$RUNNER_TEMP/flutter-releases.json" "$sdk_version" "$archive" <<'PY'
+          import json, re, sys
+          doc=json.load(open(sys.argv[1],encoding='utf-8'))
+          matches=[r for r in doc['releases'] if r['channel']=='stable' and r['version']==sys.argv[2] and r['archive']==sys.argv[3]]
+          assert len(matches)==1
+          sha=matches[0]['sha256']
+          assert re.fullmatch('[0-9a-f]{64}',sha)
+          print(sha)
+          PY
+          )
+          curl --proto '=https' --tlsv1.2 --fail --show-error --silent --retry 3 --retry-max-time 600 "$origin/$archive" -o "$RUNNER_TEMP/flutter-sdk.tar.xz"
+          printf '%s  %s\n' "$checksum" "$RUNNER_TEMP/flutter-sdk.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/flutter-sdk"
+          tar -xJf "$RUNNER_TEMP/flutter-sdk.tar.xz" -C "$RUNNER_TEMP/flutter-sdk"
+          rm "$RUNNER_TEMP/flutter-sdk.tar.xz"
+          printf '%s\n' "$RUNNER_TEMP/flutter-sdk/flutter/bin" >> "$GITHUB_PATH"
+      - name: Prime Flutter web dependencies for offline fixture
+        run: |
+          flutter config --no-analytics
+          flutter --version
+          flutter precache --web
+          flutter create --empty --platforms=web "$RUNNER_TEMP/astra_flutter_prime"
+      - name: Compile exact generated Flutter and React screens and interact with them
+        env:
+          ASTRA_RUN_FRAMEWORK_FIXTURES: 'true'
+          ASTRA_FRAMEWORK_PROJECT: ${{ runner.temp }}/astra-framework-project
+          FLUTTER_SUPPRESS_ANALYTICS: 'true'
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.astracode.app.ActualFrameworkCanvasHarnessTest' --no-daemon --stacktrace
+      - name: Upload actual framework fixture reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: framework-canvas-test-reports
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14

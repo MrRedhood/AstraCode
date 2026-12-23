@@ -46,18 +46,10 @@ internal fun eraseCanvasPreview(dir:File){
         override fun postVisitDirectory(dir:java.nio.file.Path,error:IOException?):java.nio.file.FileVisitResult{if(error!=null)throw error;Files.deleteIfExists(dir);return java.nio.file.FileVisitResult.CONTINUE}
     })}
 }
-internal suspend fun DevelopmentRun.buildFrameworkCanvas(kind:CanvasFramework,source:String):FrameworkCanvasBuild{
+internal fun writeFrameworkCanvasHarness(kind:CanvasFramework,source:String,tmp:File,project:File):File {
     require(kind!=CanvasFramework.COMPOSE && parseCanvas(kind,source)!=null)
-    require(ChatTool.TERMINAL in enabled() && ChatTool.READ in enabled())
-    val project=projectRoot()
-    val sourceHash=withContext(Dispatchers.Default){cacheDigest(source.byteInputStream())}
-    check(gate.review("Build real "+kind.name+" preview?","Build only the exact generated component in a temporary isolated preview directory. Source SHA "+sourceHash+
-        "\nUses your installed trusted toolchain and dependencies, no project source overwritten or packages installed automatically. Flutter requires compatible SDK and offline package cache; toolchain may attempt network access. React requires project-installed React, React DOM and esbuild. Build scripts are not an OS sandbox.","Build preview"))
-    val tmp=withContext(Dispatchers.IO){require(app.cacheDir.usableSpace>(if(kind==CanvasFramework.FLUTTER)512L*1024*1024 else 128L*1024*1024)){"Not enough free preview build storage."};Files.createTempDirectory(app.cacheDir.toPath(),"astra-framework-preview-").toFile().canonicalFile}
-    var success=false
-    try{
-        val output=withContext(Dispatchers.IO){
-            if(kind==CanvasFramework.REACT){
+    require(tmp.isDirectory && tmp.list().orEmpty().isEmpty())
+    return if(kind==CanvasFramework.REACT){
                 require(File(project,"node_modules/esbuild").isDirectory && File(project,"node_modules/react").isDirectory && File(project,"node_modules/react-dom").isDirectory){"Install compatible React, react-dom and esbuild in this project first."}
                 File(tmp,"Canvas.jsx").writeText(source)
                 File(tmp,"entry.jsx").writeText("""import React from 'react';
@@ -77,7 +69,18 @@ import 'astra_canvas_screen.dart';
 void main() => runApp(MaterialApp(home: Scaffold(body: SafeArea(child: AstraCanvasScreen()))));""")
                 File(tmp,"astra_preview/build/web")
             }
-        }
+}
+internal suspend fun DevelopmentRun.buildFrameworkCanvas(kind:CanvasFramework,source:String):FrameworkCanvasBuild{
+    require(kind!=CanvasFramework.COMPOSE && parseCanvas(kind,source)!=null)
+    require(ChatTool.TERMINAL in enabled() && ChatTool.READ in enabled())
+    val project=projectRoot()
+    val sourceHash=withContext(Dispatchers.Default){cacheDigest(source.byteInputStream())}
+    check(gate.review("Build real "+kind.name+" preview?","Build only the exact generated component in a temporary isolated preview directory. Source SHA "+sourceHash+
+        "\nUses your installed trusted toolchain and dependencies, no project source overwritten or packages installed automatically. Flutter requires compatible SDK and offline package cache; toolchain may attempt network access. React requires project-installed React, React DOM and esbuild. Build scripts are not an OS sandbox.","Build preview"))
+    val tmp=withContext(Dispatchers.IO){require(app.cacheDir.usableSpace>(if(kind==CanvasFramework.FLUTTER)512L*1024*1024 else 128L*1024*1024)){"Not enough free preview build storage."};Files.createTempDirectory(app.cacheDir.toPath(),"astra-framework-preview-").toFile().canonicalFile}
+    var success=false
+    try{
+        val output=withContext(Dispatchers.IO){writeFrameworkCanvasHarness(kind,source,tmp,project)}
         val result=command(canvasHarnessScript(kind,tmp,project),privateOutput=true)
         check(result.ok){"Framework build did not succeed. Check installed runtime and cached dependencies. No verified preview available."}
         withContext(Dispatchers.IO){

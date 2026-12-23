@@ -138,6 +138,7 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     }
     persistentKnowledgePanel()
     developmentHandoffPanel()
+    crossDeviceSyncPage()
     contextGraphPanel()
     functionalSearchPanel { path,line -> access.jump?.invoke(path,line) }
     scopedSymbolPanel { path,line -> access.jump?.invoke(path,line) }

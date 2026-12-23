@@ -192,6 +192,7 @@ internal suspend fun DevelopmentRun.runWorker(cfg:Map<String,String>):String {
         val result=dispatchReviewedWorkerScript(root,stage,cmd)
         require(result.ok){"Worker build or artifact verification failed. No automatic retry."}
         val evidence=parseWorkerResult(result.text)
+        require(ChatTool.READ in enabled()){"Read scope changed; evidence not inspected."}
         val expected="build/astracode/worker-$receipt-"+output.substringAfterLast('/')
         require(evidence.path==expected)
         withContext(Dispatchers.IO){
