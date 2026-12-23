@@ -309,6 +309,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LocalSyntaxGrammars.load(applicationContext)
+        LocalTextMateGrammars.load(applicationContext)
         val preferences = getSharedPreferences("astracode_workspace", MODE_PRIVATE)
         val savedUris = loadSavedWorkspaceUris(preferences)
         val legacyActiveUri = preferences.getString("tree_uri", null)

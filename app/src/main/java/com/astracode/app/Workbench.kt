@@ -142,6 +142,9 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
         inspectedSymbol = name to hits
     }
     customSyntaxGrammarPanel()
+    localTextMatePanel()
+    localStructurePanel{path,line->access.jump?.invoke(path,line)}
+    offlineRegexPanel()
     persistentKnowledgePanel()
     developmentHandoffPanel()
     crossDeviceSyncPage()

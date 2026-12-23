@@ -22,8 +22,9 @@ import org.json.JSONArray
 @Composable
 internal fun Bench.servicesPage() {
     var tab by remember { mutableStateOf("Backend") }
-    choices(listOf("Backend","Firebase","Supabase","API workflow","API explorer","SQLite migrations","Production feedback","Deployment pipeline","Render backend"),tab) { tab=it; report=""; set("apiKey",""); set("pass",""); set("bearer","") }
+    choices(listOf("Backend","Firebase","Supabase","API workflow","API explorer","SQLite migrations","Production feedback","Deployment pipeline","Render backend","Local data"),tab) { tab=it; report=""; set("apiKey",""); set("pass",""); set("bearer","") }
     when(tab) {
+        "Local data" -> offlineDataPage()
         "SQLite migrations" -> databaseMigrationPage()
         "Production feedback" -> productionFeedbackPage()
         "Deployment pipeline" -> deploymentPipelinePage()

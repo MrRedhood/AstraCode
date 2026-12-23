@@ -917,16 +917,16 @@ Requested 2026-12-23. Builds on existing systems without duplication. Status bel
 
 | # | Feature | Status | Acceptance target and implementation notes |
 |---:|---|---|---|
-| 161 | AST Analysis Engine | Partial | Understand source code structure using syntax trees. Feature-specific verified evidence pending. |
-| 162 | Offline Refactoring Engine | Partial | Rename, extract and reorganize code safely. Feature-specific verified evidence pending. |
-| 163 | Local Language Server Manager | Partial | Run compatible language servers directly on Android. Feature-specific verified evidence pending. |
-| 164 | Code Complexity Analyzer | Partial | Identify overly complicated functions. Feature-specific verified evidence pending. |
-| 165 | Dead Code Detector | Partial | Find unused declarations and unreachable code. Feature-specific verified evidence pending. |
-| 166 | Duplicate Code Detector | Partial | Identify repeated implementation patterns. Feature-specific verified evidence pending. |
-| 167 | Automatic Import Organizer | Partial | Resolve and organize imports. Feature-specific verified evidence pending. |
-| 168 | Offline Quick Fix Engine | Partial | Repair supported coding errors using predefined rules. Feature-specific verified evidence pending. |
-| 169 | Type Inference Engine | Partial | Provide type information and intelligent suggestions. Feature-specific verified evidence pending. |
-| 170 | Structural Code Search | Partial | Search for code patterns rather than plain text. Feature-specific verified evidence pending. |
+| 161 | AST Analysis Engine | Implemented | Workbench Project offline syntax tree and local intelligence: bounded real delimiter/declaration structure for supported JVM/JS/TS and Pratt expression AST for initializer subset, parent IDs and source jumps; not full compiler syntax. Actual saved source UI analysis and JVM fixtures. Candidate exact gates pending. |
+| 162 | Offline Refactoring Engine | Implemented | Same panel conservative scoped local immutable identifier rename and return literal extraction with shadow/ambiguous/member/quoted scope rejection, exact saved source Revision review before actual transaction. Existing LSP semantic rename available separately; no arbitrary compiler refactor claim. Candidate exact gates pending. |
+| 163 | Local Language Server Manager | Implemented | Existing editor local language-server manager starts compatible installed configured servers via reviewed local terminal bridge and actual versioned document sync/diagnostics/navigation, retained LSP tests; supported installed language server required, no universal bundled server. Candidate exact gates pending. |
+| 164 | Code Complexity Analyzer | Implemented | Same offline syntax tree estimates per-function complexity from recognized branch tokens, labels report as estimate rather than compiler CFG proof. Candidate exact gates pending. |
+| 165 | Dead Code Detector | Implemented | Same bounded local structure analysis identifies possible unused direct immutable locals and recognized unreachable direct statements, source-linked candidates; conservative no automatic deletion or whole-program reachability guarantee. Candidate exact gates pending. |
+| 166 | Duplicate Code Detector | Implemented | Same panel identifies repeated normalized recognized function bodies from saved source AST, explicit candidate groups, no arbitrary semantic clone inference or auto-delete. Candidate exact gates pending. |
+| 167 | Automatic Import Organizer | Implemented | Same panel organizes/deduplicates explicit imports and proposes a reviewed actual insertion for one uniquely resolved public local top-level JVM named-package type using existing project index; refuses ambiguous/wildcard/inaccessible/platform/default symbols and requires compile verification. No arbitrary auto-import. Candidate exact gates pending. |
+| 168 | Offline Quick Fix Engine | Partial | Supported import repair/dedup and exact scoped code previews now available; recognized deterministic JSON format/trailing-comma and other repair rules pending integration. Candidate exact gates pending. |
+| 169 | Type Inference Engine | Implemented | Same local AST reports explicit type hints and bounded supported initializer expression inference (literal and simple operators), no dynamic/general compiler inference. Candidate exact gates pending. |
+| 170 | Structural Code Search | Implemented | Same panel searches actual parsed syntax node kinds/operators/names, source-linked tree results, not plain text search. Supported language/subset boundaries. Candidate exact gates pending. |
 
 ### AstraDroid — Android development toolkit
 
@@ -970,7 +970,7 @@ Requested 2026-12-23. Builds on existing systems without duplication. Status bel
 | 196 | Visual Breakpoint Manager | Partial | Configure breakpoints through compatible debuggers. Feature-specific verified evidence pending. |
 | 197 | Variable Inspector | Partial | Inspect values during supported debugging sessions. Feature-specific verified evidence pending. |
 | 198 | Screenshot Regression Testing | Partial | Compare application screenshots against local baselines. Feature-specific verified evidence pending. |
-| 199 | Test Data Generator | Partial | Generate synthetic data using configurable rules. Feature-specific verified evidence pending. |
+| 199 | Test Data Generator | Implemented | Services → Local data → Synthetic rules shares actual deterministic configurable seed/count/schema generator (IDs, names, safe example.invalid emails, integer/decimal/boolean/choice and ranges), preview editable grid and export CSV/typed scalar JSON. No real user data or AI; JVM fixtures. Candidate exact gates pending. |
 | 200 | Mutation Testing Engine | Open | Evaluate test effectiveness through controlled source mutations. Feature-specific verified evidence pending. |
 
 ### AstraVault — Offline project protection
@@ -994,8 +994,8 @@ Requested 2026-12-23. Builds on existing systems without duplication. Status bel
 |---:|---|---|---|
 | 211 | Multi-Cursor Editing | Partial | Edit multiple code locations simultaneously. Feature-specific verified evidence pending. |
 | 212 | Advanced Code Folding | Partial | Collapse functions, classes and nested structures. Feature-specific verified evidence pending. |
-| 213 | Regular Expression Replacement | Partial | Perform advanced project-wide replacements. Feature-specific verified evidence pending. |
-| 214 | Visual AST Explorer | Open | Browse parsed source code structures. Feature-specific verified evidence pending. |
+| 213 | Regular Expression Replacement | Implemented | Workbench Project Offline project regex replacement previews actual bounded Java regex group replacements across selected literal prefix scope, shared character/match/output limits and checked source Revision transaction. Actual UI fixture verifies exact saved bytes unchanged before review. No automatic write. Candidate exact gates pending. |
+| 214 | Visual AST Explorer | Implemented | Same Workbench syntax tree visual node list displays actual recognized parent IDs, names/kinds and source locations with jump; bounded supported syntax subset. Candidate exact gates pending. |
 | 215 | Custom Keyboard Toolbar | Partial | Add programming symbols and shortcuts. Feature-specific verified evidence pending. |
 | 216 | External Keyboard Support | Partial | Provide desktop-style keyboard shortcuts. Feature-specific verified evidence pending. |
 | 217 | Command Palette | Partial | Access development commands from one searchable interface. Feature-specific verified evidence pending. |
@@ -1007,16 +1007,16 @@ Requested 2026-12-23. Builds on existing systems without duplication. Status bel
 
 | # | Feature | Status | Acceptance target and implementation notes |
 |---:|---|---|---|
-| 221 | Visual Database Designer | Partial | Design database tables and relationships. Feature-specific verified evidence pending. |
-| 222 | SQL Query Editor | Partial | Write and execute local SQL queries. Feature-specific verified evidence pending. |
-| 223 | Database Relationship Graph | Partial | Visualize entity relationships. Feature-specific verified evidence pending. |
-| 224 | Database Schema Comparison | Partial | Compare database versions. Feature-specific verified evidence pending. |
-| 225 | Migration Script Generator | Partial | Generate migration scripts from schema differences. Feature-specific verified evidence pending. |
-| 226 | Database Performance Analyzer | Partial | Inspect query execution plans. Feature-specific verified evidence pending. |
-| 227 | CSV and JSON Editor | Partial | Edit structured datasets visually. Feature-specific verified evidence pending. |
-| 228 | Database-to-Code Generator | Partial | Generate models and CRUD operations from schemas. Feature-specific verified evidence pending. |
-| 229 | Database Backup Manager | Partial | Export and restore local databases. Feature-specific verified evidence pending. |
-| 230 | Synthetic Dataset Builder | Partial | Generate realistic development datasets without AI. Feature-specific verified evidence pending. |
+| 221 | Visual Database Designer | Implemented | Services → Local data → visual table/column designer chooses supported SQLite identifiers/types, primary key, required and selected FK target, actual new SQLite database transaction, integrity and foreign-key validation, reviewed new path only. Android real DB fixture. Candidate exact gates pending. |
+| 222 | SQL Query Editor | Implemented | Same local data studio executes validated bounded single-table read-only SELECT with bound argument, order and LIMIT on verified private standalone SQLite copy, actual result grid, cancellation. Arbitrary SQL writes/production mutation unsupported; separate SQLite migration tool. Candidate exact gates pending. |
+| 223 | Database Relationship Graph | Implemented | Same studio renders actual table nodes and directed supported foreign-key relationship edges from visual draft or inspected database schema, bounded real SQLite metadata; no arbitrary production graph introspection. Candidate exact gates pending. |
+| 224 | Database Schema Comparison | Implemented | Compares two selected verified standalone SQLite schemas tables/columns/FKs/index definitions, flags unsupported custom constraints, removed/changed entries and actual additive migration possibilities. No false full SQL dialect comparison. Candidate exact gates pending. |
+| 225 | Migration Script Generator | Implemented | Generates supported additive migration SQL (new tables/nullable columns/simple indexes) from verified schema differences, preview/no-overwrite new artifact and actual apply in existing SQLite copy migration fixture; destructive/unsupported changes review-only. Candidate exact gates pending. |
+| 226 | Database Performance Analyzer | Implemented | Actual SQLite EXPLAIN QUERY PLAN on same verified private copy with validated read-only selected query, bounded plan rows; no synthetic performance timings. Candidate exact gates pending. |
+| 227 | CSV and JSON Editor | Implemented | Visual bounded rectangular CSV and uniform scalar-object JSON grid with escaped CSV and type-preserving number/boolean/null/string roundtrip, editable fields and reviewed safe output; no arbitrary nested JSON/dialect coverage. Candidate exact gates pending. |
+| 228 | Database-to-Code Generator | Implemented | Generate actual Python dataclass plus parameterized local SQLite CRUD for selected supported schema with one primary key, reject reserved/colliding identifiers. Real mandatory Python SQLite insert/read/update/delete fixture with injection-shaped literal correctly bound. No execution in project without user review. Candidate exact gates pending. |
+| 229 | Database Backup Manager | Implemented | Select standalone local DB, validate actual SQLite integrity on private copy, export new file via Android document picker and exact read-back; verified restore to new destination only, never overwrite original. No WAL/live DB snapshot claim. Candidate exact gates pending. |
+| 230 | Synthetic Dataset Builder | Implemented | Same configurable synthetic rules generator creates deterministic typed invented data by seed/schema/ranges, editable grid and reviewed CSV/JSON output. Shared #199, no AI or real-user inputs. Candidate exact gates pending. |
 
 ### AstraAutomation — Offline autonomous workflows
 
@@ -1079,7 +1079,7 @@ Final AstraCode 1.0.0 scope now includes all 300 numbered features. No intermedi
 
 | # | Feature | Status | Acceptance target and implementation notes |
 |---:|---|---|---|
-| 261 | TextMate Grammar Engine | Partial | Existing offline lexer profiles cover broad filename associations; added strict, persistent data-only literal keywords/extensions grammar definitions and unknown plain-text fallback, and corrected Lua multiline comments/JSON comment/SQL case lexing. Actual Android settings reload/highlight and JVM grammar fixture. TextMate JSON grammar compatibility itself still requires supported subset implementation; no arbitrary dialect/full grammar claim. |
+| 261 | TextMate Grammar Engine | Implemented | Existing broad offline lexer plus strict data-only literal grammar extensions and actual supported local TextMate JSON import: ordered match and begin/end nested patterns, local repository includes, scope colors, bounded regex evaluation/steps/spans, multiline context for bounded files and normal lexer fallback. Reject unsupported Oniguruma captures/while/backrefs/lookarounds/external includes/injection; no full VS Code/TextMate grammar parity or all dialect guarantee. Actual JVM grammar and Android persisted import/reload fixture. Candidate exact gates pending. |
 | 262 | Semantic Highlighting | Partial | Distinguish variables, functions, classes and types. Feature-specific verified evidence pending. |
 | 263 | Rainbow Brackets | Partial | Color matching brackets according to nesting depth. Feature-specific verified evidence pending. |
 | 264 | Sticky Scope Headers | Partial | Keep the current class or function header visible while scrolling. Feature-specific verified evidence pending. |

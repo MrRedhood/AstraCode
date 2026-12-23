@@ -466,10 +466,6 @@ internal fun findSyntaxHighlightSpans(
     sourceLineStarts: List<Int>? = null,
 ): List<SyntaxHighlightSpan> {
     if (sourceText.isEmpty()) return emptyList()
-    val definition = detectSyntaxLanguage(path) ?: return emptyList()
-    val profile = definition.profile
-    if (profile == SyntaxProfile.PLAIN) return emptyList()
-
     val lineStarts = sourceLineStarts ?: syntaxSourceLineStarts(sourceText)
     if (lineStarts.isEmpty()) return emptyList()
     val totalLines = lineStarts.size
@@ -480,6 +476,20 @@ internal fun findSyntaxHighlightSpans(
     val sourceEnd = if (lastLine < totalLines) lineStarts[lastLine] else sourceText.length
     val text = sourceText.substring(sourceStart, sourceEnd)
     if (text.length > MAX_HIGHLIGHTED_CHARS) return emptyList()
+    LocalTextMateGrammars.match(path)?.let { grammar ->
+        val complete=sourceText.length<=160000
+        val rendered=LocalTextMateGrammars.render(grammar,if(complete)sourceText else text)
+        if(rendered!=null){
+            val base=if(complete)0 else sourceStart
+            return rendered.mapNotNull{span->
+                val from=maxOf(span.start+base,sourceStart);val to=minOf(span.end+base,sourceEnd)
+                if(from<to)span.copy(start=from,end=to) else null
+            }
+        }
+    }
+    val definition = detectSyntaxLanguage(path) ?: return emptyList()
+    val profile = definition.profile
+    if(profile==SyntaxProfile.PLAIN)return emptyList()
     if (profile == SyntaxProfile.HTML) {
         return highlightMarkup(text).map { it.copy(start = it.start + sourceStart, end = it.end + sourceStart) }
     }
