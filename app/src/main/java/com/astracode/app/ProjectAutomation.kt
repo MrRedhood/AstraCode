@@ -69,7 +69,7 @@ internal suspend fun DevelopmentRun.workerReply(name: String, action: suspend ()
         try {
             return action().also { success = true }
         } catch (error: AiProviderRequestException) {
-            if (!error.retryable || attempt > 0) throw error
+            if (!sameProviderRetryAllowed(error) || attempt > 0) throw error
             event("Retrying $name after a temporary provider failure")
         } finally {
             metrics = (metrics + WorkerResult(name,android.os.SystemClock.elapsedRealtime()-start,success,attempt > 0)).takeLast(24)

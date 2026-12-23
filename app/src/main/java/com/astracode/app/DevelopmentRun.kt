@@ -117,7 +117,7 @@ internal class DevelopmentRun(
     val app = context.applicationContext
     val records = ProjectRecords(app,workspace)
     val developmentUsage = DevelopmentUsageLedger(records)
-    val agentLedger = WorkspaceAgentLedger()
+    val agentLedger = WorkspaceAgentLedger(workspace) { latest?.invoke()?.directory.orEmpty() }
     val interventions = InterventionLedger(records,"Development")
     val gate = ToolGate(interventions)
     val ai = WorkspaceAiAssistant(app)
@@ -154,6 +154,65 @@ internal class DevelopmentRun(
     var explicitStop = false
     var calls by mutableIntStateOf(0)
     var activeReasoningPlan by mutableStateOf<ReasoningAllowance?>(null)
+    private var missionRouteCatalog=emptyList<MissionRouteCandidate>()
+    private suspend fun prepareMissionRouting(workers:List<AiWorker>) {
+        require(route.cli==null && route.web==null) { "Choose an API model for verified capability routing." }
+        val primary=AiWorker("Selected route",route.provider,route.model,endpoint)
+        val destinations=(listOf(primary)+workers).distinctBy { Triple(it.provider.id,it.model,it.baseUrl) }
+        missionRouteCatalog=cancellableProviderRequest(ai::cancelActiveRequests) {
+            destinations.filter { ai.isConfigured(it.provider) }.map { worker ->
+                MissionRouteCandidate(worker,ai.getModelCapabilities(worker.provider,worker.model,worker.baseUrl),worker==primary)
+            }
+        }
+        require(missionRouteCatalog.isNotEmpty()) { "No configured API route for capability routing." }
+        event("Capability routing collected ${missionRouteCatalog.size} approved model metadata records; unknown prices stay unknown.")
+    }
+    private fun routeCandidates():List<MissionRouteCandidate> = missionRouteCatalog.filter { item ->
+        item.primary || (!fallbackRole(item.worker) && (mission?.spec?.consensusReview!=true || !dedicatedReviewRole(item.worker)))
+    }
+    private fun routeCatalogFit(worker:AiWorker,need:MissionRoutingNeed)=missionRouteCatalog.any {
+        it.worker.provider==worker.provider && it.worker.model==worker.model && it.worker.baseUrl==worker.baseUrl && routingCandidateFits(it,need)
+    }
+
+    private val missionFallbackLock=Mutex()
+    private var missionFallbackCounter:FallbackCounter?=null
+    private var authorizedFallbackWorkers=emptyList<AiWorker>()
+    val missionFailovers get()=missionFallbackCounter?.used
+
+    fun configuredFallbackWorkers(primaryProviderId:String):List<AiWorker> =
+        configuredWorkers(prefs).filter { worker ->
+            fallbackRole(worker) && worker.provider.id!=primaryProviderId &&
+                runCatching { ai.isConfigured(worker.provider) }.getOrDefault(false) &&
+                (!worker.provider.customEndpoint || worker.baseUrl.isNotBlank())
+        }.distinctBy { it.provider.id to it.model }
+
+    suspend fun prepareMissionFallback(key:String,resume:Boolean,workers:List<AiWorker>) {
+        require(workers.isNotEmpty())
+        missionFallbackLock.withLock {
+            val counter=withContext(Dispatchers.IO) {
+                if(resume)FallbackCounter.restore(key,records.read("mission-provider-fallback"))
+                else FallbackCounter(key).also { records.save("mission-provider-fallback",it.encode()) }
+            }
+            missionFallbackCounter=counter
+            authorizedFallbackWorkers=workers.toList()
+        }
+    }
+    fun clearMissionFallback() {
+        missionFallbackCounter=null
+        authorizedFallbackWorkers=emptyList()
+    }
+    private suspend fun reserveMissionFallback(failedProviderId:String,need:MissionRoutingNeed?):AiWorker?=missionFallbackLock.withLock {
+        val alternate=chooseAuthorizedFallback(authorizedFallbackWorkers.filter { need==null || routeCatalogFit(it,need) },failedProviderId) ?: return@withLock null
+        require(alternate in configuredFallbackWorkers(failedProviderId)) {
+            "Configured fallback route or credentials changed. No alternate request sent."
+        }
+        val next=missionFallbackCounter?.next() ?: return@withLock null
+        // Reserve durably before sending; crashes are conservatively counted.
+        withContext(Dispatchers.IO) { records.save("mission-provider-fallback",next.encode()) }
+        missionFallbackCounter=next
+        alternate
+    }
+
     val missionAuthorRoutes=linkedSetOf<String>()
 
     fun eligibleConsensusReviewers(authors:Set<String>):List<AiWorker> = selectConsensusReviewers(
@@ -179,7 +238,7 @@ internal class DevelopmentRun(
         var reported:AiTokenUsage?=null
         var returned:String?=null
         val result=try {
-            withContext(Dispatchers.IO) {
+            cancellableProviderRequest(ai::cancelActiveRequests) {
                 ai.sendChatMessage(worker.provider,worker.model,worker.baseUrl,"",prompt) { event ->
                     if(event is AiStreamEvent.Usage)reported=event.usage
                 }
@@ -194,9 +253,9 @@ internal class DevelopmentRun(
         return cleaned(result)
     }
 
-    private fun fitReasoningAllowance(requests:Int,text:String): ReasoningAllowance? {
+    private fun fitReasoningAllowance(requests:Int,text:String,reservedOutput:Long=0): ReasoningAllowance? {
         val prior=activeReasoningPlan ?: return null
-        val projected=budget.estimatedTokens+(text.toByteArray().size+3L)/4
+        val projected=budget.estimatedTokens+(text.toByteArray().size+3L)/4+reservedOutput
         val next=prior.fit(requests,projected)
         if(next.tier!=prior.tier) {
             activeReasoningPlan=next
@@ -339,12 +398,13 @@ internal class DevelopmentRun(
     suspend fun ask(prompt: String, media: List<ChatMedia> = emptyList()): String {
         checkResources()
 
-        val worker = if (autoRoute && route.web == null && route.cli == null && media.isEmpty())
-            chooseWorker(prompt,if(missionRunning && mission?.spec?.consensusReview==true)approvedWorkers.filterNot(::dedicatedReviewRole) else approvedWorkers,
-                currentCoroutineContext()[SpecialistRouting]?.specialty) else null
-        val model = worker?.let { ChatRoute(it.provider,it.model) } ?: route
-        if(missionRunning) missionAuthorRoutes+=reviewerRouteKey(model.id,model.model)
-        if (worker != null) event(worker.role + " · " + model.label + " · " + worker.model)
+        val strictRouting=missionRunning && mission?.spec?.capabilityRouter==true
+        val specialty=currentCoroutineContext()[SpecialistRouting]?.specialty
+        var worker = if (!strictRouting && autoRoute && route.web == null && route.cli == null && media.isEmpty())
+            chooseWorker(prompt,approvedWorkers.filterNot { worker -> missionRunning && ((mission?.spec?.consensusReview==true && dedicatedReviewRole(worker)) || (mission?.spec?.allowFailover==true && fallbackRole(worker))) },
+                specialty) else null
+        var model = worker?.let { ChatRoute(it.provider,it.model) } ?: route
+        worker?.let { event(it.role+" · "+model.label+" · "+it.model) }
         val rulesContext = withContext(Dispatchers.IO) { runCatching { ProjectAiRuleMemory(app,workspace).read().context() }.getOrDefault("") }
         val correctionContext = if (prefs.getBoolean(correctionShareKey(workspace),false)) withContext(Dispatchers.IO) {
             runCatching { projectCorrectionContext(ProjectCorrectionMemory(app,workspace).list(),prompt) }.getOrDefault("")
@@ -357,17 +417,38 @@ internal class DevelopmentRun(
         }
         var message = input
         val loadedIds = mutableSetOf<String>()
+        var switched=false
         while (true) {
-            val allowance=fitReasoningAllowance(calls+1,message)
+            checkResources()
+            val need=if(strictRouting)missionRoutingNeed(prompt,message) else null
+            if(need!=null) {
+                require(media.isEmpty()) { "Verified mission routing supports text requests only." }
+                if(!switched) {
+                    val decision=requireNotNull(selectMissionRoute(prompt,need,routeCandidates(),specialty)) {
+                        "No approved confirmed streaming/context route fits this mission request. Verify model capabilities or split the task."
+                    }
+                    val selected=decision.candidate
+                    worker=selected.worker.takeUnless { selected.primary };model=ChatRoute(selected.worker.provider,selected.worker.model)
+                    val price=decision.costUsd?.let { java.lang.String.format(java.util.Locale.ROOT,"USD %.5f",it) } ?: "unknown"
+                    event("Capability route · ${need.complexity} · ${model.label} / ${model.model} · estimated maximum-scale token cost $price")
+                } else require(worker?.let { routeCatalogFit(it,need) }==true) { "Authorized fallback no longer fits the expanded prompt." }
+            }
+            val requestModel=model
+            val requestWorker=worker
+            val allowance=fitReasoningAllowance(calls+1,message,need?.outputLimit?.toLong() ?:0L)
             val hardCallLimit=if(missionRunning && mission?.spec?.consensusReview==true)22 else 24
             check(calls+1 <= minOf(allowance?.requestLimit ?:24,hardCallLimit)) {
                 if(hardCallLimit==22)"Implementation request budget exhausted; two calls reserved for independent reviewers." else "Reached the request budget"
             }
+            if(need!=null)check(budget.estimatedTokens+(message.toByteArray().size+3L)/4+need.outputLimit <= (allowance?.tokenLimit ?:tokenLimit)) {
+                "Not enough remaining text-token envelope for this routed request. Split the mission or adjust its limits."
+            }
             calls++
+            if(missionRunning)missionAuthorRoutes+=reviewerRouteKey(requestModel.id,requestModel.model)
             budget.account(message,allowance?.tokenLimit ?: tokenLimit)
-            require(model.web == null) { "Open Chat to use web chat. Select an API or CLI model for automated tasks." }
-            if (model.cli != null) require(media.isEmpty()) { "Choose an image-capable API model" }
-            val usageLabel = cleaned((model.label + " / " + model.model + " · " + (worker?.role ?: "Selected route")).replace('\n',' ')).take(240)
+            require(requestModel.web == null) { "Open Chat to use web chat. Select an API or CLI model for automated tasks." }
+            if (requestModel.cli != null) require(media.isEmpty()) { "Choose an image-capable API model" }
+            val usageLabel = cleaned((requestModel.label + " / " + requestModel.model + " · " + (requestWorker?.role ?: "Selected route")).replace('\n',' ')).take(240)
             suspend fun usage(estimate: Long,reply: Boolean): Boolean {
                 return try { developmentUsage.record(usageLabel,estimate,reply); true }
                 catch (cancelled: CancellationException) { throw cancelled }
@@ -377,16 +458,27 @@ internal class DevelopmentRun(
             var metered: AiTokenUsage? = null
             var returned: String? = null
             val reply = try {
-                val result = if (model.cli != null) {
+                val result = if (requestModel.cli != null) {
                     require(media.isEmpty()) { "Choose an image-capable API model" }
-                    PhoneRuntime.ask(app,model.cli,prefs.getBoolean("cli_debian",false),model.model,message)
-                } else withContext(Dispatchers.IO) {
-                    ai.sendChatMessage(model.provider,model.model,worker?.baseUrl ?: endpoint,"",message,media) { streamEvent ->
+                    PhoneRuntime.ask(app,requestModel.cli,prefs.getBoolean("cli_debian",false),requestModel.model,message)
+                } else cancellableProviderRequest(ai::cancelActiveRequests) {
+                    ai.sendChatMessage(requestModel.provider,requestModel.model,requestWorker?.baseUrl ?: endpoint,"",message,media,maxOutputTokens=need?.outputLimit ?:12000) { streamEvent ->
                         if(streamEvent is AiStreamEvent.Usage) metered=streamEvent.usage
                     }
                 }
                 returned=result
                 result
+            } catch(error:AiProviderRequestException) {
+                if(!switched && missionRunning && mission?.spec?.allowFailover==true && requestModel.cli==null && media.isEmpty() && calls<hardCallLimit && eligibleFailoverFailure(error)) {
+                    // A separate, explicitly authorized provider, never another account or route of the failing provider.
+                    val fallback=reserveMissionFallback(requestModel.id,need)
+                    if(fallback!=null) {
+                        event("Provider HTTP "+error.statusCode+" · authorized fallback selected for next bounded request "+fallback.provider.displayName+" / "+fallback.model)
+                        worker=fallback;model=ChatRoute(fallback.provider,fallback.model);switched=true
+                        continue
+                    }
+                }
+                throw error
             } finally {
                 if(recordedAttempt) withContext(NonCancellable) {
                     try {
@@ -497,8 +589,10 @@ internal class DevelopmentRun(
         require(latest?.invoke()?.privateProject == true) { "Open a private project first" }
         require(ChatTool.TERMINAL in enabled()) { "Enable terminal requests first" }
         authorize(ChatTool.READ,"Send relevant project sources and build diagnostics to " + route.label + " · " + route.modelLabel)
-        val workers = if (autoRoute && route.web == null && route.cli == null) configuredWorkers(prefs) else emptyList()
-        if (workers.isNotEmpty()) check(gate.review("Route project tasks", "Share relevant source, goals, memory and diagnostics with these workers. " +
+        val strictRouter=missionRunning && mission?.spec?.capabilityRouter==true
+        val workers = if ((autoRoute || strictRouter) && route.web == null && route.cli == null) configuredWorkers(prefs) else emptyList()
+        if (workers.isNotEmpty() || strictRouter) check(gate.review("Route project tasks", "Share relevant source, goals, memory and diagnostics with the selected API route and these workers. "+
+            (if(strictRouter)"Capability routing also retrieves metadata from the approved providers; prices may be unknown and no provider quality is inferred. " else "") +
             workers.joinToString { it.role + " · " + it.provider.displayName + " / " + it.model + " " + it.baseUrl }, "Allow for this run"))
         metrics = emptyList()
         if (!missionRunning) events = emptyList()
@@ -511,6 +605,7 @@ internal class DevelopmentRun(
         approvedWorkers = workers
         val written = RunEdits()
         try {
+            if(strictRouter)prepareMissionRouting(workers)
             inDevelopment = true
             persist()
             developPasses(respond,written)
@@ -525,7 +620,7 @@ internal class DevelopmentRun(
                 }
             }
             throw failure
-        } finally { approvedWorkers = emptyList(); inDevelopment = false }
+        } finally { approvedWorkers = emptyList(); missionRouteCatalog=emptyList(); inDevelopment = false }
     }
 
     private suspend fun developPasses(respond: suspend (String) -> String, written: RunEdits) {
@@ -585,10 +680,10 @@ $task"""))
                     event("Group ${index+1}/${waves.size} · " + group.joinToString { it.paths.joinToString() })
                     val stagedBeforeWave = completed.toList()
                     val pendingWorkers = group.filterNot { assignments.indexOf(it) in validated }
-                    val edits = coroutineScope {
-                        pendingWorkers.map { part -> async {
+                    suspend fun executeAssignment(part:Assignment):List<Revision> {
                             status = part.specialistLabel + " · " + part.paths.joinToString()
                             event("Started " + status)
+                            if(session!=null)agentLedger.missionAssignmentStarted(assignments.indexOf(part))
                             val shared = dependencyChanges(assignments, part, stagedBeforeWave)
                                 .joinToString("\n") { AiSecretRedactor.redact(it.diff()).content.take(750) }.take(3600)
                             val source = part.paths.map { path ->
@@ -607,17 +702,32 @@ $task"""))
                             val proposed = stageAssignment(part, sources, reply.getJSONObject("files"))
                             if (session != null) withContext(NonCancellable) {
                                 workerCheckpoint.withLock {
-                                    validated += assignments.indexOf(part)
-                                    completed += proposed
+                                    val nextValidated=validated+assignments.indexOf(part)
+                                    val nextCompleted=completed+proposed
                                     saveMission(requireNotNull(mission).copy(
-                                        staged = completed.associate { it.path to requireNotNull(it.after) },
-                                        validatedWorkers = validated.toSet(),
+                                        staged = nextCompleted.associate { it.path to requireNotNull(it.after) },
+                                        validatedWorkers = nextValidated.toSet(),
                                     ),"Validated worker checkpoint · " + part.specialistLabel)
+                                    validated+=assignments.indexOf(part)
+                                    completed+=proposed
                                 }
                             }
-                            proposed
-                        } }.awaitAll().flatten()
+                        return proposed
                     }
+                    val edits=if(session!=null) {
+                        val results=superviseMissionWave(pendingWorkers,work={executeAssignment(it)},onFailure={ part,reason ->
+                            agentLedger.missionAssignmentFailed(assignments.indexOf(part))
+                            event("Supervisor · "+part.specialistLabel+" failed · "+reason)
+                        })
+                        val failures=results.filter { it.failure!=null }
+                        if(failures.isNotEmpty()) {
+                            val reason=failures.joinToString("\n") { it.assignment.specialistLabel+" · "+it.failure }.take(1000)
+                            saveMission(requireNotNull(mission).copy(failure=reason),
+                                "Supervisor paused wave after ${failures.size} failed assignments; independently validated proposals retained. No file commit or dependent wave.")
+                            error("Agent supervisor paused this wave. Review errors and resume unfinished assignments.")
+                        }
+                        results.map { requireNotNull(it.output) }.flatten()
+                    } else coroutineScope { pendingWorkers.map { part -> async { executeAssignment(part) } }.awaitAll().flatten() }
                     if (session == null) completed.addAll(edits)
                     if (session != null) saveMission(requireNotNull(mission).copy(wave = index+1,
                         staged = completed.associate { it.path to requireNotNull(it.after) },

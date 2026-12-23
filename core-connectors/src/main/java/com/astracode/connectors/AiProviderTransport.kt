@@ -13,6 +13,7 @@ class AiProviderRequestException(
     val statusCode: Int?,
     val retryable: Boolean,
     cause: Throwable? = null,
+    val initialHttpFailure:Boolean=false,
 ) : IOException(message, cause)
 
 class AiProviderProtocolException(
@@ -251,6 +252,7 @@ internal class AiProviderTransport {
             message ?: (provider.displayName + " request failed with HTTP " + status),
             status,
             retryable,
+            initialHttpFailure=true,
         )
     }
 

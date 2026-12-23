@@ -22,6 +22,7 @@ internal class AgentJournal(context: Context, private val workspace: String) {
     private val started = System.currentTimeMillis()
     private val actors = linkedMapOf<String, String>()
     private val timeline = mutableListOf<String>()
+    private val liveActors=linkedMapOf<String,String>()
     private var finished = false
 
     fun read(): JSONArray = runCatching { JSONArray(store.getString(workspace, "[]") ?: "[]") }.getOrDefault(JSONArray())
@@ -33,6 +34,18 @@ internal class AgentJournal(context: Context, private val workspace: String) {
         val name = entry.detail.substringBefore(' ')
         val tool = if (entry.action.startsWith("tool_") && name in
             com.astracode.connectors.AiToolRegistry.DEFAULT_TOOL_NAMES) " · " + name else ""
+        liveActors[actor]=when(entry.action) {
+            "planning","resuming"->"Planning"
+            "planned"->"Plan ready"
+            "queued"->"Queued"
+            "started","tool_started","tool_finished"->"Running"
+            "completed","restored"->"Proposal received"
+            "failed","conflict","conflicted"->"Failed or conflicted"
+            "blocked"->"Prerequisite not met"
+            "cancelled"->"Interrupted"
+            else->liveActors[actor] ?: "Activity recorded"
+        }
+        liveAgentRegistry.publish(id,workspace,"","Native agent run",liveActors.map { (label,state)->LiveAgentRow(label,state) },true)
         timeline += "$actor · " + entry.action.replace('_', ' ') + tool
         if (timeline.size > 40) timeline.removeAt(0)
         persist("Running")
@@ -42,6 +55,7 @@ internal class AgentJournal(context: Context, private val workspace: String) {
     fun finish(report: AiAgentRunReport?) {
         if (finished) return
         finished = true
+        liveAgentRegistry.removeOwner(id)
         val status = when {
             report == null -> "Failed"
             report.taskResults.isEmpty() -> "Cancelled"
@@ -63,7 +77,7 @@ internal class AgentJournal(context: Context, private val workspace: String) {
         store.edit().putString(workspace, updated.toString()).apply()
     }
 
-    fun clear() = store.edit().remove(workspace).apply()
+    fun clear() { liveAgentRegistry.removeOwner(id);store.edit().remove(workspace).apply() }
 }
 
 @Composable

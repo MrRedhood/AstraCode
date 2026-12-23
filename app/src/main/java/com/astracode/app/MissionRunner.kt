@@ -5,22 +5,23 @@ import com.astracode.connectors.ActivityKind
 import kotlinx.coroutines.*
 import java.io.File
 
-internal fun DevelopmentRun.missionIdentity(consensus:Boolean=false) = contentId(listOf(
+internal fun DevelopmentRun.missionIdentity(consensus:Boolean=false,failover:Boolean=false,capabilityRouter:Boolean=false) = contentId(listOf(
     workspace,route.id,route.model,envScript(benchSettings),benchSettings["guard"],benchSettings["rules"],benchSettings["learn"],prefs.getString("base_url_" + route.id,""),permissions.level.name,permissions.grants.map { it.name }.sorted().joinToString(),
     enabled().map { it.name }.sorted().joinToString(),shelf.skills.map { it.id + contentId(it.skill.orEmpty().toByteArray()) }.sorted().joinToString(),
     retries,parallel,commandLimit,tokenLimit,minutes,autoRoute,rollbackOnFailure,lowPower,
-    if (autoRoute || consensus) configuredWorkers(prefs).joinToString() else ""
+    if (autoRoute || consensus || failover || capabilityRouter) configuredWorkers(prefs).joinToString() else ""
 ).joinToString("\n").toByteArray())
 
 internal suspend fun DevelopmentRun.saveMission(next: MissionState, line: String = "") {
     val proof = if (line.isEmpty()) next.evidence else (next.evidence + cleaned(line).take(900)).takeLast(48)
     val state = next.copy(evidence = proof,calls = calls,commands = budget.commands,tokens = budget.estimatedTokens,
-        reasoningTier=activeReasoningPlan?.tier ?: next.reasoningTier,authorRoutes=missionAuthorRoutes.toSet())
+        reasoningTier=activeReasoningPlan?.tier ?: next.reasoningTier,authorRoutes=missionAuthorRoutes.toSet(),failovers=missionFailovers ?: next.failovers)
     withContext(Dispatchers.IO) { records.save("mission",state.snapshot()) }
     if (missionCompletionVerified(state) && mission?.phase != MissionPhase.DONE)
         missionVerifiedAt = android.os.SystemClock.elapsedRealtime()
     else if (state.phase != MissionPhase.DONE) missionVerifiedAt = null
     mission = state
+    agentLedger.missionProgress(state,missionRunning)
     if (line.isNotEmpty()) event(line)
     status = "Mission · pass ${state.pass+1} · ${state.phase.title}"
     DevelopmentService.progress(status,state.phase.ordinal, MissionPhase.DONE.ordinal)
@@ -80,7 +81,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
     spec.validate()
     val request = prior?.request ?: goal.trim()
     require(request.isNotEmpty() && cleaned(request) == request) { "Enter a goal without secrets" }
-    val identity = missionIdentity(spec.consensusReview)
+    val identity = missionIdentity(spec.consensusReview,spec.allowFailover,spec.capabilityRouter)
     if (prior != null) {
         require(prior.phase != MissionPhase.DONE && prior.identity == identity) { "Settings or provider changed. Start a new mission after reviewing the project." }
         calls = prior.calls
@@ -107,6 +108,18 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         val initial = prior ?: MissionState(spec,request,identity,build = build,tests = tests)
         if (spec.target == GoalTarget.CUSTOM) require(listOf(initial.build,initial.tests).all { it.isNotBlank() && cleaned(it) == it })
         saveMission(initial.copy(running = true),if (resume) "Resumed · " + initial.phase.title else "Mission started · " + spec.target.title)
+        if(spec.allowFailover) {
+            require(route.cli==null && route.web==null) { "Choose a configured API model for provider fallback." }
+            val alternatives=configuredFallbackWorkers(route.id)
+            require(alternatives.isNotEmpty()) { "Configure at least one connected worker with role Fallback or Failover on a different API provider." }
+            check(gate.review("Authorize bounded provider failover?",
+                "If a provider returns HTTP 502, 503 or 504, this mission may send the same redacted project prompt, selected reference context and skill data to one of these exact separate API destinations. Maximum two reserved alternate requests for this mission (including resume), normal token/time/request caps still apply, separate charges possible. No switch for rate limits, quota, credentials, policy or ambiguous failures.\n\n"+
+                    alternatives.joinToString("\n") { it.provider.displayName+" / "+it.model+" · "+it.role+" "+it.baseUrl },
+                "Allow bounded fallback"))
+            val key=contentId((identity+"\\u0000"+request).toByteArray())
+            prepareMissionFallback(key,resume,alternatives)
+            saveMission(requireNotNull(mission),"Fallback scope approved · $missionFailovers/$MAX_MISSION_FALLBACKS reserved")
+        }
         if (initial.phase == MissionPhase.PREPARE) {
             val files = storage as FileManagementSystem
             if (spec.android && withContext(Dispatchers.IO) { files.listDirectory().isEmpty() }) {
@@ -144,6 +157,8 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         missionRunning = false
         activeReasoningPlan=null
         missionAuthorRoutes.clear()
+        clearMissionFallback()
+        agentLedger.finishMission()
     }
 }
 

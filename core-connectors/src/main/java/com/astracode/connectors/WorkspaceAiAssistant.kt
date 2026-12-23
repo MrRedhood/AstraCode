@@ -283,8 +283,10 @@ class WorkspaceAiAssistant(context: Context) {
         historyContext: String,
         userMessage: String,
         media: List<ChatMedia> = emptyList(),
+        maxOutputTokens:Int=MAX_OUTPUT_TOKENS,
         onEvent: (AiStreamEvent) -> Unit = {},
     ): String {
+        require(maxOutputTokens in 1..MAX_OUTPUT_TOKENS)
         require(model.isNotBlank() && model.length <= MAX_MODEL_CHARS) {
             "Choose a valid model ID before sending a message"
         }
@@ -324,7 +326,7 @@ class WorkspaceAiAssistant(context: Context) {
             media = media,
             schema = null,
             onEvent = withUsagePricing(onEvent, pricing),
-            maxOutputTokens = MAX_OUTPUT_TOKENS,
+            maxOutputTokens = maxOutputTokens,
         )
         if (response.isBlank()) {
             throw AiProviderProtocolException(provider.displayName + " completed the request without returning text")
@@ -455,15 +457,13 @@ class WorkspaceAiAssistant(context: Context) {
     }
 
     private fun isUnsupportedToolCapabilityError(error: AiProviderRequestException): Boolean {
-        if (error.statusCode != 400) return false
+        if (!error.initialHttpFailure || error.statusCode != 400 || restrictedProviderFailure(error)) return false
         val message = error.message.orEmpty().lowercase()
         val mentionsTooling = "tool" in message || "function" in message
         val rejectsCapability = listOf(
             "unsupported",
             "not supported",
             "does not support",
-            "not available",
-            "not allowed",
         ).any { it in message }
         return mentionsTooling && rejectsCapability
     }
@@ -568,7 +568,7 @@ class WorkspaceAiAssistant(context: Context) {
             )
             return parseProposal(output, writeProtectedPaths)
         } catch (primaryError: AiProviderRequestException) {
-            val mayTryFallback = primaryError.retryable || isUnsupportedToolCapabilityError(primaryError)
+            val mayTryFallback = providerOutageFallbackAllowed(primaryError) || isUnsupportedToolCapabilityError(primaryError)
             if (!mayTryFallback || !fallbackPolicy.enabled) throw primaryError
             onEvent(AiStreamEvent.Status(
                 selectedProvider.displayName +
@@ -633,9 +633,9 @@ class WorkspaceAiAssistant(context: Context) {
                 } catch (fallbackError: AiProviderRequestException) {
                     lastFallbackError = fallbackError
                     onEvent(AiStreamEvent.Status(
-                        candidate.displayName + " fallback failed: " + fallbackError.message,
+                        candidate.displayName + " fallback failed; no completed response.",
                     ))
-                    if (!fallbackError.retryable && !isUnsupportedToolCapabilityError(fallbackError)) {
+                    if (!providerOutageFallbackAllowed(fallbackError) && !isUnsupportedToolCapabilityError(fallbackError)) {
                         throw fallbackError
                     }
                 }
@@ -743,7 +743,7 @@ class WorkspaceAiAssistant(context: Context) {
             )
             return parseAgentTasks(output, safePlannerFiles.map { it.path }.toSet())
         } catch (primaryError: AiProviderRequestException) {
-            if (!primaryError.retryable || !fallbackPolicy.enabled) throw primaryError
+            if (!providerOutageFallbackAllowed(primaryError) || !fallbackPolicy.enabled) throw primaryError
 
             var lastFallbackError: AiProviderRequestException = primaryError
             val excluded = mutableSetOf(selectedProvider.id)
@@ -778,10 +778,9 @@ class WorkspaceAiAssistant(context: Context) {
                 } catch (fallbackError: AiProviderRequestException) {
                     lastFallbackError = fallbackError
                     onEvent(AiStreamEvent.Status(
-                        fallback.provider.displayName + " agent-planner fallback failed: " +
-                            fallbackError.message,
+                        fallback.provider.displayName + " agent-planner fallback failed; no completed response.",
                     ))
-                    if (!fallbackError.retryable) throw fallbackError
+                    if (!providerOutageFallbackAllowed(fallbackError)) throw fallbackError
                 }
             }
         }

@@ -56,6 +56,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                     if (coverage.missing.isNotEmpty()) Note("Not verified: " + coverage.missing.joinToString(", "))
                     Note("Coverage reflects recorded checks, not certainty about every code change.")
                     state.verificationLabels().forEach { Note(it) }
+                    if(state.spec.allowFailover)Note("Provider fallback attempts reserved · ${state.failovers}/$MAX_MISSION_FALLBACKS")
                     if(state.spec.consensusReview) {
                         SectionHeading("Independent reviewer opinions")
                         if(state.consensusReviews.isEmpty()) Note("No paired reviewer results yet.")
@@ -118,6 +119,13 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     OutlinedTextField(spec.criteria,{ run.missionSpec = spec.copy(criteria = it.take(2000)) },modifier = Modifier.fillMaxWidth(),
         label = { Text("Acceptance criteria · optional") },maxLines = 5,enabled = idle)
     Note("One criterion per line, up to 40. Natural language gets model review only. Deterministic checks block completion until supported: @build, @test-exit, @tests 3 (counted Android reports), @file app/src/…, @contains app/src/… | literal marker, @device-launch, @journey Expect exact label (explicit reviewed device journey). File/marker checks do not prove behavior.")
+    option("Capability and cost-aware API routing",spec.capabilityRouter) { run.missionSpec=spec.copy(capabilityRouter=it) }
+    if(spec.capabilityRouter)Note("Before executing this mission, approve the configured API destinations and their model catalog checks. Uses verified streaming/context metadata, task output bounds and specialist role, then available reported prices. Unknown prices remain unknown. If no confirmed compatible route fits, pauses. Confirm missing capability metadata in Chat model settings.")
+    option("Bounded alternate API provider on outage",spec.allowFailover) { run.missionSpec=spec.copy(allowFailover=it) }
+    if(spec.allowFailover) {
+        val available=run.configuredFallbackWorkers(run.route.id)
+        Note("Configure worker roles Fallback or Failover on separate API providers. Fresh mission approval lists each destination. At most two alternate requests for HTTP 502/503/504; never quota, rate-limit, policy or credential errors. Available: ${available.size}.")
+    }
     option("Require two independent API reviewers",spec.consensusReview) { run.missionSpec=spec.copy(consensusReview=it) }
     if(spec.consensusReview) {
         val available=run.eligibleConsensusReviewers(setOf(reviewerRouteKey(run.route.id,run.route.model)))

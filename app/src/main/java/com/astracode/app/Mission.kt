@@ -22,7 +22,9 @@ internal data class MissionSpec(
     val criteria: String = "",
     val suggestChecks: Boolean = false,
     val adaptiveBudget: Boolean = false,
-    val consensusReview: Boolean = false
+    val consensusReview: Boolean = false,
+    val allowFailover:Boolean=false,
+    val capabilityRouter:Boolean=false
 ) {
     val android get() = target == GoalTarget.APK || target == GoalTarget.BUNDLE
     fun validate() {
@@ -75,12 +77,13 @@ internal data class MissionState(
     val reasoningTier: ReasoningTier? = null,
     val authorRoutes: Set<String> = emptySet(),
     val consensusReviews: List<MissionConsensusEvidence> = emptyList(),
+    val failovers:Int=0,
 ) {
     val canResumeAutomatically get() = running && spec.resume && phase in setOf(
         MissionPhase.PLAN, MissionPhase.IMPLEMENT)
     fun snapshot(): Map<String,String> = mapOf(
         "target" to spec.target.name,"setup" to spec.setup.toString(),"auto" to spec.resume.toString(),
-        "suggestChecks" to spec.suggestChecks.toString(),"adaptiveBudget" to spec.adaptiveBudget.toString(),"consensusReview" to spec.consensusReview.toString(),"device" to spec.device.toString(),"journey" to spec.journey,"module" to spec.module,"criteria" to spec.criteria,
+        "suggestChecks" to spec.suggestChecks.toString(),"adaptiveBudget" to spec.adaptiveBudget.toString(),"consensusReview" to spec.consensusReview.toString(),"allowFailover" to spec.allowFailover.toString(),"capabilityRouter" to spec.capabilityRouter.toString(),"device" to spec.device.toString(),"journey" to spec.journey,"module" to spec.module,"criteria" to spec.criteria,
         "request" to request,"identity" to identity,"phase" to phase.name,"pass" to pass.toString(),
         "plan" to plan,"wave" to wave.toString(),"staged" to JSONObject(staged).toString(),
         "source" to sourceId,"failure" to failure,"evidence" to org.json.JSONArray(evidence).toString(),
@@ -92,13 +95,13 @@ internal data class MissionState(
         "validatedWorkers" to validatedWorkers.sorted().joinToString(","),
         "assignmentGraph" to encodeMissionGraph(assignmentGraph),
         "requirements" to encodeMissionRequirements(requirements),"reasoningTier" to reasoningTier?.name.orEmpty(),
-        "authorRoutes" to authorRoutes.sorted().joinToString(","),"consensusReviews" to encodeConsensusEvidence(consensusReviews))
+        "authorRoutes" to authorRoutes.sorted().joinToString(","),"consensusReviews" to encodeConsensusEvidence(consensusReviews),"failovers" to failovers.toString())
     companion object {
         fun restore(map: Map<String,String>): MissionState? {
             if (map.isEmpty()) return null
             fun get(key: String) = map.getValue(key)
             val spec = MissionSpec(GoalTarget.valueOf(get("target")),get("setup").toBoolean(),get("auto").toBoolean(),
-                get("device").toBoolean(),get("journey"),get("module"),get("criteria"),map["suggestChecks"].toBoolean(),map["adaptiveBudget"]=="true",map["consensusReview"]=="true")
+                get("device").toBoolean(),get("journey"),get("module"),get("criteria"),map["suggestChecks"].toBoolean(),map["adaptiveBudget"]=="true",map["consensusReview"]=="true",map["allowFailover"]=="true",map["capabilityRouter"]=="true")
             spec.validate()
             val files = JSONObject(get("staged"))
             val artifacts = JSONObject(map["artifacts"] ?: "{}")
@@ -117,7 +120,7 @@ internal data class MissionState(
                 map["reasoningTier"]?.takeIf(String::isNotBlank)?.let { ReasoningTier.valueOf(it) },
                 map["authorRoutes"].orEmpty().split(',').filter { it.isNotBlank() }.toSet().also { routes ->
                     require(routes.size<=24 && routes.all { it.matches(Regex("[a-f0-9]{64}")) })
-                },decodeConsensusEvidence(map["consensusReviews"]))
+                },decodeConsensusEvidence(map["consensusReviews"]),map["failovers"]?.toInt()?.also { require(it in 0..MAX_MISSION_FALLBACKS) } ?:0)
         }
     }
 }
