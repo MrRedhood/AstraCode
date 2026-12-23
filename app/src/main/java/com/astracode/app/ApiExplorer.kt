@@ -119,6 +119,7 @@ internal fun Bench.apiExplorer() {
         if (method=="WSS") socketProbe(url,payload)
         else requestJson(url,method,payload).let { (status,body) -> "HTTP $status\n"+cleaned(body).take(18000) }
     }
+    if (mode=="OpenAPI") contractControls()
     if (mode=="OpenAPI") task("Generate Kotlin request builder",get("origin").isNotBlank()) {
         val url=apiEndpoint(get("origin"),get("apiPath")).toHttpUrl()
         require(url.query==null && cleaned(url.toString())==url.toString()) { "Remove query parameters or credentials first" }

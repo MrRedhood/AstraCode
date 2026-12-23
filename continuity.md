@@ -674,7 +674,7 @@ The additional requested work is tracked independently of the original 60 items 
 | 136 | Feature Flag Manager | Open | No project-scoped supported app feature flag storage/access integration; AstraCode UI settings are not client app flags. |
 | 137 | Crash Reporting Integration | Partial | DeviceInspection/logcat offers local diagnostic logs; no authenticated production crash service retrieval and triage. |
 | 138 | Automated Release Rollback | Open | No verified external deployment rollback; local project/source restore does not undo distribution. |
-| 139 | API Contract Testing | Partial | ApiExplorer and reviewed API request sequences check methods/status; no full saved schema compatibility and client/server test evidence. |
+| 139 | API Contract Testing | Implemented | Develop → Services → API explorer → API contract tests verifies saved actual JSON request/response fixtures and observed status against an explicit supported OpenAPI 3.0 schema subset (strict bounded parser, local references, types, required fields, arrays, enums, size and numeric bounds). One reviewed public HTTPS GET can validate a live response without storing body; encrypted per-workspace case settings and last evidence include schema/fixture fingerprints. Unsupported constructs stop instead of passing; no header/query validation, other dialects, recursive schema or remote API access without user review. |
 | 140 | Production Feedback Loop | Open | Local tasks and development review exist; no authenticated production issue ingestion linked to development tasks. |
 
 ### Flagship integration systems and release sequence
