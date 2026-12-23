@@ -660,7 +660,7 @@ The additional requested work is tracked independently of the original 60 items 
 | 127 | Build Provenance | Partial | BuildProfiles buildRecord stores source hashes, command/tool versions and artifact fingerprints; no standard signed provenance across all build paths. |
 | 128 | AI Tool Injection Defense | Partial | ChatProtocol strict tool parsing, scoped permission gates and external-result untrusted treatment exist; no dedicated suspicious external instruction detection/labeling. |
 | 129 | Project Integrity Monitor | Implemented | Develop → Project health → Important-file integrity baseline records up to twenty approved safe saved text fingerprints privately, then opt-in open-project watch checks every minute while idle. Shows changed/missing/unreadable paths and last checked time; logs only meaningful changed result, no background service, source retention, auto-repair or network. |
-| 130 | Automatic Regression Bisector | Open | Read-only Git graph exists; no reproducible failure bisect in isolated reviewed checkout/worktree. |
+| 130 | Automatic Regression Bisector | Implemented | Develop → Project health → Regression bisector reviews full passing/failing commit hashes and trusted test command, checks real endpoints, bisects up to 32 first-parent transitions in fresh detached temp worktrees, retests adjacent candidate/parent, rejects timeout or non-0/1 outcomes. No branch switch or original source changes; identifies candidate under monotonic assumption, not root cause or OS sandbox. |
 
 ### 0.19 — AstraDeploy
 
