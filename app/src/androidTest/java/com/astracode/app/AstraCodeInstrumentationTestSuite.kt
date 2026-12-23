@@ -38,6 +38,7 @@ import org.junit.runners.Suite
     CustomToolScopeUiTest::class,
     McpToolScopeUiTest::class,
     ComponentCanvasUiTest::class,
+    FrameworkCanvasPreviewUiTest::class,
     DatabaseMigrationUiTest::class,
     ProjectTransferUiTest::class,
     ProductionTaskUiTest::class,

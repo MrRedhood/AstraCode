@@ -10,6 +10,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import com.astracode.app.storage.WorkspaceSafety
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +36,11 @@ internal fun ComponentCanvas(run:DevelopmentRun,owner:CoroutineScope,imported:Li
         var selected by rememberSaveable { mutableIntStateOf(0) }
         var showSource by rememberSaveable { mutableStateOf(false) }
         var message by rememberSaveable { mutableStateOf("") }
+        var frameworkBuild by remember { mutableStateOf<FrameworkCanvasBuild?>(null) }
+        var builtSource by remember { mutableStateOf("") }
+        var mounted by remember { mutableStateOf(true) }
+        DisposableEffect(Unit){mounted=true;onDispose{mounted=false;frameworkBuild?.let{eraseCanvasPreviewAsync(it.directory)}}}
+        LaunchedEffect(generated,framework,open){if(frameworkBuild!=null && (builtSource!=generated || !open)){frameworkBuild?.let{eraseCanvasPreviewAsync(it.directory)};frameworkBuild=null;builtSource=""}}
         val items=remember(generated,framework) { parseCanvas(framework,generated)?.items.orEmpty() }
         val idle=run.loaded && !run.pending && !run.active
         fun update(list:List<CanvasItem>) {
@@ -117,22 +129,45 @@ internal fun ComponentCanvas(run:DevelopmentRun,owner:CoroutineScope,imported:Li
             }
             if(items.isNotEmpty()) {
                 SectionHeading("Interactive local preview")
+                val sizes=remember(generated){mutableStateMapOf<Int,CanvasAccessMeasure>()}
+                val colors=MaterialTheme.colorScheme
+                var showAudit by rememberSaveable { mutableStateOf(false) }
                 ResponsiveLayoutPreview {
                     Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         items.forEach { item -> key(item.id,item.kind) {
                             var value by remember { mutableStateOf("") }
                             var checked by remember { mutableStateOf(false) }
-                            when(item.kind) {
+                            val density=LocalDensity.current
+                            Box(Modifier.onGloballyPositioned{p->val measured=with(density){CanvasAccessMeasure(p.size.width.toDp().value,p.size.height.toDp().value)};if(sizes[item.id]!=measured)sizes[item.id]=measured}) { when(item.kind) {
                                 CanvasKind.TITLE->Text(item.label,style=MaterialTheme.typography.headlineSmall)
                                 CanvasKind.TEXT->Text(item.label)
                                 CanvasKind.INPUT->OutlinedTextField(value,{value=it.take(1000)},label={Text(item.label)})
                                 CanvasKind.BUTTON->Button({message="Preview action "+item.id+" (no project code run)"},Modifier.fillMaxWidth()){Text(item.label)}
-                                CanvasKind.CHECK->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked,{checked=it});Text(item.label)}
-                                CanvasKind.SWITCH->Row(verticalAlignment=Alignment.CenterVertically){Switch(checked,{checked=it});Text(item.label)}
+                                CanvasKind.CHECK->Row(Modifier.heightIn(min=48.dp).toggleable(checked,role=Role.Checkbox,onValueChange={checked=it}).semantics(mergeDescendants=true){},verticalAlignment=Alignment.CenterVertically){Checkbox(checked,null);Text(item.label)}
+                                CanvasKind.SWITCH->Row(Modifier.heightIn(min=48.dp).toggleable(checked,role=Role.Switch,onValueChange={checked=it}).semantics(mergeDescendants=true){},verticalAlignment=Alignment.CenterVertically){Switch(checked,null);Text(item.label)}
                                 CanvasKind.SPACE->Spacer(Modifier.height(16.dp))
-                            }
+                            }}
                         } }
                     }
+                }
+                TextButton({showAudit=!showAudit},modifier=Modifier.testTag("canvas-accessibility")){Text(if(showAudit)"Hide accessibility inspection" else "Inspect accessibility")}
+                if(showAudit){
+                    val normal=canvasContrast(colors.onSurface.toArgb(),colors.surfaceContainerHigh.toArgb())
+                    val button=canvasContrast(colors.onPrimary.toArgb(),colors.primary.toArgb())
+                    val issues=canvasAccessIssues(items,sizes,normal,button)
+                    Note("Local preview: "+sizes.size+" measured component rows · contrast "+String.format(java.util.Locale.ROOT,"%.2f",normal)+":1. Text scale controls simulate large text. Actual device semantics and contrast may vary.")
+                    if(issues.isEmpty())Note("No measured row, label or palette findings in supported preview checks.")
+                    issues.forEach{finding->TextButton({selected=finding.id}){Text("Component "+finding.id+" · "+finding.reason)}}
+                }
+                if(framework!=CanvasFramework.COMPOSE){
+                    Button({val kind=framework;val source=generated
+                        run.launch(owner,"Build exact framework preview"){
+                            val result=buildFrameworkCanvas(kind,source)
+                            if(mounted && open && framework==kind && generated==source){frameworkBuild?.let{eraseCanvasPreviewAsync(it.directory)};frameworkBuild=result;builtSource=source}
+                            else eraseCanvasPreviewAsync(result.directory)
+                        }
+                    },enabled=idle){Text("Build real "+framework.name+" preview")}
+                    frameworkBuild?.takeIf{builtSource==generated}?.let{built->key(built.directory){FrameworkCanvasView(built)}}
                 }
                 TextButton({showSource=!showSource}){Text(if(showSource)"Hide source" else "Show generated source")}
                 if(showSource)Text(generated,Modifier.heightIn(max=240.dp).verticalScroll(rememberScrollState()),style=MaterialTheme.typography.bodySmall)
