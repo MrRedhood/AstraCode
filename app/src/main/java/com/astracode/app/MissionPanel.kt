@@ -112,6 +112,11 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     OutlinedTextField(spec.criteria,{ run.missionSpec = spec.copy(criteria = it.take(2000)) },modifier = Modifier.fillMaxWidth(),
         label = { Text("Acceptance criteria · optional") },maxLines = 5,enabled = idle)
     Note("One criterion per line, up to 40. Natural language gets model review only. Deterministic checks block completion until supported: @build, @test-exit, @tests 3 (counted Android reports), @file app/src/…, @contains app/src/… | literal marker, @device-launch, @journey Expect exact label (explicit reviewed device journey). File/marker checks do not prove behavior.")
+    option("Adaptive reasoning budget",spec.adaptiveBudget) { run.missionSpec=spec.copy(adaptiveBudget=it) }
+    if(spec.adaptiveBudget) {
+        val proposed=initialReasoningAllowance(run.goal,spec,run.tokenLimit)
+        Note("Initial ${proposed.tier.name.lowercase()} envelope: ${proposed.requestLimit} model requests / ~${proposed.tokenLimit} text tokens. Expands only as observed usage requires, up to existing 24-request and configured token limits. This is not hidden provider reasoning or a price promise.")
+    }
     if (access.developer && spec.target != GoalTarget.CUSTOM) {
         option(if (spec.android) "Install missing tools and accept the Android SDK license" else "Install missing tools",spec.setup) {
             run.missionSpec = spec.copy(setup = it)

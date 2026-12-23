@@ -14,7 +14,8 @@ internal fun DevelopmentRun.missionIdentity() = contentId(listOf(
 
 internal suspend fun DevelopmentRun.saveMission(next: MissionState, line: String = "") {
     val proof = if (line.isEmpty()) next.evidence else (next.evidence + cleaned(line).take(900)).takeLast(48)
-    val state = next.copy(evidence = proof,calls = calls,commands = budget.commands,tokens = budget.estimatedTokens)
+    val state = next.copy(evidence = proof,calls = calls,commands = budget.commands,tokens = budget.estimatedTokens,
+        reasoningTier=activeReasoningPlan?.tier ?: next.reasoningTier)
     withContext(Dispatchers.IO) { records.save("mission",state.snapshot()) }
     if (missionCompletionVerified(state) && mission?.phase != MissionPhase.DONE)
         missionVerifiedAt = android.os.SystemClock.elapsedRealtime()
@@ -90,6 +91,13 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
     val originalGoal = goal
     missionRunning = true
     try {
+        activeReasoningPlan=if(spec.adaptiveBudget) {
+            val initialPlan=prior?.reasoningTier?.let { ReasoningAllowance(it,tokenLimit) } ?:
+                initialReasoningAllowance(request,spec,tokenLimit)
+            initialPlan.fit(calls,budget.estimatedTokens).also { plan ->
+                event("Adaptive reasoning · ${plan.tier.name}, ${plan.requestLimit} request envelope, ~${plan.tokenLimit} text tokens")
+            }
+        } else null
         val initial = prior ?: MissionState(spec,request,identity,build = build,tests = tests)
         if (spec.target == GoalTarget.CUSTOM) require(listOf(initial.build,initial.tests).all { it.isNotBlank() && cleaned(it) == it })
         saveMission(initial.copy(running = true),if (resume) "Resumed · " + initial.phase.title else "Mission started · " + spec.target.title)
@@ -128,6 +136,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         build = originalBuild
         tests = originalTest
         missionRunning = false
+        activeReasoningPlan=null
     }
 }
 

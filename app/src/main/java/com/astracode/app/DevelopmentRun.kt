@@ -153,6 +153,18 @@ internal class DevelopmentRun(
     var missionVerifiedAt by mutableStateOf<Long?>(null)
     var explicitStop = false
     var calls by mutableIntStateOf(0)
+    var activeReasoningPlan by mutableStateOf<ReasoningAllowance?>(null)
+
+    private fun fitReasoningAllowance(requests:Int,text:String): ReasoningAllowance? {
+        val prior=activeReasoningPlan ?: return null
+        val projected=budget.estimatedTokens+(text.toByteArray().size+3L)/4
+        val next=prior.fit(requests,projected)
+        if(next.tier!=prior.tier) {
+            activeReasoningPlan=next
+            event("Adaptive reasoning expanded from ${prior.tier.name} to ${next.tier.name} as observed request/text usage required; hard limits unchanged.")
+        }
+        return next
+    }
     var rollbackOnFailure by mutableStateOf(false)
     var autoRoute by mutableStateOf(false)
     var metrics by mutableStateOf(listOf<WorkerResult>())
@@ -244,6 +256,7 @@ internal class DevelopmentRun(
                 endpoint = prefs.getString("base_url_" + route.id,"").orEmpty()
                 explicitStop = false
                 calls = 0
+                activeReasoningPlan=null
                 budget = TaskBudget()
                 ai.beginOperation()
                 check(DevelopmentService.begin(token,::cancel)) { "Finish the running project task first" }
@@ -304,8 +317,10 @@ internal class DevelopmentRun(
         var message = input
         val loadedIds = mutableSetOf<String>()
         while (true) {
-            check(++calls <= 24) { "Reached the 24 request budget" }
-            budget.account(message,tokenLimit)
+            val allowance=fitReasoningAllowance(calls+1,message)
+            check(calls+1 <= (allowance?.requestLimit ?: 24)) { "Reached the request budget" }
+            calls++
+            budget.account(message,allowance?.tokenLimit ?: tokenLimit)
             require(model.web == null) { "Open Chat to use web chat. Select an API or CLI model for automated tasks." }
             if (model.cli != null) require(media.isEmpty()) { "Choose an image-capable API model" }
             val usageLabel = cleaned((model.label + " / " + model.model + " · " + (worker?.role ?: "Selected route")).replace('\n',' ')).take(240)
@@ -335,7 +350,8 @@ internal class DevelopmentRun(
                     } catch(_: Exception) { event("Development usage outcome was not recorded.") }
                 }
             }
-            budget.account(reply,tokenLimit)
+            val replyAllowance=fitReasoningAllowance(calls,reply)
+            budget.account(reply,replyAllowance?.tokenLimit ?: tokenLimit)
             val result = cleaned(reply)
             if (!missionRunning || !result.contains("\"skill\"")) return result
             val id = runCatching { jsonReply(result).takeIf { it.length() == 1 }?.getString("skill") }.getOrNull() ?: return result
