@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProjectIntegrityBaselineTest {
+    @Test fun watchRequiresExplicitEnableIdleAndElapsedInterval() {
+        assertFalse(integrityWatchDue(false,true,0L,100_000L))
+        assertFalse(integrityWatchDue(true,false,0L,100_000L))
+        assertFalse(integrityWatchDue(true,true,100_000L,159_999L))
+        assertTrue(integrityWatchDue(true,true,100_000L,160_000L))
+        assertTrue(integrityWatchDue(true,true,0L,100_000L))
+    }
     @Test fun distinguishesChangesMissingUnreadableAndUnchangedWithoutRetainingSource() {
         val paths = integrityPaths("app/A.kt\napp/B.kt\napp/C.kt\napp/D.kt")
         val baseline = makeIntegrityBaseline(paths) { "original source" }

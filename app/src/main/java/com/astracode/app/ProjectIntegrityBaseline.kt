@@ -72,6 +72,7 @@ internal fun ProjectIntegrityBaseline(run: DevelopmentRun, owner: CoroutineScope
             val baseline = withContext(Dispatchers.IO) {
                 makeIntegrityBaseline(selected) { path -> projectText(storage,path) }.also { records.save(slot,it) }
             }
+            configureBench(mapOf("integrityWatchTime" to "0","integrityWatchResult" to ""))
             report = "Recorded ${baseline.size} important-file fingerprints."
         }
     },enabled = idle && paths.isNotBlank()) { Text("Record reviewed baseline") }
@@ -90,8 +91,44 @@ internal fun ProjectIntegrityBaseline(run: DevelopmentRun, owner: CoroutineScope
         run.launch(owner,"Remove integrity baseline") {
             check(gate.review("Remove stored fingerprints?", "Only the integrity baseline is removed. Project source files are unchanged.", "Remove"))
             withContext(Dispatchers.IO) { records.save(slot,emptyMap()) }
+            configureBench(mapOf("integrityWatch" to "off","integrityWatchTime" to "0","integrityWatchResult" to ""))
             report = "Baseline removed."
         }
     },enabled = idle) { Text("Remove baseline") }
+    val watching = run.benchSettings["integrityWatch"] == "on"
+    OutlinedButton(onClick = {
+        run.launch(owner,"Configure integrity watch") {
+            if (!watching) require(withContext(Dispatchers.IO) { records.read(slot).isNotEmpty() }) { "Record a baseline first." }
+            configureBench(mapOf("integrityWatch" to if (watching) "off" else "on",
+                "integrityWatchTime" to "0","integrityWatchResult" to ""))
+        }
+    },enabled = idle) { Text(if (watching) "Disable open-project integrity watch" else "Enable open-project integrity watch") }
+    Note("Optional watch checks saved files every minute while this project is open and idle. No background service, commands, repairs or network.")
+    run.benchSettings["integrityWatchResult"]?.takeIf(String::isNotBlank)?.let { Text("Latest watch result:\n" + it) }
+    run.benchSettings["integrityWatchTime"]?.toLongOrNull()?.takeIf { it > 0 }?.let {
+        Note("Last checked " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)))
+    }
     if (report.isNotBlank()) Text(report)
+}
+
+internal fun integrityWatchDue(enabled: Boolean,idle: Boolean,last: Long,now: Long): Boolean =
+    enabled && idle && (last <= 0 || now < last || now-last >= 60_000L)
+
+internal suspend fun DevelopmentRun.checkIntegrityWatch(now: Long) {
+    if (!integrityWatchDue(benchSettings["integrityWatch"] == "on",!active && !pending && loaded && !dirty(),
+            benchSettings["integrityWatchTime"]?.toLongOrNull() ?: 0L,now)) return
+    val result = withContext(Dispatchers.IO) {
+        val baseline = records.read("important-file-baseline")
+        if (baseline.isEmpty()) "No recorded baseline."
+        else {
+            val findings = compareIntegrityBaseline(baseline) { path -> projectText(storage,path) }
+            val changed = findings.filterValues { it != IntegrityFinding.Unchanged }
+            if (changed.isEmpty()) "All ${findings.size} recorded fingerprints unchanged."
+            else changed.entries.joinToString("\n") { "${it.key} · ${it.value.name}" }.take(6000)
+        }
+    }
+    if (active || pending || dirty() || benchSettings["integrityWatch"] != "on") return
+    val previous = benchSettings["integrityWatchResult"].orEmpty()
+    configureBench(mapOf("integrityWatchTime" to now.toString(),"integrityWatchResult" to result))
+    if (result != previous) event("Integrity watch · " + result.take(1200))
 }

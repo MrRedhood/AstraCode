@@ -210,7 +210,11 @@ internal fun Bench.engineering(access:ChatAccess) {
 internal suspend fun DevelopmentRun.maintenanceWatch() {
     while (currentCoroutineContext().isActive) {
         delay(60_000)
-        if (active || pending || !loaded || benchSettings["watch"]!="on" || dirty()) continue
+        if (active || pending || !loaded || dirty()) continue
+        try { checkIntegrityWatch(System.currentTimeMillis()) }
+        catch (e:CancellationException) { throw e }
+        catch (_:Exception) { event("Integrity watch could not inspect the baseline.") }
+        if (active || pending || benchSettings["watch"]!="on" || dirty()) continue
         val now=System.currentTimeMillis()
         val last=benchSettings["watchTime"]?.toLongOrNull() ?: 0L
         if (now-last in 0L until 86_400_000L) continue
