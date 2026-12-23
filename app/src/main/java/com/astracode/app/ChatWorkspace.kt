@@ -15,7 +15,7 @@ internal fun isSigningMaterial(path: String): Boolean {
 }
 
 /** Direct tools work with both private projects and Android's document tree. */
-internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall): String {
+internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: ((String)->Unit)? = null): String {
     fun checked(path: String): String {
         WorkspaceSafety.validatePath(path)
         require(!isSigningMaterial(path)) { "Manage signing material in Release signing" }
@@ -44,14 +44,16 @@ internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall): String {
     return when (call.tool) {
         ChatTool.CREATE -> {
             prepare(path)
-            storage.writeText(path, call.replacement)
+            val saved = storage.writeText(path, call.replacement)
+            if (preview != null) emitMutationPreview(path,null,saved.persistedText,false,preview)
             "Created $path"
         }
         ChatTool.WRITE -> {
             require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
             val old = storage.readTextFresh(path).text
             check(!AiSecretRedactor.redact(old).wasRedacted) { "File contains protected credentials" }
-            storage.writeText(path, call.replacement)
+            val saved = storage.writeText(path, call.replacement)
+            if (preview != null) emitMutationPreview(path,old,saved.persistedText,false,preview)
             "Updated $path"
         }
         ChatTool.MOVE -> {

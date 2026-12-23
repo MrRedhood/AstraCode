@@ -203,6 +203,10 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                 if (item.detail.isNotBlank() && item.policyDecision == null)
                     SelectionContainer { Text(item.detail, style = MaterialTheme.typography.bodySmall) }
                 item.previousPath?.let { Note("Previous path · " + it) }
+                item.changePreview?.let { diff ->
+                    Note("Live change preview · not retained in conversation history")
+                    SelectionContainer { Text(diff,style=MaterialTheme.typography.bodySmall) }
+                }
                 recordedActionPath(item)?.let { path ->
                     if (openFile != null) TextButton(onClick = { openFile(path) }) { Text("Open recorded file") }
                 }

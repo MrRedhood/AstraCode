@@ -356,6 +356,8 @@ internal fun AiChatScreen(
     val correctionMemory = remember(context,activeWorkspaceId) { ProjectCorrectionMemory(context,activeWorkspaceId) }
     var includeCorrections by remember(activeWorkspaceId) { mutableStateOf(preferences.getBoolean(correctionShareKey(activeWorkspaceId),false)) }
     var showProjectCorrections by remember(activeWorkspaceId) { mutableStateOf(false) }
+    val aiRuleMemory = remember(context,activeWorkspaceId) { ProjectAiRuleMemory(context,activeWorkspaceId) }
+    var showAiRules by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showWorkspaceTasks by remember(activeWorkspaceId) { mutableStateOf(false) }
     var taskRevision by remember(activeWorkspaceId) { mutableStateOf(0) }
     val memory = remember(activeWorkspaceId, currentThread?.id) { currentThread?.let { ThreadMemory(it.id) } }
@@ -750,21 +752,27 @@ internal fun AiChatScreen(
             val cap = excerptLimit(attached, limited)
             val budget = TextUploadBudget()
             val excerpts = StringBuilder()
+            val preparedReferences = mutableListOf<String>()
             for (file in attached) {
                 activityStatus = "Preparing " + file.name
                 withContext(Dispatchers.IO) {
                     fun stream() = requireNotNull(context.contentResolver.openInputStream(file.uri)) { "Reattach this file." }
                     if (file.kind == "text") {
-                        excerpts.append("\nReference file ").append(file.name).append("\n")
-                            .append(stream().use { if (limited) readExcerpt(it,cap) else budget.read(it) })
-                    } else prepared += assistant.prepareMedia(provider,file.kind,file.mime,file.size,::stream)
+                        val excerpt = stream().use { if (limited) readExcerpt(it,cap) else budget.read(it) }
+                        excerpts.append("\nReference file ").append(file.name).append("\n").append(excerpt)
+                        preparedReferences += "Text reference · " + cleaned(file.name).take(100) + " · " + excerpt.length + " prepared characters"
+                    } else {
+                        prepared += assistant.prepareMedia(provider,file.kind,file.mime,file.size,::stream)
+                        preparedReferences += "Media prepared · " + cleaned(file.name).take(100) + " · " + file.kind
+                    }
                 }
             }
-            val question = withContext(Dispatchers.Default) {
+            val (question,skillReferences) = withContext(Dispatchers.Default) {
                 val taskText = safePrompt + excerpts
-                val material = shelf?.withSkills(taskText) ?: taskText
-                if (readOnly) planRequest(material) else material
+                val preparedSkills = prepareSkillContext(taskText,shelf?.skills.orEmpty())
+                (if (readOnly) planRequest(preparedSkills.text) else preparedSkills.text) to preparedSkills.references
             }
+            val contextReferences = (preparedReferences + skillReferences).take(64)
             excerpts.clear()
             excerpts.trimToSize()
             val thread = currentThread ?: withContext(Dispatchers.IO) {
@@ -791,6 +799,7 @@ internal fun AiChatScreen(
             val projectDecisions = if (includeDecisions) withContext(Dispatchers.IO) {
                 runCatching { decisionMemory.list() }.getOrDefault(emptyList())
             } else emptyList()
+            val rulesContext = withContext(Dispatchers.IO) { runCatching { aiRuleMemory.read().context() }.getOrDefault("") }
             val correctionContext = if (includeCorrections) withContext(Dispatchers.IO) {
                 runCatching { projectCorrectionContext(correctionMemory.list(),safePrompt) }.getOrDefault("")
             } else ""
@@ -804,7 +813,7 @@ internal fun AiChatScreen(
                 cache.sync(transcript, retry?.id)
                 ChatContextLayers(
                     recent = cache.context(safePrompt),
-                    decisions = projectDecisionContext(projectDecisions, safePrompt) + correctionContext,
+                    decisions = projectDecisionContext(projectDecisions, safePrompt) + correctionContext + rulesContext,
                     architecture = architectureContext,
                     archived = olderChatContext,
                 ) to cache.context(safePrompt, followUp = true)
@@ -994,7 +1003,7 @@ internal fun AiChatScreen(
                     comparisonReplies = comparisonReplies,
                     contextReceipt = AiContextReceipt(contextLayers.recent,contextLayers.decisions,contextLayers.architecture,contextLayers.archived,
                         continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
-                        if (team.isEmpty()) prepared.size else 0, readOnly),
+                        if (team.isEmpty()) prepared.size else 0, readOnly, contextReferences),
                     activity = completed.toList() + if (team.isEmpty()) emptyList() else agentProgress.map {
                         MessageActivity(ActivityKind.TASK, it.wireLine(),
                             succeeded = it.stage == ComparisonAgentStage.Replied, operationLabel = "Comparison agent")
@@ -1015,7 +1024,7 @@ internal fun AiChatScreen(
             if (shouldReadVoiceConversation(voiceConversation,voiceForeground,voiceConversationThread,thread.id,voiceDictating)) queuedVoice = assistantMessage
             contextReceipt = ChatContextReceipt(workspaceId, thread.id, assistantMessage.id, contextLayers,
                 continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
-                if (team.isEmpty()) prepared.size else 0, readOnly)
+                if (team.isEmpty()) prepared.size else 0, readOnly, contextReferences)
             if (comparisonReplies.size >= 2) {
                 val excerpts = withContext(Dispatchers.Default) {
                     comparisonReplies.map { reviewedComparisonReply(it.label,it.response) }
@@ -1436,7 +1445,7 @@ internal fun AiChatScreen(
             val data = saved.receipt
             contextReceipt = ChatContextReceipt(workspace,thread,saved.messageId,
                 ChatContextLayers(data.recent,data.decisions,data.architecture,data.archived),
-                data.followUp,data.textFiles,data.mediaFiles,data.planOnly)
+                data.followUp,data.textFiles,data.mediaFiles,data.planOnly,data.references)
         }
     }
     LaunchedEffect(queuedVoice?.id,isSending,currentThread?.id,voiceConversation,voiceForeground) {
@@ -1499,6 +1508,7 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
                 TextButton(onClick = { showBotActions = false; showProjectDecisions = true }) { Text("Project decisions") }
                 TextButton(onClick = { showBotActions = false; showProjectCorrections = true }) { Text("Saved AI corrections") }
+                TextButton(onClick = { showBotActions = false; showAiRules = true }) { Text("Project AI rules") }
                 TextButton(onClick = { showBotActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
                 TextButton(onClick = { showBotActions = false; showOlderChatMemory = true }) { Text("Older chat memory") }
                 if (access?.pairedCheckpoints != null) TextButton(onClick = { showBotActions = false; showPairedCheckpoints = true }) {
@@ -1525,6 +1535,7 @@ internal fun AiChatScreen(
         change = { share -> settings.save(settings.options.copy(shareArchitectureMemory = share)) },
         close = { showArchitectureMemory = false })
 
+    if (showAiRules) ProjectAiRulesDialog(aiRuleMemory) { showAiRules=false }
     if (showProjectCorrections) ProjectCorrectionDialog(correctionMemory,includeCorrections,onInclude={ value ->
         includeCorrections=value
         preferences.edit().putBoolean(correctionShareKey(activeWorkspaceId),value).apply()
@@ -1611,6 +1622,11 @@ internal fun AiChatScreen(
                         if (receipt.textFiles > 0) Text("Text file references: ${receipt.textFiles}")
                         if (receipt.mediaFiles > 0) Text("Media attachments prepared: ${receipt.mediaFiles}")
                         if (receipt.planOnly) Text("Plan-only request instructions included.")
+                        if (receipt.references.isNotEmpty()) {
+                            Text("Prepared attachment and selected-skill references",style=MaterialTheme.typography.titleSmall)
+                            receipt.references.forEach { Note(it) }
+                        }
+                        Note("Recorded Actions show subsequent tool operations. Exact provider formatting and raw reference or tool contents are intentionally not retained here.")
                         val layers = receipt.initial.visibleLayers()
                         if (layers.isEmpty()) Text("No saved chat or project memory included.")
                         layers.forEach { (name, body) ->
@@ -1916,6 +1932,7 @@ private data class ChatContextReceipt(
     val textFiles: Int,
     val mediaFiles: Int,
     val planOnly: Boolean,
+    val references: List<String> = emptyList(),
 )
 
 @Composable

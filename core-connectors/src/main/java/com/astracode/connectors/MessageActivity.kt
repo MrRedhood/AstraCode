@@ -23,6 +23,8 @@ data class MessageActivity(
     val previousPath: String? = null,
     val operationLabel: String? = null,
     val policyDecision: ToolPolicyDecision? = null,
+    // Transient live diff only. Deliberately absent from encode/decode and provider history.
+    val changePreview: String? = null,
 ) {
     fun safe(): MessageActivity = copy(
         detail = AiSecretRedactor.redact(detail.take(4096)).content
@@ -30,6 +32,8 @@ data class MessageActivity(
         elapsedMs = elapsedMs?.coerceAtLeast(0),
         succeeded = succeeded && policyDecision == null,
         operationLabel = operationLabel?.takeIf { it.length in 1..54 && it.all { c -> c.isLetterOrDigit() || c in " _-" } },
+        changePreview = changePreview?.takeIf { succeeded && policyDecision == null && kind in setOf(ActivityKind.CREATED,ActivityKind.EDITED) && it.length <= 8192 }
+            ?.let { AiSecretRedactor.redact(it).content.take(6000) },
         previousPath = previousPath?.takeIf { kind == ActivityKind.MOVED && policyDecision == null }?.let {
             AiSecretRedactor.redact(it.take(240)).content.filterNot(Char::isISOControl)
         },

@@ -116,6 +116,8 @@ internal data class ChatAccess(
     val privateCommand: (suspend (String) -> String)? = null,
     val pairedCheckpoints: PairedChatCheckpoints? = null,
     val agentLedger: WorkspaceAgentLedger? = null,
+    val executeTracked: (suspend (ToolCall,(String)->Unit)->String)? = null,
+    val commandProtection: (suspend ()->Boolean)? = null,
 )
 
 internal data class ToolReview(val title: String, val body: String, val action: String,
@@ -244,7 +246,9 @@ internal class ToolSession(
                 else -> appendLine(call.input.ifEmpty { tool.label })
             }
         }
-        val accepted = if (toolAvailability(tool, enabled, permissions) == ToolAvailability.Allowed) true
+        val protectedCommand = tool.grant == Grant.COMMAND && access?.commandProtection?.invoke() == true
+        val accepted = if (protectedCommand) approve(tool.label,"Workspace has protected AI paths. Shell/package commands can bypass file-tool protections; approve this one command only.\n\n"+review,"Allow once")
+            else if (toolAvailability(tool, enabled, permissions) == ToolAvailability.Allowed) true
             else if (tool == ChatTool.TERMINAL && command != null) command(call.input, review)
             else approve(tool.label, review, when(tool) {
                 ChatTool.REPLACE, ChatTool.WRITE -> "Apply edit"
@@ -269,6 +273,7 @@ internal class ToolSession(
         onMascotTool(MascotToolSignal.Executing(tool))
         progress("Step ${step + 1} · $caption")
         val start = (System.nanoTime() / 1000000L)
+        var changePreview: String? = null
         val result = try {
             if (tool in setOf(ChatTool.CREATE,ChatTool.WRITE,ChatTool.MOVE,ChatTool.DELETE,ChatTool.REPLACE)) {
                 val paths = when (tool) {
@@ -290,7 +295,13 @@ internal class ToolSession(
                 ChatTool.TERMINAL -> if (privateOutput)
                     requireNotNull(access?.privateCommand) { "Private terminal inspection is unavailable." }.invoke(call.input)
                     else access?.command?.invoke(call.input, record) ?: requireNotNull(access).execute(call)
-                else -> requireNotNull(access).execute(call)
+                else -> {
+                    val host = requireNotNull(access)
+                    val tracked = host.executeTracked
+                    if (!privateOutput && tracked != null && tool in setOf(ChatTool.CREATE,ChatTool.WRITE,ChatTool.REPLACE))
+                        tracked(call) { changePreview=it }
+                    else host.execute(call)
+                }
             }
         } catch (e: CancellationException) { onMascotTool(null); throw e }
         catch (e: Exception) {
@@ -313,7 +324,8 @@ internal class ToolSession(
             else -> detail
         }
         record(MessageActivity(tool.kind, shown, (System.nanoTime() / 1000000L) - start, ok,
-            previousPath = call.input.takeIf { tool == ChatTool.MOVE }, operationLabel = tool.label).safe())
+            previousPath = call.input.takeIf { tool == ChatTool.MOVE }, operationLabel = tool.label,
+            changePreview = changePreview.takeIf { ok }).safe())
         onMascotTool(MascotToolSignal.Finished(tool,ok))
         // Redact before clipping so an excerpt cannot cut off a credential prefix.
         val clean = withContext(Dispatchers.Default) { AiSecretRedactor.redact(result).content }

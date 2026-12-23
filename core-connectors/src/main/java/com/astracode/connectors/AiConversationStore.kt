@@ -57,6 +57,7 @@ data class AiComparisonReview(val messageId: Long, val replies: List<AiCompariso
 data class AiContextReceipt(
     val recent: String, val decisions: String, val architecture: String, val archived: String,
     val followUp: String?, val textFiles: Int, val mediaFiles: Int, val planOnly: Boolean,
+    val references: List<String> = emptyList(),
 )
 data class AiSavedContextReceipt(val messageId: Long, val receipt: AiContextReceipt)
 
@@ -302,6 +303,7 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             .put("followUp",receipt.followUp?.let(::safe) ?: JSONObject.NULL)
             .put("textFiles",receipt.textFiles.coerceIn(0,100)).put("mediaFiles",receipt.mediaFiles.coerceIn(0,100))
             .put("planOnly",receipt.planOnly)
+            .put("references",JSONArray(receipt.references.take(64).map { safe(it).filterNot(Char::isISOControl).take(180) }))
         db.delete("context_receipts","message_id IN (SELECT id FROM messages WHERE thread_id=?)",arrayOf(threadId))
         db.insertOrThrow("context_receipts",null,ContentValues().apply { put("message_id",messageId); put("receipt",json.toString()) })
     }
@@ -319,7 +321,10 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
                 fun safe(key: String) = AiSecretRedactor.redact(json.getString(key)).content.take(32_000)
                 AiSavedContextReceipt(rows.getLong(0),AiContextReceipt(safe("recent"),safe("decisions"),
                     safe("architecture"),safe("archived"),if (json.isNull("followUp")) null else safe("followUp"),
-                    json.getInt("textFiles"),json.getInt("mediaFiles"),json.getBoolean("planOnly")))
+                    json.getInt("textFiles"),json.getInt("mediaFiles"),json.getBoolean("planOnly"),
+                    json.optJSONArray("references")?.let { values -> (0 until minOf(values.length(),64)).map { index ->
+                        AiSecretRedactor.redact(values.getString(index)).content.filterNot(Char::isISOControl).take(180)
+                    } }.orEmpty()))
             }.getOrNull()
         }
     }

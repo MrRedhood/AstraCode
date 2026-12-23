@@ -79,7 +79,8 @@ class AiConversationStoreTest {
 
     @Test fun contextReceiptRetentionIsOptInScopedAndErasedOnDisable() {
         val one = store.createThread("one")
-        val receipt = AiContextReceipt("Recent", "Decision", "Architecture", "Older", null, 1, 0, true)
+        val receipt = AiContextReceipt("Recent", "Decision", "Architecture", "Older", null, 1, 0, true,
+            listOf("Text reference · README.md · 100 prepared characters","Selected skill instructions · Android"))
         store.appendMessage(one.id,AiConversationRole.ASSISTANT,"Not retained",contextReceipt = receipt)
         assertNull(store.latestContextReceipt("one",one.id))
         assertFalse(store.keepsContextReceipts("one"))

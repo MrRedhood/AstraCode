@@ -4808,6 +4808,73 @@ private fun FileManagementScreen(
             } finally { terminalBusy = false }
         }
 
+        suspend fun executeChatTool(call:ToolCall,preview:((String)->Unit)? = null):String {
+                val path = call.input
+                if (call.tool in setOf(ChatTool.CREATE,ChatTool.WRITE,ChatTool.MOVE,ChatTool.DELETE,ChatTool.REPLACE)) {
+                    val affected = when(call.tool) {
+                        ChatTool.MOVE -> listOf(path,call.replacement)
+                        ChatTool.REPLACE -> listOfNotNull(selectedDocument?.name ?: openedFile)
+                        else -> listOf(path)
+                    }
+                    withContext(Dispatchers.IO) { ProjectAiRuleMemory(context,activeWorkspaceId).read().checkMutation(affected) }
+                }
+                return when (call.tool) {
+                    ChatTool.FIND, ChatTool.MANIFESTS, ChatTool.INSPECT -> withContext(Dispatchers.IO) {
+                        agentWorkspaceTool(storage, call)
+                    }
+                    ChatTool.SANDBOX -> SnippetSandbox.evaluate(context, call.input)
+                    ChatTool.BUILD -> buildOutput.takeLast(5200).ifEmpty { "No build output yet" }
+                    ChatTool.LIST, ChatTool.READ -> withContext(Dispatchers.IO) {
+                        require(isSafeWorkspaceRelativePath(path, allowEmpty = call.tool == ChatTool.LIST))
+                        if (call.tool == ChatTool.LIST) {
+                            storage.listDirectory(path).asSequence().filter {
+                                !WorkspaceSafety.isReservedPath(it.path) &&
+                                    (it.type == FileEntryType.DIRECTORY || isAiWorkspaceTextFile(it.path))
+                            }.take(100).joinToString("\n") {
+                                it.path + if (it.type == FileEntryType.DIRECTORY) "/" else ""
+                            }
+                        } else {
+                            require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
+                            val entry = findWorkspaceEntry(storage, path)
+                            require(entry != null && entry.readable && entry.type == FileEntryType.FILE &&
+                                entry.sizeBytes in 0L..98304L) { "Choose a readable file under 96 KiB" }
+                            storage.readText(path).text
+                        }
+                    }
+                    ChatTool.EDITOR, ChatTool.REPLACE -> {
+                        val active = selectedDocument?.name ?: openedFile ?: error("Open an editor file first")
+                        require(isAiWorkspaceTextFile(active) && !containsLikelyEmbeddedSecret(editorText))
+                        if (selectedDocument == null) require(activeEditorTab?.isLoading == false)
+                        if (call.tool == ChatTool.EDITOR) {
+                            "$active\n$editorText"
+                        } else {
+                            require(selectedDocument?.writable != false && editorText.length <= 100000)
+                            val latest = if (selectedDocument != null) standaloneEditorText else
+                                editorTabs.firstOrNull { it.path == active }?.text
+                            check(latest == editorText) { "The editor changed. Read it again." }
+                            val before = editorText
+                            val changed = replaceUnique(before,path,call.replacement)
+                            check(updateCurrentEditorText(active,changed))
+                            preview?.let { emitMutationPreview(active,before,changed,true,it) }
+                            "Updated editor buffer for $active"
+                        }
+                    }
+                    ChatTool.CREATE, ChatTool.WRITE, ChatTool.MOVE, ChatTool.DELETE -> commandQueue.withLock {
+                        check(!terminalBusy && !aiBusy) { "Workspace is busy" }
+                        val paths = if (call.tool == ChatTool.MOVE) setOf(path, call.replacement) else setOf(path)
+                        check(editorTabs.none { it.path in paths && (it.isLoading || it.text != it.savedText) } &&
+                            savingEditorPath?.let { it in paths } != true) { "Save the open draft before changing this file." }
+                        val response = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                            changeChatFile(storage,call,preview)
+                        }
+                        val removed = call.tool == ChatTool.MOVE || call.tool == ChatTool.DELETE
+                        refreshChatFiles(mapOf(path to if (removed) ActivityKind.DELETED else call.tool.kind))
+                        response
+                    }
+                    else -> error("Unsupported workspace operation")
+                }
+        }
+
         fun currentChatAccess() = ChatAccess(
             shelf = shelf,
             jump = { path,line -> studioPage = null; showAiChat = false; activeMainScreen = Screen.Editor; pendingSourceJump = SourceJump(path,line) },
@@ -4844,61 +4911,9 @@ private fun FileManagementScreen(
                 terminalSource = null
                 showTerminalPanel = true
             },
-            execute = { call ->
-                val path = call.input
-                when (call.tool) {
-                    ChatTool.FIND, ChatTool.MANIFESTS, ChatTool.INSPECT -> withContext(Dispatchers.IO) {
-                        agentWorkspaceTool(storage, call)
-                    }
-                    ChatTool.SANDBOX -> SnippetSandbox.evaluate(context, call.input)
-                    ChatTool.BUILD -> buildOutput.takeLast(5200).ifEmpty { "No build output yet" }
-                    ChatTool.LIST, ChatTool.READ -> withContext(Dispatchers.IO) {
-                        require(isSafeWorkspaceRelativePath(path, allowEmpty = call.tool == ChatTool.LIST))
-                        if (call.tool == ChatTool.LIST) {
-                            storage.listDirectory(path).asSequence().filter {
-                                !WorkspaceSafety.isReservedPath(it.path) &&
-                                    (it.type == FileEntryType.DIRECTORY || isAiWorkspaceTextFile(it.path))
-                            }.take(100).joinToString("\n") {
-                                it.path + if (it.type == FileEntryType.DIRECTORY) "/" else ""
-                            }
-                        } else {
-                            require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
-                            val entry = findWorkspaceEntry(storage, path)
-                            require(entry != null && entry.readable && entry.type == FileEntryType.FILE &&
-                                entry.sizeBytes in 0L..98304L) { "Choose a readable file under 96 KiB" }
-                            storage.readText(path).text
-                        }
-                    }
-                    ChatTool.EDITOR, ChatTool.REPLACE -> {
-                        val active = selectedDocument?.name ?: openedFile ?: error("Open an editor file first")
-                        require(isAiWorkspaceTextFile(active) && !containsLikelyEmbeddedSecret(editorText))
-                        if (selectedDocument == null) require(activeEditorTab?.isLoading == false)
-                        if (call.tool == ChatTool.EDITOR) {
-                            "$active\n$editorText"
-                        } else {
-                            require(selectedDocument?.writable != false && editorText.length <= 100000)
-                            val latest = if (selectedDocument != null) standaloneEditorText else
-                                editorTabs.firstOrNull { it.path == active }?.text
-                            check(latest == editorText) { "The editor changed. Read it again." }
-                            check(updateCurrentEditorText(active, replaceUnique(editorText, path, call.replacement)))
-                            "Updated editor buffer for $active"
-                        }
-                    }
-                    ChatTool.CREATE, ChatTool.WRITE, ChatTool.MOVE, ChatTool.DELETE -> commandQueue.withLock {
-                        check(!terminalBusy && !aiBusy) { "Workspace is busy" }
-                        val paths = if (call.tool == ChatTool.MOVE) setOf(path, call.replacement) else setOf(path)
-                        check(editorTabs.none { it.path in paths && (it.isLoading || it.text != it.savedText) } &&
-                            savingEditorPath?.let { it in paths } != true) { "Save the open draft before changing this file." }
-                        val response = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                            changeChatFile(storage, call)
-                        }
-                        val removed = call.tool == ChatTool.MOVE || call.tool == ChatTool.DELETE
-                        refreshChatFiles(mapOf(path to if (removed) ActivityKind.DELETED else call.tool.kind))
-                        response
-                    }
-                    else -> error("Unsupported workspace operation")
-                }
-            },
+            execute = { call -> executeChatTool(call) },
+            executeTracked = { call, preview -> executeChatTool(call,preview) },
+            commandProtection = { withContext(Dispatchers.IO) { ProjectAiRuleMemory(context,activeWorkspaceId).read().protectedPaths.isNotEmpty() } },
         )
 
         SideEffect {

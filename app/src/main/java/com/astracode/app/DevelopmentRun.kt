@@ -291,11 +291,12 @@ internal class DevelopmentRun(
             chooseWorker(prompt,approvedWorkers,currentCoroutineContext()[SpecialistRouting]?.specialty) else null
         val model = worker?.let { ChatRoute(it.provider,it.model) } ?: route
         if (worker != null) event(worker.role + " · " + model.label + " · " + worker.model)
+        val rulesContext = withContext(Dispatchers.IO) { runCatching { ProjectAiRuleMemory(app,workspace).read().context() }.getOrDefault("") }
         val correctionContext = if (prefs.getBoolean(correctionShareKey(workspace),false)) withContext(Dispatchers.IO) {
             runCatching { projectCorrectionContext(ProjectCorrectionMemory(app,workspace).list(),prompt) }.getOrDefault("")
         } else ""
         val input = withContext(Dispatchers.Default) {
-            val reference = shelf.withSkills(prompt + "\n" + correctionContext)
+            val reference = shelf.withSkills(prompt + "\n" + correctionContext + rulesContext)
             cleaned(if (missionRunning && ChatTool.SKILL in enabled())
                 reference + "\nFor more selected instructions, respond only with JSON {\"skill\":\"selected skill ID\"}. The original response format applies after lookup."
                 else reference)
@@ -379,6 +380,7 @@ internal class DevelopmentRun(
         }
     }
     suspend fun applyBatch(batch: List<Revision>, aiEdit: Boolean) {
+        if (aiEdit) withContext(Dispatchers.IO) { ProjectAiRuleMemory(app,workspace).read().checkMutation(batch.map { it.path }) }
         if (aiEdit) for (edit in batch) {
             val tool = when { edit.after==null -> ChatTool.DELETE; edit.before==null -> ChatTool.CREATE; else -> ChatTool.WRITE }
             authorize(tool,edit.path + "\n\n" + edit.after)
@@ -386,7 +388,10 @@ internal class DevelopmentRun(
         queue.withLock {
             check(!dirty()) { "Save your work before applying a batch" }
             withContext(NonCancellable) {
-                withContext(Dispatchers.IO) { applyRevisions(storage,records,batch) }
+                withContext(Dispatchers.IO) {
+                    if (aiEdit) ProjectAiRuleMemory(app,workspace).read().checkMutation(batch.map { it.path })
+                    applyRevisions(storage,records,batch)
+                }
                 refresh(batch.associate { it.path to when {
                     it.after == null -> ActivityKind.DELETED
                     it.before == null -> ActivityKind.CREATED
