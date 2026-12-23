@@ -863,7 +863,7 @@ internal fun AiChatScreen(
                         check(active.directory == original.directory) { "Project changed. Start a new request." }
                         return active
                     }
-                    original.copy(recall = cache::recall, checkpoint = { paths, _ ->
+                    original.copy(recall = cache::recall, mcpRuntime = { current().shelf?.mcp }, checkpoint = { paths, _ ->
                         current().checkpoint?.invoke(paths, turnId)
                     },execute = { call ->
                         val active = current()

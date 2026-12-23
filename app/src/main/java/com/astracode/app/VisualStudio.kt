@@ -206,7 +206,11 @@ internal fun VisualStudio(run: DevelopmentRun, owner: CoroutineScope, access: Ch
             catch (e: Exception) { error = e.message.orEmpty() }
         }
     }
+    var stagedComponents by remember(run.workspace) { mutableStateOf<List<CanvasItem>>(emptyList()) }
     LayoutDesigner(run,owner) { path=it }
+    ComponentCanvas(run,owner,stagedComponents,{stagedComponents=emptyList()}) { path=it }
+    FigmaImportPanel(run,owner,{target=it},stagedComponents.isNotEmpty(),{stagedComponents=it})
+    ImageAssetPanel(run,owner) { target=it }
     MotionTimelineEditor(run,owner)
     ProjectDesignSystemEditor(run,owner)
     SectionHeading("Layout preview")
@@ -235,6 +239,16 @@ internal fun VisualStudio(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         Note("Mean RGB difference · $percent% · normalized to same size")
     }
     ScreenRegressionBench(run.workspace,target,actual,run.active)
+    if(target!=null) {
+        Note("Optional: use the selected image to propose editable supported components. This is an approximation, not a pixel-perfect conversion. Import and reviewed save separately.")
+        OutlinedButton({
+            val image=target ?:return@OutlinedButton;val detail=instruction
+            run.launch(owner,"Screenshot to editable component draft") {
+                val candidate=screenshotComponentDraft(image,detail)
+                if(stagedComponents.isEmpty() || gate.review("Replace prior staged components?","The screenshot draft replaces only your unimported component proposal, not project files.","Stage components"))stagedComponents=candidate
+            }
+        },enabled=run.loaded && !run.active && !run.pending){Text("Analyze screenshot into component canvas")}
+    }
     OutlinedTextField(instruction,{ instruction = it.take(1200) },label = { Text("Desired changes") })
     OutlinedTextField(command,{ command = it.take(1000) },label = { Text("Optional screenshot test command") })
     if (command.isNotBlank()) {

@@ -36,5 +36,8 @@ import org.junit.runners.Suite
     EncryptedProjectBackupInstrumentationTest::class,
     LiveLspDiagnosticsUiTest::class,
     CustomToolScopeUiTest::class,
+    McpToolScopeUiTest::class,
+    ComponentCanvasUiTest::class,
+    DatabaseMigrationUiTest::class,
 )
 class AstraCodeInstrumentationTestSuite

@@ -6,10 +6,10 @@ import java.math.BigDecimal
  * Strict bounded JSON reader for contracts. Android's standard JSONObject parser accepts
  * non-JSON extensions, which would make malformed response fixtures appear valid.
  */
-internal class ContractJson(private val raw: String) {
+internal class ContractJson(private val raw: String, maxChars: Int = 524288) {
     private var at = 0
     private var nodes = 0
-    init { require(raw.length <= 524288) { "JSON exceeds 512 KiB character limit." } }
+    init { require(maxChars in 1..6*1024*1024 && raw.length <= maxChars) { "JSON exceeds configured character limit." } }
     private fun invalid(): Nothing = throw IllegalArgumentException("Invalid or unsupported JSON at offset $at.")
     private fun space() { while (at < raw.length && raw[at] in " \t\r\n") at++ }
     private fun take(c: Char): Boolean { space(); return if (raw.getOrNull(at) == c) { at++; true } else false }
