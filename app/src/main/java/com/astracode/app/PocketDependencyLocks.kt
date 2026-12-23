@@ -65,12 +65,30 @@ internal fun validatePocketNpmLock(text:String,manifest:JSONObject):JSONObject{
     }
     return o
 }
-internal fun pocketNpmLockCommand(stage:File,settings:Map<String,String>):String{
-    require(stage.isDirectory&&stage.canonicalFile==stage.absoluteFile&&settings.keys.all{it in pocketToolKeys})
-    return envScript(settings)+"set -euo pipefail\n"+
-        "cd "+shellQuote(stage.absolutePath)+"\n"+
+/** Fresh private stage contains neither a project .npmrc nor shared config identity. */
+internal fun pocketNpmIsolation(stage:File):String{
+    require(stage.isDirectory&&stage.canonicalFile==stage.absoluteFile)
+    return "cd "+shellQuote(stage.absolutePath)+"\n"+
         "unset NPM_TOKEN NODE_AUTH_TOKEN\n"+
-        "npm install --package-lock-only --offline --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/ --userconfig=/dev/null --globalconfig=/dev/null\n"
+        "umask 077\n"+
+        "if [ -e .astra-npm-user.conf ] || [ -L .astra-npm-user.conf ] || [ -e .astra-npm-global.conf ] || [ -L .astra-npm-global.conf ]; then exit 1; fi\n"+
+        "(set -C; : > .astra-npm-user.conf; : > .astra-npm-global.conf)\n"
+}
+internal fun pocketNpmConfigFlags(stage:File):String{
+    val d='$'
+    return "--registry=https://registry.npmjs.org/ --userconfig="+shellQuote(File(stage,".astra-npm-user.conf").absolutePath)+
+        " --globalconfig="+shellQuote(File(stage,".astra-npm-global.conf").absolutePath)+
+        " --cache=\""+d+"{HOME:?Local runtime HOME is missing}/.npm\""
+}
+internal fun pocketNpmLockCommand(stage:File,settings:Map<String,String>):String{
+    require(settings.keys.all{it in pocketToolKeys})
+    return envScript(settings)+"set -euo pipefail\n"+pocketNpmIsolation(stage)+
+        "npm install --package-lock-only --offline --ignore-scripts --no-audit --no-fund "+pocketNpmConfigFlags(stage)+"\n"
+}
+internal fun pocketNpmCacheVerifyCommand(stage:File,settings:Map<String,String>):String{
+    require(settings.keys.all{it in pocketToolKeys})
+    return envScript(settings)+"set -euo pipefail\n"+pocketNpmIsolation(stage)+
+        "npm cache verify --offline --ignore-scripts --no-audit --no-fund "+pocketNpmConfigFlags(stage)+"\n"
 }
 internal suspend fun DevelopmentRun.preparePocketNpmLock(settings:Map<String,String>):String{
     authorize(ChatTool.READ,"Inspect the exact saved npm manifest and optional existing package lock.")

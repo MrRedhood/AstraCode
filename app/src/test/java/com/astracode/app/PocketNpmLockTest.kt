@@ -26,6 +26,10 @@ class PocketNpmLockTest{
                 val output=p.inputStream.bufferedReader().readText()
                 assertEquals(output,0,p.exitValue())
             }finally{if(p.isAlive)p.destroyForcibly()}
+            assertTrue(File(root,".astra-npm-user.conf").isFile)
+            assertTrue(File(root,".astra-npm-global.conf").isFile)
+            assertEquals(0L,File(root,".astra-npm-user.conf").length())
+            assertEquals(0L,File(root,".astra-npm-global.conf").length())
             val lock=File(root,"package-lock.json").readText()
             validatePocketNpmLock(lock,pocketNpmManifest(manifest))
             assertEquals(manifest,File(root,"package.json").readText())

@@ -2,6 +2,8 @@ package com.astracode.app
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import java.nio.file.Files
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -19,10 +21,13 @@ internal fun Bench.pocketLockPanel(settings:Map<String,String>){
     }
     task("Review cache-only npm lock generation"){preparePocketNpmLock(settings)}
     task("Inspect and verify local npm cache"){
-        val script=envScript(settings.filterKeys{it in pocketToolKeys})+"set -e\nunset NPM_TOKEN NODE_AUTH_TOKEN\nnpm cache verify --offline --userconfig=/dev/null --globalconfig=/dev/null"
-        check(gate.review("Verify local npm cache?",script+"\nNpm verifies content and may garbage-collect unreferenced entries. Does not update project source or download packages.","Verify cache"))
-        val result=command(script)
-        require(result.ok){"Npm cache verification did not complete."}
-        result.text.take(12000)
+        val stage=withContext(Dispatchers.IO){Files.createTempDirectory(app.cacheDir.canonicalFile.toPath(),"astra-npm-cache-").toFile()}
+        try{
+            val script=pocketNpmCacheVerifyCommand(stage,settings.filterKeys{it in pocketToolKeys})
+            check(gate.review("Verify local npm cache?",script+"\nNpm verifies the runtime HOME/.npm cache, may garbage-collect unreferenced entries, and ignores source .npmrc and user/global config. No project source modification or package download.","Verify cache"))
+            val result=command(script)
+            require(result.ok){"Npm cache verification did not complete."}
+            result.text.take(12000)
+        }finally{withContext(NonCancellable+Dispatchers.IO){stage.deleteRecursively()}}
     }
 }
