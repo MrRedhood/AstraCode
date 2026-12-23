@@ -15,23 +15,32 @@ import org.json.JSONObject
 
 
 class DevelopmentService : Service() {
+    private var foregroundToken: String? = null
+    private var foregroundStartId: Int = 0
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val token = intent?.getStringExtra("run-token")
         if (intent?.action == "STOP") {
-            stopRun?.invoke()
-            stopSelf()
+            if (token != null && token == activeToken) stopRun?.invoke()
+            if (activeToken == null) stopSelfResult(startId)
             return START_NOT_STICKY
         }
         val manager = requireNotNull(getSystemService(NotificationManager::class.java))
         manager.createNotificationChannel(NotificationChannel("development","Project tasks",NotificationManager.IMPORTANCE_LOW))
+        // Even a task that already finished must satisfy Android's foreground-start contract.
+        // Promote before checking whether this start still has an owner; never cancel a pending
+        // start with stopService() before onStartCommand has called startForeground().
+        startForeground(708,notification("Starting project task",0,0,token))
+        foregroundToken = token
+        foregroundStartId = startId
         current = this
-        startForeground(708,notification("Starting project task",0,0))
-        if (stopRun == null) stopSelf()
+        if (token == null || activeToken != token) stopSelfResult(startId)
         return START_NOT_STICKY
     }
-    private fun notification(text: String, step: Int, total: Int): Notification {
-        val stop = PendingIntent.getService(this,1,Intent(this,DevelopmentService::class.java).setAction("STOP"),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun notification(text: String, step: Int, total: Int, token: String? = foregroundToken): Notification {
+        val stop = PendingIntent.getService(this,1,Intent(this,DevelopmentService::class.java).setAction("STOP")
+            .setData(android.net.Uri.parse("astracode://development/stop/" + (token ?: "none")))
+            .putExtra("run-token",token),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val open = PendingIntent.getActivity(this,2,Intent(this,MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this,"development").setSmallIcon(android.R.drawable.stat_sys_download)
@@ -43,10 +52,26 @@ class DevelopmentService : Service() {
         super.onDestroy()
     }
     companion object {
-        private var current: DevelopmentService? = null
-        internal var stopRun: (() -> Unit)? = null
+        @Volatile private var current: DevelopmentService? = null
+        @Volatile private var activeToken: String? = null
+        @Volatile internal var stopRun: (() -> Unit)? = null
+            private set
+        @Synchronized internal fun begin(token: String, stop: () -> Unit): Boolean {
+            if (activeToken != null) return false
+            activeToken = token
+            stopRun = stop
+            return true
+        }
+        @Synchronized internal fun finish(token: String) {
+            if (activeToken != token) return
+            activeToken = null
+            stopRun = null
+            // If promotion is still pending, its onStartCommand will promote then self-stop.
+            // stopSelfResult protects a newer queued start from being stopped by this one.
+            current?.takeIf { it.foregroundToken == token }?.let { it.stopSelfResult(it.foregroundStartId) }
+        }
         internal fun progress(text: String, step: Int, total: Int) {
-            val service = current ?: return
+            val service = current?.takeIf { it.foregroundToken == activeToken && activeToken != null } ?: return
             runCatching { service.getSystemService(NotificationManager::class.java)?.notify(708,service.notification(text,step,total)) }
         }
     }
@@ -205,7 +230,8 @@ internal class DevelopmentRun(
         if (active || !loaded) return
         if (DevelopmentService.stopRun != null) { status = "Finish the running project task first"; return }
         val task = scope.launch(start = CoroutineStart.LAZY) {
-            val service = Intent(app,DevelopmentService::class.java)
+            val token = java.util.UUID.randomUUID().toString()
+            val service = Intent(app,DevelopmentService::class.java).putExtra("run-token",token)
             try {
                 event("Started · " + title)
                 status = title
@@ -215,7 +241,7 @@ internal class DevelopmentRun(
                 calls = 0
                 budget = TaskBudget()
                 ai.beginOperation()
-                DevelopmentService.stopRun = ::cancel
+                check(DevelopmentService.begin(token,::cancel)) { "Finish the running project task first" }
                 app.startForegroundService(service)
                 persist()
                 withTimeout(minutes * 60_000L) { action() }
@@ -226,8 +252,7 @@ internal class DevelopmentRun(
             finally {
                 event(status)
                 chosen = null
-                DevelopmentService.stopRun = null
-                runCatching { app.stopService(service) }
+                DevelopmentService.finish(token)
                 withContext(NonCancellable) {
                     runCatching { pending = withContext(Dispatchers.IO) { records.read("pending").isNotEmpty() }; persist(false) }
                     job = null

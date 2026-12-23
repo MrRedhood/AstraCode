@@ -2,6 +2,8 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +23,39 @@ import java.util.UUID
 
 class LayoutDraftUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun rapidLocalTasksCanFinishAndRestartWithoutAbandoningForegroundStart() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "rapid-development-ui").toFile()
+        val id = UUID.randomUUID().toString()
+        val prefs = context.getSharedPreferences("rapid-development", Context.MODE_PRIVATE)
+        FileManagementSystem(root.toPath()).use { storage ->
+            val run = DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex()).apply { loaded = true }
+            try {
+                compose.setContent {
+                    AstraCodeTheme {
+                        val scope = rememberCoroutineScope()
+                        Column {
+                            Button(onClick = { run.launch(scope,"Quick local task") { } }, enabled = !run.active) { Text("Run quick task") }
+                            Text(run.status)
+                        }
+                    }
+                }
+                repeat(3) {
+                    compose.onNodeWithText("Run quick task").performClick()
+                    compose.waitUntil(15_000) { !run.active && run.status == "Completed · Quick local task" }
+                }
+                // The platform timeout runs on real time, not Compose's test clock.
+                Thread.sleep(6_000)
+                compose.waitForIdle()
+                assertTrue(DevelopmentService.stopRun == null)
+            } finally {
+                compose.runOnIdle { run.detach() }
+                compose.waitForIdle()
+                root.deleteRecursively()
+            }
+        }
+    }
 
     @Test fun restoresPrivateDraftAfterUnmountAndNeverSharesItWithAnotherWorkspace() {
         val context = ApplicationProvider.getApplicationContext<Context>()
