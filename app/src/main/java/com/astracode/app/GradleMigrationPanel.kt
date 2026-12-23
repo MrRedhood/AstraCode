@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import java.io.File
 
-private fun migrationWrapperJarDigest(root:File):String {
+private suspend fun migrationWrapperJarDigest(root:File):String {
     val jar=File(root,"gradle/wrapper/gradle-wrapper.jar")
     require(jar.isFile && jar.canonicalFile==jar.absoluteFile && jar.length() in 1..2*1024*1024L) { "No supported local Gradle Wrapper JAR." }
     return jar.inputStream().use { digestStream(it) }

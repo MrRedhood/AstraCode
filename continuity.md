@@ -707,3 +707,5 @@ Migration source reference: https://docs.gradle.org/current/userguide/gradle_wra
 K–O gate correction: renamed only the newly introduced project token model to ProjectThemePalette to avoid collision with existing AstraCode DesignPalette UI enum; all original customization storage and tests retained. Corrected exact main commit cc1b21b.
 
 - Preserved RV callback arity correction from 6a215901d8e4ff7943b14460a7740bb2b2b54d1a; grouped candidate changes staged onto corrected ancestry; exact push gates required.
+
+- WAA correction: exact CI51306571691 exposed suspend digestStream call in non-suspend migrationWrapperJarDigest. Mark helper suspend; both call sites already use withContext(IO). No behavior/test changes. Await corrected exact push gate.
