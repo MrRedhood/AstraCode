@@ -24,7 +24,7 @@ internal fun Bench.agentPage() {
     val library = run.shelf.library
     val context = run.app
     var tab by remember { mutableStateOf("Workflow") }
-    choices(listOf("Workflow","Marketplace","Skill discovery","Interventions","Debate","Benchmarks","Memory","Timeline","Rankings","Custom tools","Plugin packages","Plugin marketplace","MCP","CI monitor"),tab) { tab=it }
+    choices(listOf("Workflow","Marketplace","Skill discovery","Interventions","Debate","Benchmarks","Memory","Timeline","Rankings","Custom tools","Plugin packages","Plugin marketplace","MCP","Local MCP server","CI monitor","Webhooks","ACP"),tab) { tab=it }
     when (tab) {
         "Marketplace" -> {
             SectionHeading("Agent marketplace")
@@ -262,7 +262,10 @@ internal fun Bench.agentPage() {
             Note("Agent context uses the same ranking for selected skills only. Discovery makes no model calls, installs or permission changes.")
         }
         "MCP" -> mcpPage()
+        "Local MCP server" -> localMcpServerPage()
         "CI monitor" -> ciMonitorPage()
+        "Webhooks" -> webhookEnginePage()
+        "ACP" -> acpPage()
         "Plugin marketplace" -> pluginMarketplacePage()
         "Plugin packages" -> pluginPackagePage()
         "Custom tools" -> customToolPage()
