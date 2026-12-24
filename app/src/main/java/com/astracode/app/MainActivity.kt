@@ -309,10 +309,13 @@ private data class DocumentBookmark(
     val id: String get() = uri.toString()
 }
 
-private data class StandaloneDocumentContent(
+internal data class StandaloneDocumentContent(
     val text: String,
     val wasRepaired: Boolean,
+    val sourceSha256: String,
 )
+internal data class StandaloneDocumentWrite(val text:String,val sha256:String)
+private data class StandaloneRecoveryExport(val document:Uri,val session:Any)
 
 class MainActivity : ComponentActivity() {
     private var activeStorage: WorkspaceStorage? = null
@@ -970,8 +973,10 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
 
     private fun createDocumentBookmark(uri: Uri): DocumentBookmark {
         val displayName = runCatching {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
+            standaloneDocumentAccess(uri){
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
             }
         }.getOrNull()
         val name = displayName
@@ -984,7 +989,7 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
     }
 
     private fun ensureSupportedTextDocument(uri: Uri, fileName: String) {
-        val mimeType = contentResolver.getType(uri).orEmpty().lowercase()
+        val mimeType = standaloneDocumentAccess(uri){contentResolver.getType(uri)}.orEmpty().lowercase()
         val extension = fileName.substringAfterLast('.', "").lowercase()
         val textExtensions = setOf(
             "kt", "kts", "java", "xml", "json", "md", "txt", "gradle", "properties",
@@ -1115,15 +1120,25 @@ private fun decodeWorkspaceNameOverrides(raw: String?): Map<String, String> {
 private fun encodeWorkspaceNameOverrides(overrides: Map<String, String>): String =
     JSONObject().apply { overrides.forEach { (id, name) -> put(id, name) } }.toString()
 
-private fun readStandaloneDocument(context: Context, uri: Uri): StandaloneDocumentContent {
+private fun <T> standaloneDocumentAccess(uri:Uri,action:()->T):T{
+    require(uri.scheme==android.content.ContentResolver.SCHEME_CONTENT&&!uri.authority.isNullOrBlank()){"Choose a valid Android document."}
+    return if(localDevelopmentDocumentAuthority(uri.authority))action()
+    else com.astracode.connectors.AstraOfflineNetwork.beginExternal().use{action()}
+}
+private fun standaloneRecovery(context:Context)=StandaloneDocumentRecovery(File(context.noBackupFilesDir,"standalone-recovery"))
+private fun standaloneInput(context:Context,uri:Uri)=context.contentResolver.openInputStream(uri)
+    ?:throw java.io.IOException("The document provider could not open this file for reading.")
+private fun standaloneOutput(context:Context,uri:Uri)=context.contentResolver.openOutputStream(uri,"wt")
+    ?:throw java.io.IOException("The document provider could not open this file for writing.")
+internal fun readStandaloneDocument(context: Context, uri: Uri): StandaloneDocumentContent=standaloneDocumentAccess(uri){
     val decoder = Utf8RepairDecoder()
+    val digest=java.security.MessageDigest.getInstance("SHA-256")
     val text = StringBuilder()
     val buffer = ByteArray(16 * 1024)
     var bytesRead = 0L
-    val input = context.contentResolver.openInputStream(uri)
-        ?: throw java.io.IOException("The document provider could not open this file for reading.")
-    input.use { stream ->
+    standaloneInput(context,uri).use { stream ->
         while (true) {
+            if(Thread.currentThread().isInterrupted)throw InterruptedException("Document read interrupted")
             val count = stream.read(buffer)
             if (count < 0) break
             if (count == 0) continue
@@ -1131,29 +1146,28 @@ private fun readStandaloneDocument(context: Context, uri: Uri): StandaloneDocume
             if (bytesRead > MAX_STANDALONE_DOCUMENT_BYTES) {
                 throw java.io.IOException("Files larger than 8 MB are not supported yet.")
             }
+            digest.update(buffer,0,count)
             text.append(decoder.decode(buffer, 0, count))
         }
         text.append(decoder.decode(ByteArray(0), endOfInput = true))
     }
-    return StandaloneDocumentContent(
+    StandaloneDocumentContent(
         text = text.toString(),
-        wasRepaired = decoder.repairedSpans.isNotEmpty(),
+        wasRepaired = decoder.repairedSpans.isNotEmpty()||decoder.repairedSpansTruncated,
+        sourceSha256=digest.digest().joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')},
     )
 }
 
-private fun writeStandaloneDocument(context: Context, uri: Uri, text: String): String {
+internal fun writeStandaloneDocument(context: Context, uri: Uri, label:String,text: String,expectedSha:String): StandaloneDocumentWrite=standaloneDocumentAccess(uri){
     val (persistedText, _) = replaceUnpairedSurrogates(text)
     val bytes = persistedText.toByteArray(Charsets.UTF_8)
     if (bytes.size.toLong() > MAX_STANDALONE_DOCUMENT_BYTES) {
         throw java.io.IOException("Files larger than 8 MB are not supported yet.")
     }
-    val output = context.contentResolver.openOutputStream(uri, "wt")
-        ?: throw java.io.IOException("The document provider could not open this file for writing.")
-    output.use { stream ->
-        stream.write(bytes)
-        stream.flush()
-    }
-    return persistedText
+    val store=standaloneRecovery(context)
+    val sha=store.save(store.key(uri.toString()),label,expectedSha,bytes,
+        {standaloneInput(context,uri)},{standaloneOutput(context,uri)})
+    StandaloneDocumentWrite(persistedText,sha)
 }
 
 private fun replaceUnpairedSurrogates(text: String): Pair<String, Int> {
@@ -1548,8 +1562,16 @@ private fun FileManagementScreen(
     var workspaceSaveCount by remember(storage) { mutableIntStateOf(0) }
     var replacingOldestTab by remember(storage) { mutableStateOf(false) }
     var pendingEditorEviction by remember(storage) { mutableStateOf<Pair<String, String>?>(null) }
-    var standaloneEditorText by remember { mutableStateOf("") }
-    var standaloneSavedText by remember { mutableStateOf("") }
+    val standaloneSession=remember(storage,selectedDocument){Any()}
+    val currentStandaloneSession by rememberUpdatedState(standaloneSession)
+    var standaloneEditorText by remember(standaloneSession) { mutableStateOf("") }
+    var standaloneSavedText by remember(standaloneSession) { mutableStateOf("") }
+    var standaloneSourceSha by remember(standaloneSession){mutableStateOf<String?>(null)}
+    var standaloneSaveConflict by remember(standaloneSession){mutableStateOf(false)}
+    var standaloneRecoveryPresent by remember(standaloneSession){mutableStateOf(false)}
+    var standaloneReadFailed by remember(standaloneSession){mutableStateOf(false)}
+    var standaloneSaveInProgress by remember{mutableStateOf(false)}
+    var standaloneExportRequest by remember{mutableStateOf<StandaloneRecoveryExport?>(null)}
     var pendingEditorTabClosePath by remember(storage) { mutableStateOf<String?>(null) }
     var showEditorTabDiscardDialog by remember(storage) { mutableStateOf(false) }
     var entries by remember(storage) { mutableStateOf<List<FileEntry>>(emptyList()) }
@@ -1646,7 +1668,7 @@ private fun FileManagementScreen(
 
     var bulkActionInProgress by remember(storage) { mutableStateOf(false) }
     var explorerPlannerLease by remember(storage){mutableStateOf(false)}
-    var standaloneDocumentLoading by remember(selectedDocument?.id) {
+    var standaloneDocumentLoading by remember(standaloneSession) {
         mutableStateOf(selectedDocument != null)
     }
 
@@ -2706,7 +2728,7 @@ private fun FileManagementScreen(
         // action. A dirty draft must never compete with its disk writes.
         if(storage is FileManagementSystem && (development.pending||workspaceSaveCount>0||savingEditorPath!=null||autosaveInProgress||
             editorTabs.any{it.isLoading||it.text!=it.savedText}||
-            (selectedDocument!=null&&standaloneEditorText!=standaloneSavedText)||
+            (selectedDocument!=null&&(standaloneEditorText!=standaloneSavedText||standaloneSaveInProgress))||
             aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false))){
             val blocked="Save open drafts, finish recovery and leave Plan mode before running a project command."
             terminalOutput=(terminalOutput+"\n"+blocked+"\n").takeLast(96*1024)
@@ -3144,7 +3166,7 @@ private fun FileManagementScreen(
 
     fun updateCurrentEditorText(pathAtEdit: String, newText: String, secondary: Boolean = false): Boolean {
         if (selectedDocument != null) {
-            if (secondary || pathAtEdit != selectedDocument.name) return false
+            if (secondary || pathAtEdit != selectedDocument.name || standaloneReadFailed || standaloneDocumentLoading || !selectedDocument.writable) return false
             standaloneEditorText = newText
             return true
         }
@@ -3188,7 +3210,7 @@ private fun FileManagementScreen(
     ): String? {
         val document = selectedDocument
         if (document != null) {
-            if (pathAtEdit != document.name || startTextIndex < 0 ||
+            if (pathAtEdit != document.name || standaloneReadFailed || standaloneDocumentLoading || !document.writable || startTextIndex < 0 ||
                 endTextIndex < startTextIndex || endTextIndex > standaloneEditorText.length
             ) return null
             return runCatching {
@@ -3335,8 +3357,12 @@ private fun FileManagementScreen(
     }
 
     fun requestNavigation(action: () -> Unit) {
+        if(standaloneSaveInProgress){notify("Wait for the external file save or recovery export to finish.");return}
         if ((openedFile != null || selectedDocument != null) && editorText != savedText) {
-            pendingNavigation = action
+            pendingNavigation = {
+                if(standaloneSaveInProgress)notify("Wait for the external file save or recovery export to finish.")
+                else action()
+            }
             showDiscardDialog = true
         } else {
             action()
@@ -3345,7 +3371,7 @@ private fun FileManagementScreen(
 
     fun workspaceSwitchBlocked(): Boolean = development.active || terminalBusy || gitMutationLease ||
         bulkActionInProgress || buildBusy || aiBusy || changingWorkspacePath ||
-        workspaceSaveCount>0 || savingEditorPath!=null || autosaveInProgress
+        workspaceSaveCount>0 || savingEditorPath!=null || autosaveInProgress || standaloneSaveInProgress
 
     fun requestWorkspaceSwitch(action: () -> Unit) {
         if (workspaceSwitchBlocked()) { notify("Finish the current project task before switching workspaces"); return }
@@ -4191,19 +4217,37 @@ private fun FileManagementScreen(
         val content = editorText
         val document = selectedDocument
         if (document != null) {
+            if(standaloneSaveInProgress||standaloneDocumentLoading||standaloneReadFailed||!document.writable)return
+            if(standaloneRecoveryPresent){notify("Export the retained original before saving again.");return}
+            val expected=standaloneSourceSha
+            if(expected==null){notify("Reopen the document to obtain an exact saved-byte baseline.");return}
+            standaloneSaveInProgress=true
             scope.launch {
-                val result = runCatchingCancellable {
-                    withContext(Dispatchers.IO) {
-                        writeStandaloneDocument(context, document.uri, content)
+                try{
+                    val result = runCatchingCancellable {
+                        kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                            writeStandaloneDocument(context,document.uri,document.name,content,expected)
+                        }
                     }
-                }
-                result.onSuccess { persistedText ->
-                    standaloneEditorText = persistedText
-                    standaloneSavedText = persistedText
-                    notify("Saved " + document.name)
-                }.onFailure { error ->
-                    notify("Could not save file: " + (error.message ?: "unknown error"))
-                }
+                    val pending=withContext(Dispatchers.IO){
+                        val store=standaloneRecovery(context)
+                        runCatching{store.pending(store.key(document.id))}.getOrDefault(true)
+                    }
+                    // A provider picker/activity may have changed the active
+                    // document while I/O was pending. Never touch that draft.
+                    if(currentStandaloneSession!==standaloneSession)return@launch
+                    standaloneRecoveryPresent=pending
+                    result.onSuccess { persisted ->
+                        if(standaloneEditorText==content)standaloneEditorText=persisted.text
+                        standaloneSavedText=persisted.text
+                        standaloneSourceSha=persisted.sha256
+                        standaloneSaveConflict=false
+                        notify("Saved " + document.name)
+                    }.onFailure { error ->
+                        standaloneSaveConflict=error is WorkspaceTextConflictException||pending
+                        notify("Could not save file: " + (error.message ?: "unknown error"))
+                    }
+                }finally{standaloneSaveInProgress=false}
             }
             return
         }
@@ -4603,6 +4647,10 @@ private fun FileManagementScreen(
         openedFile = null
         standaloneEditorText = ""
         standaloneSavedText = ""
+        standaloneSourceSha=null
+        standaloneSaveConflict=false
+        standaloneRecoveryPresent=false
+        standaloneReadFailed=false
         entries = emptyList()
         folderCounts = emptyMap()
         selectionMode = false
@@ -4612,14 +4660,19 @@ private fun FileManagementScreen(
         standaloneDocumentLoading = selectedDocument != null
         refreshKey++
         if (selectedDocument != null) {
+            standaloneRecoveryPresent=withContext(Dispatchers.IO){
+                val store=standaloneRecovery(context)
+                runCatching{store.pending(store.key(selectedDocument.id))}.getOrDefault(true)
+            }
             val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) {
+                kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
                     readStandaloneDocument(context, selectedDocument.uri)
                 }
             }
             result.onSuccess { snapshot ->
                 standaloneEditorText = snapshot.text
                 standaloneSavedText = snapshot.text
+                standaloneSourceSha=snapshot.sourceSha256
                 standaloneDocumentLoading = false
                 statusMessage = if (snapshot.wasRepaired) {
                     "Invalid UTF-8 was repaired while opening this file."
@@ -4628,8 +4681,9 @@ private fun FileManagementScreen(
                 }
             }.onFailure { error ->
                 standaloneDocumentLoading = false
+                standaloneReadFailed=true
                 notify("Could not open file: " + (error.message ?: "unknown error"))
-                onCloseStandaloneDocument()
+                if(!standaloneRecoveryPresent)onCloseStandaloneDocument()
             }
         }
     }
@@ -4943,6 +4997,39 @@ private fun FileManagementScreen(
         studioPage = null
         navigate(Destination.CHAT)
     }
+    val exportStandaloneRecovery=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){destination->
+        val request=standaloneExportRequest
+        standaloneExportRequest=null
+        if(destination!=null&&request!=null){
+            if(destination==request.document){
+                notify("Choose a separate new recovery file, not the original document.")
+            }else if(!standaloneSaveInProgress){
+                standaloneSaveInProgress=true
+                scope.launch{
+                    try{
+                        val result=runCatchingCancellable{
+                            kotlinx.coroutines.runInterruptible(Dispatchers.IO){
+                                standaloneDocumentAccess(destination){
+                                    val store=standaloneRecovery(context)
+                                    store.export(store.key(request.document.toString()),
+                                        {standaloneInput(context,destination)},{standaloneOutput(context,destination)})
+                                }
+                            }
+                        }
+                        if(currentStandaloneSession===request.session&&result.isSuccess){
+                            standaloneRecoveryPresent=false
+                            // The original was exported, not restored over the
+                            // potentially changed provider file. Re-open to
+                            // review any partial/outside edits before saving.
+                            standaloneSaveConflict=true
+                        }
+                        result.onSuccess{notify("Recovery original exported and verified. Reopen the external document before editing again.")}
+                            .onFailure{notify("Could not export recovery copy: "+(it.message?:"The private copy was retained."))}
+                    }finally{standaloneSaveInProgress=false}
+                }
+            }else notify("Recovery export was not written because another save is running. Your private copy remains.")
+        }
+    }
     val homeAttachment = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) scope.launch {
             try {
@@ -5050,7 +5137,8 @@ private fun FileManagementScreen(
                     experienceSettings, hasModalUi || development.gate.pending!=null,
                     editorOpen=openedFile!=null||selectedDocument!=null,
                     explorerOpen=activeMainScreen==Screen.Files,
-                    canSave=!standaloneDocumentLoading && !replacingOldestTab && activeEditorTab?.isLoading!=true && selectedDocument?.writable!=false,
+                    canSave=!standaloneDocumentLoading && !replacingOldestTab && activeEditorTab?.isLoading!=true && selectedDocument?.writable!=false &&
+                        (selectedDocument==null||(!standaloneSaveInProgress&&!standaloneReadFailed&&!standaloneRecoveryPresent)),
                     menu=::homeMenu, tree={navigate(Destination.TREE)}, search={navigate(Destination.SEARCH)}, save=::saveFile,
                     home={navigate(Destination.HOME)}
                 ){
@@ -5071,7 +5159,8 @@ private fun FileManagementScreen(
                     openedFile = selectedDocument?.name ?: openedFile,
                     dirty = !standaloneDocumentLoading &&
                         (openedFile != null || selectedDocument != null) && editorText != savedText,
-                    canSave = !standaloneDocumentLoading && selectedDocument?.writable != false,
+                    canSave = !standaloneDocumentLoading && selectedDocument?.writable != false &&
+                        (selectedDocument==null||(!standaloneSaveInProgress&&!standaloneReadFailed&&!standaloneRecoveryPresent)),
                     onBack = {
                         if (selectedDocument != null) {
                             requestNavigation(onCloseStandaloneDocument)
@@ -5101,10 +5190,17 @@ private fun FileManagementScreen(
                     } else if (selectedDocument == null && activeEditorTab?.isLoading == true) {
                         StandaloneDocumentLoadingPanel(fileName(openedFile.orEmpty()))
                     } else {
-                        if(selectedDocument==null&&activeEditorTab?.diskConflict==true){
+                        if((selectedDocument==null&&activeEditorTab?.diskConflict==true)||
+                            (selectedDocument!=null&&standaloneSaveConflict)){
                             Surface(color=MaterialTheme.colorScheme.errorContainer,modifier=Modifier.fillMaxWidth().testTag("editor-save-conflict")){
                                 Text("Save paused: saved file changed or could not be verified. Your draft is kept. Copy it before closing/reopening to review the current file.",
                                     Modifier.padding(8.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                        }
+                        if(selectedDocument!=null&&standaloneRecoveryPresent){
+                            StandaloneRecoveryBanner(standaloneReadFailed,!standaloneSaveInProgress&&standaloneExportRequest==null){
+                                standaloneExportRequest=StandaloneRecoveryExport(selectedDocument.uri,standaloneSession)
+                                exportStandaloneRecovery.launch("original-"+selectedDocument.name.replace(Regex("[/\\\\]"),"_").take(100))
                             }
                         }
                         val panelDocumentId = selectedDocument?.id
@@ -5141,7 +5237,7 @@ private fun FileManagementScreen(
                                 sourceTools = { studioPage = StudioPage.SOURCE },
                                 path = panelPath,
                                 text = editorText,
-                                readOnly = replacingOldestTab || selectedDocument?.writable == false,
+                                readOnly = replacingOldestTab || selectedDocument?.writable == false || (selectedDocument!=null&&standaloneReadFailed),
                                 tabs = if (selectedDocument == null) editorTabs else emptyList(),
                                 smartTabActions=if(selectedDocument==null)SmartTabActions(smartTabMetadata,
                                     {path->smartTabMetadata=smartTabMetadata.pin(path)},
@@ -6395,9 +6491,15 @@ private fun FileManagementScreen(
                 },
                 onSelectDocument = { bookmark ->
                     showSavedDocuments = false
-                    onOpenSavedDocument(bookmark)
+                    if(bookmark.id!=selectedDocument?.id)requestNavigation{onOpenSavedDocument(bookmark)}
                 },
-                onRemoveDocument = onRemoveSavedDocument,
+                onRemoveDocument = { bookmark ->
+                    if(bookmark.id==selectedDocument?.id){
+                        showSavedDocuments=false
+                        if(standaloneRecoveryPresent)notify("Export the retained original before removing this bookmark.")
+                        else requestNavigation{onRemoveSavedDocument(bookmark)}
+                    }else onRemoveSavedDocument(bookmark)
+                },
             )
         }
 
@@ -9244,6 +9346,20 @@ private fun FileEntryRow(
                 ) {
                     Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete " + entry.name, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StandaloneRecoveryBanner(readFailed:Boolean,canExport:Boolean,export:()->Unit){
+    Surface(color=MaterialTheme.colorScheme.errorContainer,modifier=Modifier.fillMaxWidth().testTag("standalone-recovery-original")){
+        Column(Modifier.padding(8.dp)){
+            Text(if(readFailed)"The provider document could not be opened; an earlier exact original is retained."
+                else "A provider save may have been interrupted. The exact earlier bytes are retained privately; export them before another save.",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onErrorContainer)
+            TextButton(onClick=export,enabled=canExport,modifier=Modifier.testTag("standalone-export-original")){
+                Text("Export original recovery copy")
             }
         }
     }
