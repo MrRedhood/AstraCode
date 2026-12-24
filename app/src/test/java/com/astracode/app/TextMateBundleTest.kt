@@ -63,13 +63,17 @@ class TextMateBundleTest {
         invalid.forEach{assertTrue(it.take(120),runCatching{LocalTextMateGrammars.parseBundle(it)}.isFailure)}
     }
 
-    @Test fun expensiveExternalNestedQuantificationFallsBackWithoutEvaluation(){
+    @Test fun expensiveExternalNestedQuantificationRejectedBeforeCompileAndOrdinarySearchIsBounded(){
         val previous=LocalTextMateGrammars.current()
         try{
             val costly="""{"scopeName":"source.expensive","fileTypes":[],"patterns":[{"name":"keyword.bad","match":"(a+)+$"}]}"""
             val host="""{"scopeName":"text.expensive","fileTypes":["costly"],"patterns":[{"include":"source.expensive"}]}"""
-            val bundle=LocalTextMateGrammars.parseBundle("[$host,$costly]")
+            assertTrue(runCatching{LocalTextMateGrammars.parseBundle("[$host,$costly]")}.isFailure)
+            assertEquals(previous,LocalTextMateGrammars.current())
+            val ordinary=costly.replace("(a+)+$","a+b")
+            val bundle=LocalTextMateGrammars.parseBundle("[$host,$ordinary]")
             LocalTextMateGrammars.installForTest(bundle)
+            assertTrue(LocalTextMateGrammars.render(bundle.first(),"aaab")!!.isNotEmpty())
             assertNull(LocalTextMateGrammars.render(bundle.first(),"a".repeat(14000)+"!"))
         }finally{LocalTextMateGrammars.installForTest(previous)}
     }

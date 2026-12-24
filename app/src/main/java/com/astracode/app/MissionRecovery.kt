@@ -8,7 +8,9 @@ internal fun recoveryDecision(failure:String,reviews:List<MissionConsensusEviden
     val text=failure.lowercase()
     fun any(vararg phrases:String)=phrases.any { it in text }
     if(reviews.any { it.verdict==ConsensusVerdict.UNAVAILABLE || it.verdict==ConsensusVerdict.INVALID })
-        return MissionRecoveryDecision(MissionRecoveryKind.PauseEvidence,"A required independent reviewer was unavailable or returned invalid evidence.")
+        return MissionRecoveryDecision(MissionRecoveryKind.PauseEvidence,"A required reviewer was unavailable or returned invalid evidence.")
+    if(reviews.any{row->row.assessments.any{it.verdict==MissionChecklistVerdict.INSUFFICIENT}})
+        return MissionRecoveryDecision(MissionRecoveryKind.PauseEvidence,"A natural-language criterion lacks supporting evidence. Review the checks or scope before retrying; no speculative source edits.")
     if(any("permission denied","unauthorized","forbidden","authentication failed","invalid api key","certificate verify",
             "pkix path building","no space left on device","out of memory","java heap space","not enough memory",
             "sdk location not found","java_home is not set","command not found","no connected devices","device offline",

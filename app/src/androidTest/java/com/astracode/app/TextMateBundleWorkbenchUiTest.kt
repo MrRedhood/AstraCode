@@ -20,6 +20,43 @@ import java.util.UUID
 
 class TextMateBundleWorkbenchUiTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun selectedGrammarDocumentUsesExactOfflineAuthorityAndBoundedRead(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val network=com.astracode.connectors.AstraOfflineNetwork
+        val previous=network.enabled
+        val local=android.net.Uri.parse("content://com.android.externalstorage.documents/document/grammar.json")
+        val unknown=android.net.Uri.parse("content://example.remote.grammar/document/grammar.json")
+        val grammar="""{"scopeName":"source.fixture","fileTypes":["fixture"],"patterns":[{"match":"x","name":"keyword.control"}]}"""
+        val prior=LocalTextMateGrammars.current()
+        try{
+            network.setOffline(context,true)
+            kotlinx.coroutines.runBlocking{
+                var called=false
+                val failure=runCatching{readPickedTextMateGrammar(unknown){called=true;grammar.byteInputStream()}}.exceptionOrNull()
+                assertTrue(failure is com.astracode.connectors.AstraOfflineException)
+                assertFalse(called)
+                assertEquals(grammar,readPickedTextMateGrammar(local){called=true;grammar.byteInputStream()})
+                assertTrue(called)
+                assertTrue(runCatching{
+                    readPickedTextMateGrammar(local){ByteArray(LocalTextMateGrammars.BUNDLE_LIMIT+1).inputStream()}
+                }.isFailure)
+                assertTrue(runCatching{readPickedTextMateGrammar(local){byteArrayOf(0xff.toByte()).inputStream()}}.isFailure)
+            }
+            network.setOffline(context,false)
+            val before=network.activeExternalCount
+            kotlinx.coroutines.runBlocking{
+                assertEquals(grammar,readPickedTextMateGrammar(unknown){
+                    assertEquals(before+1,network.activeExternalCount)
+                    grammar.byteInputStream() // local fixture, no cloud document contact
+                })
+                assertEquals(before,network.activeExternalCount)
+                assertTrue(runCatching{readPickedTextMateGrammar(unknown){error("fixture read failed")}}.isFailure)
+                assertEquals(before,network.activeExternalCount)
+            }
+            assertEquals(prior,LocalTextMateGrammars.current()) // read alone must never install
+        }finally{network.setOffline(context,previous)}
+    }
+
     @Test fun codeIntelligenceInstallsAnEmbeddedGrammarBundle(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val root=Files.createTempDirectory(context.cacheDir.toPath(),"textmate-bundle").toFile()

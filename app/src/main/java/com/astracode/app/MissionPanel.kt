@@ -76,6 +76,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                             Note("${row.result.name.replace('_',' ')} · ${row.criterion}\n${row.detail}")
                         }
                     } else if (state.spec.criteria.isNotBlank()) Note("No independent per-requirement results recorded.")
+                    MissionReviewChecklistPanel(state)
                 }
                 SelectionContainer {
                     Text(state.evidence.takeLast(if (expanded) 48 else 2).joinToString("\n\n"),style = MaterialTheme.typography.bodySmall)
@@ -133,7 +134,7 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     }
     OutlinedTextField(spec.criteria,{ run.missionSpec = spec.copy(criteria = it.take(2000)) },modifier = Modifier.fillMaxWidth(),
         label = { Text("Acceptance criteria · optional") },maxLines = 5,enabled = idle)
-    Note("One criterion per line, up to 40. Natural language gets model review only. Deterministic checks block completion until supported: @build, @test-exit, @tests 3 (counted Android reports), @file app/src/…, @contains app/src/… | literal marker, @device-launch, @journey Expect exact label (explicit reviewed device journey), @visual (explicit pinned sampled visual baseline). File/marker checks do not prove behavior.")
+    Note("One criterion per line, up to 40. Natural language requires a separate assessment for each item with a cited observed reference; model opinion is not independent proof. Deterministic checks block completion until supported: @build, @test-exit, @tests 3 (counted Android reports), @file app/src/…, @contains app/src/… | literal marker, @device-launch, @journey Expect exact label (explicit reviewed device journey), @visual (explicit pinned sampled visual baseline). File/marker checks do not prove behavior.")
     option("Capability and cost-aware API routing",spec.capabilityRouter) { run.missionSpec=spec.copy(capabilityRouter=it) }
     if(spec.capabilityRouter)Note("Before executing this mission, approve the configured API destinations and their model catalog checks. Uses verified streaming/context metadata, task output bounds and specialist role, then available reported prices. Unknown prices remain unknown. If no confirmed compatible route fits, pauses. Confirm missing capability metadata in Chat model settings.")
     option("Bounded alternate API provider on outage",spec.allowFailover) { run.missionSpec=spec.copy(allowFailover=it) }

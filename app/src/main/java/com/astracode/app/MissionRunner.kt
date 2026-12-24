@@ -221,7 +221,7 @@ internal suspend fun DevelopmentRun.verifyMission(respond: suspend (String) -> S
     val state = requireNotNull(mission)
     val spec = state.spec
     val artifacts = linkedMapOf<String,String>()
-    saveMission(state.copy(phase = MissionPhase.BUILD,artifacts = emptyMap(),checks = MissionCheckEvidence(),requirements = emptyList(),consensusReviews=emptyList()),"Building · ${spec.target.title}")
+    saveMission(state.copy(phase = MissionPhase.BUILD,artifacts = emptyMap(),checks = MissionCheckEvidence(),requirements = emptyList(),consensusReviews=emptyList(),reviewChecklist=null,singleChecklistReview=null,reviewChecklistInvalidated=false,reviewChecklistConfirmed=false),"Building · ${spec.target.title}")
     val started = System.currentTimeMillis()
     var checks:MissionCheckEvidence
     var testStarted:Long
@@ -311,7 +311,7 @@ internal suspend fun DevelopmentRun.verifyMission(respond: suspend (String) -> S
         evaluateMissionRequirements(spec.criteria,verifiedSources,checks,spec)
     }
     saveMission(current.copy(phase = MissionPhase.REVIEW,artifacts = artifacts,checks = checks,requirements = requirements),proof.filterIndexed { i,_ -> i != 1 }.joinToString("\n"))
-    val requirementProof = requirements.joinToString("\n") { "${it.result.name} · ${it.criterion} · ${it.detail}" }
+    val requirementProof = requirements.filter{it.result!=RequirementResult.REVIEW_ONLY}.joinToString("\n") { "${it.result.name} · ${it.criterion} · ${it.detail}" }
     missionProof = proof.joinToString("\n") + "\nIndependent acceptance checks:\n" + requirementProof
     val unmet = unmetExplicitRequirements(requirements)
     if (unmet.isNotEmpty()) return "Independent acceptance checks not satisfied:\n" +

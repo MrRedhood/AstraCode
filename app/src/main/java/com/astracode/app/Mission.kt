@@ -87,6 +87,10 @@ internal data class MissionState(
     val failovers:Int=0,
     val handoffReceipts:List<MissionHandoffReceipt> = emptyList(),
     val authorProvenanceId:String = "",
+    val reviewChecklist:MissionReviewChecklist? = null,
+    val singleChecklistReview:MissionConsensusEvidence? = null,
+    val reviewChecklistInvalidated:Boolean = false,
+    val reviewChecklistConfirmed:Boolean = false,
 ) {
     init {
         validateMissionBusReceipts(handoffReceipts,assignmentGraph,validatedWorkers)
@@ -108,7 +112,9 @@ internal data class MissionState(
         "validatedWorkers" to validatedWorkers.sorted().joinToString(","),
         "assignmentGraph" to encodeMissionGraph(assignmentGraph),
         "requirements" to encodeMissionRequirements(requirements),"reasoningTier" to reasoningTier?.name.orEmpty(),
-        "authorRoutes" to authorRoutes.sorted().joinToString(","),"authorProvenanceId" to authorProvenanceId,"consensusReviews" to encodeConsensusEvidence(consensusReviews),"failovers" to failovers.toString(),"handoffReceipts" to encodeMissionBusReceipts(handoffReceipts)) +
+        "authorRoutes" to authorRoutes.sorted().joinToString(","),"authorProvenanceId" to authorProvenanceId,"reviewChecklist" to reviewChecklist?.encode().orEmpty(),"singleChecklistReview" to encodeConsensusEvidence(listOfNotNull(singleChecklistReview)),
+        "reviewChecklistInvalidated" to reviewChecklistInvalidated.toString(),"reviewChecklistConfirmed" to reviewChecklistConfirmed.toString(),
+        "consensusReviews" to encodeConsensusEvidence(consensusReviews),"failovers" to failovers.toString(),"handoffReceipts" to encodeMissionBusReceipts(handoffReceipts)) +
         (if(spec.visualBaselineSha.isNotBlank())mapOf("visualBaseline" to spec.visualBaselineSha,"visualTolerance" to spec.visualChannelTolerance.toString(),"visualAllowed" to spec.visualChangedBps.toString())else emptyMap())+
         (checks.visual?.let{mapOf("checkVisual" to it.encode())} ?:emptyMap())
     companion object {
@@ -135,7 +141,9 @@ internal data class MissionState(
                 map["reasoningTier"]?.takeIf(String::isNotBlank)?.let { ReasoningTier.valueOf(it) },
                 map["authorRoutes"].orEmpty().split(',').filter { it.isNotBlank() }.toSet().also { routes ->
                     require(routes.size<=24 && routes.all { it.matches(Regex("[a-f0-9]{64}")) })
-                },decodeConsensusEvidence(map["consensusReviews"]),map["failovers"]?.toInt()?.also { require(it in 0..MAX_MISSION_FALLBACKS) } ?:0,decodeMissionBusReceipts(map["handoffReceipts"]),map["authorProvenanceId"].orEmpty())
+                },decodeConsensusEvidence(map["consensusReviews"]),map["failovers"]?.toInt()?.also { require(it in 0..MAX_MISSION_FALLBACKS) } ?:0,decodeMissionBusReceipts(map["handoffReceipts"]),map["authorProvenanceId"].orEmpty(),
+                map["reviewChecklist"]?.takeIf(String::isNotBlank)?.let{MissionReviewChecklist.decode(it)},
+                decodeConsensusEvidence(map["singleChecklistReview"]).also{require(it.size<=1)}.singleOrNull(),map["reviewChecklistInvalidated"]=="true",map["reviewChecklistConfirmed"]=="true")
         }
     }
 }

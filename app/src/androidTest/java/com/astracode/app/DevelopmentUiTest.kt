@@ -261,6 +261,74 @@ class DevelopmentUiTest {
         }finally{root.deleteRecursively()}
     }
 
+    @Test fun missionReviewerChecklistUsesOneReviewPersistsReceiptsAndPausesIncompleteEvidence()=runBlocking{
+        for(mode in listOf("accepted","malformed","drift")){
+            val valid=mode=="accepted"
+            val malformed=mode=="malformed"
+            val root=Files.createTempDirectory(context.cacheDir.toPath(),"criterion-review").toFile()
+            val id=UUID.randomUUID().toString()
+            val prefs=context.getSharedPreferences("criterion-review-"+id,Context.MODE_PRIVATE)
+            try{
+                FileManagementSystem(root.toPath()).use{storage->
+                    ChatPermissions(AccessLevel.FULL).save(prefs,id)
+                    val shell=TermuxShell.get(context).runner(root)
+                    val commands=mutableListOf<String>()
+                    fun session()=DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex()).apply{
+                        latest={ChatAccess(null,root.path,{error("unexpected tool")},{},command={script,_->
+                            commands+=script
+                            val actual=shell.execute(script)
+                            "Exit "+actual.exitCode+"\n"+actual.standardOutput+actual.standardError
+                        })}
+                    }
+                    val run=session();run.load();run.goal="Add the marker implementation"
+                    run.build="grep -q expected Demo.kt";run.tests="grep -q expected Demo.kt"
+                    run.lowPower=false;run.retries=1;run.rollbackOnFailure=false
+                    val firstCriterion="Implementation includes the expected marker"
+                    run.missionSpec=MissionSpec(GoalTarget.CUSTOM,
+                        criteria=firstCriterion+"\n@build\nConfigured test command exits successfully")
+                    var plans=0;var reviewerCalls=0
+                    val result=runCatching{
+                        run.startMission{prompt->
+                            when{
+                                prompt.startsWith("Plan this")->{plans++;"""{"summary":"marker","tasks":[{"task":"implement","files":["Demo.kt"]}]}"""}
+                                prompt.startsWith("Implement only")->"""{"files":{"Demo.kt":"// expected"}}"""
+                                prompt.startsWith("Review the actual")->{
+                                    reviewerCalls++
+                                    val exact="C1 "+JSONObject.quote(firstCriterion)
+                                    assertTrue(prompt.contains(exact))
+                                    assertEquals(prompt.indexOf(exact),prompt.lastIndexOf(exact))
+                                    assertTrue(prompt.contains("C3 "))
+                                    assertTrue(prompt.contains("S1 "))
+                                    assertTrue(prompt.contains("R2 "))
+                                    if(mode=="drift")storage.writeText("Demo.kt","// changed during reviewer response")
+                                    if(!malformed)"""{"passed":true,"evidence":"Configured evidence reviewed.","criteria":[{"id":"C1","status":"SUPPORTED","refs":["S1","BUILD"],"evidence":"Saved marker and build check support the requirement."},{"id":"C3","status":"SUPPORTED","refs":["TEST"],"evidence":"Configured test exited 0; count not implied."}]}"""
+                                    else """{"passed":true,"evidence":"Incomplete generic reviewer claim.","criteria":[{"id":"C1","status":"SUPPORTED","refs":["S1"],"evidence":"Marker present."}]}"""
+                                }
+                                else->error("Unexpected request")
+                            }
+                        }
+                    }
+                    assertEquals(valid,result.isSuccess)
+                    assertEquals(1,plans);assertEquals(1,reviewerCalls)
+                    assertEquals(listOf(run.build,run.tests),commands)
+                    val saved=requireNotNull(run.mission)
+                    assertEquals(listOf("C1","C3"),saved.reviewChecklist!!.criteria.map{it.id})
+                    assertEquals(if(malformed)ConsensusVerdict.INVALID else ConsensusVerdict.ACCEPTED,saved.singleChecklistReview!!.verdict)
+                    assertEquals(mode=="drift",saved.reviewChecklistInvalidated)
+                    if(mode=="drift")assertTrue(missionChecklistSupportedIds(saved).isEmpty())
+                    assertEquals(valid,missionCompletionVerified(saved))
+                    val restored=session();restored.load()
+                    assertEquals(saved.reviewChecklist,restored.mission!!.reviewChecklist)
+                    assertEquals(saved.singleChecklistReview,restored.mission!!.singleChecklistReview)
+                    assertEquals(saved.reviewChecklistInvalidated,restored.mission!!.reviewChecklistInvalidated)
+                    assertEquals(valid,missionCompletionVerified(restored.mission!!))
+                    restored.records.save(missionAuthorProvenanceSlot(saved.authorProvenanceId),emptyMap())
+                    restored.records.save("mission",emptyMap())
+                }
+            }finally{prefs.edit().clear().commit();root.deleteRecursively()}
+        }
+    }
+
     @Test fun missionResumesAtDependentWorkerAfterInterruption() {
         val root = Files.createTempDirectory(context.cacheDir.toPath(),"resume").toFile()
         val id = UUID.randomUUID().toString()

@@ -20,6 +20,7 @@ internal object LocalTextMateGrammars {
     private const val MAX_SPANS=2500
     private const val ACCESS_LIMIT=350000
     private const val MAX_MATCH_ATTEMPTS=24000
+    private const val MAX_NATIVE_SEARCH_WORK=8_000_000L
     sealed interface Entry
     data class Reference(val key:String):Entry
     data class Group(val entries:List<Entry>):Entry
@@ -61,12 +62,12 @@ internal object LocalTextMateGrammars {
     private fun pattern(value:Any?,isEnd:Boolean):Pattern {
         val text=value as? String?:error("Expected a pattern string")
         require(text.length in 1..180){"Pattern length must be 1–180 characters"}
-        // No lookarounds, conditionals, inline mode changes, recursion or backreferences.
-        require(!Regex("\\\\(?:[1-9]|k|g)").containsMatchIn(text) &&
-            !Regex("\\(\\?(?!:)").containsMatchIn(text)){"Unsupported regex construct"}
-        val compiled=Pattern.compile(text,Pattern.MULTILINE)
-        if(!isEnd)require(!compiled.matcher("").find()){"A match or begin pattern must consume text"}
-        return compiled
+        // A portable structural check runs BEFORE regex compilation or
+        // any attempted match. Never probe an untrusted expression on "".
+        val analysis=analyzeTextMateRegex(text)
+        if(!isEnd)require(analysis.minimumWidth>0){"A match or begin pattern must consume text"}
+        return try{Pattern.compile(text,Pattern.MULTILINE)}
+        catch(_:StackOverflowError){throw IllegalArgumentException("Unsupported TextMate regex complexity")}
     }
     fun parse(raw:String, selectedFileTypes:List<String> = emptyList()):Grammar =
         checked(listOf(parseEntryDocument(raw,selectedFileTypes,false))).single()
@@ -262,40 +263,6 @@ internal object LocalTextMateGrammars {
         scope.startsWith("punctuation") ->SyntaxPalette.Annotation
         else->SyntaxPalette.Markup
     })
-    // Android's native regex implementation may copy the CharSequence into a
-    // String. Guard alone therefore is not a portable ReDoS defense. Decline
-    // nested or alternated repeated groups before matching (even on JVM).
-    private fun riskyRepeatedGroup(expression:String):Boolean{
-        val groups=mutableListOf<Boolean>()
-        var inClass=false
-        var previousGroupRisk=false
-        var previousGroup=false
-        var i=0
-        while(i<expression.length){
-            val c=expression[i++]
-            if(c=='\\'){i++;previousGroup=false;continue}
-            if(inClass){if(c==']')inClass=false;continue}
-            if(c=='['){inClass=true;previousGroup=false;continue}
-            when(c){
-                '('->{groups.add(false);previousGroup=false
-                    if(expression.startsWith("?:",i))i+=2
-                }
-                ')'->{previousGroupRisk=groups.removeLastOrNull()?:return true;previousGroup=true
-                    if(previousGroupRisk&&groups.isNotEmpty())groups[groups.lastIndex]=true
-                }
-                '*','+','{'->{
-                    if(previousGroup&&previousGroupRisk)return true
-                    if(groups.isNotEmpty())groups[groups.lastIndex]=true
-                    if(c=='{'){val end=expression.indexOf('}',i);if(end>=i)i=end+1}
-                    previousGroup=false
-                }
-                '?','|'->{if(groups.isNotEmpty())groups[groups.lastIndex]=true;previousGroup=false}
-                else->previousGroup=false
-            }
-        }
-        return false
-    }
-
     private data class Captured(val group:Int,val start:Int,val end:Int,val scope:String)
     private data class Located(val start:Int,val end:Int,val captures:List<Captured>)
     private data class Hit(val owned:OwnedRule,val found:Located)
@@ -308,7 +275,8 @@ internal object LocalTextMateGrammars {
             val available=if(snapshot.any{it===grammar})snapshot.associateBy{it.scope} else mapOf(grammar.scope to grammar)
             val guarded=Guard(text)
             val output=mutableListOf<SyntaxHighlightSpan>()
-            val hazardCache=mutableMapOf<Pattern,Boolean>()
+            val costCache=mutableMapOf<Pattern,TextMateRegexCost>()
+            var nativeWorkRemaining=MAX_NATIVE_SEARCH_WORK
             val flattened=java.util.IdentityHashMap<List<Entry>,List<OwnedRule>>()
             var attempts=0
             fun emit(start:Int,end:Int,scope:String?){
@@ -318,7 +286,9 @@ internal object LocalTextMateGrammars {
             }
             fun locate(pattern:Pattern,from:Int,to:Int,captures:Map<Int,String>):Located?{
                 require(++attempts<=MAX_MATCH_ATTEMPTS){"Grammar matching limit exceeded"}
-                require(!hazardCache.getOrPut(pattern){riskyRepeatedGroup(pattern.pattern())}){"Potentially expensive repeated group"}
+                val estimate=costCache.getOrPut(pattern){analyzeTextMateRegex(pattern.pattern())}.searchWork(text,from,to)
+                require(estimate<=nativeWorkRemaining){"Native regex search budget exceeded"}
+                nativeWorkRemaining-=estimate
                 val matcher=pattern.matcher(guarded).region(from,to).useAnchoringBounds(false)
                 if(!matcher.find())return null
                 val start=matcher.start();val end=matcher.end()

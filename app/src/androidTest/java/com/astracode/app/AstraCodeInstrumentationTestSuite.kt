@@ -80,6 +80,7 @@ import org.junit.runners.Suite
     ReusableFactoryUiTest::class,
     PairedChatCheckpointUiTest::class,
     MissionDependenciesUiTest::class,
+    MissionReviewChecklistUiTest::class,
     AgentSkillScopeUiTest::class,
     LiveToolTimelineUiTest::class,
     ComparisonReviewUiTest::class,

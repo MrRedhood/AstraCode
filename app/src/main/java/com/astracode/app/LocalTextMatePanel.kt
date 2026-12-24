@@ -1,5 +1,7 @@
 package com.astracode.app
 
+import android.net.Uri
+import java.io.InputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,8 +11,30 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** A selected document may be backed by a third-party online provider. Hold the
+ * shared external lease for the actual read, not just the picker launch. */
+internal suspend fun readPickedTextMateGrammar(uri:Uri,open:()->InputStream):String=
+    guardedDevelopmentArchiveRead(uri){
+        withContext(Dispatchers.IO){
+            open().use{input->
+                val output=java.io.ByteArrayOutputStream()
+                val buffer=ByteArray(4096)
+                while(true){
+                    currentCoroutineContext().ensureActive()
+                    val count=input.read(buffer)
+                    if(count<0)break
+                    require(count>0&&output.size()+count<=LocalTextMateGrammars.BUNDLE_LIMIT){"Grammar bundle exceeds size limit or unreadable stream"}
+                    output.write(buffer,0,count)
+                }
+                output.toByteArray().decodeToString(throwOnInvalidSequence=true)
+            }
+        }
+    }
 
 @Composable
 internal fun Bench.localTextMatePanel(){
@@ -23,34 +47,28 @@ internal fun Bench.localTextMatePanel(){
     var loading by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->
-        if(uri!=null){
+        if(uri!=null&&!loading){
             loading=true
             scope.launch{
                 try{
-                    val text=withContext(Dispatchers.IO){
-                        requireNotNull(context.contentResolver.openInputStream(uri)).use{input->
-                            val output=java.io.ByteArrayOutputStream()
-                            val buffer=ByteArray(4096)
-                            while(true){
-                                val count=input.read(buffer);if(count<0)break
-                                require(output.size()+count<=LocalTextMateGrammars.BUNDLE_LIMIT){"Grammar bundle exceeds size limit"}
-                                output.write(buffer,0,count)
-                            }
-                            output.toByteArray().decodeToString(throwOnInvalidSequence=true)
-                        }
-                    }
+                    val text=readPickedTextMateGrammar(uri){requireNotNull(context.contentResolver.openInputStream(uri))}
                     largeImport=text.takeIf{it.length>LocalTextMateGrammars.GRAMMAR_LIMIT}
                     raw=if(largeImport==null)text else text.take(4096)
                     fileTypes=""
                     message="Loaded grammar for review; not installed."
                 }catch(error:kotlinx.coroutines.CancellationException){throw error}
-                catch(error:Exception){message=error.message?:"Cannot read grammar"}finally{loading=false}
+                catch(error:Exception){
+                    message=if(error is com.astracode.connectors.AstraOfflineException)
+                        "AstraOffline blocks this document provider; select a known local Android document."
+                    else "Cannot read the selected UTF-8 grammar within the bundle limit."
+                }finally{loading=false}
             }
         }
     }
     SectionHeading("TextMate grammar import (offline)")
-    Note("Import a single TextMate JSON object or a JSON array of up to six grammar objects. Supports match, begin/end, named capture scopes, local #repository and imported scope.name / scope.name#repository includes. Each bundle member declares fileTypes (empty array = embedded only). No network, scripts, injections, capture retokenization or unsupported Oniguruma constructs. 32 KiB per grammar; conflicts and invalid dependency graphs are rejected before saving. Imported rules override the basic lexer for matching extensions.")
-    Note("Large files use bounded viewport highlighting; multiline state preceding a large viewport may be unavailable. Potentially expensive repeated regex groups or evaluation-budget limits fall back to basic highlighting. This is a bounded Java-regex subset, not full TextMate/Oniguruma compatibility.")
+    Note("Import a single TextMate JSON object or a JSON array of up to six grammar objects. Supports match, begin/end, named capture scopes, local #repository and imported scope.name / scope.name#repository includes. Each bundle member declares fileTypes (empty array = embedded only). No scripts, injections, capture retokenization or unsupported Oniguruma constructs. Local import works offline; third-party/cloud document providers require a managed online session. 32 KiB per grammar; conflicts and invalid dependency graphs are rejected before saving. Imported rules override the basic lexer for matching extensions.")
+    Note("Large files use bounded viewport highlighting; multiline state preceding a large viewport may be unavailable. Ambiguous repeated regexes and excessive repetition counts are refused before installation; bounded native search limits fall back to basic highlighting. This is a bounded Java-regex subset, not full TextMate/Oniguruma compatibility.")
+    if(com.astracode.connectors.AstraOfflineNetwork.enabled)Note("AstraOffline: only known built-in local Android document providers are readable.")
     button("Open JSON grammar or bundle",!loading){pick.launch("application/json")}
     button("Example TextMate JSON",!loading){
         largeImport=null;fileTypes=""

@@ -43,8 +43,13 @@ internal fun MissionState.requiresDeviceJourney(): Boolean =
 internal data class VerificationCoverage(val label: String, val missing: List<String>)
 
 internal fun MissionState.verificationCoverage(): VerificationCoverage {
+    val reviewerChecklistSatisfied=missionChecklistSatisfied(this)
     val missing = buildList {
         if (unmetExplicitRequirements(requirements).isNotEmpty()) add("Explicit acceptance checks")
+        if(!reviewerChecklistSatisfied)add(
+            if(reviewChecklist!=null&&!reviewChecklistConfirmed&&!reviewChecklistInvalidated)
+                "Final source and artifact confirmation of reviewer assessments"
+            else "Complete natural-language reviewer assessments for the recorded source evidence")
         if (spec.consensusReview && !consensusSatisfied(consensusReviews,authorRoutes)) add("Agreement of two distinct independent reviewer routes")
         if (!checks.buildExited) add("Successful build command")
         if (!checks.testsExited) add("Successful test command")

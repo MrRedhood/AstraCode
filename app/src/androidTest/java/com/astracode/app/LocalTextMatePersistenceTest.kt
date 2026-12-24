@@ -43,11 +43,60 @@ class LocalTextMatePersistenceTest{
             assertNull(LocalTextMateGrammars.match("fixture.androidexpr"))
             val restored=findSyntaxHighlightSpans(source,"fixture.testtmpl")
             assertEquals(initial,restored)
-            // Native Android regex also must not attempt a nested exponential pattern.
-            val risky=dep.replace("\"let\"","\"(a+)+$\"")
-            LocalTextMateGrammars.save(context,"[$risky]")
+            // Unsafe native regexes are rejected before either compile or the
+            // empty-input probe; unsuccessful replacement preserves the whole set.
+            for(regex in listOf("(a+)+$","a*a*a*a*b","a?a?a?a?b","(?:a?){1000000}","(a|aa)+b")){
+                val risky=dep.replace("\"let\"","\"$regex\"")
+                assertTrue(regex,runCatching{LocalTextMateGrammars.save(context,"[$risky]")}.isFailure)
+                assertEquals(initial,findSyntaxHighlightSpans(source,"fixture.testtmpl"))
+            }
+            LocalTextMateGrammars.installForTest(emptyList())
+            LocalTextMateGrammars.load(context)
+            assertEquals(initial,findSyntaxHighlightSpans(source,"fixture.testtmpl"))
+            // The ordinary single repeat is still supported, with a native
+            // search work limit preventing a large missing-suffix scan.
+            LocalTextMateGrammars.save(context,"["+dep.replace("\"let\"","\"a+b\"")+"]")
             val installed=LocalTextMateGrammars.match("fixture.testtmpl")!!
+            assertTrue(LocalTextMateGrammars.render(installed,"<code>aaab</code>")!!.any{it.style.color==SyntaxPalette.Keyword})
             assertNull(LocalTextMateGrammars.render(installed,"<code>"+"a".repeat(14000)+"!</code>"))
+        }finally{
+            LocalTextMateGrammars.reset(context)
+            if(prior.isNotEmpty())LocalTextMateGrammars.save(context,prior.joinToString(",","[","]"){it.raw})
+        }
+    }
+
+    @Test fun largeCrLfDocumentUsesNativeLineLocalRegexWithoutBoundaryChanges(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prior=LocalTextMateGrammars.current()
+        val source=buildString{
+            repeat(140){i->
+                append(when(i){
+                    0,70,139->"// word anchor"
+                    40->"let \"quoted text\" tail"
+                    80->"élet"
+                    else->"0123456789012345"
+                })
+                append(if(i%2==0)"\r\n" else "\n")
+            }
+        }
+        assertTrue(source.length>2048)
+        try{
+            LocalTextMateGrammars.reset(context)
+            for(regex in listOf("^//.*$", "\\b[a-z]+\\b","\"[^\"\\n\\r]*\"")){
+                val raw=org.json.JSONObject().put("scopeName","source.androidlines")
+                    .put("fileTypes",org.json.JSONArray().put("androidlines"))
+                    .put("patterns",org.json.JSONArray().put(org.json.JSONObject().put("name","keyword.fixture").put("match",regex))).toString()
+                LocalTextMateGrammars.save(context,raw)
+                LocalTextMateGrammars.installForTest(emptyList())
+                LocalTextMateGrammars.load(context)
+                val matcher=java.util.regex.Pattern.compile(regex,java.util.regex.Pattern.MULTILINE).matcher(source)
+                val expected=mutableListOf<Pair<Int,Int>>()
+                while(matcher.find())expected+=matcher.start() to matcher.end()
+                assertTrue(expected.isNotEmpty())
+                val actual=findSyntaxHighlightSpans(source,"fixture.androidlines")
+                    .filter{it.style.color==SyntaxPalette.Keyword}.map{it.start to it.end}
+                assertEquals(regex,expected,actual)
+            }
         }finally{
             LocalTextMateGrammars.reset(context)
             if(prior.isNotEmpty())LocalTextMateGrammars.save(context,prior.joinToString(",","[","]"){it.raw})

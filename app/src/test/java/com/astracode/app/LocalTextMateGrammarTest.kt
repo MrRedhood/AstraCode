@@ -31,7 +31,18 @@ class LocalTextMateGrammarTest{
             """{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"name":"keyword.x","match":"x","captures":{"1":{"name":"keyword.invalid"}}}]}""",
             """{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"match":"x","captures":{"0":{"patterns":[{"match":"x","name":"keyword.x"}]}}}]}"""
         ).forEach{assertTrue(runCatching{LocalTextMateGrammars.parse(it)}.isFailure)}
-        val costly=LocalTextMateGrammars.parse("""{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"name":"keyword.x","match":"(a+)+$"}]}""")
-        assertNull(LocalTextMateGrammars.render(costly,"a".repeat(14000)+"!"))
+        for(regex in listOf("(a+)+$","a*a*a*a*b","a?a?a?a?b","b+(?:a?b+)?b","(?:a?){1000000}","(?:a?){10}","(a|aa)+b","a{99999}","(a|aa)(a|aa)(a|aa)(a|aa)(a|aa)(a|aa)(a|aa)")){
+            val raw=org.json.JSONObject().put("scopeName","source.x").put("fileTypes",org.json.JSONArray().put("x"))
+                .put("patterns",org.json.JSONArray().put(org.json.JSONObject().put("name","keyword.x").put("match",regex))).toString()
+            assertTrue(regex,runCatching{LocalTextMateGrammars.parse(raw)}.isFailure)
+        }
+        val bounded=LocalTextMateGrammars.parse("""{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"name":"keyword.x","match":"a+b"}]}""")
+        assertTrue(LocalTextMateGrammars.render(bounded,"aaab")!!.any{it.start==0&&it.end==4})
+        // This accepted ordinary pattern can still require quadratic native
+        // search when the suffix is missing. Work is declined before matcher.find.
+        assertEquals(Long.MAX_VALUE,analyzeTextMateRegex("a+b").searchWork(14000,14000))
+        assertNull(LocalTextMateGrammars.render(bounded,"a".repeat(14000)+"!"))
+        val simple=LocalTextMateGrammars.parse("""{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"name":"constant.numeric","match":"[0-9]+"}]}""")
+        assertTrue(LocalTextMateGrammars.render(simple,"7".repeat(14000))!!.any{it.start==0&&it.end==14000})
     }
 }

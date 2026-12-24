@@ -27,13 +27,25 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 - Compiler integration repair: imported Material outlined action and linear progress controls for conversation inbox.
 
 
+- Criterion receipt confirmation: saved model assessment remains unconfirmed and does not count as Supported/Verified until exact artifact checks and a fresh source fingerprint succeed. Cancellation/restart and historical missing confirmation retain pending or stale evidence, not success. Recheck source after potentially long artifact validation and local lesson persistence before atomic confirmed/DONE mission snapshot; no new provider calls.
+
+
+- Portable grammar long-file usability: only statically proven no-LF-consuming patterns receive conservative summed per-line work charging with the original full matcher region and flags; anchor, word boundaries and CRLF stay unchanged. Same cumulative cap/maximum risky line length, unknown/cross-line remain fail-closed. Negative Unicode class inference uses definite membership, not complement of over-approximation. Exact 10/10 isolated JVM tests pass (long-file matches, prior safe fixtures, negative proofs); Android native fixture awaits CI.
+
+
 - Android UI regression repair: delayed streaming fixture observes actual second wire callback while paused, resumes and proves tail marker before final latch release, then exact persisted response and send-ready. Wait for real request/disposal before closing SQLite; production follow behavior unchanged absent crash evidence. Both Android test workflows capture bounded crash-buffer diagnostics before the emulator shuts down on failure and retain exact original exit status.
 
 
 - Skill context deduplication: preserve all explicit selected skill IDs as compact mandatory aliases while sending identical instruction body once. Count actual UTF-8 header/alias/body bytes against hard cap; distinct oversized explicit skills fail clearly without silently dropping them. Regression covers identical-body dedup and genuinely distinct oversized skills.
 
 
+- TextMate bundle safety: validate conservative portable regex subset before compilation/empty matching (bounded repeat magnitude, ambiguous overlap/group/product limits), cumulative native match work budget and short regions for potentially backtracking patterns, discard unsafe replacement atomically and retain previous grammar/fallback. Offline import refuses unknown cloud URI without authorized online lease and bounds actual UTF-8 bytes. Supported consuming external references and ordinary regex fixtures retained; unsafe or unsupported grammar is not installed.
+
+
 - Compiler method-size repair: split oversized chat send state machine into separate local slash, request preparation and actual reply dispatch phases; preserve original ordering, exact permission/route guards, streaming, context, persistent recording, draft recovery and finally cleanup. No tests removed.
+
+
+- **Criterion-indexed mission review:** explicit natural-language criteria receive exact per-item supported/unmet/insufficient model assessments in the existing review call, with only actual observed source/build/test/device/visual/artifact/deterministic evidence IDs. Missing/duplicate/invented or unsupported rows never count as Verified; consensus needs both reviews. Persist mission/goal/source/packet-bound receipts and show visible evidence/status as model assessment, not independent deterministic proof; actual source/artifact drift invalidates receipts. No extra provider call or retry for malformed results; no-NL review schema stays compatible.
 
 
 - Compiler integration repair: imported coroutine launch for asynchronous exact team selection; existing scope guards and tests retained.
