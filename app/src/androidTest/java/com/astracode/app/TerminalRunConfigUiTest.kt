@@ -2,7 +2,10 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,11 +45,17 @@ class TerminalRunConfigUiTest {
                 compose.onNodeWithTag("terminal-pro-tab-runs").performScrollTo().performClick()
                 val review="terminal-run-review-"+config.id
                 compose.waitUntil(25_000){runCatching{compose.onNodeWithTag(review).assertIsEnabled()}.isSuccess}
-                compose.onNodeWithTag(review).performScrollTo().performClick()
+                // The visible full-width button exposes the same real action to touch and accessibility.
+                // Invoke its semantic click to avoid API26 nested scrolling touch-injection races.
+                compose.onNodeWithTag(review).performScrollTo().assertIsDisplayed().assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 // Reviewing or merely opening the workstation must not execute anything.
                 compose.waitUntil(15_000){runCatching{compose.onNodeWithTag("terminal-run-confirm").assertIsEnabled()}.isSuccess}
                 assertEquals(0,begins.get())
-                compose.onNodeWithTag("terminal-run-confirm").performScrollTo().performClick()
+                compose.onNodeWithTag("terminal-run-review-card").assertExists()
+                assertTrue(compose.onAllNodesWithText(terminalRunCommand(config.steps.first())).fetchSemanticsNodes().isNotEmpty())
+                compose.onNodeWithTag("terminal-run-confirm").performScrollTo().assertIsDisplayed().assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 compose.waitUntil(25_000){finishes.get()==1}
                 val receipt=TerminalRunStore(context,root).receipts().single()
                 assertEquals(TerminalRunPhase.SUCCEEDED,receipt.phase)

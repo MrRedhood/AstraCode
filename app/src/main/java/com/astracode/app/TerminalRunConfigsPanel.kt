@@ -26,8 +26,8 @@ private fun terminalRunMessage(error:Throwable):String{
         else safeTerminalDisplay(message).take(250).ifBlank{"Operation failed."}
 }
 @Composable
-private fun RunConfigCard(title:String,detail:String="",content:@Composable ColumnScope.()->Unit){
-    OutlinedCard(shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()){
+private fun RunConfigCard(title:String,detail:String="",modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
+    OutlinedCard(shape=RoundedCornerShape(18.dp),modifier=modifier.fillMaxWidth()){
         Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(title,style=MaterialTheme.typography.titleMedium)
             if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -140,7 +140,7 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
     // Keep confirmation in the same scrolling window. Stacking an AlertDialog inside
     // Terminal Pro's dialog races Android 8 window focus/touch dispatch on some phones.
     confirm?.let{config->
-        RunConfigCard("Execute reviewed sequence?","Review every exact invocation before running."){
+        RunConfigCard("Execute reviewed sequence?","Review every exact invocation before running.",Modifier.testTag("terminal-run-review-card")){
             Text(config.name,style=MaterialTheme.typography.titleMedium)
             Note(if(config.connected)"This connected profile holds a managed network lease and is blocked in AstraOffline mode."
                 else "Local profile blocks recognized direct network commands. Trusted project programs or scripts can still request network access; use airplane mode for strict disconnection.")
@@ -155,11 +155,9 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
             if(config.connected&&AstraOfflineNetwork.enabled)Note("AstraOffline is currently enabled. This connected configuration cannot start.")
             Note("Execution uses the exact saved argv after a new readiness check and stops on failure, cancellation or timeout.")
 
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Button({confirm=null;run(config)},enabled=job==null&&work==null&&runtime!=null&&taskGate!=null&&(!config.connected||!AstraOfflineNetwork.enabled),
-                    modifier=Modifier.testTag("terminal-run-confirm")){Text("Run locally")}
-                TextButton({confirm=null}){Text("Cancel")}
-            }
+            Button({confirm=null;run(config)},enabled=job==null&&work==null&&runtime!=null&&taskGate!=null&&(!config.connected||!AstraOfflineNetwork.enabled),
+                modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("terminal-run-confirm")){Text("Run locally")}
+            TextButton({confirm=null},modifier=Modifier.fillMaxWidth()){Text("Cancel")}
         }
         return
     }
@@ -172,6 +170,9 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
             if(configs.isEmpty())Note("Create a named configuration to run the same local steps without retyping commands.")
             configs.forEach{config->
                 RunConfigCard(config.name,config.steps.size.toString()+" ordered step(s) · "+config.steps.sumOf{it.timeoutSeconds}+" s maximum · "+if(config.connected)"Connected profile"else"Local profile"){
+                    // Primary action stays in the vertical document, never inside a nested horizontal scroller.
+                    Button({confirm=config},enabled=!inTask&&work==null&&runtime!=null&&taskGate!=null,
+                        modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("terminal-run-review-"+config.id)){Text("Review run")}
                     config.steps.forEachIndexed{i,step->
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text((i+1).toString(),Modifier.width(26.dp),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
@@ -193,10 +194,7 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
                         }
                         Note("Readiness checks the installed executable and folder only. It does not guarantee project dependencies, script behavior or success.")
                     }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                        Button({confirm=config},enabled=!inTask&&work==null&&runtime!=null&&taskGate!=null,
-                            modifier=Modifier.testTag("terminal-run-review-"+config.id)){Text("Review run")}
-                        OutlinedButton({
+                    OutlinedButton({
                             val activeRuntime=runtime?:return@OutlinedButton
                             checkConfig=null;readiness=emptyList()
                             work=scope.launch{
@@ -204,8 +202,7 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
                                 catch(cancel:CancellationException){throw cancel}catch(error:Exception){message=terminalRunMessage(error)}
                                 finally{work=null}
                             }
-                        },enabled=!inTask&&work==null&&runtime!=null){Text("Check readiness")}
-                    }
+                    },enabled=!inTask&&work==null&&runtime!=null,modifier=Modifier.fillMaxWidth()){Text("Check readiness")}
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                         TextButton({expected=config;editing=config},enabled=!inTask&&work==null){Text("Edit")}
                         TextButton({delete=config},enabled=!inTask&&work==null){Text("Remove")}
