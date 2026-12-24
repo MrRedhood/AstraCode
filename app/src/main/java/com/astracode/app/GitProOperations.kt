@@ -17,6 +17,33 @@ internal data class GitProHunk(val header:String,val lines:List<String>)
 internal data class GitProPatch(val path:String,val raw:String,val prefix:String,val hunks:List<GitProHunk>,val snapshot:GitProSnapshot)
 internal data class GitProBundle(val file:File,val digest:String,val refs:List<Pair<String,String>>)
 
+internal data class GitProBranch(val name:String,val id:String)
+internal data class GitProBranches(val head:String,val current:String?,val rows:List<GitProBranch>,val limited:Boolean)
+internal data class GitProTag(val name:String,val objectId:String,val commitId:String?,val annotated:Boolean,val summary:String)
+internal data class GitProTags(val head:String,val current:String?,val rows:List<GitProTag>,val limited:Boolean)
+internal data class GitProPathChange(val status:String,val path:String)
+internal data class GitProComparison(val left:String,val right:String,val leftOnly:Long,val rightOnly:Long,
+    val changes:List<GitProPathChange>,val limited:Boolean)
+internal data class GitProCommitChoice(val id:String,val summary:String,val parents:List<String>)
+internal enum class GitProTransferKind(val command:String,val marker:String,val label:String){
+    CHERRY_PICK("cherry-pick","CHERRY_PICK_HEAD","Cherry-pick"),REVERT("revert","REVERT_HEAD","Revert")
+}
+internal data class GitProTransferPreview(val head:String,val branch:String,val commit:GitProCommitChoice,
+    val changes:List<GitProPathChange>,val patch:String,val digest:String)
+internal data class GitProTransferReceipt(val kind:GitProTransferKind,val id:String,val baseHead:String,val branch:String,val markerDigest:String)
+internal data class GitProTransferState(val kind:GitProTransferKind?,val id:String?,val owned:Boolean,
+    val conflictPaths:List<String>,val detail:String)
+internal data class GitProTransferOutcome(val message:String,val paused:GitProTransferReceipt?)
+internal fun gitProLocalRefName(name:String):String=name.also{
+    require(it.length in 1..120&&it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._/-]*"))&&
+        ".." !in it&&!it.endsWith(".")&&it.split('/').all{part->part.isNotEmpty()&&!part.startsWith('.')&&!part.endsWith(".lock")}&&
+        it !in setOf("HEAD","FETCH_HEAD","ORIG_HEAD","MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","AUTO_MERGE")){"Choose a supported local branch/tag name"}
+}
+internal fun validateGitProTransferReceipt(receipt:GitProTransferReceipt){
+    gitProId(receipt.id);gitProId(receipt.baseHead);gitProLocalRefName(receipt.branch)
+    require(receipt.markerDigest.matches(Regex("[a-f0-9]{64}")))
+}
+
 internal fun gitProId(id:String):String=id.also { require(it.matches(Regex("[0-9a-f]{40}"))||it.matches(Regex("[0-9a-f]{64}"))){"Expected an exact commit/object ID"} }
 internal fun gitProName(name:String):String=name.also{require(it.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,39}"))){"Use a short alphanumeric name"}}
 internal fun gitProPath(root:File,path:String):String{
@@ -101,7 +128,8 @@ internal class GitProClient(private val root:File,private val scratch:File,priva
     }
     private val settings=listOf("-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","gc.auto=0",
         "-c","maintenance.auto=false","-c","rebase.updateRefs=false","-c","rebase.autoStash=false","-c","rebase.autoSquash=false",
-        "-c","submodule.recurse=false","-c","fetch.recurseSubmodules=false")
+        "-c","submodule.recurse=false","-c","fetch.recurseSubmodules=false",
+        "-c","commit.gpgSign=false","-c","tag.gpgSign=false","-c","log.showSignature=false","-c","merge.verifySignatures=false")
     private val fixedEnvironment=mapOf(
         "GIT_TERMINAL_PROMPT" to "0","GIT_CONFIG_GLOBAL" to "/dev/null","GIT_CONFIG_NOSYSTEM" to "1","GIT_PAGER" to "cat",
         "GIT_ALLOW_PROTOCOL" to "file","GIT_LFS_SKIP_SMUDGE" to "1","GIT_NO_REPLACE_OBJECTS" to "1","GIT_EDITOR" to "true",
@@ -124,9 +152,269 @@ internal class GitProClient(private val root:File,private val scratch:File,priva
     private fun head()=gitProId(get("rev-parse","--verify","HEAD").trim())
     private fun rawStatus()=get("status","--porcelain=v1","-z","--untracked-files=normal")
     private fun ensureClean(){require(rawStatus().isEmpty()){"Save/commit all changes or create a stash before this operation"}}
-    private fun repoBusy()=listOf("rebase-merge","rebase-apply","MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","sequencer","index.lock")
-        .any{File(metadata,it).exists()}
+    private fun existsMetadata(name:String)=Files.exists(File(metadata,name).toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    private fun repoBusy()=listOf("rebase-merge","rebase-apply","MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","sequencer","index.lock","BISECT_LOG","BISECT_START")
+        .any(::existsMetadata)
     private fun ensureIdle(){require(!repoBusy()){"Complete or abort the existing Git operation first"}}
+
+    private fun currentBranch():String?{
+        val result=run(listOf("symbolic-ref","--quiet","HEAD"),acceptFailure=true)
+        if(result.exit==1)return null
+        require(result.exit==0&&result.stdout.trim().startsWith("refs/heads/")){"Could not verify the local branch"}
+        return gitProLocalRefName(result.stdout.trim().removePrefix("refs/heads/"))
+    }
+    private fun assertContext(expectedHead:String,expectedBranch:String?){
+        require(head()==gitProId(expectedHead)&&currentBranch()==expectedBranch){"Local HEAD or branch changed. Review again."}
+    }
+    private fun verifyLocalRef(kind:String,name:String,id:String){
+        require(kind in setOf("heads","tags"))
+        val ref="refs/"+kind+"/"+gitProLocalRefName(name)
+        require(gitProId(get("rev-parse","--verify",ref).trim())==gitProId(id)){"Selected local ref moved. Review again."}
+    }
+    private fun verifiedCommit(id:String):String{
+        val exact=gitProId(id);require(get("cat-file","-t",exact).trim()=="commit"){"Choose an existing exact commit object"}
+        return exact
+    }
+    private fun newRef(kind:String,name:String):String{
+        require(kind in setOf("heads","tags"))
+        val ref="refs/"+kind+"/"+gitProLocalRefName(name)
+        get("check-ref-format",ref)
+        val result=run(listOf("show-ref","--verify","--quiet",ref),acceptFailure=true)
+        require(result.exit==1){"The local ref already exists or could not be verified. No existing ref will be replaced."}
+        return ref
+    }
+    fun branchDesk():GitProBranches{
+        val initial=head();val current=currentBranch()
+        val raw=get("for-each-ref","--count=101","--sort=refname","--format=%(refname)%09%(objectname)","refs/heads")
+            .lineSequence().filter{it.isNotBlank()}.toList()
+        val supported=raw.take(100).mapNotNull{line->
+            val fields=line.split('\t',limit=2)
+            if(fields.size!=2||!fields[0].startsWith("refs/heads/"))return@mapNotNull null
+            runCatching{GitProBranch(gitProLocalRefName(fields[0].removePrefix("refs/heads/")),gitProId(fields[1]))}.getOrNull()
+        }
+        val rows=if(current!=null&&supported.none{it.name==current})supported+GitProBranch(current,initial)else supported
+        assertContext(initial,current)
+        return GitProBranches(initial,current,rows,raw.size>100||supported.size<raw.take(100).size)
+    }
+    fun commitChoice(id:String):GitProCommitChoice{
+        val exact=verifiedCommit(id)
+        val raw=get("show","-s","--format=%H%x09%P%x09%s",exact).trimEnd('\n','\r')
+        return parseCommitChoice(raw).also{require(it.id==exact)}
+    }
+    private fun parseCommitChoice(raw:String):GitProCommitChoice{
+        val f=raw.split('\t',limit=3);require(f.size==3)
+        val parents=f[1].split(' ').filter{it.isNotBlank()}.map(::gitProId)
+        require(parents.size<=100)
+        return GitProCommitChoice(gitProId(f[0]),safeTerminalDisplay(f[2]).take(160),parents)
+    }
+    /** Only local reachable history; user may also review an existing full object ID. */
+    fun commitChoices():List<GitProCommitChoice> = get("log","--all","--max-count=40","--format=%H%x09%P%x09%s")
+        .lineSequence().filter{it.isNotBlank()}.take(40).map(::parseCommitChoice).toList()
+
+    private fun comparePaths(left:String,right:String):Pair<List<GitProPathChange>,Boolean>{
+        val raw=get("diff","--name-status","--no-renames","--no-ext-diff","--no-textconv","-z",gitProId(left),gitProId(right),"--")
+        val fields=raw.split('\u0000').dropLastWhile{it.isEmpty()}
+        require(fields.size%2==0)
+        val changes=fields.chunked(2).take(100).map{row->
+            require(row[0].matches(Regex("[AMDTUXB]"))&&row[1].length in 1..1024)
+            GitProPathChange(row[0],row[1])
+        }
+        return changes to (fields.size/2>100)
+    }
+    private fun comparison(left:String,right:String):GitProComparison{
+        val l=verifiedCommit(left);val r=verifiedCommit(right)
+        val counts=get("rev-list","--left-right","--count",l+"..."+r).trim().split(Regex("\\s+"))
+        require(counts.size==2)
+        val first=counts[0].toLongOrNull()?:error("Invalid divergence count")
+        val second=counts[1].toLongOrNull()?:error("Invalid divergence count")
+        require(first>=0&&second>=0)
+        val (changes,limited)=comparePaths(l,r)
+        return GitProComparison(l,r,first,second,changes,limited)
+    }
+    /** Direction: current HEAD to reviewed local branch. Read only. */
+    fun compareBranch(desk:GitProBranches,target:GitProBranch):GitProComparison{
+        require(target in desk.rows)
+        assertContext(desk.head,desk.current);verifyLocalRef("heads",target.name,target.id)
+        return comparison(desk.head,target.id).also{
+            assertContext(desk.head,desk.current);verifyLocalRef("heads",target.name,target.id)
+        }
+    }
+    fun createBranch(desk:GitProBranches,name:String,commit:GitProCommitChoice):String{
+        ensureIdle();ensureClean();assertContext(desk.head,desk.current)
+        require(commitChoice(commit.id)==commit){"Commit review no longer matches"}
+        newRef("heads",name)
+        assertContext(desk.head,desk.current)
+        get("branch","--no-track",gitProLocalRefName(name),commit.id)
+        verifyLocalRef("heads",name,commit.id);assertContext(desk.head,desk.current)
+        return "Created local branch "+name+" at "+commit.id.take(12)+". Current checkout unchanged."
+    }
+    fun switchBranch(desk:GitProBranches,target:GitProBranch):String{
+        ensureIdle();ensureClean();require(target in desk.rows&&target.name!=desk.current)
+        assertContext(desk.head,desk.current);verifyLocalRef("heads",target.name,target.id)
+        get("switch","--no-guess","--no-recurse-submodules","--",gitProLocalRefName(target.name))
+        require(currentBranch()==target.name&&head()==target.id){"Git checkout no longer matches the reviewed branch. Refresh immediately."}
+        return "Switched to local branch "+target.name+" at "+target.id.take(12)+"."
+    }
+    fun fastForwardBranch(desk:GitProBranches,target:GitProBranch,reviewed:GitProComparison):String{
+        ensureIdle();ensureClean()
+        val current=requireNotNull(desk.current){"Choose a local branch before merging"}
+        require(target.name!=current&&reviewed.leftOnly==0L&&reviewed.rightOnly>0){"Only a reviewed descendant can be fast-forwarded"}
+        require(compareBranch(desk,target)==reviewed){"Branch comparison changed. Review again."}
+        run(listOf("merge-base","--is-ancestor",desk.head,target.id))
+        assertContext(desk.head,current);verifyLocalRef("heads",target.name,target.id)
+        // Exact reviewed object, no implicit branch tracking, signing prompt, conflict merge or force reset.
+        get("merge","--ff-only","--no-edit","--no-verify-signatures",target.id)
+        require(currentBranch()==current&&head()==target.id){"Git result does not match the reviewed fast-forward. Refresh immediately."}
+        return "Fast-forwarded "+current+" to "+target.id.take(12)+". No merge commit or remote operation."
+    }
+    fun tagDesk():GitProTags{
+        val initial=head();val current=currentBranch()
+        val raw=get("for-each-ref","--count=101","--sort=refname",
+            "--format=%(refname)%09%(objectname)%09%(objecttype)%09%(*objecttype)%09%(*objectname)%09%(subject)","refs/tags")
+            .lineSequence().filter{it.isNotBlank()}.toList()
+        val supported=raw.take(100).mapNotNull{line->
+            val f=line.split('\t',limit=6)
+            if(f.size!=6||!f[0].startsWith("refs/tags/"))return@mapNotNull null
+            runCatching{
+                val id=gitProId(f[1])
+                val commit=when{f[2]=="commit"->id;f[2]=="tag"&&f[3]=="commit"->gitProId(f[4]);else->null}
+                GitProTag(gitProLocalRefName(f[0].removePrefix("refs/tags/")),id,commit,f[2]=="tag",safeTerminalDisplay(f[5]).take(180))
+            }.getOrNull()
+        }
+        assertContext(initial,current)
+        return GitProTags(initial,current,supported,raw.size>100||supported.size<raw.take(100).size)
+    }
+    private fun verifyTag(tag:GitProTag):String{
+        verifyLocalRef("tags",tag.name,tag.objectId)
+        val commit=requireNotNull(tag.commitId){"Only tags that point to a commit can be compared"}
+        require(gitProId(get("rev-parse","--verify","refs/tags/"+tag.name+"^{commit}").trim())==commit){"Tag target changed. Review again."}
+        return commit
+    }
+    /** Direction: reviewed tag commit to current HEAD. */
+    fun compareTag(desk:GitProTags,tag:GitProTag):GitProComparison{
+        require(tag in desk.rows);assertContext(desk.head,desk.current)
+        val id=verifyTag(tag)
+        return comparison(id,desk.head).also{assertContext(desk.head,desk.current);verifyTag(tag)}
+    }
+    fun createTag(desk:GitProTags,name:String,commit:GitProCommitChoice,message:String?):String{
+        ensureIdle();ensureClean();assertContext(desk.head,desk.current)
+        require(commitChoice(commit.id)==commit){"Commit review no longer matches"}
+        val ref=newRef("tags",name)
+        val annotated=message?.trim()
+        if(annotated!=null)require(annotated.length in 1..500&&annotated.none{it.isISOControl()&&it!='\n'&&it!='\t'}&&
+            !terminalRetentionSensitive("",annotated)){"Choose a non-secret annotation of up to 500 characters"}
+        assertContext(desk.head,desk.current)
+        val args=listOf("tag","--no-sign")+(if(annotated==null)emptyList()else listOf("-a","-m",annotated))+listOf(gitProLocalRefName(name),commit.id)
+        run(args)
+        val actual=gitProId(get("rev-parse","--verify",ref).trim())
+        require(get("rev-parse","--verify",ref+"^{commit}").trim()==commit.id)
+        require(if(annotated==null)actual==commit.id else get("cat-file","-t",actual).trim()=="tag")
+        assertContext(desk.head,desk.current)
+        return "Created "+(if(annotated==null)"lightweight"else"annotated")+" unsigned local tag "+name+" at "+commit.id.take(12)+"."
+    }
+
+    fun previewTransfer(id:String):GitProTransferPreview{
+        ensureIdle();ensureClean()
+        val baseHead=head();val branch=requireNotNull(currentBranch()){"Switch to an existing local branch first"}
+        val commit=commitChoice(id)
+        require(commit.parents.size==1){"Select an ordinary non-root, non-merge commit"}
+        val parent=commit.parents.single()
+        val (changes,limited)=comparePaths(parent,commit.id)
+        require(!limited&&changes.isNotEmpty()){"Use the terminal for a larger or empty commit"}
+        // Refuse recognized signing paths, ambiguous path names or links to unrelated files.
+        changes.forEach{gitProPath(base,it.path)}
+        val raw=get("diff","--no-ext-diff","--no-textconv","--no-color","--no-renames","--unified=3",parent,commit.id,"--")
+        require(raw.length<=32000&&!terminalRetentionSensitive("",raw)){"Commit diff exceeds the review limit or may contain credentials. Use your normal editor and Git workflow."}
+        assertContext(baseHead,branch);ensureClean()
+        return GitProTransferPreview(baseHead,branch,commit,changes,safeTerminalDisplay(raw),gitProDigest(raw))
+    }
+    private data class MarkerProof(val id:String,val digest:String)
+    private fun markerProof(kind:GitProTransferKind):MarkerProof{
+        val file=File(metadata,kind.marker)
+        require(file.canonicalFile==file.absoluteFile)
+        val path=file.toPath()
+        val before=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes::class.java,java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        val key=requireNotNull(before.fileKey()){"Cannot verify the exact native operation marker identity on this filesystem"}
+        require(before.isRegularFile&&before.size() in 40..66)
+        val raw=Files.newInputStream(path,java.nio.file.LinkOption.NOFOLLOW_LINKS).use{input->
+            val bytes=ByteArray(128);val count=input.read(bytes)
+            require(count>0&&input.read()==-1)
+            String(bytes,0,count,Charsets.US_ASCII)
+        }
+        val after=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes::class.java,java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        require(after.isRegularFile&&after.fileKey()==key&&before.size()==after.size()&&
+            before.creationTime()==after.creationTime()&&before.lastModifiedTime()==after.lastModifiedTime()){"Native operation marker changed"}
+        val id=gitProId(raw.trim())
+        return MarkerProof(id,gitProDigest(key.toString()+"\n"+before.creationTime()+"\n"+before.lastModifiedTime()+"\n"+before.size()+"\n"+id))
+    }
+    private fun singleTransferMarker(kind:GitProTransferKind):Boolean =
+        existsMetadata(kind.marker)&&GitProTransferKind.entries.none{it!=kind&&existsMetadata(it.marker)}&&
+            listOf("rebase-merge","rebase-apply","MERGE_HEAD","sequencer","BISECT_LOG","BISECT_START","index.lock").none(::existsMetadata)
+    private fun transferReceipt(kind:GitProTransferKind,id:String,baseHead:String,branch:String):GitProTransferReceipt{
+        require(singleTransferMarker(kind)){"An unrelated or ambiguous Git operation is active"}
+        assertContext(baseHead,branch)
+        val marker=markerProof(kind);require(marker.id==id){"Native operation marker does not match the reviewed commit"}
+        return GitProTransferReceipt(kind,id,baseHead,branch,marker.digest)
+    }
+    /** Ownership survives screen/app restart only if the verified native marker identity is exact.
+     * A manually initiated or changed operation is visible but never automatically continued or aborted. */
+    fun transferState(receipt:GitProTransferReceipt?):GitProTransferState?{
+        val kinds=GitProTransferKind.entries.filter{existsMetadata(it.marker)}
+        if(kinds.isEmpty())return null
+        if(kinds.size!=1)return GitProTransferState(null,null,false,emptyList(),"Multiple native operation markers. Use your existing Git workflow; no app action is allowed.")
+        val kind=kinds.single()
+        val proof=runCatching{markerProof(kind)}.getOrNull()
+        val owned=receipt!=null&&proof!=null&&runCatching{
+            validateGitProTransferReceipt(receipt)
+            kind==receipt.kind&&transferReceipt(receipt.kind,receipt.id,receipt.baseHead,receipt.branch)==receipt
+        }.getOrDefault(false)
+        val conflicts=get("diff","--name-only","--diff-filter=U","--no-ext-diff","-z","--")
+            .split('\u0000').filter{it.isNotEmpty()}.distinct().take(100).map{safeTerminalDisplay(it).take(240)}
+        return GitProTransferState(kind,proof?.id,owned,conflicts,
+            if(owned)"Reviewed "+kind.label.lowercase()+" paused. Resolve and stage conflicts using the normal conflict editor or Git tools, then continue or abort."
+            else "An active native operation was not verified as this app's own reviewed operation. Continue or abort it only through the original Git workflow.")
+    }
+    private fun completedTransfer(kind:GitProTransferKind,baseHead:String,branch:String):String{
+        require(GitProTransferKind.entries.none{existsMetadata(it.marker)}&&currentBranch()==branch){"Git operation state changed; refresh immediately"}
+        val newHead=head();require(newHead!=baseHead&&commitChoice(newHead).parents==listOf(baseHead)){"No verified new commit from the reviewed operation"}
+        return kind.label+" created local unsigned commit "+newHead.take(12)+". No existing commit was rewritten or sent remotely."
+    }
+    fun beginTransfer(kind:GitProTransferKind,review:GitProTransferPreview):GitProTransferOutcome{
+        require(previewTransfer(review.commit.id)==review){"Commit/branch changed. Review again."}
+        require(kind!=GitProTransferKind.CHERRY_PICK||review.commit.id!=review.head){"Current HEAD is already applied; revert it instead if appropriate"}
+        assertContext(review.head,review.branch);ensureIdle();ensureClean()
+        val result=run(listOf(kind.command,"--no-edit","--no-gpg-sign",review.commit.id),acceptFailure=true)
+        if(existsMetadata(kind.marker)){
+            val output=result.stdout+"\n"+result.stderr
+            val conflicts=get("diff","--name-only","--diff-filter=U","--no-ext-diff","-z","--")
+            require(result.exit==1&&"already in progress" !in output.lowercase()&&(conflicts.isNotBlank()||"is now empty" in output.lowercase()||"nothing to commit" in output.lowercase())){
+                "The operation marker was not proven to be this reviewed command\u0027s conflict/empty result. Use the original Git workflow."
+            }
+            val owned=transferReceipt(kind,review.commit.id,review.head,review.branch)
+            return GitProTransferOutcome(kind.label+" paused; Git reported an unfinished operation. No automatic resolution was attempted.\n"+
+                safeTerminalDisplay(result.stdout+"\n"+result.stderr).takeLast(1400),owned)
+        }
+        require(result.exit==0){"Git did not complete "+kind.label.lowercase()+". Refresh status.\n"+safeTerminalDisplay(result.stderr).takeLast(1200)}
+        return GitProTransferOutcome(completedTransfer(kind,review.head,review.branch),null)
+    }
+    fun finishTransfer(review:GitProTransferReceipt,abort:Boolean):GitProTransferOutcome{
+        validateGitProTransferReceipt(review)
+        require(transferReceipt(review.kind,review.id,review.baseHead,review.branch)==review){"The verified operation marker changed. Use the original Git workflow; nothing was continued or aborted."}
+        val result=run(listOf(review.kind.command,if(abort)"--abort" else "--continue"),acceptFailure=true)
+        if(existsMetadata(review.kind.marker)){
+            val owned=transferReceipt(review.kind,review.id,review.baseHead,review.branch)
+            require(owned==review){"Native operation marker was replaced. The app will not claim or abort it."}
+            return GitProTransferOutcome("Native operation still paused. Review Git diagnostics.\n"+safeTerminalDisplay(result.stdout+"\n"+result.stderr).takeLast(1400),owned)
+        }
+        require(result.exit==0){"Git did not complete the reviewed action. Refresh status.\n"+safeTerminalDisplay(result.stderr).takeLast(1200)}
+        if(abort){
+            assertContext(review.baseHead,review.branch)
+            require(GitProTransferKind.entries.none{existsMetadata(it.marker)})
+            return GitProTransferOutcome("Git confirmed the owned "+review.kind.label.lowercase()+" was aborted. Review any remaining local files.",null)
+        }
+        return GitProTransferOutcome(completedTransfer(review.kind,review.baseHead,review.branch),null)
+    }
+
     fun version()=get("--version").trim().take(100)
     fun snapshot():GitProSnapshot=GitProSnapshot(head(),rawStatus(),
         gitProDigest(get("diff","--cached","--no-ext-diff","--no-textconv","--binary")),

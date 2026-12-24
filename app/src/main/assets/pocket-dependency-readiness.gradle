@@ -1,0 +1,44 @@
+// AstraCode's disposable, offline Gradle dependency payload readiness task.
+// Configuration metadata alone is insufficient: force strict artifact file resolution.
+gradle.projectsEvaluated {
+    def appProject = gradle.rootProject.findProject(':app')
+    if (appProject == null) {
+        throw new GradleException('Expected :app project for offline artifact readiness')
+    }
+    def taskName = 'astraOfflineArtifactReadiness'
+    if (appProject.tasks.findByName(taskName) != null) {
+        throw new GradleException('Offline readiness task name is already in use')
+    }
+    appProject.tasks.register(taskName) {
+        doLast {
+            if (!gradle.startParameter.offline) {
+                throw new GradleException('Artifact readiness requires Gradle offline mode')
+            }
+            def checks = ['debugCompileClasspath', 'debugRuntimeClasspath', 'debugUnitTestRuntimeClasspath']
+            for (def name in checks) {
+                def config = appProject.configurations.findByName(name)
+                if (config == null || !config.canBeResolved) {
+                    throw new GradleException('Missing or non-resolvable configuration: ' + name)
+                }
+                // Default artifact collection is strict (not lenient) and requests actual files.
+                // Do not schedule compile tasks or fetch remotely. An unbuilt project dependency
+                // can therefore block readiness, which is preferable to claiming cached payloads.
+                Set<File> files = config.incoming.artifacts.artifactFiles.files
+                if (files.size() > 4096) {
+                    throw new GradleException('Artifact count exceeds readiness limit: ' + name)
+                }
+                for (File file in files) {
+                    if (!file.isFile() || !file.canRead() || file.length() <= 0L) {
+                        throw new GradleException('Missing or unreadable dependency payload in ' + name)
+                    }
+                    file.withInputStream { stream ->
+                        if (stream.read() < 0) {
+                            throw new GradleException('Empty dependency payload in ' + name)
+                        }
+                    }
+                }
+                println('ASTRA_DEPENDENCY_ARTIFACTS_OK:' + name + ':' + files.size())
+            }
+        }
+    }
+}

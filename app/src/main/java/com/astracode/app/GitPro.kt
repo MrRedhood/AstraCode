@@ -104,7 +104,7 @@ private class GitProReviewNotes(context:Context,root:File){
 private fun gitProShow(text:String)=safeTerminalDisplay(text.takeLast(6000))
 
 @Composable
-private fun GitProCard(title:String,detail:String="",content:@Composable ColumnScope.()->Unit){
+internal fun GitProCard(title:String,detail:String="",content:@Composable ColumnScope.()->Unit){
     OutlinedCard(shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()){
         Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(title,style=MaterialTheme.typography.titleMedium)
@@ -113,8 +113,10 @@ private fun GitProCard(title:String,detail:String="",content:@Composable ColumnS
         }
     }
 }
+internal data class GitProMutationGate(val tryBegin:()->Boolean,val finish:suspend ()->Unit)
+
 @Composable
-internal fun GitProPanel(root:File,dirty:Boolean){
+internal fun GitProPanel(root:File,dirty:Boolean,mutationGate:GitProMutationGate?=null){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var native by remember(root){mutableStateOf<NativeGitPro?>(null)}
@@ -122,7 +124,7 @@ internal fun GitProPanel(root:File,dirty:Boolean){
     var revision by remember(root){mutableIntStateOf(0)}
     var page by remember(root){mutableStateOf("Stage")}
     var graph by remember(root){mutableStateOf(false)}
-    val tasks=rememberGitProTasks()
+    val tasks=rememberGitProTasks(mutationGate)
     val git=remember(root){WorkspaceGit(root)}
     LaunchedEffect(root,revision){
         error="";native=null
@@ -130,15 +132,16 @@ internal fun GitProPanel(root:File,dirty:Boolean){
         catch(e:CancellationException){throw e}catch(e:Exception){error=gitProShow(e.message.orEmpty()).ifBlank{"Native Git is unavailable."}}
     }
     val active=native
-    GitProCard("AstraGit Pro","A local Git workstation. Reviewing a change never fetches or pushes. Native operations use the selected private repository and block remote Git protocols. Trusted repository code remains subject to Android permissions."){
+    GitProCard("AstraGit Pro","A local Git workstation. Reviewing a change never fetches or pushes. Native operations use the selected private repository and block remote Git protocols, executable Git drivers and automatic commit/tag signing. Trusted repository code remains subject to Android permissions."){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Icon(Icons.Outlined.AccountTree,null,tint=MaterialTheme.colorScheme.primary)
             Text(root.name,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
             if(git.initialized())TextButton({graph=true},enabled=tasks.job==null){Text("Commit graph")}
         }
         if(dirty)Note("Save open editor drafts before changing Git.")
+        if(mutationGate==null)Note("Local ref or working-file changes require the active workspace mutation gate.")
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            listOf("Stage","Rebase","Stash","Worktrees","Reflog","Review","Hooks","Doctor","Bundle").forEach{mode->
+            listOf("Stage","Branches","Tags","Transfer","Rebase","Stash","Worktrees","Reflog","Review","Hooks","Doctor","Bundle").forEach{mode->
                 FilterChip(page==mode,{page=mode},{Text(mode)},enabled=tasks.job==null,modifier=Modifier.testTag("git-pro-"+mode.lowercase()))
             }
         }
@@ -147,12 +150,20 @@ internal fun GitProPanel(root:File,dirty:Boolean){
     if(page=="Hooks"){GitProHookPanel(root);return}
     if(active==null){
         if(error.isBlank())LinearProgressIndicator(Modifier.fillMaxWidth())
-        else GitProCard("Native Git setup",error){Button({revision++}){Text("Retry installed Git")}}
+        else GitProCard("Native Git setup",error){
+            if(page=="Branches")Note("Local Branch Desk requires a compatible installed Git executable.")
+            if(page=="Tags")Note("Release Tag Desk requires a compatible installed Git executable.")
+            if(page=="Transfer")Note("Reviewed Commit Transfer requires a compatible installed Git executable.")
+            Button({revision++}){Text("Retry installed Git")}
+        }
         return
     }
     key(active,page){
         when(page){
             "Stage"->GitProStagePanel(active.client,dirty,tasks)
+            "Branches"->GitProBranchDeskPanel(active.client,dirty,tasks)
+            "Tags"->GitProTagDeskPanel(active.client,dirty,tasks)
+            "Transfer"->GitProTransferPanel(active.client,root,dirty,tasks)
             "Rebase"->GitProRebasePanel(active.client,dirty,tasks)
             "Stash"->GitProStashPanel(active.client,dirty,tasks)
             "Worktrees"->GitProWorktreePanel(active.client,dirty,tasks)
@@ -164,29 +175,51 @@ internal fun GitProPanel(root:File,dirty:Boolean){
     }
 }
 /** UI-local task state keeps blocking native work off the Compose rendering thread. */
-private class GitProUiTasks(private val scope:CoroutineScope){
+internal class GitProUiTasks(private val scope:CoroutineScope,private val currentGate:()->GitProMutationGate?){
     var job by mutableStateOf<Job?>(null)
         private set
     var status by mutableStateOf("")
+    val canMutate get()=currentGate()!=null
     fun <T> run(operation:()->T,done:(T)->Unit){
         if(job!=null)return
-        job=scope.launch{
+        start(operation,done,null)
+    }
+    fun <T> mutate(operation:()->T,done:(T)->Unit):Boolean{
+        if(job!=null)return false
+        val gate=currentGate()
+        if(gate==null){status="Open Git Pro from the active private workspace before changing refs or files.";return false}
+        if(!runCatching{gate.tryBegin()}.getOrDefault(false)){status="Save open drafts and finish other managed workspace tasks before changing Git.";return false}
+        start(operation,done,gate)
+        return true
+    }
+    private fun <T> start(operation:()->T,done:(T)->Unit,gate:GitProMutationGate?){
+        // Undispatched entry guarantees the acquired host gate is released even if the
+        // composable is cancelled before the blocking command begins.
+        val launched=scope.launch(start=CoroutineStart.UNDISPATCHED){
             status=""
             try{val result=runInterruptible(Dispatchers.IO){operation()};done(result)}
             catch(e:CancellationException){status="Cancelled. Refresh before another operation.";throw e}
             catch(e:Exception){status=gitProShow(e.message?:"Git operation failed.")}
-            finally{job=null}
+            finally{
+                if(gate!=null){
+                    try{withContext(NonCancellable){gate.finish()}}
+                    catch(e:Exception){status=(status+"\nWorkspace refresh could not be confirmed. Reopen the project before editing.").trim().takeLast(6000)}
+                }
+                job=null
+            }
         }
+        job=launched.takeIf{it.isActive}
     }
     fun cancel(){job?.cancel()}
 }
 @Composable
-private fun rememberGitProTasks():GitProUiTasks{
+private fun rememberGitProTasks(gate:GitProMutationGate?):GitProUiTasks{
     val scope=rememberCoroutineScope()
-    return remember(scope){GitProUiTasks(scope)}
+    val latest=rememberUpdatedState(gate)
+    return remember(scope){GitProUiTasks(scope){latest.value}}
 }
 @Composable
-private fun GitProTaskStatus(tasks:GitProUiTasks){
+internal fun GitProTaskStatus(tasks:GitProUiTasks){
     if(tasks.job!=null){LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(tasks::cancel){Text("Cancel operation")}}
     if(tasks.status.isNotBlank())Note(tasks.status)
 }
@@ -223,11 +256,11 @@ private fun GitProStagePanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTas
                 }
             }
             if(block.lines.size>180)Note("Showing the first 180 lines; open the full diff before staging an entire block.")
-            Button({confirm=true},enabled=!dirty&&tasks.job==null&&selected.isNotEmpty(),modifier=Modifier.testTag("git-pro-stage-selected")){Text("Stage "+selected.size+" selected changes")}
+            Button({confirm=true},enabled=!dirty&&tasks.job==null&&tasks.canMutate&&selected.isNotEmpty(),modifier=Modifier.testTag("git-pro-stage-selected")){Text("Stage "+selected.size+" selected changes")}
             if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Stage selected lines?")},text={Text("Update the local Git index for "+draft.path+" using this exact reviewed diff.")},
                 confirmButton={TextButton({
                     confirm=false;val index=hunk;val selection=selected
-                    tasks.run({client.stage(draft,index,selection)}){tasks.status=it;patch=null;selected=emptySet();files=emptyList()}
+                    tasks.mutate({client.stage(draft,index,selection)}){tasks.status=it;patch=null;selected=emptySet();files=emptyList()}
                 }){Text("Stage selection")}},dismissButton={TextButton({confirm=false}){Text("Cancel")}})
         }
         GitProTaskStatus(tasks)
@@ -245,8 +278,8 @@ private fun GitProRebasePanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTa
         Button({tasks.run({client.history() to client.rebaseInProgress()}){(history,running)->commits=history;paused=running}},enabled=tasks.job==null){Text("Inspect local commits")}
         if(paused){
             Note("A rebase is active. Resolve conflicts or amend the edit using the editor and terminal before continuing.")
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){OutlinedButton({confirmation="continue"},enabled=!dirty&&tasks.job==null){Text("Continue")}
-                TextButton({confirmation="abort"},enabled=!dirty&&tasks.job==null){Text("Abort rebase")}}
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){OutlinedButton({confirmation="continue"},enabled=!dirty&&tasks.job==null&&tasks.canMutate){Text("Continue")}
+                TextButton({confirmation="abort"},enabled=!dirty&&tasks.job==null&&tasks.canMutate){Text("Abort rebase")}}
         }
         if(plan==null&&!paused)commits.drop(1).forEach{row->TextButton({
             tasks.run({client.rebasePlan(row.id)}){plan=it}
@@ -268,7 +301,7 @@ private fun GitProRebasePanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTa
                     }
                 }
             }
-            Button({confirmation="rewrite"},enabled=!dirty&&tasks.job==null&&review.rows.first().operation!="squash",modifier=Modifier.testTag("git-pro-rebase-review")){Text("Review rewrite")}
+            Button({confirmation="rewrite"},enabled=!dirty&&tasks.job==null&&tasks.canMutate&&review.rows.first().operation!="squash",modifier=Modifier.testTag("git-pro-rebase-review")){Text("Review rewrite")}
             TextButton({plan=null},enabled=tasks.job==null){Text("Discard plan")}
         }
         confirmation?.let{action->
@@ -276,7 +309,7 @@ private fun GitProRebasePanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTa
                 text={Text(if(action=="rewrite")"These commits may receive new IDs; the original objects may remain recoverable through reflog. This does not push anything."else "Git will change the in-progress local history and working tree.")},
                 confirmButton={TextButton({
                     val reviewed=plan;confirmation=null
-                    tasks.run({
+                    tasks.mutate({
                         val receipt=if(action=="rewrite")client.rebase(requireNotNull(reviewed))else client.continueRebase(action=="abort")
                         receipt to client.rebaseInProgress()
                     }){(receipt,running)->tasks.status=receipt;plan=null;paused=running;commits=emptyList()}
@@ -298,14 +331,14 @@ private fun GitProStashPanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTas
     GitProCard("Stash manager","Stash tracked changes only. Inspect changes before applying; the original stash is retained. No irreversible drop action."){
         Button(::refresh,enabled=tasks.job==null){Text("Refresh stashes")}
         OutlinedTextField(name,{name=it.take(60)},label={Text("Stash name")},modifier=Modifier.fillMaxWidth(),singleLine=true)
-        Button({create=true},enabled=!dirty&&tasks.job==null&&snapshot?.status?.isNotEmpty()==true&&name.isNotBlank()){Text("Create tracked stash")}
+        Button({create=true},enabled=!dirty&&tasks.job==null&&tasks.canMutate&&snapshot?.status?.isNotEmpty()==true&&name.isNotBlank()){Text("Create tracked stash")}
         entries.forEach{entry->
             Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceVariant){
                 Column(Modifier.fillMaxWidth().padding(10.dp)){
                     Text(entry.ref+" · "+entry.id.take(8));Text(entry.message,style=MaterialTheme.typography.bodySmall)
                     Row{
                         TextButton({tasks.run({client.stashDiff(entry.id)}){patch=it}},enabled=tasks.job==null){Text("Compare")}
-                        TextButton({confirm=entry},enabled=!dirty&&tasks.job==null){Text("Apply")}
+                        TextButton({confirm=entry},enabled=!dirty&&tasks.job==null&&tasks.canMutate){Text("Apply")}
                     }
                 }
             }
@@ -314,10 +347,10 @@ private fun GitProStashPanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTas
         if(create)AlertDialog(onDismissRequest={create=false},title={Text("Stash all tracked changes?")},text={Text("This records staged and modified tracked files in Git and resets those saved working changes. Untracked files stay in place.")},
             confirmButton={TextButton({
                 create=false;val receipt=snapshot;val label=name
-                tasks.run({val message=client.stash(label,requireNotNull(receipt));Triple(message,client.snapshot(),client.stashes())}){(message,state,stash)->tasks.status=message;snapshot=state;entries=stash;name=""}
+                tasks.mutate({val message=client.stash(label,requireNotNull(receipt));Triple(message,client.snapshot(),client.stashes())}){(message,state,stash)->tasks.status=message;snapshot=state;entries=stash;name=""}
             }){Text("Create stash")}},dismissButton={TextButton({create=false}){Text("Cancel")}})
         confirm?.let{entry->AlertDialog(onDismissRequest={confirm=null},title={Text("Apply selected stash?")},text={Text(entry.ref+" · The reviewed stash is retained. Git may report conflicts; a clean working tree is required.")},
-            confirmButton={TextButton({confirm=null;tasks.run({val message=client.stashApply(entry.id);Triple(message,client.snapshot(),client.stashes())}){(message,state,stash)->tasks.status=message;snapshot=state;entries=stash}}){Text("Apply locally")}},
+            confirmButton={TextButton({confirm=null;tasks.mutate({val message=client.stashApply(entry.id);Triple(message,client.snapshot(),client.stashes())}){(message,state,stash)->tasks.status=message;snapshot=state;entries=stash}}){Text("Apply locally")}},
             dismissButton={TextButton({confirm=null}){Text("Cancel")}})}
         GitProTaskStatus(tasks)
     }
@@ -340,18 +373,18 @@ private fun GitProWorktreePanel(client:GitProClient,dirty:Boolean,tasks:GitProUi
                     Text(row.path,style=MaterialTheme.typography.bodySmall)
                     Row{
                         TextButton({clipboard.setText(androidx.compose.ui.text.AnnotatedString(row.path))}){Text("Copy path")}
-                        if(row.managed)TextButton({remove=row},enabled=!dirty&&tasks.job==null){Text("Remove clean")}
+                        if(row.managed)TextButton({remove=row},enabled=!dirty&&tasks.job==null&&tasks.canMutate){Text("Remove clean")}
                     }
                 }
             }
         }
         OutlinedTextField(name,{name=it.take(40)},label={Text("New worktree name")},modifier=Modifier.fillMaxWidth(),singleLine=true)
-        Button({add=true},enabled=!dirty&&tasks.job==null&&head.isNotBlank()&&name.isNotBlank()){Text("Create detached worktree")}
+        Button({add=true},enabled=!dirty&&tasks.job==null&&tasks.canMutate&&head.isNotBlank()&&name.isNotBlank()){Text("Create detached worktree")}
         if(add)AlertDialog(onDismissRequest={add=false},title={Text("Create new working copy?")},text={Text("Check out "+head.take(12)+" in a separate app-private directory named "+name+".")},
-            confirmButton={TextButton({add=false;val label=name;val commit=head;tasks.run({client.addWorktree(label,commit) to client.worktrees()}){(message,list)->tasks.status=message;rows=list;name=""}}){Text("Create checkout")}},
+            confirmButton={TextButton({add=false;val label=name;val commit=head;tasks.mutate({client.addWorktree(label,commit) to client.worktrees()}){(message,list)->tasks.status=message;rows=list;name=""}}){Text("Create checkout")}},
             dismissButton={TextButton({add=false}){Text("Cancel")}})
         remove?.let{row->AlertDialog(onDismissRequest={remove=null},title={Text("Remove managed worktree?")},text={Text("Git will refuse if the selected worktree contains unsaved or untracked changes. No force removal is used.\n"+row.path)},
-            confirmButton={TextButton({remove=null;tasks.run({client.removeWorktree(row.path,row.head) to client.worktrees()}){(message,list)->tasks.status=message;rows=list}}){Text("Remove clean checkout")}},
+            confirmButton={TextButton({remove=null;tasks.mutate({client.removeWorktree(row.path,row.head) to client.worktrees()}){(message,list)->tasks.status=message;rows=list}}){Text("Remove clean checkout")}},
             dismissButton={TextButton({remove=null}){Text("Cancel")}})}
         GitProTaskStatus(tasks)
     }
@@ -372,9 +405,9 @@ private fun GitProReflogPanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTa
             }
         }
         OutlinedTextField(name,{name=it.take(40)},label={Text("Recovery branch suffix")},singleLine=true,modifier=Modifier.fillMaxWidth())
-        Button({confirmation=true},enabled=!dirty&&tasks.job==null&&selected!=null&&name.isNotBlank()){Text("Create recovery branch")}
+        Button({confirmation=true},enabled=!dirty&&tasks.job==null&&tasks.canMutate&&selected!=null&&name.isNotBlank()){Text("Create recovery branch")}
         if(confirmation)AlertDialog(onDismissRequest={confirmation=false},title={Text("Recover commit?")},text={Text("Create recovered-"+name+" from "+selected?.id?.take(12)+". No current branch is modified.")},
-            confirmButton={TextButton({confirmation=false;val row=selected?:return@TextButton;val label=name;tasks.run({client.recover(row.id,label)}){tasks.status=it;name=""}}){Text("Create branch")}},
+            confirmButton={TextButton({confirmation=false;val row=selected?:return@TextButton;val label=name;tasks.mutate({client.recover(row.id,label)}){tasks.status=it;name=""}}){Text("Create branch")}},
             dismissButton={TextButton({confirmation=false}){Text("Cancel")}})
         GitProTaskStatus(tasks)
     }
@@ -495,15 +528,14 @@ private fun GitProBundlePanel(native:NativeGitPro,dirty:Boolean,tasks:GitProUiTa
             Text("Verified "+bundle.refs.size+" branch/tag refs · SHA-256 "+bundle.digest.take(12),style=MaterialTheme.typography.titleSmall)
             bundle.refs.take(20).forEach{(id,ref)->Text(id.take(8)+" · "+ref,style=MaterialTheme.typography.bodySmall)}
             if(bundle.refs.size>20)Note("Additional verified refs: "+(bundle.refs.size-20))
-            Button({confirmImport=true},enabled=!dirty&&tasks.job==null){Text("Import reviewed references")}
+            Button({confirmImport=true},enabled=!dirty&&tasks.job==null&&tasks.canMutate){Text("Import reviewed references")}
         }
         if(confirmExport)AlertDialog(onDismissRequest={confirmExport=false},title={Text("Export entire local Git history?")},text={Text("A bundle contains historical committed data, possibly deleted credentials. Store it somewhere private. Native Git stays local; a selected remote document provider may use connectivity and is blocked in AstraOffline mode.")},
             confirmButton={TextButton({confirmExport=false;tasks.run(client::createBundle){file->exportFile=file;save.launch("astracode-history.bundle")}}){Text("Create bundle")}},
             dismissButton={TextButton({confirmExport=false}){Text("Cancel")}})
         if(confirmImport)AlertDialog(onDismissRequest={confirmImport=false},title={Text("Import verified bundle refs?")},text={Text("Add bundle branch/tag objects and refs in a fresh AstraCode namespace. Existing branches, tags and working files remain unchanged.")},
             confirmButton={TextButton({confirmImport=false;val bundle=imported?:return@TextButton
-                imported=null
-                tasks.run({try{client.importBundle(bundle)}finally{bundle.file.delete()}}){tasks.status=it}
+                if(tasks.mutate({try{client.importBundle(bundle)}finally{bundle.file.delete()}}){tasks.status=it})imported=null
             }){Text("Import locally")}},dismissButton={TextButton({confirmImport=false}){Text("Cancel")}})
         GitProTaskStatus(tasks)
     }

@@ -1535,6 +1535,7 @@ private fun FileManagementScreen(
     var terminalBusy by remember(storage) { mutableStateOf(false) }
     var terminalQuickJob by remember(storage){mutableStateOf<kotlinx.coroutines.Job?>(null)}
     var terminalTaskLease by remember(storage){mutableStateOf(false)}
+    var gitMutationLease by remember(storage){mutableStateOf(false)}
     var firstDirtyAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var lastEditedAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var autosaveRetryAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
@@ -3296,7 +3297,7 @@ private fun FileManagementScreen(
     }
 
     fun requestWorkspaceSwitch(action: () -> Unit) {
-        if (development.active) { notify("Stop the current project task before switching workspaces"); return }
+        if (development.active || gitMutationLease) { notify("Finish the current project task before switching workspaces"); return }
         val hasUnsavedWorkspaceTab = editorTabs.any { it.text != it.savedText }
         val hasUnsavedStandaloneDocument = selectedDocument != null && editorText != savedText
         if (hasUnsavedWorkspaceTab || hasUnsavedStandaloneDocument) {
@@ -5576,6 +5577,19 @@ private fun FileManagementScreen(
                 openShell = { studioPage = null; interactiveTerminal = true; terminalProRequested=false; showTerminalPanel = true },
                 openProShell = { studioPage = null; interactiveTerminal = true; terminalProRequested=true; showTerminalPanel = true },
                 initialGitDiff=astraGitDiff,
+                gitMutationBusy=gitMutationLease,
+                gitMutationGate=GitProMutationGate(tryBegin={
+                    val accepted=canExplorerPlannerMutation()&&!bulkActionInProgress&&!gitMutationLease&&
+                        !terminalTaskLease&&!autosaveInProgress&&editorTabs.none{it.isLoading}
+                    if(accepted){gitMutationLease=true;terminalBusy=true}
+                    accepted
+                },finish={
+                    if(gitMutationLease)try{
+                        val cleanTabs=editorTabs.filter{!it.isLoading&&it.text==it.savedText}.associate{it.path to it.savedText}
+                        val changes=withContext(Dispatchers.IO){gitRefreshOpenFiles(storage,cleanTabs)}
+                        refreshChatFiles(changes)
+                    }finally{gitMutationLease=false;terminalBusy=false}
+                }),
                 onDismiss = {
                     studioPage = null
                     astraGitDiff=null

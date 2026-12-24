@@ -18,6 +18,7 @@ import org.junit.runners.Suite
     BuildProblemsFilterUiTest::class,
     ManualBuildJournalUiTest::class,
     TerminalRunConfigUiTest::class,
+    GitProDesktopDeskUiTest::class,
     ExplorerNavigatorDomainAndroidTest::class,
     ExplorerNavigatorEntryUiTest::class,
     WorkspaceTreeRefreshUiTest::class,

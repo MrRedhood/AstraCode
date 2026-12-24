@@ -38,7 +38,13 @@ Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five Git
 - Reliability repairs from actual API26 and source audit: diagnostic source hit target separate from advice; same-window reviewed terminal confirmation, no lost cancellation receipt on IO switch; bounded no-follow reports/source and offline provider lease. Legacy workspace planner now requires explicit exact custom endpoint/model review, saves a key bound to entered endpoint and blocks unreviewed custom secondary routes (use independently reviewed modern chat/mission). No hidden endpoint edits or fallback.
 
 
-- Integration repair: Wave A APK builds exposed JVM method-size overflow in the already large FileManagementScreen compositor. Workspace-management, explorer context, file-operation, and build/safety dialogs are isolated as composable lambdas with the same ordering and callbacks; native refresh helper moved to common local scope. All five gates must pass again; no regression checks removed.
+- Integration repair: Wave A APK builds exposed JVM method-size overflow in FileManagementScreen. Isolated the workspace, explorer, file-operation and build safety dialog renderers without changing order or callbacks.
+
+
+- **Offline Gradle payload readiness:** explicit disposable offline Gradle task checks actual resolved readable nonempty artifacts for three standard debug configurations, not just metadata. Exact bounded evidence, missing file and failed/interrupted probe replace misleading older readiness. Legacy rows identified as metadata-only; no Gradle wrapper download, production project source edits or guarantee of all toolchains/dependencies.
+
+
+- **Local Git Branch, Tag and Transfer desks:** inventory/compare/ordinary branch creation and clean switching/fast-forward only; reviewed lightweight/annotated local tag creation/compare, and single ordinary commit cherry-pick/revert including actual owned conflict continue/abort. Exclusive host gate prevents managed tasks, dirty drafts or Plan mode competing; refresh changed saved editor buffers even after failed or cancelled native operations. No forced reset, remote action or release publication.
 
 
 - **Exact retained tool result paging:** per-turn, bounded sanitized result receipts preserve head/tail and explicit missing ranges. A supported RECALL page uses the original verified retained data instead of repeating a command or read; original/RECALL approval, workspace, endpoint and live tool permission are checked again. No saved cross-thread raw output or unauthorized page access.

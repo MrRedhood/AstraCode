@@ -96,6 +96,7 @@ internal fun StudioPanel(
     target: CopyTarget?, onApplyCopy: (CopyChange) -> Boolean,
     diagnostics: List<BuildDiagnostic>, onProblem: (BuildDiagnostic) -> Unit,
     onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onLocalBuild: (String) -> Unit, onDismiss: () -> Unit, openShell: () -> Unit,initialGitDiff:AstraLink.GitDiff?=null,openProShell:()->Unit=openShell,
+    gitMutationGate:GitProMutationGate?=null,gitMutationBusy:Boolean=false,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -109,8 +110,8 @@ internal fun StudioPanel(
     var packages by remember { mutableStateOf<Set<String>?>(null) }
     var status by remember { mutableStateOf("") }
     var logs by remember { mutableStateOf("") }
-    LaunchedEffect(experience.disabled,job,page){
-        if(!experienceStudioAllowed(page,experience)&&job==null){page=StudioPage.WORKBENCH;status="Optional module disabled in Experience settings"}
+    LaunchedEffect(experience.disabled,job,page,gitMutationBusy){
+        if(!experienceStudioAllowed(page,experience)&&job==null&&!gitMutationBusy){page=StudioPage.WORKBENCH;status="Optional module disabled in Experience settings"}
     }
     val exportKey = "last_editor_copy_$workspaceId"
     var exported by remember(workspaceId) { mutableStateOf(preferences.getString(exportKey, null)) }
@@ -137,13 +138,13 @@ internal fun StudioPanel(
         }
     }
 
-    Dialog(onDismissRequest = { if (job == null) onDismiss() },
+    Dialog(onDismissRequest = { if (job == null && !gitMutationBusy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) { Sky(Modifier.fillMaxWidth().height(114.dp)) }
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onDismiss, enabled = job == null) { Icon(Icons.Filled.ArrowBack, "Back to workspace") }
+                    IconButton(onDismiss, enabled = job == null && !gitMutationBusy) { Icon(Icons.Filled.ArrowBack, "Back to workspace") }
                     Brand(Modifier.weight(1f))
                     Text(page.title, Modifier.glass(active=true,radius=7).padding(horizontal=10.dp,vertical=6.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
 
@@ -152,13 +153,13 @@ internal fun StudioPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioPage.entries.filter{experienceStudioAllowed(it,experience)}.sortedByDescending { it == initial }.forEach { target ->
                         FilterChip(page == target, { page = target; status = ""; logs = "" },
-                            { Text(target.title) }, enabled = job == null, modifier = Modifier.testTag("studio-${target.name}"))
+                            { Text(target.title) }, enabled = job == null && !gitMutationBusy, modifier = Modifier.testTag("studio-${target.name}"))
                     }
                 }
                 BlueprintActivityStrip(job!=null || (run.active && page !in setOf(StudioPage.WORKBENCH,StudioPage.AUTO,StudioPage.SOURCE)),
                     if(pending!=null || page==StudioPage.BUILD)"Running build task…" else "Task in progress",
                     Modifier.padding(horizontal=10.dp),tag="studio-work-activity")
-                if (!experienceStudioAllowed(page,experience)) {
+                if (!experienceStudioAllowed(page,experience) && !gitMutationBusy) {
                     Note("Optional studio disabled in Experience settings.")
                 } else if (page == StudioPage.PREVIEW) {
                     var android by remember { mutableStateOf(false) }
@@ -199,7 +200,7 @@ internal fun StudioPanel(
                             }
                         }
                         if (job == null) when (page) {
-                            StudioPage.WORKBENCH -> Workbench(run,owner,access,openTerminal=openProShell,scrollTop={pageScroll.scrollTo(0)}) { page=it }
+                            StudioPage.WORKBENCH -> Workbench(run,owner,access,openTerminal=openProShell,scrollTop={pageScroll.scrollTo(0)},gitMutationGate=gitMutationGate,gitMutationBusy=gitMutationBusy) { page=it }
                             StudioPage.INSPECT -> { ApiTester(); DeviceInspection(run,owner); PackageInspector(run,access); OfflineDroidArtifactPanel(); DroidHeapAnalyzerPanel() }
                             StudioPage.VISUAL -> VisualStudio(run,owner,access)
                             StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)
@@ -296,7 +297,7 @@ internal fun StudioPanel(
                                     })
                                 }
                             }
-                            StudioPage.GIT -> SourceControl(storage, dirty, initialGitDiff)
+                            StudioPage.GIT -> SourceControl(storage, dirty, initialGitDiff,gitMutationGate)
                             else -> Unit
                         }
                     }

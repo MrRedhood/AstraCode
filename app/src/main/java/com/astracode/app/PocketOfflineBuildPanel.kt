@@ -43,18 +43,14 @@ internal fun Bench.pocketOfflineBuildPanel(settings:Map<String,String>){
         require(observed.ok&&observed.text.lines().any{it.trim()=="ASTRA_OFFLINE_PREFLIGHT_OK"}){"Local tool/manifest checks failed."}
         "Basic local tool and manifest checks passed. Dependency closure, compiler and tests still require an actual offline run.\n"+observed.text.takeLast(3000)
     }
+    Note("Actual dependency readiness requests readable Gradle artifact files for the three standard debug configurations, checks npm cached install closure without lifecycle scripts, or checks the supported Python/CMake prerequisites. It does not compile or test an application.")
     task("Check actual local dependency readiness"){
         pocketDependencyReadiness(selected,settings,low)
     }
     task("View last local readiness report"){
         val saved=withContext(Dispatchers.IO){records.read("astra-offline-readiness")}
-        if(saved.isEmpty())"No successful local dependency preflight recorded."
-        else {
-            val now=withContext(Dispatchers.IO){artifactInputFingerprint(projectRoot()).digest}
-            saved["target"].orEmpty()+" · "+java.util.Date(saved["at"]?.toLongOrNull()?:0)+"\n"+
-                (if(saved["source"]==now)"Checked source fingerprint matches; installed caches/runtime may still have changed." else "Source changed since readiness check.")+
-                "\n"+saved["summary"].orEmpty()
-        }
+        val now=if(saved.isEmpty())"" else withContext(Dispatchers.IO){artifactInputFingerprint(projectRoot()).digest}
+        pocketReadinessStatusText(saved,now)
     }
     task("Queue offline build",loaded&&items.size<12){
         items=queuePocketBuild(selected,settings,destination,low)

@@ -22,7 +22,7 @@ import com.astracode.filesystem.WorkspaceStorage
 import kotlinx.coroutines.*
 
 @Composable
-internal fun SourceControl(storage: WorkspaceStorage, dirty: Boolean,initialGitDiff:AstraLink.GitDiff?=null) {
+internal fun SourceControl(storage: WorkspaceStorage, dirty: Boolean,initialGitDiff:AstraLink.GitDiff?=null,mutationGate:GitProMutationGate?=null) {
     var page by remember { mutableStateOf("Git") }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("Git", "Git Pro", "GitHub", "SSH").forEach { name ->
@@ -32,7 +32,7 @@ internal fun SourceControl(storage: WorkspaceStorage, dirty: Boolean,initialGitD
     when (page) {
         "Git" -> if (storage is FileManagementSystem) LocalGit(storage, dirty,initialGitDiff)
             else Note("Local Git needs a private project folder.")
-        "Git Pro" -> if(storage is FileManagementSystem)GitProPanel(storage.rootDirectory.toFile(),dirty) else Note("Git Pro needs a private project folder.")
+        "Git Pro" -> if(storage is FileManagementSystem)GitProPanel(storage.rootDirectory.toFile(),dirty,mutationGate) else Note("Git Pro needs a private project folder.")
         "GitHub" -> GitHubBrowser()
         "SSH" -> SshProfiles()
     }

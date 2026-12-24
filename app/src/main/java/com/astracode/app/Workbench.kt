@@ -88,7 +88,7 @@ internal fun DevelopmentRun.backend(folder:String):Map<String,String> {
 }
 
 @Composable
-internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,openTerminal:()->Unit=access.openTerminal,scrollTop:suspend ()->Unit={},open:(StudioPage)->Unit) {
+internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,openTerminal:()->Unit=access.openTerminal,scrollTop:suspend ()->Unit={},gitMutationGate:GitProMutationGate?=null,gitMutationBusy:Boolean=false,open:(StudioPage)->Unit) {
     val experience=rememberAstraExperience()
     var category by rememberSaveable(run.workspace){mutableStateOf("All")}
     var query by rememberSaveable(run.workspace){mutableStateOf("")}
@@ -97,16 +97,16 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
     val selected=WorkbenchFeature.entries.firstOrNull{it.id==activeId}
     val page=selected?.category?:legacyPage
     LaunchedEffect(activeId,legacyPage){scrollTop()}
-    val canOpen=run.loaded&&!run.active
+    val canOpen=run.loaded&&!run.active&&!gitMutationBusy
     fun back(){activeId=null;legacyPage=null}
     fun showLegacy(name:String){if(name !in setOf("All","Advanced") && experienceWorkbenchAllowed(name,experience)){activeId=null;legacyPage=name}}
-    LaunchedEffect(experience.disabled,run.active,activeId,legacyPage){
-        if(!run.active){
+    LaunchedEffect(experience.disabled,run.active,activeId,legacyPage,gitMutationBusy){
+        if(!run.active&&!gitMutationBusy){
             if(selected?.visible(experience)==false || legacyPage?.let{!experienceWorkbenchAllowed(it,experience)}==true)back()
             if(category!="All"&&!experienceWorkbenchAllowed(category,experience))category="All"
         }
     }
-    BackHandler(enabled=page!=null&&!run.active){back()}
+    BackHandler(enabled=page!=null&&!run.active&&!gitMutationBusy){back()}
     val b=remember(run,activeId,legacyPage){Bench(run,owner,selected?.system?:astraWorkbenchSystem(legacyPage.orEmpty()))}
     if(page!=null)WorkbenchFocusedHeader(selected,page,canOpen,::back)
     if(run.active){
@@ -123,7 +123,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
     }
     if(run.pending){
         Note("Recover pending changes in Source tools first.")
-        OutlinedButton({open(StudioPage.SOURCE)},enabled=!run.active){Text("Open project recovery")}
+        OutlinedButton({open(StudioPage.SOURCE)},enabled=!run.active&&!gitMutationBusy){Text("Open project recovery")}
     }
     if(b.report.isNotBlank()){
         Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerHigh){
@@ -143,7 +143,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             },legacy=::showLegacy)
         return
     }
-    if(!experienceWorkbenchAllowed(page,experience)){Note("Optional module disabled in Experience settings.");return}
+    if(!experienceWorkbenchAllowed(page,experience)&&!gitMutationBusy){Note("Optional module disabled in Experience settings.");return}
     key(activeId,legacyPage){
         if(selected==null){
             // The complete category collection is still available, explicitly selected
@@ -184,7 +184,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             WorkbenchFeature.GIT_PRO->{
                 val local=run.storage as? FileManagementSystem
                 if(local==null||!access.privateProject)Note("Git Pro needs a private project folder.")
-                else GitProPanel(local.rootDirectory.toFile(),run.dirty()||run.active)
+                else GitProPanel(local.rootDirectory.toFile(),run.dirty()||run.active,gitMutationGate)
             }
             WorkbenchFeature.PREVIEW_PRO->b.advancedPreviewPanel(access.privateProject)
             WorkbenchFeature.EDITOR_X->b.advancedEditorXPanel(access.privateProject)
