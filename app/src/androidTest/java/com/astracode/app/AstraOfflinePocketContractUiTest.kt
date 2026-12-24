@@ -10,6 +10,9 @@ import org.junit.Test
 class AstraOfflinePocketContractUiTest{
     @Test fun realLoopbackGatewayAndContractRemainAvailableInOfflineMode(){
         val context=ApplicationProvider.getApplicationContext<Context>()
+        assertTrue(matchesApiContractPath("/items/{id}","/items/123"))
+        assertFalse(matchesApiContractPath("/items/{id}","/items/%2f"))
+        assertFalse(matchesApiContractPath("/items/{id}","/items/"))
         AstraOfflineNetwork.setOffline(context,true)
         try{
             assertTrue(runCatching{AstraOfflineNetwork.beginExternal()}.exceptionOrNull() is AstraOfflineException)

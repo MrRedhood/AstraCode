@@ -15,7 +15,7 @@ internal fun matchesApiContractPath(template: String, actual: String): Boolean {
     val parts = template.split('/')
     val observed = concrete.split('/')
     return parts.size == observed.size && parts.zip(observed).all { (expected, value) ->
-        if (expected.matches(Regex("\\{[A-Za-z0-9_.-]+}"))) value.isNotBlank() && value.none { it in "{}" }
+        if (expected.matches(Regex("\\{[A-Za-z0-9_.-]+\\}"))) value.isNotBlank() && value.none { it in "{}" }
         else expected == value
     }
 }
