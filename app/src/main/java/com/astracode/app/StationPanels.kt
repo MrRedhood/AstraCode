@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -55,7 +54,7 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Row(Modifier.fillMaxSize().background(Color.Black.copy(.44f)).testTag("editor-hamburger-drawer")) {
             Surface(Modifier.widthIn(max = 350.dp).fillMaxWidth(.82f).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = CutCornerShape(topEnd = 18.dp,bottomEnd = 18.dp)) {
+                shape = RoundedCornerShape(topEnd = 24.dp,bottomEnd = 24.dp)) {
                 Box(Modifier.fillMaxSize()) {
                     Sky(Modifier.fillMaxWidth().height(110.dp))
                     Column(Modifier.safeDrawingPadding().padding(horizontal = 12.dp)) {
@@ -74,10 +73,10 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                             }
                             Icon(Icons.Outlined.ExpandMore,null)
                         }
-                        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+                        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                             @Composable fun line(label: String, icon: ImageVector, dest: Destination? = null, action: (() -> Unit)? = null) {
                                 val active = (dest == Destination.HOME && current == Screen.Editor) || (dest == Destination.PROJECTS && current == Screen.Files)
-                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (active) Modifier.glass(true,radius = 10) else Modifier)
+                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (active) Modifier.glass(true,radius = 10) else Modifier.glass(radius = 12))
                                     .testTag(if (action == tools) "menu-developer-tools" else "menu-" + label)
                                     .clickable { if (dest != null) go(dest) else action?.invoke() }
                                     .padding(horizontal = 12.dp,vertical = 9.dp),verticalAlignment = Alignment.CenterVertically) {
@@ -160,12 +159,12 @@ internal fun StudioSettings(
         Column(Modifier.weight(1f).fillMaxWidth().padding(bottom=10.dp)) {
             LazyColumn(Modifier.weight(1f),state = state,verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 items(pages.size) { index ->
-                    Column(Modifier.fillMaxWidth().glass(radius = 12).padding(14.dp)) {
+                    Column(Modifier.fillMaxWidth().glass(radius = 18).padding(16.dp)) {
                         val (title,icon) = pages[index]
                         Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(icon,null,Modifier.size(21.dp),tint = MaterialTheme.colorScheme.secondary)
                             Text(title,style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
-                            Box(Modifier.width(3.dp).height(20.dp).background(MaterialTheme.colorScheme.primary))
+                            Box(Modifier.size(7.dp).background(MaterialTheme.colorScheme.primary,CircleShape))
                         }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         when(index) {

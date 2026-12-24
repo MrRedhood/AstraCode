@@ -51,7 +51,7 @@ internal fun Note(text: String) {
 internal fun SectionHeading(title: String) {
     Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=3.dp),
         horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.width(4.dp).height(18.dp).background(MaterialTheme.colorScheme.primary))
+        Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary,RoundedCornerShape(4.dp)))
         Text(title, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     }
@@ -61,7 +61,7 @@ internal fun SectionHeading(title: String) {
 internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: @Composable () -> Unit = {
     Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }) {
-    Surface(onClick = onClick, modifier = Modifier.glass(radius=LocalAstraExperience.current.shape.radius), shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
+    Surface(onClick = onClick, modifier = Modifier.glass(radius=16), shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val kind=label.lowercase()

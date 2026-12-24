@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -15,27 +16,39 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import com.astracode.app.LocalAstraMotionAllowed
 import com.astracode.app.ui.drawer.WorkspaceUi
 import com.astracode.ui.theme.*
 
 internal enum class Destination { HOME, CHAT, BROWSER, PLANNER, AGENTS, PROJECTS, BUILD, TERMINAL, EXTENSIONS, SKILLS, MODELS, SETTINGS, SEARCH, MORE, TREE, TOOLS, GIT, GUIDE, PREVIEW, ACTIVITY, WORKBENCH }
 
-private data class Tile(val title: String, val subtitle: String, val icon: ImageVector, val tint: Color, val target: Destination?)
-private val tiles = listOf(
-    Tile("New Project", "Start from scratch", Icons.Outlined.CreateNewFolder,Color(0xFF8DD8E4),null),
-    Tile("AI Chat","Ask, plan, or code",Icons.Outlined.Forum,Color(0xFFF1BC90),Destination.CHAT),
-    Tile("Multi-Agent","Run multiple agents",Icons.Outlined.Layers,Color(0xFF8DE1C4),Destination.AGENTS),
-    Tile("Local Build","Assemble locally",Icons.Outlined.ViewInAr,Color(0xFFFBDD91),Destination.BUILD),
-    Tile("Plugins","Extend with tools",Icons.Outlined.Extension,Color(0xFF8DD8E4),Destination.EXTENSIONS),
-    Tile("Skill Sets","Reusable abilities",Icons.Outlined.Layers,Color(0xFFD8BFEE),Destination.SKILLS),
+/** Session-local evidence only; a last artifact does not prove that current sources still build. */
+internal enum class HomeOperationState(val label: String) {
+    Idle("Idle"), Working("In progress"), ArtifactReady("Last artifact available"),
+    SessionOpen("Session open"), ResultAvailable("Last output available")
+}
+
+private data class HomeTile(val title: String, val subtitle: String, val icon: ImageVector, val target: Destination)
+private val homeTiles = listOf(
+    HomeTile("AI Chat", "Ask, plan, or code", Icons.Outlined.Forum, Destination.CHAT),
+    HomeTile("Local Build", "Compile & package", Icons.Outlined.ViewInAr, Destination.BUILD),
+    HomeTile("Multi-Agent", "Coordinate tasks", Icons.Outlined.Group, Destination.AGENTS),
+    HomeTile("Terminal", "Run commands", Icons.Outlined.Terminal, Destination.TERMINAL),
+    HomeTile("Version control", "Review changes", Icons.Outlined.AccountTree, Destination.GIT),
+    HomeTile("Preview", "Open local output", Icons.Outlined.OpenInNew, Destination.PREVIEW),
+    HomeTile("Plugins", "Extend with tools", Icons.Outlined.Extension, Destination.EXTENSIONS),
+    HomeTile("Skill Sets", "Reusable abilities", Icons.Outlined.Layers, Destination.SKILLS),
 )
 
 @Composable
@@ -46,6 +59,8 @@ internal fun EditorWelcomeScreen(
     navigate: (Destination) -> Unit, projects: List<WorkspaceUi>, onSelectProject: (WorkspaceUi) -> Unit,
     onWorkspaces: () -> Unit, onNewProject: () -> Unit, onNewFile: () -> Unit, onOpenExternalFile: () -> Unit,
     recent: List<String>, onResume: (String) -> Unit, onAttach: () -> Unit,
+    buildState: HomeOperationState = HomeOperationState.Idle,
+    terminalState: HomeOperationState = HomeOperationState.Idle,
 ) {
     var mode by remember { mutableStateOf("Build") }
     var popup by remember { mutableStateOf(false) }
@@ -55,74 +70,58 @@ internal fun EditorWelcomeScreen(
             ?.firstOrNull()?.let { onPrompt((prompt + " " + it).trimStart()) }
     }
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val columns = if (maxWidth < 530.dp) 2 else 3
+        val screenPadding = if(maxWidth < 360.dp) 12.dp else 16.dp
         val narrow = maxWidth < 380.dp
-        val tileColumns = if (maxWidth < 510.dp) 2 else 3
-        Column(Modifier.widthIn(max = 660.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-            .imePadding().padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.Start) {
-            BlueprintLabel("WORKBENCH · START", Modifier.padding(bottom = 8.dp))
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("Welcome back" + displayName.takeIf { it.isNotBlank() }?.let { ", " + it }.orEmpty(),
-                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text("Choose a project or start a new idea.", style=MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                AstraMark(Modifier.size(46.dp).onGloballyPositioned { markPosition(it.boundsInRoot()) })
-            }
-            projects.firstOrNull { it.isActive }?.let { project ->
-                Row(Modifier.fillMaxWidth().padding(top=12.dp).glass(radius=12)
-                    .clickable { onSelectProject(project) }.testTag("home-active-workspace")
-                    .heightIn(min=48.dp).padding(horizontal=12.dp,vertical=8.dp),
-                    verticalAlignment=Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.FolderOpen,null,tint=MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f).padding(horizontal=10.dp)) {
-                        Text("Active workspace",style=MaterialTheme.typography.labelSmall,
-                            color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(project.name,style=MaterialTheme.typography.bodyMedium,maxLines=1,
-                            overflow=TextOverflow.Ellipsis)
+        Column(Modifier.widthIn(max = 820.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+            .imePadding().padding(horizontal = screenPadding, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            HomeMasthead(displayName, markPosition)
+            HomeProjectCard(projects.firstOrNull { it.isActive }, projects.size, recent.size,
+                onSelectProject, onNewProject, onWorkspaces, { navigate(Destination.TREE) })
+            HomeAssistantPicker(model, navigate)
+            HomeConsole(buildState, terminalState, navigate)
+            HomeSection("Development request", "Optional AI", Icons.Outlined.AutoAwesome)
+            Column(Modifier.fillMaxWidth().homeFrame().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Build" to Icons.Outlined.Code, "Generate" to Icons.Outlined.AutoAwesome,
+                        "Debug" to Icons.Outlined.BugReport).forEach { (title, icon) ->
+                        val selected = mode == title
+                        val colors = MaterialTheme.colorScheme
+                        val shape = RoundedCornerShape(12.dp)
+                        Row(Modifier.weight(if (title == "Generate") 1.25f else 1f).heightIn(min=48.dp)
+                            .clip(shape)
+                            .background(if (selected) colors.primaryContainer else colors.surfaceContainerHigh)
+                            .border(1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
+                            .clickable(role=Role.Button) { mode = title }
+                            .padding(horizontal=4.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center) {
+                            Icon(icon, null, Modifier.size(16.dp), tint=if(selected)colors.onPrimaryContainer else colors.onSurfaceVariant)
+                            Text(title, Modifier.padding(start=4.dp), style=MaterialTheme.typography.labelMedium,
+                                fontSize=if(narrow) 11.sp else 13.sp, maxLines=1, color=if(selected)colors.onPrimaryContainer else colors.onSurface)
+                        }
                     }
-                    Icon(Icons.Outlined.ChevronRight,"Open active workspace")
                 }
-            }
-            Spacer(Modifier.height(16.dp))
-            BlueprintLabel("MODEL AND TOOLS",Modifier.padding(bottom = 6.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.weight(1f).heightIn(min=48.dp).glass().clickable { navigate(Destination.MODELS) }
-                    .testTag("home-model").padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(model, Modifier.weight(1f).padding(horizontal = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Outlined.ExpandMore, null, Modifier.size(19.dp))
-                }
-                IconButton({ navigate(Destination.SKILLS) },Modifier.size(48.dp).glass()) { Icon(Icons.Outlined.Layers,"Select skills") }
-                IconButton({ navigate(Destination.AGENTS) },Modifier.size(48.dp).glass()) { Icon(Icons.Outlined.Group,"Choose agents") }
-            }
-            Spacer(Modifier.height(14.dp))
-            BlueprintLabel("DEVELOPMENT REQUEST",Modifier.padding(bottom=6.dp))
-            run {
-                Column(Modifier.fillMaxWidth().glass(radius = 17).padding(start = 10.dp, end = 9.dp, top = 13.dp, bottom = 6.dp)) {
-                    Row(verticalAlignment = Alignment.Top) {
-                        Icon(Icons.Outlined.AutoAwesome, null, Modifier.padding(2.dp).size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                        BasicTextField(prompt,onPrompt, Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 2.dp).heightIn(min = 50.dp)
-                            .testTag("home-prompt"), maxLines = 4, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp),
-                            decorationBox = { input ->
-                                Box {
-                                    if (prompt.isEmpty()) Text(when (mode) {
-                                        "Debug" -> "What went wrong?"
-                                        "Generate" -> "What should I generate?"
-                                        else -> "What do you want to build today?"
-                                    }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-                                    input()
-                                }
-                            })
-                    }
-                    Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+                Spacer(Modifier.height(12.dp))
+                BasicTextField(prompt, onPrompt, Modifier.fillMaxWidth().heightIn(min = 76.dp)
+                    .testTag("home-prompt").padding(horizontal=3.dp,vertical=2.dp), maxLines = 5,
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color=MaterialTheme.colorScheme.onSurface),
+                    decorationBox = { input ->
                         Box {
-                            IconButton({ popup = true }, Modifier.size(48.dp)) { Icon(Icons.Outlined.Add,"Create or open", Modifier.size(21.dp)) }
+                            if (prompt.isEmpty()) Text(when (mode) {
+                                "Debug" -> "What went wrong?"
+                                "Generate" -> "What should I generate?"
+                                else -> "What do you want to build today?"
+                            }, color=MaterialTheme.colorScheme.onSurfaceVariant, style=MaterialTheme.typography.bodyLarge)
+                            input()
+                        }
+                    })
+                HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth().padding(top=7.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+                        Box {
+                            IconButton({ popup = true }, Modifier.size(48.dp)) { Icon(Icons.Outlined.Add,"Create or open",Modifier.size(22.dp)) }
                             DropdownMenu(popup, { popup = false }) {
                                 DropdownMenuItem({ Text("New file") }, { popup = false; onNewFile() })
                                 DropdownMenuItem({ Text("Open file") }, { popup = false; onOpenExternalFile() })
@@ -136,79 +135,312 @@ internal fun EditorWelcomeScreen(
                                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }
                                 .onFailure { voiceError = true }
                         }, Modifier.size(48.dp)) { Icon(Icons.Outlined.MicNone,"Dictate",Modifier.size(20.dp)) }
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        IconButton({ onContinue(mode) }, Modifier.size(48.dp).background(Nova,MaterialTheme.shapes.small)
-                            .testTag("home-continue")) { Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(21.dp),tint=Color.White) }
                     }
-                    if (voiceError) Text("Speech recognition unavailable", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.width(8.dp))
+                    IconButton({ onContinue(mode) },
+                        Modifier.size(48.dp).clip(RoundedCornerShape(15.dp))
+                            .background(MaterialTheme.colorScheme.primary).testTag("home-continue")) {
+                        Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(21.dp),tint=MaterialTheme.colorScheme.onPrimary)
+                    }
                 }
-                Row(Modifier.fillMaxWidth().padding(vertical = 14.dp),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Build" to Icons.Outlined.Code,"Generate" to Icons.Outlined.AutoAwesome,
-                        "Debug" to Icons.Outlined.BugReport).forEach { (title,icon) ->
-                        Row(Modifier.weight(if (title == "Generate") 1.22f else 1f).heightIn(min=48.dp)
-                            .glass(mode == title, radius = 8).clickable { mode = title },
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                            Icon(icon,null,Modifier.size(15.dp))
-                            Text(title, Modifier.padding(start = 4.dp),fontSize = if (narrow) 11.sp else 13.sp, maxLines = 1)
-                        }
+                if (voiceError) Text("Speech recognition unavailable", style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.error)
+            }
+            HomeWorkstations { navigate(Destination.WORKBENCH) }
+            HomeSection("Quick access", "Your development tools", Icons.Outlined.Dashboard)
+            homeTiles.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    group.forEachIndexed { index, tile ->
+                        HomeToolCard(tile, Modifier.weight(1f), secondary = index % 2 == 1) { navigate(tile.target) }
                     }
+                    repeat(columns-group.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            BlueprintLabel("WORKSTATIONS",Modifier.padding(bottom=6.dp))
-            Row(Modifier.fillMaxWidth().glass(radius=12).padding(14.dp),verticalAlignment=Alignment.CenterVertically,
-                horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                Box(Modifier.size(46.dp).glass(radius=8),contentAlignment=Alignment.Center){
-                    Icon(Icons.Outlined.Dashboard,null,Modifier.size(26.dp),tint=MaterialTheme.colorScheme.secondary)
-                }
-                Column(Modifier.weight(1f)){
-                    Text("System directory",style=MaterialTheme.typography.titleMedium)
-                    Text("Build, test, design, automate and manage tools.",style=MaterialTheme.typography.bodySmall,
-                        color=MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                TextButton({navigate(Destination.WORKBENCH)},modifier=Modifier.heightIn(min=48.dp).testTag("home-workbench")){Text("Open")}
+            HomeRecentlyOpened(projects, recent, onSelectProject, onWorkspaces, onResume)
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+/** A bounded, static circuit-like pattern; decoration, not a chart of fabricated activity. */
+@Composable
+private fun HomeDraftingMotif(modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        fun p(x:Float,y:Float)=Offset(w*x,h*y)
+        fun trace(vararg vertices: Offset) {
+            val path = Path().apply {
+                moveTo(vertices[0].x,vertices[0].y)
+                vertices.drop(1).forEach { lineTo(it.x,it.y) }
             }
-            Spacer(Modifier.height(16.dp))
-            BlueprintLabel("QUICK ACCESS",Modifier.padding(bottom=8.dp))
-            tiles.chunked(tileColumns).forEach { group ->
-                Row(Modifier.fillMaxWidth().padding(bottom = 9.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    group.forEach { tile ->
-                        Row(Modifier.weight(1f).heightIn(min = 66.dp).glass(tint = tile.tint,radius = 12)
-                            .testTag(if (tile.target == null) "home-new-project" else "home-" + tile.target.name.lowercase())
-                            .clickable { if (tile.target == null) onNewProject() else navigate(tile.target) }
-                            .padding(horizontal = if (narrow) 8.dp else 12.dp,vertical = 10.dp),verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(if (narrow) 29.dp else 35.dp).background(tile.tint.copy(.175f),MaterialTheme.shapes.small),contentAlignment = Alignment.Center) {
-                                Icon(tile.icon,null,Modifier.size(19.dp),tint = tile.tint)
-                            }
-                            Column(Modifier.padding(start = 5.dp)) {
-                                Text(tile.title,fontSize = 13.sp, lineHeight = 17.sp,fontWeight = FontWeight.Bold,maxLines = 2)
-                                Text(tile.subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp,lineHeight = 14.sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
+            drawPath(path,colors.secondary.copy(alpha=.22f),style=androidx.compose.ui.graphics.drawscope.Stroke(width=1.dp.toPx()))
+        }
+        trace(p(.07f,.15f),p(.70f,.15f),p(.88f,.31f),p(.88f,.80f))
+        trace(p(.18f,.03f),p(.18f,.35f),p(.40f,.56f),p(.76f,.56f))
+        trace(p(.08f,.80f),p(.41f,.80f),p(.52f,.91f),p(.82f,.91f),p(.95f,.77f))
+        listOf(p(.07f,.15f),p(.18f,.35f),p(.88f,.80f),p(.76f,.56f),p(.08f,.80f)).forEach {
+            drawCircle(colors.primary.copy(alpha=.35f),radius=2.dp.toPx(),center=it)
+        }
+    }
+}
+
+@Composable
+private fun Modifier.homeFrame(radius: Dp = 20.dp, raised:Boolean = false): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(radius)
+    return this.clip(shape).background(if(raised)colors.surfaceContainerHigh else colors.surfaceContainerLow)
+        .border(1.dp,colors.outlineVariant,shape)
+}
+
+@Composable
+private fun HomeMasthead(displayName:String, markPosition:(androidx.compose.ui.geometry.Rect)->Unit) {
+    val colors=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            BlueprintLabel("WORKBENCH · START")
+            Text("Welcome back" + displayName.takeIf { it.isNotBlank() }?.let { ", " + it }.orEmpty(),
+                style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text("Your next idea starts here.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+        }
+        Box(Modifier.size(63.dp).homeFrame(radius=20.dp,raised=true),contentAlignment=Alignment.Center) {
+            HomeDraftingMotif(Modifier.fillMaxSize())
+            AstraMark(Modifier.size(34.dp).onGloballyPositioned { markPosition(it.boundsInRoot()) })
+        }
+    }
+}
+
+@Composable
+private fun HomeProjectCard(
+    active:WorkspaceUi?, projectCount:Int, openFiles:Int, onSelectProject:(WorkspaceUi)->Unit,
+    onNewProject:()->Unit, onWorkspaces:()->Unit, onFiles:()->Unit,
+) {
+    val colors=MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().homeFrame(radius=24.dp).padding(14.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        if(active != null) {
+            Row(Modifier.fillMaxWidth().heightIn(min=60.dp).clip(RoundedCornerShape(14.dp))
+                .clickable(role=Role.Button) { onSelectProject(active) }.testTag("home-active-workspace"),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                HomeIcon(Icons.Outlined.FolderOpen,colors.secondary,50.dp)
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                    Text("Current workspace",style=MaterialTheme.typography.labelMedium,color=colors.secondary)
+                    Text(active.name,style=MaterialTheme.typography.titleLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    if(active.subtitle.isNotBlank())Text(active.subtitle,style=MaterialTheme.typography.bodySmall,
+                        maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurfaceVariant)
                 }
+                Icon(Icons.Outlined.ChevronRight,"Open active workspace",tint=colors.onSurfaceVariant)
             }
-            Column(Modifier.padding(top = 8.dp,bottom=12.dp).fillMaxWidth().glass(radius = 12).padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.FolderOpen,null,Modifier.size(20.dp),tint = Lilac)
-                    Text("Recent Projects",Modifier.weight(1f).padding(start = 8.dp),fontWeight = FontWeight.Bold,fontSize = 15.sp)
-                    TextButton(onWorkspaces, Modifier.heightIn(min=48.dp)) { Text("View All →",fontSize = 12.sp) }
-                }
-                projects.sortedByDescending { it.isActive }.take(3).forEach { project ->
-                    Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clickable { onSelectProject(project) }.padding(vertical = 5.dp),verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Code,null,Modifier.size(36.dp).glass(radius = 10).padding(7.dp),tint = Lilac)
-                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                            Text(project.name,maxLines = 1,overflow = TextOverflow.Ellipsis,fontWeight = FontWeight.SemiBold,fontSize = 14.sp)
-                            Text(project.subtitle,fontSize = 11.sp,maxLines = 1,overflow = TextOverflow.Ellipsis,color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (project.isActive) Text("Active",Modifier.glass(tint = Mint,radius = 18).padding(horizontal = 10.dp,vertical = 3.dp),color = Mint,fontSize = 11.sp)
-                        IconButton(onWorkspaces,Modifier.size(48.dp)) { Icon(Icons.Outlined.MoreHoriz,"Manage projects",tint = Lilac) }
-                    }
-                }
-                recent.take(4).forEach { path ->
-                    TextButton({ onResume(path) }, Modifier.fillMaxWidth()) { Text(path,maxLines = 1,overflow = TextOverflow.Ellipsis) }
+        } else {
+            Row(Modifier.fillMaxWidth().heightIn(min=60.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                HomeIcon(Icons.Outlined.FolderOpen,colors.secondary,50.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("Your workspace",style=MaterialTheme.typography.titleMedium)
+                    Text("Create or open a project to begin.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 }
             }
         }
+        HorizontalDivider(color=colors.outlineVariant)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.Top) {
+            HomeMetric(projectCount.toString(),"Workspaces",Icons.Outlined.Layers,Modifier.weight(1f))
+            HomeMetric(openFiles.toString(),"Open files",Icons.Outlined.InsertDriveFile,Modifier.weight(1f))
+            if(active != null) HomeMetric(active.modifiedCount.toString(),"Unsaved files",Icons.Outlined.AccountTree,Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Button(onNewProject,Modifier.weight(1.15f).heightIn(min=48.dp).testTag("home-new-project"),
+                shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp)) {
+                Icon(Icons.Outlined.Add,null,Modifier.size(18.dp))
+                Text("New Project",Modifier.padding(start=4.dp),style=MaterialTheme.typography.labelLarge)
+            }
+            OutlinedButton(if(active==null)onWorkspaces else onFiles,Modifier.weight(1f).heightIn(min=48.dp),
+                shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)) {
+                Text(if(active==null)"Open workspace" else "Project files",style=MaterialTheme.typography.labelLarge)
+            }
+            IconButton(onWorkspaces,Modifier.size(48.dp).homeFrame(radius=14.dp,raised=true)) {
+                Icon(Icons.Outlined.MoreHoriz,"Manage projects")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeMetric(value:String, label:String, icon:ImageVector, modifier:Modifier) {
+    val colors=MaterialTheme.colorScheme
+    Column(modifier,verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+            Icon(icon,null,Modifier.size(15.dp),tint=colors.secondary)
+            Text(value,style=MaterialTheme.typography.titleMedium,color=colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+        Text(label,style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun HomeAssistantPicker(model:String,navigate:(Destination)->Unit) {
+    val colors=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min=56.dp).homeFrame(radius=18.dp)
+            .clickable(role=Role.Button) { navigate(Destination.MODELS) }.testTag("home-model")
+            .padding(horizontal=10.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.AutoAwesome,null,Modifier.size(22.dp),tint=colors.primary)
+            Column(Modifier.weight(1f)) {
+                Text("AI model",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                Text(model.ifBlank { "Select a model" },style=MaterialTheme.typography.labelLarge,
+                    maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Outlined.ExpandMore,null,Modifier.size(18.dp),tint=colors.onSurfaceVariant)
+        }
+        IconButton({ navigate(Destination.SKILLS) },Modifier.size(52.dp).homeFrame(radius=18.dp)) { Icon(Icons.Outlined.Layers,"Select skills") }
+        IconButton({ navigate(Destination.AGENTS) },Modifier.size(52.dp).homeFrame(radius=18.dp)) { Icon(Icons.Outlined.Group,"Choose agents") }
+    }
+}
+
+@Composable
+private fun HomeConsole(buildState:HomeOperationState,terminalState:HomeOperationState,navigate:(Destination)->Unit) {
+    Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        HomeSection("Workspace console","Current session",Icons.Outlined.Terminal)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            HomeOperationCard("Build",Icons.Outlined.ViewInAr,buildState,Modifier.weight(1f),"home-build-status") { navigate(Destination.BUILD) }
+            HomeOperationCard("Terminal",Icons.Outlined.Terminal,terminalState,Modifier.weight(1f),"home-terminal-status") { navigate(Destination.TERMINAL) }
+        }
+    }
+}
+
+@Composable
+private fun HomeOperationCard(title:String,icon:ImageVector,state:HomeOperationState,modifier:Modifier,tag:String,onClick:()->Unit) {
+    val colors=MaterialTheme.colorScheme
+    val moving=state==HomeOperationState.Working
+    val accent=if(state==HomeOperationState.Idle) colors.onSurfaceVariant else colors.secondary
+    Column(modifier.heightIn(min=116.dp).homeFrame(radius=18.dp).clickable(role=Role.Button,onClick=onClick)
+        .testTag(tag).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            HomeIcon(icon,accent,35.dp)
+            Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
+            Text(state.label,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
+        }
+        // A live spinner is appropriate only for an actual ongoing operation, without pretending to know percent.
+        if(moving && LocalAstraMotionAllowed.current) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp).testTag("${tag}-moving"),color=accent,trackColor=colors.surfaceContainerHighest)
+        } else if(moving) {
+            Box(Modifier.fillMaxWidth().height(3.dp).background(colors.outlineVariant)) {
+                Box(Modifier.width(16.dp).fillMaxHeight().background(accent))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeSection(title:String,detail:String,icon:ImageVector) {
+    val colors=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Icon(icon,null,Modifier.size(19.dp),tint=colors.secondary)
+        Column(Modifier.weight(1f)) {
+            Text(title,style=MaterialTheme.typography.titleMedium)
+            Text(detail,style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun HomeWorkstations(onOpen:()->Unit) {
+    val colors=MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        .background(Brush.horizontalGradient(listOf(colors.surfaceContainerHigh,lerp(colors.surfaceContainerHigh,colors.secondary,.12f))))
+        .border(1.dp,colors.outlineVariant,RoundedCornerShape(24.dp))) {
+        HomeDraftingMotif(Modifier.align(Alignment.TopEnd).size(width=124.dp,height=122.dp))
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                HomeIcon(Icons.Outlined.Dashboard,colors.secondary,50.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("Workstations",style=MaterialTheme.typography.titleLarge)
+                    Text("Dedicated studios, one toolbox.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                }
+            }
+            Text("Build · test · design · inspect · automate",color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+            Button(onOpen,Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("home-workbench"),
+                shape=RoundedCornerShape(14.dp),colors=ButtonDefaults.buttonColors(containerColor=colors.secondary,contentColor=colors.onSecondary)) {
+                Text("Explore workstations",Modifier.weight(1f))
+                Icon(Icons.Outlined.ChevronRight,null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeIcon(icon:ImageVector,accent:Color,size:Dp) {
+    val colors=MaterialTheme.colorScheme
+    Box(Modifier.size(size).clip(RoundedCornerShape(14.dp))
+        .background(lerp(colors.surfaceContainerHigh,accent,.12f)),contentAlignment=Alignment.Center) {
+        Icon(icon,null,Modifier.size(if(size>44.dp)25.dp else 19.dp),tint=accent)
+    }
+}
+
+@Composable
+private fun HomeToolCard(tile:HomeTile,modifier:Modifier,secondary:Boolean,onClick:()->Unit) {
+    val colors=MaterialTheme.colorScheme
+    val accent=if(secondary)colors.secondary else colors.primary
+    Column(modifier.heightIn(min=112.dp).homeFrame(radius=18.dp)
+        .clickable(role=Role.Button,onClick=onClick).testTag("home-"+tile.target.name.lowercase())
+        .padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            HomeIcon(tile.icon,accent,38.dp)
+            Spacer(Modifier.weight(1f))
+            Icon(Icons.Outlined.ChevronRight,null,Modifier.size(18.dp),tint=colors.onSurfaceVariant)
+        }
+        Text(tile.title,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold,
+            maxLines=2,overflow=TextOverflow.Ellipsis)
+        Text(tile.subtitle,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,
+            maxLines=2,overflow=TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun HomeRecentlyOpened(projects:List<WorkspaceUi>, recent:List<String>, onSelectProject:(WorkspaceUi)->Unit,
+    onWorkspaces:()->Unit,onResume:(String)->Unit) {
+    val colors=MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().homeFrame(radius=20.dp).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            HomeSectionWithWeight("Recent Projects",Icons.Outlined.FolderOpen,Modifier.weight(1f))
+            TextButton(onWorkspaces,Modifier.heightIn(min=48.dp)) { Text("View all") }
+        }
+        if(projects.isEmpty()) {
+            Text("Your workspaces will appear here.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+        }
+        projects.sortedByDescending { it.isActive }.take(3).forEach { project ->
+            Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clip(RoundedCornerShape(12.dp))
+                .clickable(role=Role.Button) { onSelectProject(project) }.padding(vertical=5.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                HomeIcon(Icons.Outlined.Code,colors.secondary,36.dp)
+                Column(Modifier.weight(1f).padding(horizontal=10.dp)) {
+                    Text(project.name,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
+                    Text(project.subtitle,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                }
+                if(project.isActive)Text("Active",style=MaterialTheme.typography.labelSmall,color=colors.secondary)
+                Icon(Icons.Outlined.ChevronRight,null,Modifier.padding(start=6.dp),tint=colors.onSurfaceVariant)
+            }
+        }
+        if(recent.isNotEmpty()) {
+            HorizontalDivider(color=colors.outlineVariant)
+            HomeSectionWithWeight("Open files",Icons.Outlined.InsertDriveFile,Modifier.fillMaxWidth().padding(vertical=6.dp))
+            recent.take(4).forEach { path ->
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable(role=Role.Button) { onResume(path) }.padding(8.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Outlined.InsertDriveFile,null,Modifier.size(19.dp),tint=colors.primary)
+                    Text(path,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Icon(Icons.Outlined.ChevronRight,null,Modifier.size(18.dp),tint=colors.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeSectionWithWeight(title:String,icon:ImageVector,modifier:Modifier) {
+    Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Icon(icon,null,Modifier.size(20.dp),tint=MaterialTheme.colorScheme.secondary)
+        Text(title,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
     }
 }

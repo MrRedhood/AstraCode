@@ -159,7 +159,7 @@ internal fun FilesScreen(
         modifier = modifier.fillMaxSize(),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 13.dp, end = 8.dp, top = design.spacing.gap.dp, bottom = design.spacing.gap.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=design.spacing.gap.dp).glass(radius=18).padding(horizontal=7.dp,vertical=4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StudioTitle("Explorer",Icons.Outlined.FolderOpen,
@@ -243,7 +243,7 @@ internal fun FilesScreen(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp).glass(radius=14).padding(horizontal=10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -431,7 +431,7 @@ private fun AtelierFileRow(
     val depth = branch.depth.coerceAtMost(6)
     val treeGuide = MaterialTheme.colorScheme.outlineVariant
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else if (branch.open) MaterialTheme.colorScheme.secondaryContainer.copy(alpha=.48f) else Color.Transparent,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else if (branch.open) MaterialTheme.colorScheme.secondaryContainer.copy(alpha=.48f) else MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth()
             .then(

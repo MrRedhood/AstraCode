@@ -120,6 +120,9 @@ internal data class ChatAccess(
     val commandProtection: (suspend ()->Boolean)? = null,
     val mcpRuntime:(()->McpWorkspaceRuntime?)?=null,
     val operationLedger:AstraOperationLedger?=null,
+    val saveWorkspaceTabs:(()->Unit)?=null,
+    val restoreWorkspaceTabs:(()->Unit)?=null,
+    val jumpWorkspaceCursor:((String,Int,Int)->Unit)?=null,
 )
 
 internal data class ToolReview(val title: String, val body: String, val action: String,

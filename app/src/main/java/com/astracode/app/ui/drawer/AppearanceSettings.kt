@@ -99,7 +99,7 @@ internal fun AppearanceSettings() {
 
 @Composable
 private fun SettingToggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).padding(horizontal=12.dp,vertical=5.dp),verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         Switch(value, onChange)
     }

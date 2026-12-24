@@ -52,7 +52,13 @@ internal enum class WorkbenchFeature(
     HEALTH("health","AstraShield · Health","Project health, security findings, bug review and test proposals.","Maintenance",AstraSystem.SHIELD,Icons.Outlined.Shield,"Verify before changes"),
     VAULT("vault","AstraVault","Protected workspaces, credentials, revisions and recovery.","Snapshots",AstraSystem.CORE,Icons.Outlined.Lock,"Local protection"),
     AUTOMATION("automation","AstraAutomation","Local workflow graphs, triggers, tests, repairs and Pocket CI.","Automation",AstraSystem.CORE,Icons.Outlined.AccountTree,"Reviewed local workflows"),
-    OPERATING("operating","AstraCore · Activity","Real operation receipts, permission scopes and recovery links.","Operating",AstraSystem.CORE,Icons.Outlined.Dashboard,"Actual audit receipts");
+    OPERATING("operating","AstraCore · Activity","Real operation receipts, permission scopes and recovery links.","Operating",AstraSystem.CORE,Icons.Outlined.Dashboard,"Actual audit receipts"),
+    KERNEL("kernel","AstraKernel","See audited execution, scope states and recovery.","Operating",AstraSystem.CORE,Icons.Outlined.Memory,"Execution and journal"),
+    SANDBOX("sandbox","AstraSandbox","Configure project-specific compatible local environments and resource controls.","Builds",AstraSystem.RUNTIME,Icons.Outlined.Lock,"Project boundary"),
+    DOCTOR("doctor","AstraDoctor","Run local infrastructure checks and review supported recovery.","Maintenance",AstraSystem.SHIELD,Icons.Outlined.HealthAndSafety,"Actual diagnostics"),
+    BLOCKS("blocks","AstraBlocks","Build and execute supported visual blocks and reviewed offline workflows.","Automation",AstraSystem.CORE,Icons.Outlined.AccountTree,"Editable local workflows"),
+    BENCH("bench","AstraBench","Measure local cache I/O, runtime hashing and phone resources.","Builds",AstraSystem.CORE,Icons.Outlined.Speed,"Measured performance"),
+    ZERO("zero","AstraZero","Manage external-request blocking and check offline build readiness.","Builds",AstraSystem.RUNTIME,Icons.Outlined.CloudOff,"Offline policy");
 
     fun visible(settings:AstraExperiencePrefs):Boolean =
         experienceWorkbenchAllowed(category,settings) &&

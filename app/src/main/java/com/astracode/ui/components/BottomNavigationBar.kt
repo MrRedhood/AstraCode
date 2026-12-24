@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.filled.*
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import com.astracode.app.ExperienceNavigationIcons
@@ -32,9 +31,9 @@ internal fun AstraCodeBottomNav(
 ) {
     val experience=LocalAstraExperience.current
     val scheme=MaterialTheme.colorScheme
-    val shape=CutCornerShape(topEnd=16.dp,bottomStart=16.dp)
+    val shape=RoundedCornerShape(24.dp)
     val shell=if(experience.customColors)Modifier.clip(shape).background(scheme.surface).border(1.dp,scheme.outline,shape)
-        else Modifier.glass(radius=12)
+        else Modifier.glass(radius=24)
     Row(modifier.padding(horizontal = 8.dp, vertical = 5.dp).then(shell).padding(4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         val tabs = listOf(
@@ -54,7 +53,7 @@ internal fun AstraCodeBottomNav(
             val activeShape=MaterialTheme.shapes.small
             val selectedStyle=if(!active)Modifier else if(experience.customColors)
                 Modifier.clip(activeShape).background(scheme.surfaceContainer).border(1.dp,scheme.primary,activeShape)
-                else Modifier.glass(true,radius=8)
+                else Modifier.glass(true,radius=16)
             val filled=when(target){
                 Destination.HOME->Icons.Filled.Home
                 Destination.CHAT->Icons.Filled.ChatBubble

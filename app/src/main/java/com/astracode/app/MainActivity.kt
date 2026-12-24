@@ -213,6 +213,7 @@ import com.astracode.ui.models.AtelierFileItem
 import com.astracode.ui.models.AtelierPreview
 import com.astracode.ui.models.AtelierSearchResult
 import com.astracode.ui.screens.EditorWelcomeScreen
+import com.astracode.ui.screens.HomeOperationState
 import com.astracode.ui.screens.FilesScreen
 import com.astracode.ui.screens.SearchScreen
 import com.astracode.ui.theme.AstraCodeTheme
@@ -4996,6 +4997,8 @@ private fun FileManagementScreen(
                             },
                             onOpenExternalFile = { requestNavigation(onOpenStandaloneFile) },
                             onWorkspaces = { showWorkspaceManager = true },
+                            buildState = when { buildBusy -> HomeOperationState.Working; buildVerifiedAt != null && buildArtifacts.any { it.valid } -> HomeOperationState.ArtifactReady; buildMessage != null -> HomeOperationState.ResultAvailable; else -> HomeOperationState.Idle },
+                            terminalState = when { terminalBusy -> HomeOperationState.Working; embeddedTerminal.session != null && !embeddedTerminal.ended -> HomeOperationState.SessionOpen; terminalOutput.isNotBlank() -> HomeOperationState.ResultAvailable; else -> HomeOperationState.Idle },
                         )
                         Screen.Files -> AstraScreenDesign(designStore[DesignScreen.Explorer]) { FilesScreen(
                             navigate = ::navigate,
@@ -5288,6 +5291,9 @@ private fun FileManagementScreen(
             pairedCheckpoints = if (storage is FileManagementSystem) development.pairedChatCheckpoints else null,
             agentLedger = development.agentLedger,
             operationLedger = development.operationLedger,
+            saveWorkspaceTabs = ::saveSmartTabSession,
+            restoreWorkspaceTabs = ::restoreSmartTabSession,
+            jumpWorkspaceCursor = { path,line,column -> openAstraLink(AstraLink.Source(path,line,column)) },
             develop = { goal ->
                 if (!development.active && goal.isNotBlank()) development.goal = goal
                 showAiChat = false
@@ -7161,6 +7167,7 @@ private fun FileManagementScreen(
                         singleLine = true,
                         enabled = !buildBusy,
                     )
+                    VisualBuildReceipt(buildBusy,buildVerifiedAt!=null,buildArtifacts.count{it.valid},buildDiagnostics.size,buildMessage!=null)
                     BlueprintActivityStrip(buildBusy,"Running Gradle build…",tag="gradle-build-activity")
                     buildMessage?.let { message ->
                         Text(

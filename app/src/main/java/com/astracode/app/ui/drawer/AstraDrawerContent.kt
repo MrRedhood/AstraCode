@@ -5,7 +5,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -34,7 +33,7 @@ fun AstraDrawerContent(
     var showGuide by remember { mutableStateOf(false) }
     if (showGuide) WorkspaceGuide({ showGuide = false }, ::run)
     val colors = MaterialTheme.colorScheme
-    Surface(modifier = modifier, color = colors.surfaceContainerLow, shape = CutCornerShape(topEnd = 18.dp, bottomEnd = 18.dp)) {
+    Surface(modifier = modifier, color = colors.surfaceContainerLow, shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)) {
         Column(Modifier.safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Code, null, tint = colors.primary)
@@ -66,7 +65,7 @@ fun AstraDrawerContent(
                 }
             }
             HorizontalDivider(color = colors.outlineVariant)
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
                 when (state.selectedSection) {
                     DrawerSection.Files -> {
                         item {

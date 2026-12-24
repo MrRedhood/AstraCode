@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.astracode.ui.theme.appearanceStore
+import com.astracode.ui.theme.glass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,7 +49,7 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
                 ExperienceProfile.BATTERY->Icons.Outlined.BatteryFull
             },null,Modifier.size(17.dp))})}
     }
-    Row(Modifier.fillMaxWidth()){
+    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
         Text("Distraction-free focus",Modifier.weight(1f))
         Switch(current.focus,{save(current.copy(focus=it))})
     }
@@ -63,11 +64,11 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
         ExperienceReach.entries.forEach{hand->FilterChip(current.reach==hand,{save(current.copy(reach=hand))},{Text(hand.label)})}
     }
-    Row(Modifier.fillMaxWidth()){
+    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f)){Text("Reach control haptics");Note("Use Android touch feedback for explicit reach shortcuts, respecting system settings.")}
         Switch(current.touchHaptic,{save(current.copy(touchHaptic=it))})
     }
-    Row(Modifier.fillMaxWidth()){
+    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f)){Text("Mouse and stylus minimap preview");Note("Hover over the minimap where supported. Normal typing, taps, selection and stylus input are never intercepted.")}
         Switch(current.nativePointer,{save(current.copy(nativePointer=it))})
     }

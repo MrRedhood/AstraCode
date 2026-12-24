@@ -174,6 +174,12 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             WorkbenchFeature.VAULT->b.vaultPage(experience,open)
             WorkbenchFeature.AUTOMATION->b.offlineAutomationPanel()
             WorkbenchFeature.OPERATING->{b.operatingLayerPage(::showLegacy);b.unlimitedWorkflowPage()}
+            WorkbenchFeature.KERNEL->b.kernelPage(::showLegacy)
+            WorkbenchFeature.SANDBOX->b.sandboxPage()
+            WorkbenchFeature.DOCTOR->b.doctorPage()
+            WorkbenchFeature.BLOCKS->b.advancedBlocksPage()
+            WorkbenchFeature.BENCH->b.advancedBenchmarkPage()
+            WorkbenchFeature.ZERO->b.zeroPage()
             WorkbenchFeature.CANVAS,WorkbenchFeature.RELEASE->Unit // routed directly to Studio's real panel from the directory
         }
     }

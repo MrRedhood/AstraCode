@@ -92,7 +92,7 @@ internal fun EditorFrame(
                 }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (wide && showTree && !layout.treeRight) Box(Modifier.width(treeWidth).fillMaxHeight()) { explorer() }
-                    Row(Modifier.weight(1f).fillMaxHeight().glass(radius = 6).padding(1.dp)) {
+                    Row(Modifier.weight(1f).fillMaxHeight().glass(radius = 12).padding(2.dp)) {
                         Box(Modifier.weight(1f)){editor()}
                         if (showMinimap && text.length in 1..160_000) CodeMap(text,caret,jump)
                     }
@@ -123,7 +123,7 @@ internal fun EditorFrame(
                     }
                 }
                 if (wide && room) {
-                    Column(Modifier.fillMaxWidth().height(if (expanded) dockHeight else 48.dp).glass(radius = 8)) {
+                    Column(Modifier.fillMaxWidth().height(if (expanded) dockHeight else 48.dp).glass(radius = 14)) {
                         Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment = Alignment.CenterVertically) {
                             TextButton(sourceTools) { Text("Source") }
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),

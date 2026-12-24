@@ -13,6 +13,7 @@ import org.junit.runners.Suite
     TerminalWorkspaceSessionsAndroidTest::class,
     AiChatScreenUiTest::class,
     BlueprintHomeUiTest::class,
+    AdvancedBuildVisualUiTest::class,
     BlueprintActivityUiTest::class,
     ManagedToolTransferUiTest::class,
     WorkbenchDirectoryUiTest::class,

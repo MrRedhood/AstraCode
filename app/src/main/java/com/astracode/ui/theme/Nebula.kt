@@ -2,7 +2,6 @@ package com.astracode.ui.theme
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -89,12 +88,14 @@ fun Sky(modifier: Modifier = Modifier, planet: Boolean = false) {
 fun Modifier.glass(active: Boolean = false, tint: Color = Iris, radius: Int = 14): Modifier = composed {
     val scheme = MaterialTheme.colorScheme
     val setting = com.astracode.app.LocalAstraExperience.current.shape
-    val shape = if (setting == com.astracode.app.ExperienceShape.STANDARD)
-        CutCornerShape(topEnd = radius.coerceAtLeast(0).dp, bottomStart = (radius/2).coerceAtLeast(0).dp)
-        else RoundedCornerShape(minOf(setting.radius, if(setting==com.astracode.app.ExperienceShape.ROUND)radius.coerceAtLeast(0)*2 else radius.coerceAtLeast(0)).dp)
+    val shape = RoundedCornerShape(when(setting) {
+        com.astracode.app.ExperienceShape.STANDARD -> radius.coerceAtLeast(0)
+        com.astracode.app.ExperienceShape.SHARP -> minOf(3,radius.coerceAtLeast(0))
+        com.astracode.app.ExperienceShape.ROUND -> minOf(28,radius.coerceAtLeast(0)*2)
+    }.dp)
     val accent = if (tint == Iris) scheme.primary else tint
-    val fill = if(active) lerp(scheme.surfaceContainerHigh,accent,.12f) else scheme.surfaceContainerLow
-    val edge = if(active) accent else lerp(scheme.outlineVariant,accent,.18f)
+    val fill = if(active) lerp(scheme.surfaceContainerHigh,accent,.12f) else scheme.surfaceContainer
+    val edge = if(active) accent else lerp(scheme.outlineVariant,accent,.09f)
     this.clip(shape).background(fill).border(1.dp,edge,shape)
 }
 
