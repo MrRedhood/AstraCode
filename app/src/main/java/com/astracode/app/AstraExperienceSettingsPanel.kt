@@ -47,6 +47,19 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
         ExperienceMotion.entries.forEach{m->FilterChip(current.motion==m,{save(current.copy(motion=m))},{Text(m.label)})}
     }
     Note("Android reduced-motion setting and measured thermal, battery and RAM pressure always take priority.")
+    SectionHeading("AstraTouch")
+    Note("Optional bottom-edge controls duplicate existing actions for one-handed access. They reserve screen space and never sit over code. Controls hide while the on-screen keyboard is open.")
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        ExperienceReach.entries.forEach{hand->FilterChip(current.reach==hand,{save(current.copy(reach=hand))},{Text(hand.label)})}
+    }
+    Row(Modifier.fillMaxWidth()){
+        Column(Modifier.weight(1f)){Text("Reach control haptics");Note("Use Android touch feedback for explicit reach shortcuts, respecting system settings.")}
+        Switch(current.touchHaptic,{save(current.copy(touchHaptic=it))})
+    }
+    Row(Modifier.fillMaxWidth()){
+        Column(Modifier.weight(1f)){Text("Mouse and stylus minimap preview");Note("Hover over the minimap where supported. Normal typing, taps, selection and stylus input are never intercepted.")}
+        Switch(current.nativePointer,{save(current.copy(nativePointer=it))})
+    }
     SectionHeading("Advanced theme studio")
     Note("Choose Material accent, surface, foreground and icon/text-variant colors. Existing legacy brand illustrations keep their artwork. Actual core colors must pass minimum contrast before application.")
     fun normalize(text:String)=text.uppercase().take(7)
@@ -129,6 +142,7 @@ private fun PortableExperienceControls(workspace:AstraWorkspaceSettings,designs:
     pending?.let{candidate->
         AlertDialog(onDismissRequest={pending=null},title={Text("Apply reviewed experience preferences?")},
             text={Text(candidate.experience.profile.label+" · "+candidate.experience.motion.label+" · "+candidate.designs.size+" native layouts\n"+
+                "Reach controls "+candidate.experience.reach.label+" · touch haptics "+candidate.experience.touchHaptic+"\n"+
                 "Robot visibility "+candidate.robot.visible+" · sound "+candidate.robot.sound+" · haptics "+candidate.robot.haptic+
                 "\n"+candidate.experience.disabled.size+" optional modules hidden/disabled. Existing privacy/permission settings stay unchanged. Previous presentation preferences saved for recovery.")},
             confirmButton={TextButton({

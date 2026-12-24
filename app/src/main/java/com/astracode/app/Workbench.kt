@@ -162,6 +162,7 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     digitalTwinPage{path,line->access.jump?.invoke(path,line)}
     productFactoryPage()
     offlineDroidSourcePanel(access.privateProject)
+    offlineDroidOptimizerPanel(access.privateProject)
     offlineTestToolsPanel(access)
     functionalSearchPanel { path,line -> access.jump?.invoke(path,line) }
     scopedSymbolPanel { path,line -> access.jump?.invoke(path,line) }

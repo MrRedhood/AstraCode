@@ -14,6 +14,7 @@ import kotlin.math.pow
 
 internal enum class ExperienceProfile(val label:String){CODING("Coding"),DEBUGGING("Debugging"),PERFORMANCE("Performance"),BATTERY("Battery saving")}
 internal enum class ExperienceMotion(val label:String){ADAPTIVE("Adaptive"),REDUCED("Reduced"),NONE("Minimal motion")}
+internal enum class ExperienceReach(val label:String){OFF("Off"),LEFT("Left-handed"),RIGHT("Right-handed")}
 internal enum class ExperienceFont(val label:String){SYSTEM("System"),SERIF("Serif"),MONOSPACE("Monospace")}
 internal enum class ExperienceShape(val label:String,val radius:Int){SHARP("Sharp",3),STANDARD("Standard",14),ROUND("Round",24)}
 internal enum class ExperienceModule(val label:String,val description:String){
@@ -32,23 +33,27 @@ internal data class AstraExperiencePrefs(
     val customColors:Boolean=false,val accent:String="#D1ABFF",val surface:String="#080812",
     val foreground:String="#F5F2FF",val icon:String="#C3BDD9",
     val font:ExperienceFont=ExperienceFont.SYSTEM,val uiScale:Int=100,val shape:ExperienceShape=ExperienceShape.STANDARD,
-    val disabled:Set<ExperienceModule> = emptySet()
+    val disabled:Set<ExperienceModule> = emptySet(),
+    val reach:ExperienceReach=ExperienceReach.OFF,val touchHaptic:Boolean=false,val nativePointer:Boolean=true
 ){
     init {
         require(uiScale in 90..120)
         require(listOf(accent,surface,foreground,icon).all{it.matches(Regex("#[0-9A-F]{6}"))})
         require(!customColors||experienceContrastValid(accent,surface,foreground,icon)){"Core text, icon and accent contrast must be at least 4.5:1."}
     }
-    fun encode():String=JSONObject().put("version",1).put("profile",profile.name).put("focus",focus).put("motion",motion.name)
+    fun encode():String=JSONObject().put("version",2).put("profile",profile.name).put("focus",focus).put("motion",motion.name)
         .put("customColors",customColors).put("accent",accent).put("surface",surface).put("foreground",foreground)
         .put("icon",icon).put("font",font.name).put("uiScale",uiScale).put("shape",shape.name)
-        .put("disabled",JSONArray(disabled.map{it.name}.sorted())).toString()
+        .put("disabled",JSONArray(disabled.map{it.name}.sorted())).put("reach",reach.name)
+        .put("touchHaptic",touchHaptic).put("nativePointer",nativePointer).toString()
     companion object{
         fun decode(raw:String):AstraExperiencePrefs{
             require(raw.length in 1..8192&&ContractJson(raw,8192).parse() is Map<*,*>)
             val o=JSONObject(raw)
-            require(o.keys().asSequence().toSet()==setOf("version","profile","focus","motion","customColors","accent","surface","foreground","icon","font","uiScale","shape","disabled"))
-            require(o.get("version")==1)
+            val version=o.get("version")
+            require(version==1||version==2)
+            val original=setOf("version","profile","focus","motion","customColors","accent","surface","foreground","icon","font","uiScale","shape","disabled")
+            require(o.keys().asSequence().toSet()==(if(version==1)original else original+setOf("reach","touchHaptic","nativePointer")))
             val modules=o.getJSONArray("disabled")
             require(modules.length()<=ExperienceModule.entries.size)
             val values=(0 until modules.length()).map{ExperienceModule.valueOf(modules.getString(it))}
@@ -56,7 +61,10 @@ internal data class AstraExperiencePrefs(
             return AstraExperiencePrefs(ExperienceProfile.valueOf(o.getString("profile")),o.get("focus") as Boolean,
                 ExperienceMotion.valueOf(o.getString("motion")),o.get("customColors") as Boolean,
                 o.getString("accent"),o.getString("surface"),o.getString("foreground"),o.getString("icon"),
-                ExperienceFont.valueOf(o.getString("font")),o.get("uiScale") as Int,ExperienceShape.valueOf(o.getString("shape")),values.toSet())
+                ExperienceFont.valueOf(o.getString("font")),o.get("uiScale") as Int,ExperienceShape.valueOf(o.getString("shape")),values.toSet(),
+                if(version==1)ExperienceReach.OFF else ExperienceReach.valueOf(o.getString("reach")),
+                if(version==1)false else o.get("touchHaptic") as Boolean,
+                if(version==1)true else o.get("nativePointer") as Boolean)
         }
     }
 }

@@ -137,6 +137,50 @@ class PhoneBuildTest(unittest.TestCase):
                                              capture_output=True, check=True, text=True, timeout=30).stdout
                     self.assertIn("package: name='dev.astra.starter." + module + "'", badging)
 
+    @unittest.skipUnless(has_android_sdk(), "Android SDK 36 and a JDK are required")
+    def test_real_release_shrinker_removes_unused_resource(self):
+        # The exact before/after configuration is also exercised by DroidReleaseShrinkerTest.
+        root = WORKER.parents[4]
+        fixture = json.loads((root / "app/src/test/resources/droid-shrink-fixture.json").read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            for path, body in starter("android").items():
+                target = workspace / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(body)
+            for path in ("gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties"):
+                target = workspace / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / path, target)
+            # Pseudo-random bytes avoid a fixture where ordinary ZIP compression removes everything.
+            import random
+            random_source = random.Random(180)
+            unused = workspace / "app/src/main/res/raw/unused_fixture.bin"
+            unused.parent.mkdir(parents=True)
+            unused.write_bytes(bytes(random_source.randrange(256) for _ in range(128 * 1024)))
+            (workspace / "app/proguard-rules.pro").write_text("# No extra fixture keep rules needed.\n")
+            def build(config, offline):
+                (workspace / "app/build.gradle.kts").write_text(config)
+                args = ["bash", "gradlew", "--no-daemon", "clean", "assembleRelease"]
+                if offline:
+                    args.append("--offline")
+                result = subprocess.run(args, cwd=workspace, capture_output=True, timeout=600)
+                self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-5000:])
+                apks = list((workspace / "app/build/outputs/apk/release").glob("*.apk"))
+                self.assertEqual(len(apks), 1)
+                data = apks[0].read_bytes()
+                with zipfile.ZipFile(io.BytesIO(data)) as apk:
+                    self.assertIsNone(apk.testzip())
+                    self.assertIn("AndroidManifest.xml", apk.namelist())
+                    self.assertIn("classes.dex", apk.namelist())
+                return data
+            baseline = build(fixture["before"], False)
+            optimized = build(fixture["after"], False) # allow R8/AGP first-time downloads
+            offline = build(fixture["after"], True)
+            self.assertLess(len(optimized), len(baseline))
+            self.assertLess(len(offline), len(baseline))
+
+
     def test_only_explicit_maven_throttling_can_retry(self):
         warning = (b"Could not resolve all artifacts for configuration 'classpath'.\n"
                    b"Could not GET 'https://repo.maven.apache.org/maven2/a/b.pom'. "

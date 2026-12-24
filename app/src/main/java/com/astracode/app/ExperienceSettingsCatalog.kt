@@ -30,6 +30,7 @@ internal val experienceSettingCatalog=listOf(
     ExperienceSettingEntry("Token counts and parallel comparisons","Workspace controls","usage AI model concurrency limits"),
     ExperienceSettingEntry("AstraBot idle and privacy","Workspace controls","personality gesture touch sound haptic sleep animation visibility"),
     ExperienceSettingEntry("AstraBot UI Designer","Workspace controls","customize editor explorer terminal chat layout controls drag"),
+    ExperienceSettingEntry("AstraTouch reach controls","Experience","one handed left right bottom edge navigation touch haptic mouse stylus pointer minimap hover"),
     ExperienceSettingEntry("Advanced color and icon theme","Experience","custom primary accent background foreground icon RGB contrast"),
     ExperienceSettingEntry("Interface typography and shapes","Experience","font family text scale corners radius rounded sharp"),
     ExperienceSettingEntry("Configuration profiles","Experience","coding debugging performance battery RAM"),

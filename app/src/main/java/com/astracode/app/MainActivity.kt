@@ -4797,7 +4797,14 @@ private fun FileManagementScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             // Reserve the tab bar's measured height so notices never intercept its taps.
             bottomBar = {
-                if (openedFile == null && selectedDocument == null) {
+                AstraTouchBottomBar(
+                    experienceSettings, hasModalUi || development.gate.pending!=null,
+                    editorOpen=openedFile!=null||selectedDocument!=null,
+                    explorerOpen=activeMainScreen==Screen.Files,
+                    canSave=!standaloneDocumentLoading && !replacingOldestTab && activeEditorTab?.isLoading!=true && selectedDocument?.writable!=false,
+                    menu=::homeMenu, tree={navigate(Destination.TREE)}, search={navigate(Destination.SEARCH)}, save=::saveFile,
+                    home={navigate(Destination.HOME)}
+                ){
                     AstraCodeBottomNav(activeMainScreen, ::navigate,
                         modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                     )

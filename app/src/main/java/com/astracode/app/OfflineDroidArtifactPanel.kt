@@ -113,6 +113,9 @@ internal fun OfflineDroidArtifactPanel(){
                 " · "+when(it.matchesAbi){true->"ABI match";false->"ABI mismatch or invalid header";null->"not determined"}
         })
         "Components"->list(components.filter{it.contains(query,true)})
-        "Size"->list(droidSizeReport(now).filter{it.contains(query,true)})
+        "Size"->{
+            prior?.let{before->Note(droidArtifactSizeComparison(before.size,now.size)+" Compare only fresh builds of the same variant and signing configuration; file selection does not prove source identity or test coverage.")}
+            list(droidSizeReport(now).filter{it.contains(query,true)})
+        }
     }
 }

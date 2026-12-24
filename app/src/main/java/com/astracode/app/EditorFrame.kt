@@ -207,6 +207,9 @@ internal fun CodeMap(text: String, caret: Int, jump: (Int) -> Unit) {
     val lines = remember(text) { text.split('\n') }
     val current = remember(text,caret) { text.take(caret.coerceIn(0,text.length)).count { it == '\n' } }
     var preview by remember(text) { mutableStateOf<Int?>(null) }
+    var hover by remember(text) { mutableStateOf<Int?>(null) }
+    val hoverAction=remember(text){ {line:Int?->hover=line} }
+    val nativePointer=LocalAstraExperience.current.nativePointer
     val action by rememberUpdatedState(jump)
     Canvas(Modifier.width(48.dp).fillMaxHeight().background(Iris.copy(.04f)).testTag("editor-map")
         .semantics {
@@ -223,6 +226,7 @@ internal fun CodeMap(text: String, caret: Int, jump: (Int) -> Unit) {
                 }
             }
         }
+        .astraMinimapHover(nativePointer,lines.size,hoverAction)
         .pointerInput(lines.size) {
             detectTapGestures { at -> action(minimapLineAt(at.y, size.height.toFloat(), lines.size)) }
         }
@@ -254,7 +258,7 @@ internal fun CodeMap(text: String, caret: Int, jump: (Int) -> Unit) {
             drawLine(tint.copy(.7f), Offset(start,y),
                 Offset(minOf(size.width - 2,start + code.length * size.width / 84f),y), 1.2f)
         }
-        val markerY = ((preview?.minus(1) ?: current) + .5f) * step
+        val markerY = (((preview ?: hover?.takeIf{nativePointer})?.minus(1) ?: current) + .5f) * step
         drawLine(Color.White, Offset(0f,markerY), Offset(size.width,markerY), 2f)
     }
 }

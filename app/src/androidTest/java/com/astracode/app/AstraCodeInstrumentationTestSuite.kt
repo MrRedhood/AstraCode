@@ -83,6 +83,7 @@ import org.junit.runners.Suite
     BatchRenameAndroidTest::class,
     OfflineExperiencePersistenceAndroidTest::class,
     AstraQuickActionsAndroidTest::class,
+    AstraTouchUiTest::class,
     DroidHeapArtFixtureTest::class,
     ProductionTaskUiTest::class,
     SandboxPluginEngineUiTest::class,
