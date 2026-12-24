@@ -336,6 +336,26 @@ class WorkspaceAiAssistant(context: Context) {
         return response
     }
 
+    /** Sends only an independently recognized standalone greeting/basic capability question. */
+    @Throws(IOException::class)
+    fun sendLiteralChatMessage(
+        provider:AiProvider,model:String,customBaseUrl:String,prompt:String,
+        onEvent:(AiStreamEvent)->Unit={}
+    ):String{
+        if(provider.customEndpoint)validateCustomBaseUrl(customBaseUrl)
+        val body=literalChatRequest(provider,model,prompt,MAX_OUTPUT_TOKENS)
+        val pricing=synchronized(modelCatalogCache){
+            modelCatalogCache[provider.id+"|"+AiProviderAdapters.forProvider(provider).modelCatalogUrl(customBaseUrl)]
+                ?.models?.firstOrNull{it.modelId==model}?.pricing
+        }
+        onEvent(AiStreamEvent.Status("Preparing response…"))
+        val result=transport.stream(AiProviderAdapters.forProvider(provider).streamingUrl(customBaseUrl),
+            readKey(provider),provider,body,withUsagePricing(onEvent,pricing))
+        if(result.toolCalls.isNotEmpty())throw IOException("Provider requested an unsupported tool in standalone chat")
+        if(result.text.isBlank())throw AiProviderProtocolException(provider.displayName+" completed the request without returning text")
+        return result.text
+    }
+
     /**
      * Save capabilities the user has independently checked with a provider's
      * documentation. Unknown metadata never becomes supported without this

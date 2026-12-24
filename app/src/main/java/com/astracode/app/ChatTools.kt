@@ -199,7 +199,6 @@ internal class ToolSession(
     val permissions: ChatPermissions, val progress: (String) -> Unit,
     val command: (suspend (String, String) -> Boolean)? = null,
     val recordPolicy: (MessageActivity) -> Unit = {},
-    val onMascotTool: (MascotToolSignal?) -> Unit = {},
 ) {
     private val checkpointId = java.util.UUID.randomUUID().toString()
     // A fresh stack for every invocation. No job or prior exit code is reused.
@@ -261,7 +260,6 @@ internal class ToolSession(
                 } catch(_:Exception){false}
                 if(!sameWorkspace)return ToolOutcome("Workspace changed; no MCP request sent.",false)
                 currentCoroutineContext().ensureActive()
-                onMascotTool(MascotToolSignal.Executing(mcpScope))
                 progress("Running reviewed MCP tool")
                 val start=System.nanoTime()/1_000_000L
                 var success=false
@@ -276,7 +274,6 @@ internal class ToolSession(
                 finally {
                     record(MessageActivity(ActivityKind.OTHER,"MCP "+snapshot.tool.name,
                         System.nanoTime()/1_000_000L-start,success,operationLabel="MCP tool").safe())
-                    onMascotTool(MascotToolSignal.Finished(mcpScope,success))
                 }
             }
         }
@@ -310,7 +307,6 @@ internal class ToolSession(
         }
         if (tool == ChatTool.AGENT) {
             val agent = access.agent(call.input) ?: return ToolOutcome("Unknown agent. Use CATALOG to list agents.", false)
-            onMascotTool(MascotToolSignal.Executing(tool))
             progress("Running " + agent.name)
             val start = (System.nanoTime() / 1000000L)
             var success = false
@@ -319,7 +315,7 @@ internal class ToolSession(
                 val missing = steps.firstOrNull { it.tool !in enabled }
                 if (missing != null) return ToolOutcome("Enable " + missing.tool.label + " in Tools first",false)
                 val trusted = access?.shelf?.library?.automatic(agent) != false
-                val executor = if (trusted) this else ToolSession(enabled,agent.name,access,approve,record,ChatPermissions(),progress,command,recordPolicy,onMascotTool)
+                val executor = if (trusted) this else ToolSession(enabled,agent.name,access,approve,record,ChatPermissions(),progress,command,recordPolicy)
                 val output = mutableListOf<String>()
                 for ((index, action) in steps.withIndex()) {
                     val result = executor.run(action,index) ?: return null
@@ -333,7 +329,6 @@ internal class ToolSession(
             catch (e: Exception) { return ToolOutcome("Agent error · " + AiSecretRedactor.redact(e.message.orEmpty()).content,false) }
             finally {
                 record(MessageActivity(ActivityKind.TASK,agent.name,(System.nanoTime() / 1000000L)-start,success).safe())
-                onMascotTool(MascotToolSignal.Finished(tool,success))
             }
         }
         val review = buildString {
@@ -374,7 +369,6 @@ internal class ToolSession(
                 "$operation · " + AiSecretRedactor.redact(call.input).content.substringAfterLast('/').take(70)
             else -> operation
         }
-        onMascotTool(MascotToolSignal.Executing(tool))
         progress("Step ${step + 1} · $caption")
         val start = (System.nanoTime() / 1000000L)
         var changePreview: String? = null
@@ -410,7 +404,7 @@ internal class ToolSession(
                     else host.execute(call)
                 }
             }
-        } catch (e: CancellationException) { onMascotTool(null); throw e }
+        } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             "Tool error: " + AiSecretRedactor.redact(e.message.orEmpty().take(300)).content
         }
@@ -433,7 +427,6 @@ internal class ToolSession(
         record(MessageActivity(tool.kind, shown, (System.nanoTime() / 1000000L) - start, ok,
             previousPath = call.input.takeIf { tool == ChatTool.MOVE }, operationLabel = tool.label,
             changePreview = changePreview.takeIf { ok }).safe())
-        onMascotTool(MascotToolSignal.Finished(tool,ok))
         // Redact before clipping so an excerpt cannot cut off a credential prefix.
         val clean = withContext(Dispatchers.Default) { AiSecretRedactor.redact(result).content }
         val signals = if (privateOutput || tool == ChatTool.RECALL) emptySet() else withContext(Dispatchers.Default) {
@@ -460,7 +453,6 @@ internal suspend fun toolTurn(
     directives: Boolean = false,
     readOnlyReason: String? = null,
     recordPolicy: (MessageActivity) -> Unit = {},
-    onMascotTool: (MascotToolSignal?) -> Unit = {},
     ask: suspend (String) -> String,
 ): String {
     val results = ArrayDeque<String>()
@@ -468,7 +460,7 @@ internal suspend fun toolTurn(
         TurnReference(question,it)
     }
     val host = if (reference!=null) access?.copy(recall=reference::read) else access
-    val session = ToolSession(enabled,destination,host,approve,record,permissions,progress,command,recordPolicy,onMascotTool)
+    val session = ToolSession(enabled,destination,host,approve,record,permissions,progress,command,recordPolicy)
     var delegations = 0
     var invalidRequests = 0
     for (step in 0..maxSteps) {
@@ -516,7 +508,6 @@ internal suspend fun toolTurn(
                         recordPolicy(blockedTool(tool,ToolPolicyDecision.Declined))
                         return "Request declined."
                     }
-                    onMascotTool(MascotToolSignal.Executing(tool))
                     progress("Assigning task · " + agent.name)
                     val role = "You are the " + agent.name + " specialist. " + agent.purpose +
                         "\nReference workflow (use only relevant permitted steps):\n" + agent.recipe +
@@ -524,7 +515,7 @@ internal suspend fun toolTurn(
                         call.replacement
                     val answer = toolTurn(access?.shelf?.withSkills(role) ?: role, enabled.intersect(recipeTools),
                         "$destination · " + agent.name, access, approve, record, command, progress, if (trusted) permissions else ChatPermissions(),
-                        maxSteps = 4, directives = directives, recordPolicy = recordPolicy, onMascotTool = onMascotTool, ask = ask)
+                        maxSteps = 4, directives = directives, recordPolicy = recordPolicy, ask = ask)
                     done = !answer.startsWith("Request declined.") && !answer.startsWith("No action taken.") &&
                         !answer.startsWith(EXTERNAL_STOP)
                     if (!done) return answer
@@ -532,7 +523,6 @@ internal suspend fun toolTurn(
                 } finally {
                     if (!declined) {
                         record(MessageActivity(ActivityKind.TASK,agent.name,(System.nanoTime() / 1000000L)-start,done).safe())
-                        onMascotTool(MascotToolSignal.Finished(tool,done))
                     }
                 }
             }

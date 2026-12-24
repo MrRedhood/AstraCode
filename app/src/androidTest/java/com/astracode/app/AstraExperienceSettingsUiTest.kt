@@ -27,7 +27,6 @@ class AstraExperienceSettingsUiTest{
         workspace.save(workspace.options.copy(shareArchitectureMemory=true))
         val designs=AstraDesignStore(prefs,"fixture")
         val prior=AstraExperienceStore.read(context)
-        val priorRobot=BotExperienceStore(BotExperienceStore.preferences(context)).read()
         val previousBackup=AstraExperienceStore.prefs(context).getString("previous-portable",null)
         try{
             compose.setContent{
@@ -51,7 +50,6 @@ class AstraExperienceSettingsUiTest{
             }
         }finally{
             AstraExperienceStore.save(context,prior)
-            BotExperienceStore(BotExperienceStore.preferences(context)).save(priorRobot)
             AstraExperienceStore.prefs(context).edit().putString("previous-portable",previousBackup).apply()
         }
     }

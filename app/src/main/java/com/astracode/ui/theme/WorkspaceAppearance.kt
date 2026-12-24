@@ -18,18 +18,16 @@ internal data class WorkspaceAppearance(
     val wrap: Boolean = true,
     val keys: Boolean = true,
     val tools: Boolean = true,
-    val assistant: Boolean = true,
 ) {
     init { require(fontSize in 8..32) }
 
     fun encode(): String = JSONObject().apply {
-        put("version", 1)
+        put("version", 2)
         put("palette", palette.name)
         put("fontSize", fontSize)
         put("wrap", wrap)
         put("keys", keys)
         put("tools", tools)
-        put("assistant", assistant)
     }.toString(2)
 
     fun write(prefs: SharedPreferences, backup: Boolean = false) {
@@ -39,8 +37,7 @@ internal data class WorkspaceAppearance(
             .putInt("font_size_sp", fontSize)
             .putBoolean("word_wrap", wrap)
             .putBoolean("editor_keys", keys)
-            .putBoolean("floating_tools", tools)
-            .putBoolean("assistant_bubble", assistant).apply()
+            .putBoolean("floating_tools", tools).apply()
     }
 
     companion object {
@@ -50,7 +47,6 @@ internal data class WorkspaceAppearance(
             wrap = prefs.getBoolean("word_wrap", true),
             keys = prefs.getBoolean("editor_keys", true),
             tools = prefs.getBoolean("floating_tools", true),
-            assistant = prefs.getBoolean("assistant_bubble", true),
         )
 
         fun decode(input: InputStream): WorkspaceAppearance {
@@ -63,14 +59,17 @@ internal data class WorkspaceAppearance(
             }
             require(count in 1..8192)
             val json = JSONObject(bytes.decodeToString(0, count, throwOnInvalidSequence = true))
-            require(json.length() == 7 && json.get("version") == 1)
+            val version=json.get("version")
+            val fields=setOf("version","palette","fontSize","wrap","keys","tools")
+            require(version==1 || version==2)
+            require(json.keys().asSequence().toSet()==fields+(if(version==1)setOf("assistant") else emptySet()))
+            if(version==1)require(json.get("assistant") is Boolean) // ignored retired appearance flag
             return WorkspaceAppearance(
                 Palette.valueOf(json.get("palette") as String),
                 json.get("fontSize") as Int,
                 json.get("wrap") as Boolean,
                 json.get("keys") as Boolean,
                 json.get("tools") as Boolean,
-                json.get("assistant") as Boolean,
             )
         }
     }

@@ -22,7 +22,7 @@ internal fun Bench.timeMachinePage(){
     }
     OutlinedButton({open=!open},enabled=idle){Text(if(open)"Hide Time Machine" else "Astra Time Machine")}
     if(!open)return
-    Note("Local encrypted snapshots of eligible project files/assets, retained chat text and historical action labels, workspace tasks, validated offline UI layouts including unsaved design previews, AstraBot options, safe project configuration, development draft and historical mission/checkpoint. Keep up to three snapshots. No Git history, caches, signing material, common credential paths, recognized text secrets, provider charges/approvals, live process state or rollback of external side effects. Detection is not comprehensive; older snapshots can contain private files. Restore only to a fresh alternative workspace; original stays open and unchanged. No API or network.")
+    Note("Local encrypted snapshots of eligible project files/assets, retained chat text and historical action labels, workspace tasks, validated offline UI layouts including unsaved design previews, workspace presentation preferences, safe project configuration, development draft and historical mission/checkpoint. Keep up to three snapshots. No Git history, caches, signing material, common credential paths, recognized text secrets, provider charges/approvals, live process state or rollback of external side effects. Detection is not comprehensive; older snapshots can contain private files. Restore only to a fresh alternative workspace; original stays open and unchanged. No API or network.")
     if(origin.isNotEmpty()){
         SectionHeading("Restored alternative")
         Note(origin["label"].orEmpty()+" · "+origin["sourceSnapshot"].orEmpty()+"\n"+origin["note"].orEmpty())

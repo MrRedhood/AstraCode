@@ -39,7 +39,7 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
             message = "Preview updated. Apply to change the selected screen."
         }.onFailure { message = it.message ?: "Unsupported design." }
     }
-    AlertDialog(onDismissRequest = close, title = { Text("AstraBot UI Designer") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text("UI Designer") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Note("Works offline. Reorder, rename, reveal or hide supported native shortcuts, including project tools. Appearance and controls change; the existing permission gates, actual shortcut actions, files and app code are unchanged.")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -48,7 +48,7 @@ internal fun AstraUiDesigner(store: AstraDesignStore, close: () -> Unit) {
                         label = { Text(item.title) }, modifier = Modifier.testTag("design-screen-" + item.name))
                 }
             }
-            OutlinedTextField(request, { request = it.take(160) }, label = { Text("Ask AstraBot (offline)") },
+            OutlinedTextField(request, { request = it.take(160) }, label = { Text("Describe a layout change (offline)") },
                 placeholder = { Text("Add Project terminal to editor") }, modifier = Modifier.fillMaxWidth().testTag("design-local-request"))
             TextButton(onClick = { applyProposal { localDesignRequest(preview, request) } }, enabled = request.isNotBlank()) {
                 Text("Preview request")

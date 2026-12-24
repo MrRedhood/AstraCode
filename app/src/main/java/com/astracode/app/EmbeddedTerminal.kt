@@ -43,9 +43,6 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
         private set
     var failure by mutableStateOf<String?>(null)
         private set
-    var activityStamp by mutableLongStateOf(0L)
-        private set
-    fun noteActivity(){val now=android.os.SystemClock.elapsedRealtime();if(now-activityStamp>=180)activityStamp=now}
 
     var captureRunId:String?=null
         private set
@@ -103,7 +100,7 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
         captureRunId=null
     }
     override fun onTextChanged(changed: TerminalSession) {
-        if (changed === session){noteActivity();view?.onScreenUpdated()}
+        if (changed === session){view?.onScreenUpdated()}
     }
     override fun onSessionFinished(finished: TerminalSession) {
         if (finished === session) ended = true
@@ -111,7 +108,7 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
     override fun onColorsChanged(session: TerminalSession) = onTextChanged(session)
     override fun onSingleTapUp(event: MotionEvent) {
         val target = view ?: return
-        noteActivity();target.requestFocus()
+        target.requestFocus()
         target.context.getSystemService(InputMethodManager::class.java)?.showSoftInput(target,0)
     }
     override fun onScale(scale: Float): Float {
@@ -134,14 +131,14 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
     override fun shouldUseCtrlSpaceWorkaround() = false
     override fun isTerminalViewSelected() = view != null
     override fun copyModeChanged(copyMode: Boolean) {}
-    override fun onKeyDown(keyCode: Int, event: KeyEvent, session: TerminalSession):Boolean{if(session===this.session)noteActivity();return false}
+    override fun onKeyDown(keyCode: Int, event: KeyEvent, session: TerminalSession):Boolean{return false}
     override fun onKeyUp(keyCode: Int, event: KeyEvent) = false
     override fun onLongPress(event: MotionEvent) = false
     override fun readControlKey() = false
     override fun readAltKey() = false
     override fun readShiftKey() = false
     override fun readFnKey() = false
-    override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession):Boolean{if(session===this.session)noteActivity();return false}
+    override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession):Boolean{return false}
     override fun onEmulatorSet() {}
     override fun logError(tag: String?, message: String?) {}
     override fun logWarn(tag: String?, message: String?) {}
@@ -175,9 +172,9 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
                 else if (options.terminalQuickKeys) {
                     listOf("Ctrl+C" to "\u0003","Tab" to "\t","Esc" to "\u001b","↑" to "\u001b[A",
                         "↓" to "\u001b[B","←" to "\u001b[D","→" to "\u001b[C","Enter" to "\r").forEach { (name, keys) ->
-                        TextButton({ terminal.noteActivity();active.write(keys) }) { Text(name) }
+                        TextButton({ active.write(keys) }) { Text(name) }
                     }
-                    TextButton({ clipboard.getText()?.text?.take(8192)?.let { terminal.noteActivity();active.emulator?.paste(it) } }) { Text("Paste") }
+                    TextButton({ clipboard.getText()?.text?.take(8192)?.let { active.emulator?.paste(it) } }) { Text("Paste") }
                 }
                 TextButton({ terminal.close() }) { Text("End session") }
             }

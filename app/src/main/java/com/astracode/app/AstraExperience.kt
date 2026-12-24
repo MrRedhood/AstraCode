@@ -149,8 +149,7 @@ internal fun effectiveExperienceOptions(base:AstraWorkspaceOptions,settings:Astr
     val low=manualLow||experienceProfileLow(settings.profile)
     val reduced=pocketEffectiveUiOptions(base,low)
     return reduced.copy(localSyntaxChecks=reduced.localSyntaxChecks||settings.profile==ExperienceProfile.DEBUGGING,
-        terminalQuickKeys=reduced.terminalQuickKeys||settings.profile==ExperienceProfile.DEBUGGING,
-        miniEditorMascot=reduced.miniEditorMascot&&!settings.focus,idleGestures=reduced.idleGestures&&!settings.focus)
+        terminalQuickKeys=reduced.terminalQuickKeys||settings.profile==ExperienceProfile.DEBUGGING)
 }
 internal fun experienceStudioAllowed(page:StudioPage,settings:AstraExperiencePrefs)=when(page){
     StudioPage.VISUAL->ExperienceModule.VISUAL !in settings.disabled

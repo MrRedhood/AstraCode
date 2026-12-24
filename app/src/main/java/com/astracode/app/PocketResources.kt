@@ -109,6 +109,6 @@ internal fun inspectPocketStorage(root:File,now:Long=System.currentTimeMillis(),
 internal fun pocketLowMemoryPreference(workspace:String)="pocket-low-memory:$workspace"
 internal fun pocketLowMemoryEnabled(prefs:android.content.SharedPreferences,workspace:String)=prefs.getBoolean(pocketLowMemoryPreference(workspace),false)
 internal fun pocketEffectiveUiOptions(options:AstraWorkspaceOptions,low:Boolean):AstraWorkspaceOptions=
-    if(low)options.copy(compactMinimap=false,miniEditorMascot=false,terminalScrollback=1000,
-        parallelComparisonLimit=1,idleGestures=false) else options
+    if(low)options.copy(compactMinimap=false,terminalScrollback=1000,
+        parallelComparisonLimit=1) else options
 internal fun pocketNewEditorLimit(normal:Long,low:Boolean):Long=if(low)normal/2L else normal

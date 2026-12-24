@@ -7,19 +7,18 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-internal enum class AstraSystem(val title:String,val pose:Expression,val scopes:Set<ChatTool>){
-    CORE("AstraCore",Expression.Reading,setOf(ChatTool.READ,ChatTool.WRITE,ChatTool.TERMINAL)),
-    BOT("AstraBot",Expression.Blink,setOf(ChatTool.READ,ChatTool.AGENT)),
-    MIND("AstraMind",Expression.Thinking,setOf(ChatTool.READ,ChatTool.FIND,ChatTool.RECALL)),
-    SWARM("AstraSwarm",Expression.Team,setOf(ChatTool.AGENT,ChatTool.DELEGATE,ChatTool.SKILL)),
-    FORGE("AstraForge",Expression.Team,setOf(ChatTool.READ,ChatTool.CREATE,ChatTool.WRITE,ChatTool.TERMINAL)),
-    LAB("AstraLab",Expression.Scanning,setOf(ChatTool.READ,ChatTool.BUILD,ChatTool.TERMINAL)),
-    BRIDGE("AstraBridge",Expression.Skill,setOf(ChatTool.AGENT,ChatTool.WEB,ChatTool.SANDBOX)),
-    RUNTIME("AstraRuntime",Expression.Terminal,setOf(ChatTool.TERMINAL,ChatTool.INSTALL)),
-    CANVAS("AstraCanvas",Expression.Coding,setOf(ChatTool.READ,ChatTool.CREATE,ChatTool.WRITE)),
-    CLOUD("AstraCloud",Expression.Scanning,setOf(ChatTool.READ,ChatTool.WEB,ChatTool.TERMINAL)),
-    SHIELD("AstraShield",Expression.Scanning,setOf(ChatTool.READ,ChatTool.FIND,ChatTool.TERMINAL)),
-    DEPLOY("AstraDeploy",Expression.Terminal,setOf(ChatTool.TERMINAL,ChatTool.WEB,ChatTool.BUILD));
+internal enum class AstraSystem(val title:String,val scopes:Set<ChatTool>){
+    CORE("AstraCore",setOf(ChatTool.READ,ChatTool.WRITE,ChatTool.TERMINAL)),
+    MIND("AstraMind",setOf(ChatTool.READ,ChatTool.FIND,ChatTool.RECALL)),
+    SWARM("AstraSwarm",setOf(ChatTool.AGENT,ChatTool.DELEGATE,ChatTool.SKILL)),
+    FORGE("AstraForge",setOf(ChatTool.READ,ChatTool.CREATE,ChatTool.WRITE,ChatTool.TERMINAL)),
+    LAB("AstraLab",setOf(ChatTool.READ,ChatTool.BUILD,ChatTool.TERMINAL)),
+    BRIDGE("AstraBridge",setOf(ChatTool.AGENT,ChatTool.WEB,ChatTool.SANDBOX)),
+    RUNTIME("AstraRuntime",setOf(ChatTool.TERMINAL,ChatTool.INSTALL)),
+    CANVAS("AstraCanvas",setOf(ChatTool.READ,ChatTool.CREATE,ChatTool.WRITE)),
+    CLOUD("AstraCloud",setOf(ChatTool.READ,ChatTool.WEB,ChatTool.TERMINAL)),
+    SHIELD("AstraShield",setOf(ChatTool.READ,ChatTool.FIND,ChatTool.TERMINAL)),
+    DEPLOY("AstraDeploy",setOf(ChatTool.TERMINAL,ChatTool.WEB,ChatTool.BUILD));
 }
 internal fun astraWorkbenchSystem(page:String)=when(page){
     "Project"->AstraSystem.MIND;"Builds"->AstraSystem.RUNTIME;"Agents"->AstraSystem.SWARM;"Devices"->AstraSystem.LAB
@@ -33,7 +32,7 @@ internal data class AstraOperation(
     fun encode()=JSONObject().put("id",id).put("system",system.name).put("kind",kind).put("label",label)
         .put("phase",phase.name).put("at",at).put("elapsed",elapsed?:JSONObject.NULL).toString()
     companion object{fun decode(raw:String):AstraOperation{
-        val o=JSONObject(raw);return AstraOperation(o.getString("id"),AstraSystem.valueOf(o.getString("system")),o.getString("kind"),o.getString("label"),
+        val o=JSONObject(raw);return AstraOperation(o.getString("id"),(if(o.getString("system")=="BOT") AstraSystem.CORE else AstraSystem.valueOf(o.getString("system"))),o.getString("kind"),o.getString("label"),
             AstraOperationPhase.valueOf(o.getString("phase")),o.getLong("at"),if(o.isNull("elapsed"))null else o.getLong("elapsed"))
     }}
 }

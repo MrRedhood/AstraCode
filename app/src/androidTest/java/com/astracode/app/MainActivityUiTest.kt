@@ -1010,7 +1010,7 @@ class MainActivityUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             runCatching { composeRule.onNodeWithTag("file-editor-input").assertIsDisplayed() }.isSuccess
         }
-        composeRule.onNodeWithTag("ai-floating-button").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("ai-floating-button").assertCountEquals(0)
     }
 
     @Test
@@ -1934,85 +1934,14 @@ class MainActivityUiTest {
 
 
     @Test
-    fun floatingAiAssistantDragPersistsPositionAcrossActivityRecreation() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val preferences = context.getSharedPreferences(
-            "astracode_ai_preferences",
-            android.content.Context.MODE_PRIVATE,
-        )
-        val density = context.resources.displayMetrics.density
-        val button = composeRule.onNodeWithTag("ai-floating-button")
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching { button.assertIsDisplayed() }.isSuccess
-        }
-
-        val before = button.fetchSemanticsNode().boundsInRoot
-        button.performTouchInput {
-            down(center)
-            advanceEventTime(700L)
-            moveBy(Offset(-120f, -100f))
-            up()
-        }
-
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                val current = button.fetchSemanticsNode().boundsInRoot
-                preferences.contains("ai_floating_button_x_dp") &&
-                    preferences.contains("ai_floating_button_y_dp") &&
-                    current.left < before.left - 20f &&
-                    current.top < before.top - 20f
-            }.getOrDefault(false)
-        }
-
-        val dragged = button.fetchSemanticsNode().boundsInRoot
-        val savedX = preferences.getFloat("ai_floating_button_x_dp", -1f)
-        val savedY = preferences.getFloat("ai_floating_button_y_dp", -1f)
-        assertTrue(savedX >= 0f)
-        assertTrue(savedY >= 0f)
-        assertEquals(savedX * density, dragged.left, 3f)
-        assertEquals(savedY * density, dragged.top, 3f)
-
-        composeRule.activityRule.scenario.recreate()
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            runCatching { button.assertIsDisplayed() }.isSuccess
-        }
-        val restored = button.fetchSemanticsNode().boundsInRoot
-        assertEquals(dragged.left, restored.left, 3f)
-        assertEquals(dragged.top, restored.top, 3f)
-        val reset = button.fetchSemanticsNode().config[SemanticsActions.CustomActions]
-            .single { it.label == "Reset AstraBot position" }
-        composeRule.runOnIdle { assertTrue(reset.action()) }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            !preferences.contains("ai_floating_button_x_dp") && !preferences.contains("ai_floating_button_y_dp")
-        }
-        button.assertIsDisplayed()
-
-    }
-
-    @Test
-    fun floatingAiAssistantOpensChatAndIsHiddenInsideIt() {
-        composeRule.onNodeWithTag("ai-floating-button").assertIsDisplayed()
-
+    fun chatRemainsReachableWithoutFloatingMascot() {
+        composeRule.onAllNodesWithTag("ai-floating-button").assertCountEquals(0)
         composeRule.onNodeWithContentDescription("Open editor drawer").performClick()
-        composeRule.onAllNodesWithText("AI Copilot & Assist").assertCountEquals(0)
         composeRule.onAllNodesWithTag("ai-floating-button").assertCountEquals(0)
         composeRule.onNodeWithContentDescription("Close drawer").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching { composeRule.onNodeWithTag("ai-floating-button").assertIsDisplayed() }.isSuccess
-        }
-
-        composeRule.onNodeWithTag("ai-floating-button").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            runCatching {
-                composeRule.onNodeWithContentDescription("Chat menu").assertIsDisplayed()
-            }.isSuccess
-        }
+        composeRule.onNodeWithTag("bottom-nav-editor").performClick()
+        composeRule.onNodeWithTag("home-continue").performScrollTo().performClick()
+        composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag("ai-chat-composer").assertIsDisplayed()}.isSuccess}
         composeRule.onAllNodesWithTag("ai-floating-button").assertCountEquals(0)
-        composeRule.onNodeWithContentDescription("Chat menu").performClick()
-        composeRule.onNodeWithText("Close AI chat").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching { composeRule.onNodeWithTag("ai-floating-button").assertIsDisplayed() }.isSuccess
-        }
     }
-
 }

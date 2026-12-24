@@ -4,7 +4,7 @@ import com.astracode.buildengine.BuildExecutionResult
 import org.junit.Assert.*
 import org.junit.Test
 
-class VerifiedAstraBotBadgeTest {
+class VerifiedOperationBadgeTest {
     @Test fun aSuccessfulExitNotThePrintedMessageTriggersTheBuildBadge() {
         val result = BuildExecutionResult("testDebug",0,false,false,10L,"Success",false)
         assertEquals(42L,buildAchievementTimestamp(result,42L))

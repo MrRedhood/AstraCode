@@ -33,7 +33,7 @@ class TimeMachineUiTest{
                 design.apply(design[DesignScreen.Editor].copy(zoom=110))
                 design.saveDraft(design[DesignScreen.Editor].copy(zoom=120))
                 val options=AstraWorkspaceSettings(prefs,workspace)
-                options.save(options.options.copy(miniEditorMascot=true,shareArchitectureMemory=true))
+                options.save(options.options.copy(compactMinimap=true,shareArchitectureMemory=true))
                 ProjectAiRuleMemory(context,workspace).save(ProjectAiRules("Layers","Format","Tests",listOf("Main.kt"),true))
                 records.save("checkpoint",mapOf("Main.kt" to "val checkpoint = 0"))
                 records.save("mission",mapOf("phase" to "TESTING"))
@@ -71,7 +71,7 @@ class TimeMachineUiTest{
                 assertEquals(110,restoredDesign[DesignScreen.Editor].zoom)
                 assertEquals(120,restoredDesign.draft(DesignScreen.Editor)?.zoom)
                 assertFalse(AstraWorkspaceSettings(prefs,targetId).options.shareArchitectureMemory)
-                assertTrue(AstraWorkspaceSettings(prefs,targetId).options.miniEditorMascot)
+                assertTrue(AstraWorkspaceSettings(prefs,targetId).options.compactMinimap)
                 val restoredRules=ProjectAiRuleMemory(context,targetId).read()
                 assertFalse(restoredRules.share);assertEquals(listOf("Main.kt"),restoredRules.protectedPaths)
                 AiConversationStore(context).use{store->

@@ -11,23 +11,18 @@ import java.io.InputStream
 /** Explicit presentation-only allowlist; no keys, endpoints, workspace paths, chats or permissions. */
 internal data class AstraPortableExperience(
     val appearance:WorkspaceAppearance,val experience:AstraExperiencePrefs,val workspace:AstraWorkspaceOptions,
-    val robot:BotExperiencePrefs,val designs:List<ScreenDesign>,val lowMode:Boolean,val editor:LocalEditorAppearance?=null
+    val designs:List<ScreenDesign>,val lowMode:Boolean,val editor:LocalEditorAppearance?=null
 ){
     init{
         require(designs.map{it.screen}.toSet()==DesignScreen.entries.toSet()&&designs.size==DesignScreen.entries.size)
         require(designs.all{design->design.labels.values.all{cleaned(it)==it}})
         require(!workspace.shareArchitectureMemory)
     }
-    fun encode():String=JSONObject().put("version",if(editor==null)1 else 2).put("appearance",JSONObject(appearance.encode())).put("experience",JSONObject(experience.encode()))
-        .put("workspace",JSONObject().put("tab",workspace.tabSpaces).put("minimap",workspace.compactMinimap).put("miniRobot",workspace.miniEditorMascot)
+    fun encode():String=JSONObject().put("version",if(editor==null)3 else 4).put("appearance",JSONObject(appearance.encode())).put("experience",JSONObject(experience.encode()))
+        .put("workspace",JSONObject().put("tab",workspace.tabSpaces).put("minimap",workspace.compactMinimap)
             .put("syntax",workspace.localSyntaxChecks).put("sort",workspace.explorerSort.name).put("dotfiles",workspace.explorerDotfiles)
             .put("terminalFont",workspace.terminalFont).put("scrollback",workspace.terminalScrollback).put("terminalKeys",workspace.terminalQuickKeys)
-            .put("tokens",workspace.chatTokens).put("comparisonLimit",workspace.parallelComparisonLimit).put("idle",workspace.idleGestures)
-            .put("accent",workspace.mascotAccent.name).put("accessory",workspace.mascotAccessory.name)
-            .put("idleSequence",idlePoseSequenceEncode(workspace.idleSequence)).put("terminalRobot",workspace.terminalMascot))
-        .put("robot",JSONObject().put("visible",robot.visible).put("animate",robot.animate).put("sleep",robot.sleep)
-            .put("randomIdle",robot.randomIdle).put("followTheme",robot.followTheme).put("sound",robot.sound).put("haptic",robot.haptic)
-            .put("adaptive",robot.adaptive).put("touchTracking",robot.touchTracking).put("personality",robot.personality.name))
+            .put("tokens",workspace.chatTokens).put("comparisonLimit",workspace.parallelComparisonLimit))
         .put("designs",JSONArray(designs.sortedBy{it.screen.ordinal}.map{JSONObject(it.encode())})).put("lowMode",lowMode)
         .apply{editor?.let{put("editor",JSONObject(PortableEditorAppearance.encode(it)))}}.toString(2)
     companion object{
@@ -35,36 +30,35 @@ internal data class AstraPortableExperience(
             require(raw.toByteArray().size in 1..65536&&ContractJson(raw,65536).parse() is Map<*,*>)
             val o=JSONObject(raw)
             val version=o.get("version") as? Int?:error("Invalid settings version")
-            require(version in 1..2)
-            val fields=setOf("version","appearance","experience","workspace","robot","designs","lowMode")
-            require(o.keys().asSequence().toSet()==if(version==2)fields+"editor" else fields)
+            require(version in 1..4)
+            val legacy=version in 1..2
+            val hasEditor=version==2 || version==4
+            val fields=setOf("version","appearance","experience","workspace","designs","lowMode")+(if(legacy)setOf("robot") else emptySet())
+            require(o.keys().asSequence().toSet()==if(hasEditor)fields+"editor" else fields)
             val w=o.getJSONObject("workspace")
-            require(w.keys().asSequence().toSet()==setOf("tab","minimap","miniRobot","syntax","sort","dotfiles","terminalFont","scrollback","terminalKeys","tokens","comparisonLimit","idle","accent","accessory","idleSequence","terminalRobot"))
-            val idle=idlePoseSequenceDecode(w.getString("idleSequence"))
-            require(idlePoseSequenceEncode(idle)==w.getString("idleSequence"))
+            val currentFields=setOf("tab","minimap","syntax","sort","dotfiles","terminalFont","scrollback","terminalKeys","tokens","comparisonLimit")
+            val retiredFields=setOf("miniRobot","idle","accent","accessory","idleSequence","terminalRobot")
+            require(w.keys().asSequence().toSet()==currentFields+(if(legacy)retiredFields else emptySet()))
+            if(legacy){
+                // Prior exports are accepted, but obsolete mascot fields cannot affect settings.
+                val old=o.getJSONObject("robot")
+                require(old.keys().asSequence().toSet()==setOf("visible","animate","sleep","randomIdle","followTheme","sound","haptic","adaptive","touchTracking","personality"))
+            }
             val options=AstraWorkspaceOptions(tabSpaces=w.get("tab") as Int,compactMinimap=w.get("minimap") as Boolean,
-                miniEditorMascot=w.get("miniRobot") as Boolean,localSyntaxChecks=w.get("syntax") as Boolean,
+                localSyntaxChecks=w.get("syntax") as Boolean,
                 explorerSort=FileOrder.valueOf(w.getString("sort")),explorerDotfiles=w.get("dotfiles") as Boolean,
                 terminalFont=w.get("terminalFont") as Int,terminalScrollback=w.get("scrollback") as Int,
                 terminalQuickKeys=w.get("terminalKeys") as Boolean,chatTokens=w.get("tokens") as Boolean,
-                parallelComparisonLimit=w.get("comparisonLimit") as Int,shareArchitectureMemory=false,idleGestures=w.get("idle") as Boolean,
-                mascotAccent=RobotAccent.valueOf(w.getString("accent")),mascotAccessory=RobotAccessory.valueOf(w.getString("accessory")),
-                idleSequence=idle,terminalMascot=w.get("terminalRobot") as Boolean)
+                parallelComparisonLimit=w.get("comparisonLimit") as Int,shareArchitectureMemory=false)
             require(options.tabSpaces in setOf(0,2,4,8)&&options.terminalFont in 10..24&&options.terminalScrollback in setOf(1000,3000,5000)&&options.parallelComparisonLimit in 1..3)
-            val b=o.getJSONObject("robot")
-            require(b.keys().asSequence().toSet()==setOf("visible","animate","sleep","randomIdle","followTheme","sound","haptic","adaptive","touchTracking","personality"))
-            val bot=BotExperiencePrefs(visible=b.get("visible") as Boolean,animate=b.get("animate") as Boolean,sleep=b.get("sleep") as Boolean,
-                randomIdle=b.get("randomIdle") as Boolean,followTheme=b.get("followTheme") as Boolean,sound=b.get("sound") as Boolean,
-                haptic=b.get("haptic") as Boolean,adaptive=b.get("adaptive") as Boolean,touchTracking=b.get("touchTracking") as Boolean,
-                personality=BotPersonality.valueOf(b.getString("personality")))
             val layouts=o.getJSONArray("designs");require(layouts.length()==DesignScreen.entries.size)
             val designs=(0 until layouts.length()).map{index->
                 val d=layouts.getJSONObject(index)
                 ScreenDesign.decode(d.toString(),DesignScreen.valueOf(d.getString("screen")))
             }
             return AstraPortableExperience(WorkspaceAppearance.decode(o.getJSONObject("appearance").toString().byteInputStream()),
-                AstraExperiencePrefs.decode(o.getJSONObject("experience").toString()),options,bot,designs,o.get("lowMode") as Boolean,
-                if(version==2)PortableEditorAppearance.decode(o.getJSONObject("editor").toString()) else null)
+                AstraExperiencePrefs.decode(o.getJSONObject("experience").toString()),options,designs,o.get("lowMode") as Boolean,
+                if(hasEditor)PortableEditorAppearance.decode(o.getJSONObject("editor").toString()) else null)
         }
     }
 }
@@ -76,7 +70,7 @@ internal fun readAstraPortableExperience(input:InputStream):AstraPortableExperie
 }
 internal fun captureAstraPortableExperience(context:Context,appearance:SharedPreferences,settings:AstraWorkspaceSettings,designs:AstraDesignStore)=
     AstraPortableExperience(WorkspaceAppearance.read(appearance),AstraExperienceStore.read(context),
-        settings.options.copy(shareArchitectureMemory=false),BotExperienceStore(BotExperienceStore.preferences(context)).read(),
+        settings.options.copy(shareArchitectureMemory=false),
         DesignScreen.entries.map{designs[it]},settings.pocketLowMode(),EditorAppearancePrefs.load(context))
 internal fun applyAstraPortableExperience(bundle:AstraPortableExperience,context:Context,appearance:SharedPreferences,
     settings:AstraWorkspaceSettings,designs:AstraDesignStore){
@@ -88,8 +82,6 @@ internal fun applyAstraPortableExperience(bundle:AstraPortableExperience,context
         AstraExperienceStore.save(context,x.experience)
         settings.save(x.workspace.copy(shareArchitectureMemory=settings.options.shareArchitectureMemory))
         settings.savePocketLowMode(x.lowMode)
-        val botStore=BotExperienceStore(BotExperienceStore.preferences(context))
-        botStore.save(x.robot.copy(showNotices=botStore.read().showNotices,swipeGestures=botStore.read().swipeGestures))
         x.editor?.let{EditorAppearancePrefs.save(context,it)}
         x.designs.forEach(designs::apply)
     }

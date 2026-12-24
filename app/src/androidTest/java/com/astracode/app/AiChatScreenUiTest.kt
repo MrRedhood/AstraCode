@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -51,46 +52,6 @@ class AiChatScreenUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun astraBotSuggestsAnOfflineReviewWithoutSendingOrEditing() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = context.getSharedPreferences("bot-suggest-fixture",Context.MODE_PRIVATE)
-        prefs.edit().clear().commit()
-        val store = AiConversationStore(context)
-        val assistant = WorkspaceAiAssistant(context)
-        try {
-            composeRule.setContent {
-                AstraCodeTheme {
-                    AiChatScreen("bot-suggest-project", assistant = assistant, conversationStore = store,
-                        preferences = prefs, access = ChatAccess("Main.kt","project",{ error("No tool should run") },{}))
-                }
-            }
-            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
-            composeRule.onNodeWithTag("astrabot-suggested-action").performClick()
-            composeRule.onNodeWithTag("ai-chat-composer")
-                .assertTextContains("Review the active file and suggest improvements. Do not make any edits.")
-            composeRule.onNodeWithText("What’s on your mind?").assertIsDisplayed()
-        } finally {
-            store.close()
-            prefs.edit().clear().commit()
-        }
-    }
-
-    @Test
-    fun astraBotActivityAnnouncesEachExpressionAndModel() {
-        val index=androidx.compose.runtime.mutableIntStateOf(0)
-        composeRule.setContent {
-            AstraCodeTheme {
-                LiveAction(Expression.entries[index.intValue],Motion.entries[index.intValue],"Writing code…","Sample model",null)
-            }
-        }
-        Expression.entries.forEachIndexed { i,expression ->
-            composeRule.runOnIdle { index.intValue=i }
-            composeRule.onNodeWithContentDescription("AstraBot, "+expression.name).assertIsDisplayed()
-            composeRule.onNodeWithText("AstraBot · Sample model").assertIsDisplayed()
-        }
-    }
-
-    @Test
     fun chatScreenShowsComposerModelPickerAndConversationDrawer() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preferences = context.getSharedPreferences("ai_chat_ui_test", Context.MODE_PRIVATE)
@@ -112,27 +73,14 @@ class AiChatScreenUiTest {
 
             composeRule.onNodeWithText("What’s on your mind?").assertIsDisplayed()
             composeRule.onAllNodesWithText("Prompts").assertCountEquals(0)
-            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
-            composeRule.onNodeWithText("AstraBot actions").assertIsDisplayed()
+            composeRule.onNodeWithTag("chat-actions").performClick()
+            composeRule.onNodeWithText("AI actions").assertIsDisplayed()
             composeRule.onNodeWithText("Review permissions").assertIsDisplayed()
             composeRule.onNodeWithText("Inspect chat context").performClick()
             composeRule.onNodeWithText("Send a message in this chat to inspect its context.").assertIsDisplayed()
             composeRule.onNodeWithText("Close").performClick()
-            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
-            composeRule.onNodeWithText("Customize AstraBot").performClick()
-            composeRule.onNodeWithText("AstraBot accent").assertIsDisplayed()
-            composeRule.onNodeWithText("Orchid").performClick()
-            assertEquals("Orchid", preferences.getString("chat-robot-accent-ui-test-workspace", null))
-            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
-            composeRule.onNodeWithText("Customize AstraBot").performScrollTo().performClick()
-            composeRule.onNodeWithTag("mascot-accessory-Bow").performScrollTo().performClick()
-            composeRule.onNodeWithTag("mascot-style-preview-Bow").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithTag("close-mascot-style").performClick()
-            composeRule.runOnIdle {
-                assertEquals(RobotAccessory.Bow,AstraWorkspaceSettings(preferences,"ui-test-workspace").options.mascotAccessory)
-            }
-
-            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
+            composeRule.onNodeWithTag("chat-actions").assertExists()
+            composeRule.onNodeWithTag("chat-actions").performClick()
             composeRule.onNodeWithText("Choose tools").performClick()
             composeRule.onNodeWithText("Web search").assertExists()
             composeRule.onNodeWithText("Save").performClick()
@@ -186,46 +134,6 @@ class AiChatScreenUiTest {
     }
 
     @Test
-    fun mascotStudioPreviewsPosesWithoutConfiguringAnyProvider() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val preferences = context.getSharedPreferences("mascot-studio-ui", Context.MODE_PRIVATE)
-        preferences.edit().clear().commit()
-        val store = AiConversationStore(context)
-        val assistant = WorkspaceAiAssistant(context)
-        try {
-            composeRule.setContent {
-                AstraCodeTheme {
-                    AiChatScreen(activeWorkspaceId = "mascot-studio-ui", preferences = preferences,
-                        assistant = assistant, conversationStore = store)
-                }
-            }
-            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
-            composeRule.onNodeWithText("Animation studio").performScrollTo().performClick()
-            composeRule.onNodeWithText("Preview only. No AI or tools run.").assertIsDisplayed()
-            composeRule.onNodeWithTag("mascot-pose-Glow").performClick()
-            composeRule.onNodeWithTag("mascot-preview").assertIsDisplayed()
-            composeRule.onNodeWithText("Idle sequence").performClick()
-            composeRule.onNodeWithTag("idle-sequence-clear").performClick()
-            composeRule.onNodeWithTag("idle-sequence-add").performClick()
-            composeRule.onNodeWithTag("idle-sequence-add-Yawn").performScrollTo().performClick()
-            composeRule.onNodeWithTag("idle-sequence-add").performClick()
-            composeRule.onNodeWithTag("idle-sequence-add-Wave").performScrollTo().performClick()
-            composeRule.onNodeWithTag("idle-sequence-up-1").performClick()
-            composeRule.onNodeWithTag("idle-sequence-duration-0").performClick()
-            composeRule.onNodeWithTag("apply-idle-sequence").performClick()
-            composeRule.runOnIdle {
-                assertEquals(listOf(IdlePoseBeat(MascotPose.Wave,4700),IdlePoseBeat(MascotPose.Yawn)),
-                    AstraWorkspaceSettings(preferences,"mascot-studio-ui").options.idleSequence)
-            }
-            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
-            composeRule.onNodeWithText("Animation studio").performScrollTo().performClick()
-            composeRule.onNodeWithText("Idle sequence").performClick()
-            composeRule.onNodeWithText("1. Wave").assertIsDisplayed()
-
-        } finally { store.close() }
-    }
-
-    @Test
     fun offlineDesignerAppliesAndUndoesActualChatMenuVisibility() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preferences = context.getSharedPreferences("design-chat-ui-test", Context.MODE_PRIVATE)
@@ -242,8 +150,8 @@ class AiChatScreenUiTest {
                 }
             }
             fun openDesigner() {
-                composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
-                composeRule.onNodeWithText("AstraBot UI Designer").performScrollTo().performClick()
+                composeRule.onNodeWithTag("chat-actions").performClick()
+                composeRule.onNodeWithText("UI Designer").performScrollTo().performClick()
                 composeRule.onNodeWithTag("design-screen-Explorer").performScrollTo().performClick()
                 composeRule.onNodeWithTag("design-drag-new_file").assertExists()
                 composeRule.onNodeWithTag("design-screen-Chat").performScrollTo().performClick()
@@ -289,8 +197,8 @@ class AiChatScreenUiTest {
                 AstraCodeTheme{AiChatScreen(activeWorkspaceId=workspace,preferences=preferences,designer=designs,
                     assistant=assistant,conversationStore=store,onDesignShortcut={clicked.set(it)})}
             }
-            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
-            composeRule.onNodeWithText("AstraBot UI Designer").performScrollTo().performClick()
+            composeRule.onNodeWithTag("chat-actions").performClick()
+            composeRule.onNodeWithText("UI Designer").performScrollTo().performClick()
             composeRule.onNodeWithTag("design-screen-Chat").performScrollTo().performClick()
             composeRule.onNodeWithTag("design-local-request").performScrollTo().performTextInput("add Project terminal to chat")
             composeRule.onNodeWithText("Preview request").performScrollTo().performClick()
@@ -393,7 +301,7 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("open-web-qwen").assertDoesNotExist()
             composeRule.onNodeWithTag("open-web-deepseek").assertDoesNotExist()
             composeRule.onNodeWithTag("manual-web-bridge").assertDoesNotExist()
-            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
+            composeRule.onNodeWithTag("chat-actions").performClick()
             composeRule.onNodeWithText("Manual Qwen / DeepSeek local tools").assertDoesNotExist()
         } finally {
             store.close()
@@ -892,27 +800,102 @@ class AiChatScreenUiTest {
     }
 
     @Test
-    fun fastTypingCatchesUpSmoothlyAndKeepsGraphemesWhole() {
-        val chars = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
-        chars.setText("a😀e\u0301b")
-        assertEquals(3, advanceReply(chars, 0, 2))
-        assertEquals(5, advanceReply(chars, 3, 1))
-        assertEquals(6, advanceReply(chars, 5, 10))
-        assertEquals(32, replyFrameBudget(10000, 2_000_000_000L))
-        for (hz in listOf(30, 60, 120)) {
-            chars.setText("a".repeat(1200))
-            var shown = 0
-            var frames = 0
-            while (shown < 1200 && frames < hz * 2) {
-                val budget = replyFrameBudget(1200 - shown, 1_000_000_000L / hz)
-                val end = advanceReply(chars, shown, budget)
-                assertTrue(end - shown in 1..32)
-                shown = end
-                frames++
+    fun delayedWireFramesAppearBeforeProviderFinishesAndChatRemainsResponsive() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val workspace = "actual-stream-fixture-"+java.util.UUID.randomUUID()
+        val prefs = context.getSharedPreferences(workspace, Context.MODE_PRIVATE)
+        prefs.edit().putString("chat_route","openai").putString("model_openai","fixture-model").commit()
+        val store=AiConversationStore(context)
+        val assistant=WorkspaceAiAssistant(context)
+        val release=java.util.concurrent.CountDownLatch(1)
+        val finish=java.util.concurrent.CountDownLatch(1)
+        val source=object:ChatReplySource {
+            override fun configured(provider:com.astracode.connectors.AiProvider)=true
+            override fun send(provider:com.astracode.connectors.AiProvider,model:String,baseUrl:String,history:String,
+                prompt:String,media:List<com.astracode.connectors.ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                check(!literalOnly)
+                check(!android.os.Looper.getMainLooper().isCurrentThread)
+                val accumulator=com.astracode.connectors.AiStreamAccumulator(provider)
+                fun event(value:String){
+                    val json=org.json.JSONObject().put("type","response.output_text.delta").put("delta",value)
+                    val frame="data: "+json.toString()+"\n\n"
+                    com.astracode.connectors.AiSseReader.read(frame.reader().buffered(),accumulator,onEvent)
+                }
+                event("First real chunk.")
+                check(release.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                event("\n\n"+"## Real code\n\n```kt\n"+"val sample = 123\n".repeat(400)+"```\n\nSecond real chunk.")
+                check(finish.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                event("\n\nFinal real chunk.")
+                return accumulator.result().text
             }
-            assertEquals(1200, shown)
-            assertTrue(frames <= hz * 3 / 2)
         }
+        try{
+            composeRule.setContent{AstraCodeTheme{AiChatScreen(workspace,initialPrompt="Stream fixture",
+                assistant=assistant,conversationStore=store,preferences=prefs,replySource=source)}}
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.waitUntil(10_000){
+                composeRule.onAllNodesWithText("First real chunk.",substring=true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Second real chunk.",substring=true).assertDoesNotExist()
+            composeRule.onNodeWithContentDescription("Stop response").assertIsEnabled()
+            release.countDown()
+            composeRule.waitUntil(10_000){
+                composeRule.onAllNodesWithText("Second real chunk.",substring=true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Final real chunk.",substring=true).assertDoesNotExist()
+            composeRule.onNodeWithContentDescription("Stop response").assertIsEnabled()
+            finish.countDown()
+            composeRule.waitUntil(10_000){store.listThreads(workspace).firstOrNull()?.let{thread->
+                store.loadMessages(thread.id).any{it.role==AiConversationRole.ASSISTANT &&
+                    it.content.startsWith("First real chunk.") && it.content.endsWith("Final real chunk.")}
+            }==true}
+        }finally{
+            release.countDown();finish.countDown()
+            store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+            store.close();prefs.edit().clear().commit()
+        }
+    }
+
+    @Test
+    fun standaloneGreetingUsesOnlyLiteralTextButDevelopmentRequestKeepsContext() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="literal-fixture-"+java.util.UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val thread=store.createThread(workspace,"Earlier project")
+        store.appendMessage(thread.id,AiConversationRole.USER,"Keep the Zephyr Android project.")
+        prefs.edit().putString("active_ai_thread_"+workspace,thread.id).putString("chat_route","openai")
+            .putString("model_openai","fixture-model").commit()
+        data class Captured(val history:String,val prompt:String,val literal:Boolean,val cache:String?)
+        val captured=java.util.concurrent.CopyOnWriteArrayList<Captured>()
+        val source=object:ChatReplySource {
+            override fun configured(provider:com.astracode.connectors.AiProvider)=true
+            override fun send(provider:com.astracode.connectors.AiProvider,model:String,baseUrl:String,history:String,
+                prompt:String,media:List<com.astracode.connectors.ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                captured+=Captured(history,prompt,literalOnly,cacheScope)
+                val text=if(literalOnly)"Hello there!" else "A development reply."
+                onEvent(AiStreamEvent.TextDelta(text));return text
+            }
+        }
+        try{
+            composeRule.setContent{AstraCodeTheme{AiChatScreen(workspace,assistant=WorkspaceAiAssistant(context),
+                conversationStore=store,preferences=prefs,replySource=source,
+                access=ChatAccess("Main.kt","project",{error("No tool was authorized by this response")},{}))}}
+            composeRule.waitUntil(10_000){composeRule.onAllNodesWithText("Keep the Zephyr Android project.").fetchSemanticsNodes().isNotEmpty()}
+            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("Hello!")
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.waitUntil(10_000){store.loadMessages(thread.id).any{it.content=="Hello there!"}}
+            composeRule.waitUntil(10_000){composeRule.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().isNotEmpty()}
+            assertEquals(Captured("","Hello!",true,null),captured.single())
+            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("Review the Zephyr Android source")
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.waitUntil(10_000){store.loadMessages(thread.id).any{it.content=="A development reply."}}
+            assertEquals(2,captured.size)
+            assertFalse(captured.last().literal)
+            assertTrue(captured.last().prompt.contains("Review the Zephyr Android source"))
+            assertTrue(captured.last().prompt.length>"Review the Zephyr Android source".length)
+            assertTrue(captured.last().history.contains("Zephyr"))
+        }finally{store.listThreads(workspace).forEach{store.deleteThread(it.id)};store.close();prefs.edit().clear().commit()}
     }
 
     @Test

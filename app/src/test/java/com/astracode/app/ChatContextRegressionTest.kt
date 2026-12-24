@@ -8,53 +8,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
-class AstraBotTest {
-    @Test fun activeAiOverridesUserActivityAndIdleNeverCelebrates() {
-        assertEquals(Expression.Blink, userBotExpression(null, UserBotActivity.Idle))
-        assertEquals(Expression.Scanning, userBotExpression(null, UserBotActivity.Browse))
-        assertEquals(Expression.Coding, userBotExpression(null, UserBotActivity.Edit))
-        assertEquals(Expression.Reading, userBotExpression(null, UserBotActivity.Chat))
-        assertEquals(Expression.Terminal, userBotExpression(Expression.Terminal, UserBotActivity.Edit))
-    }
-
-    @Test fun terminalBotUsesOnlyObservedExecutionAndKeepsIdleSafe(){
-        assertEquals(Expression.Blink,terminalBotExpression(false,false,UserBotActivity.Idle,null))
-        assertEquals(Expression.Terminal,terminalBotExpression(false,false,UserBotActivity.Terminal,null))
-        assertEquals(Expression.Scanning,userBotExpression(null,UserBotActivity.Search))
-        assertEquals(Expression.Waiting,terminalBotExpression(true,true,UserBotActivity.Terminal,TerminalBotOutcome.ExitOk))
-        assertEquals(Expression.Terminal,terminalBotExpression(false,true,UserBotActivity.Idle,TerminalBotOutcome.ExitOk))
-        assertEquals(Expression.Confused,terminalBotExpression(false,false,UserBotActivity.Idle,TerminalBotOutcome.ExitError))
-        assertEquals(Expression.Confused,terminalBotExpression(false,false,UserBotActivity.Idle,TerminalBotOutcome.Timeout))
-        assertEquals(Expression.Waving,terminalBotExpression(false,false,UserBotActivity.Idle,TerminalBotOutcome.ExitOk))
-        assertFalse(TerminalBotOutcome.entries.any{terminalBotExpression(false,false,UserBotActivity.Idle,it)==Expression.Happy})
-    }
-
-    @Test fun robotAccentFallsBackForMissingOrUnknownPreference() {
-        assertEquals(RobotAccent.Mint, RobotAccent.read(null))
-        assertEquals(RobotAccent.Mint, RobotAccent.read("unknown"))
-        assertEquals(RobotAccent.Orchid, RobotAccent.read("Orchid"))
-    }
-
-    @Test fun everyMotionOncePerRoundAndNeverBackToBack() {
-        val deck = MotionDeck(Random(42))
-        val draws = List(1500) { deck.draw() }
-        assertEquals(15,Motion.entries.size)
-        assertTrue(draws.zipWithNext().none { it.first == it.second })
-        draws.chunked(15).forEach { assertEquals(Motion.entries.toSet(),it.toSet()) }
-    }
-
-    @Test fun moodsFollowActualActivity() {
-        val cases = mapOf("Read skill" to Expression.Skill,"Running command · pwd" to Expression.Terminal,
-            "Run build" to Expression.Building,"Create file" to Expression.Coding,"Write file" to Expression.Coding,
-            "Thinking…" to Expression.Thinking,"Reading result" to Expression.Idea,"Read file" to Expression.Reading,
-            "Find dependencies" to Expression.Scanning,"Request failed" to Expression.Confused,
-            "Assigning task" to Expression.Team,"Response complete" to Expression.Thinking, "Provider says build complete" to Expression.Building)
-        cases.forEach { (status,face) -> assertEquals(status,face,expression(status,false,false,false)) }
-        assertEquals(Expression.Waiting,expression("Run command",true,true,true))
-        assertEquals(Expression.Speaking,expression("",true,false,false))
-        assertEquals(Expression.Coding,expression("",true,true,false))
-    }
-
+class ChatContextRegressionTest {
     private fun row(id:Int,body:String,thread:String="t") = AiConversationMessage(id.toLong(),thread,
         AiConversationRole.USER,body,null,null,id.toLong(),null,null)
 

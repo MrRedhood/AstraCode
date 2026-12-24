@@ -49,7 +49,6 @@ internal fun AppearanceSettings() {
     }
     SettingToggle("Shortcut row", current.keys) { current.copy(keys = it).write(prefs) }
     SettingToggle("Floating editor tools", current.tools) { current.copy(tools = it).write(prefs) }
-    SettingToggle("Floating chat button", current.assistant) { current.copy(assistant = it).write(prefs) }
     SectionHeading("Editor text")
     Text("Base font: ${current.fontSize} sp")
     Row(Modifier.horizontalScroll(rememberScrollState())) {

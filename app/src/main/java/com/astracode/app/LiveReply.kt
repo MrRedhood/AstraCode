@@ -5,10 +5,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.astracode.connectors.AiProvider
+import com.astracode.connectors.AiStreamEvent
+import com.astracode.connectors.ChatMedia
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.text.BreakIterator
-import java.util.Locale
 
 /** Close the incomplete inline span only for the preview. Preserve the provider's original text. */
 internal fun previewMarkdown(input: String): String {
@@ -45,92 +56,117 @@ internal fun previewMarkdown(input: String): String {
     return before + visible + stack.reversed().joinToString("")
 }
 
+/** Explicit request transport boundary; production uses WorkspaceAiAssistant, tests can
+ * deliver delayed wire events without credentials, external services or fabricated completions. */
+internal interface ChatReplySource {
+    fun configured(provider: AiProvider): Boolean
+    fun send(provider:AiProvider, model:String, baseUrl:String, history:String, prompt:String,
+        media:List<ChatMedia>, cacheScope:String?, literalOnly:Boolean, onEvent:(AiStreamEvent)->Unit):String
+}
+
+/** The real incoming text is delivered promptly; batch subsequent bursty events into at
+ * most one UI snapshot every 50 ms. Tool/usage/status events are forwarded unchanged.
+ * The first and final snapshots are immediate; a slow lone delta is never stranded. */
+internal suspend fun collectChatReply(
+    events:ReceiveChannel<AiStreamEvent>, onText:(String)->Unit, onEvent:(AiStreamEvent)->Unit,
+)=coroutineScope {
+    val received=StringBuilder()
+    var lastPublished=0
+    var pending:Job?=null
+    var count=0
+    fun publish(){
+        if(received.length!=lastPublished){
+            lastPublished=received.length
+            onText(received.toString())
+        }
+    }
+    for(event in events){
+        onEvent(event)
+        if(event is AiStreamEvent.TextDelta && event.text.isNotEmpty()){
+            received.append(event.text)
+            if(lastPublished==0)publish()
+            if(pending==null || pending?.isCompleted==true){
+                pending=launch{delay(50);publish()}
+            }
+        }
+        // Don't monopolize Main if the provider sends many tiny events in a burst.
+        if(++count%32==0)yield()
+    }
+    pending?.cancel()
+    publish()
+}
+
 internal class ReplyTyping {
     var raw by mutableStateOf("")
     var finalId by mutableStateOf<Long?>(null)
     var finalParsed by mutableStateOf(false)
     var blocks by mutableStateOf(emptyList<ResponseBlock>())
     var shown by mutableIntStateOf(0)
-    fun reset() { raw = ""; finalId = null; finalParsed = false; blocks = emptyList(); shown = 0 }
+    var generation by mutableIntStateOf(0)
+        private set
+    var limited by mutableStateOf(false)
+    fun reset() { generation++;raw = ""; finalId = null; finalParsed = false; blocks = emptyList(); shown = 0; limited=false }
 }
 
-// Scale with frame time, but never dump the backlog after a missed frame or resume.
-internal fun replyFrameBudget(pending: Int, elapsedNanos: Long): Int {
-    val perSecond = 600 + pending.coerceIn(0, 420) * 2
-    val elapsed = elapsedNanos.coerceIn(0L, 33_333_333L)
-    return ((elapsed * perSecond + 500_000_000L) / 1_000_000_000L).toInt().coerceIn(1, 32)
-}
-
-internal fun advanceReply(chars: BreakIterator, start: Int, count: Int): Int {
-    var end = chars.following(start)
-    if (end == BreakIterator.DONE) return start
-    repeat(count - 1) {
-        val next = chars.next()
-        if (next == BreakIterator.DONE) return end
-        end = next
-    }
-    return end
-}
+private data class ReplySnapshot(val raw:String,val id:Long?,val generation:Int)
+private const val LIVE_PREVIEW_LIMIT=48_000
 
 @Composable
 internal fun AnimateReply(typing: ReplyTyping) {
     LaunchedEffect(typing) {
-        snapshotFlow { typing.raw to typing.finalId }.collect { (raw, id) ->
-            if (raw.isBlank()) return@collect
-            val parsed = withContext(Dispatchers.Default) {
-                runCatching { responseBlocks(if (id == null) previewMarkdown(raw) else raw) }.getOrNull()
+        // A single background parser at a time, with snapshotFlow conflating arrivals.
+        // No per-character or per-frame full-response reconstruction on the UI thread.
+        snapshotFlow { ReplySnapshot(typing.raw,typing.finalId,typing.generation) }.collect { snapshot ->
+            if(snapshot.raw.isBlank())return@collect
+            val (parsed,limited)=withContext(Dispatchers.Default){
+                val source=if(snapshot.id==null)previewMarkdown(snapshot.raw) else ChatProtocol.visible(snapshot.raw,false)
+                val limit=snapshot.id==null && source.length>LIVE_PREVIEW_LIMIT
+                val blocks=if(limit){
+                    // Keep the active rendering bounded, but don't lose text or allow raw
+                    // tool framing to leak. The complete final reply is stored separately.
+                    val tail=source.takeLast(LIVE_PREVIEW_LIMIT).let{if(it.firstOrNull()?.isLowSurrogate()==true)it.drop(1) else it}
+                    tail.chunked(2048).map { ResponseBlock(AnnotatedString(it)) }
+                }else runCatching{responseBlocks(source)}.getOrElse{listOf(ResponseBlock(AnnotatedString(source)))}
+                blocks to limit
             }
-            if (typing.finalId == id && typing.raw.startsWith(raw) && parsed != null) {
-                typing.blocks = parsed
-                typing.finalParsed = id != null
+            if(typing.generation==snapshot.generation && typing.finalId==snapshot.id && typing.raw.startsWith(snapshot.raw)){
+                typing.blocks=parsed
+                typing.shown=parsed.sumOf{it.text.length}
+                typing.limited=limited
+                typing.finalParsed=snapshot.id!=null
             }
-        }
-    }
-    LaunchedEffect(typing) {
-        val chars = BreakIterator.getCharacterInstance(Locale.ROOT)
-        snapshotFlow { typing.blocks to typing.finalParsed }.collect {
-            var previousFrame = 0L
-            var rendered: List<ResponseBlock>? = null
-            var length = 0
-            while (typing.blocks.isNotEmpty()) {
-                val frame = withFrameNanos { it }
-                // Use the newest formatted text even when more tokens arrived during the wait.
-                val blocks = typing.blocks
-                if (blocks.isEmpty()) break
-                if (rendered !== blocks) {
-                    val text = blocks.joinToString("") { it.text.text }
-                    chars.setText(text)
-                    length = text.length
-                    rendered = blocks
-                }
-                val elapsed = if (previousFrame == 0L) 16_666_667L else frame - previousFrame
-                previousFrame = frame
-                val pending = length - typing.shown
-                if (pending > 0) {
-                    typing.shown = advanceReply(chars, typing.shown, replyFrameBudget(pending, elapsed))
-                }
-                if (typing.shown >= length) break
-            }
-            if (typing.finalParsed && typing.shown >= length) typing.reset()
         }
     }
 }
 
 @Composable
 internal fun TypedBody(typing: ReplyTyping, review: ((String) -> Unit)? = null) {
-    var remaining = typing.shown
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (block in typing.blocks) {
-            if (remaining <= 0) break
-            val take = minOf(remaining,block.text.length)
-            val visible = block.text.subSequence(0,take)
-            if (block.language != null && isPatchFence(block.language)) {
-                StreamingPatchCard(visible.text, streaming = typing.finalId == null)
-            } else if (block.language != null) CodeMessageCard(block.language,visible.text,
-                if (take == block.text.length && block.language.lowercase() in setOf("sh","bash","shell","zsh")) review else null)
-            else Text(visible,style = MaterialTheme.typography.bodyMedium)
-            remaining -= take
+    var remaining=typing.shown
+    val live=typing.finalId==null || !typing.finalParsed
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+        if(typing.limited)Text("Live preview · earlier text is included in the completed reply.",
+            style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
+        typing.blocks.forEachIndexed { index,block ->
+            if(remaining>0){
+                val take=minOf(remaining,block.text.length)
+                val visible=block.text.subSequence(0,take)
+                key(index,block.language,block.table){
+                    when{
+                        block.language!=null && isPatchFence(block.language) -> StreamingPatchCard(visible.text,streaming=live)
+                        block.language!=null && live -> {
+                            // Do not re-run syntax analysis on every partial token.
+                            Text(visible,modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
+                        }
+                        block.language!=null -> CodeMessageCard(block.language,visible.text,
+                            if(take==block.text.length && block.language.lowercase() in setOf("sh","bash","shell","zsh"))review else null)
+                        block.table -> Text(visible,modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            style=MaterialTheme.typography.bodyMedium)
+                        else -> Text(visible,style=MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                remaining-=take
+            }
         }
-        if (typing.finalId != null) TextButton({ typing.reset() }) { Text("Show full reply") }
     }
 }

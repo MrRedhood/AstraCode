@@ -37,6 +37,7 @@ internal fun ChatBar(
     history: () -> Unit, search: () -> Unit, inbox: () -> Unit, connection: () -> Unit,
     settings: () -> Unit, browser: () -> Unit, close: () -> Unit, providers: () -> Unit, models: () -> Unit,
     newChat: () -> Unit,
+    actions: () -> Unit = {},
     design: ScreenDesign = ScreenDesign(DesignScreen.Chat),
     onDesignShortcut:((String)->Unit)?=null,
 ) {
@@ -64,6 +65,8 @@ internal fun ChatBar(
         Box {
             IconButton({ more = true }) { Icon(Icons.Outlined.MoreVert, "Chat menu") }
             DropdownMenu(more, { more = false }) {
+                DropdownMenuItem({ Text("AI actions") }, { more = false; actions() }, enabled = enabled,
+                    modifier = Modifier.testTag("chat-menu-actions"))
                 design.visibleOrder.forEach { id ->
                     val action = when (id) {
                         "search" -> search

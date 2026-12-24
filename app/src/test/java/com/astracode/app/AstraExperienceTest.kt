@@ -29,11 +29,10 @@ class AstraExperienceTest{
         assertFalse(experienceDecorativeMotionAllowed(base,normal.copy(availableMiB=200),true))
         assertFalse(experienceDecorativeMotionAllowed(base.copy(focus=true),normal,true))
         assertFalse(experienceDecorativeMotionAllowed(base.copy(profile=ExperienceProfile.PERFORMANCE),normal,true))
-        val opts=AstraWorkspaceOptions(terminalScrollback=5000,parallelComparisonLimit=3,miniEditorMascot=true)
+        val opts=AstraWorkspaceOptions(terminalScrollback=5000,parallelComparisonLimit=3)
         val effective=effectiveExperienceOptions(opts,base.copy(profile=ExperienceProfile.BATTERY),false)
         assertEquals(1000,effective.terminalScrollback)
         assertEquals(1,effective.parallelComparisonLimit)
-        assertFalse(effective.miniEditorMascot)
         assertEquals(5000,opts.terminalScrollback)
         assertTrue(effectiveExperienceOptions(opts,base.copy(profile=ExperienceProfile.DEBUGGING),false).localSyntaxChecks)
     }
@@ -46,7 +45,7 @@ class AstraExperienceTest{
     @Test fun presentationBundleRoundTripsAndRejectsSensitiveOrInvalidFields(){
         val bundle=AstraPortableExperience(WorkspaceAppearance(),AstraExperiencePrefs(profile=ExperienceProfile.PERFORMANCE),
             AstraWorkspaceOptions(terminalFont=20,shareArchitectureMemory=false),
-            BotExperiencePrefs(personality=BotPersonality.Calm),DesignScreen.entries.map{ScreenDesign(it)},true)
+            DesignScreen.entries.map{ScreenDesign(it)},true)
         val encoded=bundle.encode()
         assertEquals(bundle,AstraPortableExperience.decode(encoded))
         assertFalse(encoded.contains("shareArchitectureMemory"))
@@ -57,4 +56,21 @@ class AstraExperienceTest{
         assertTrue(runCatching{AstraPortableExperience.decode(changed.toString())}.isFailure)
         assertTrue(runCatching{readAstraPortableExperience(ByteArray(65537).inputStream())}.isFailure)
     }
+    @Test fun oldAppearanceAndExperienceExportsRestoreNonRetiredPreferencesOnly(){
+        val bundle=AstraPortableExperience(WorkspaceAppearance(fontSize=19),AstraExperiencePrefs(),
+            AstraWorkspaceOptions(terminalFont=21),DesignScreen.entries.map{ScreenDesign(it)},false)
+        val legacy=JSONObject(bundle.encode()).put("version",1)
+        legacy.getJSONObject("appearance").put("version",1).put("assistant",true)
+        legacy.getJSONObject("workspace").put("miniRobot",true).put("idle",true).put("accent","Mint")
+            .put("accessory","None").put("idleSequence","legacy").put("terminalRobot",true)
+        legacy.put("robot",JSONObject().put("visible",true).put("animate",true).put("sleep",true)
+            .put("randomIdle",true).put("followTheme",true).put("sound",true).put("haptic",true)
+            .put("adaptive",true).put("touchTracking",true).put("personality","Playful"))
+        val migrated=AstraPortableExperience.decode(legacy.toString())
+        assertEquals(bundle,migrated)
+        val updated=JSONObject(migrated.encode())
+        assertFalse(updated.has("robot"));assertFalse(updated.getJSONObject("appearance").has("assistant"))
+        assertFalse(updated.getJSONObject("workspace").has("miniRobot"))
+    }
+
 }

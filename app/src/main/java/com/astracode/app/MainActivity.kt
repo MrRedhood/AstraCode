@@ -1357,7 +1357,6 @@ private fun FileManagementScreen(
     var lspDocumentPath by remember(storage) { mutableStateOf<String?>(null) }
     var lspDocumentVersion by remember(storage) { mutableStateOf(1) }
     var editorCaretTextIndex by remember(storage) { mutableStateOf(0) }
-    var botEditorActivity by remember(storage) { mutableStateOf(0) }
     var lspReferenceLocations by remember(storage) { mutableStateOf(emptyList<String>()) }
     var lspPeekReceipt by remember(storage){mutableStateOf<LocalDefinitionPeek?>(null)}
     var showLspReferencesDialog by remember(storage) { mutableStateOf(false) }
@@ -1509,7 +1508,6 @@ private fun FileManagementScreen(
     var buildMessage by remember(storage) { mutableStateOf<String?>(null) }
     var buildBusy by remember(storage) { mutableStateOf(false) }
     var buildVerifiedAt by remember(storage) { mutableStateOf<Long?>(null) }
-    var botBuildResult by remember(storage){mutableStateOf<BotBuildNotice?>(null)}
     var buildCancellation by remember(storage) { mutableStateOf<BuildCancellationToken?>(null) }
     var buildDiagnostics by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildDiagnostic>()) }
     var buildArtifacts by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildArtifact>()) }
@@ -1523,7 +1521,6 @@ private fun FileManagementScreen(
     var terminalOutput by remember(storage) { mutableStateOf("") }
     val terminalBlocks = remember(storage) { TerminalRecordBook() }
     var terminalBusy by remember(storage) { mutableStateOf(false) }
-    var terminalBotReceipt by remember(storage){mutableStateOf<TerminalBotReceipt?>(null)}
     var firstDirtyAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var lastEditedAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var autosaveRetryAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
@@ -2374,7 +2371,6 @@ private fun FileManagementScreen(
 
     fun executeBuildTasks() {
         if (buildBusy) return
-        botBuildResult=null
         if(com.astracode.connectors.AstraOfflineNetwork.enabled){
             buildMessage="AstraOffline: use Workbench → Builds → Pocket offline build engine. It never invokes the downloading Gradle wrapper."
             studioPage=StudioPage.WORKBENCH
@@ -2501,7 +2497,6 @@ private fun FileManagementScreen(
                 result.onSuccess { execution ->
                     buildVerifiedAt = buildAchievementTimestamp(execution,android.os.SystemClock.elapsedRealtime())
                     buildDiagnostics = BuildDiagnosticParser().parse(execution.output, workspace)
-                    botBuildResult=botBuildNotice(execution,buildDiagnostics.size,android.os.SystemClock.elapsedRealtime())
                     val outputDirectories = listOf(
                         File(workspace, "app/build/outputs"),
                         File(workspace, "build/outputs"),
@@ -2520,7 +2515,6 @@ private fun FileManagementScreen(
                             " · " + buildDiagnostics.size + " compiler diagnostic(s)."
                     }
                 }.onFailure { error ->
-                    botBuildResult=BotBuildNotice(BotBuildState.StartError,0,android.os.SystemClock.elapsedRealtime())
                     buildMessage = error.message ?: "The build could not be started."
                 }
             }
@@ -2531,13 +2525,11 @@ private fun FileManagementScreen(
 
     fun executeTerminalCommand() {
         val command = terminalCommand.trim()
-        terminalBotReceipt=null
         if (command.isBlank()) {
             terminalOutput = (terminalOutput + "\nEnter a command first.\n").takeLast(96 * 1024)
             return
         }
         val runner = terminalRunner.getOrElse { error ->
-            terminalBotReceipt=TerminalBotReceipt(TerminalBotOutcome.Unavailable,android.os.SystemClock.elapsedRealtime())
             terminalOutput = (terminalOutput + "\nTerminal unavailable: " +
                 (error.message ?: "no supported shell was found") + "\n").takeLast(96 * 1024)
             return
@@ -2565,12 +2557,10 @@ private fun FileManagementScreen(
                 (targetPath != rootPath && !targetPath.startsWith(rootPath + File.separator)) ||
                 !target.isDirectory
             ) {
-                terminalBotReceipt=TerminalBotReceipt(TerminalBotOutcome.DirectoryRejected,android.os.SystemClock.elapsedRealtime())
                 terminalOutput = (terminalOutput + "\ncd: directory is outside the terminal workspace or does not exist.\n")
                     .takeLast(96 * 1024)
             } else {
                 terminalWorkingDirectory = targetPath
-                terminalBotReceipt=TerminalBotReceipt(TerminalBotOutcome.DirectoryChanged,android.os.SystemClock.elapsedRealtime())
                 terminalOutput = (terminalOutput + "\n$ cd " +
                     (if (rawTarget.isBlank()) "~" else rawTarget) + "\n").takeLast(96 * 1024)
             }
@@ -2600,8 +2590,6 @@ private fun FileManagementScreen(
             }
             if (storage === requestedStorage) {
                 runCatching { result.getOrNull()?.let { terminalBlocks.add(localCommandBlock(it,recordThisTerminalBlock,terminalWorkspaceRoot)) } }
-                val observed=result.fold(onSuccess={value->if(value.timedOut)TerminalBotOutcome.Timeout else if(value.exitCode==0)TerminalBotOutcome.ExitOk else TerminalBotOutcome.ExitError},onFailure={TerminalBotOutcome.ExecutionError})
-                terminalBotReceipt=TerminalBotReceipt(observed,android.os.SystemClock.elapsedRealtime())
                 val output = result.fold(
                     onSuccess = { commandResult ->
                         buildString {
@@ -4876,14 +4864,10 @@ private fun FileManagementScreen(
                             comparisonWorkspace = activeWorkspaceId,
                             selectPrimary = { path -> openFile(path) },
                             editSecondary = { path, newText ->
-                                updateCurrentEditorText(path,newText,secondary = true).also { if (it) botEditorActivity++ }
+                                updateCurrentEditorText(path,newText,secondary = true)
                             },
                             saveSecondary = ::saveSplitEditor,
                             secondaryReadOnly = replacingOldestTab,
-                            miniMascot = if (uiOptions.miniEditorMascot && LocalAppearance.current.assistant) EditorMascotState(
-                                uiOptions, botEditorActivity to editorCaretTextIndex,
-                                workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy,if(development.gate.pending!=null)Expression.Waiting else development.operationSystem?.pose)
-                            ) else null,
                             explorer = { key(refreshKey) { renderTree(true) } }) {
                             key(panelKey) {
                             AstraScreenDesign(designStore[DesignScreen.Editor]) { EditorPanel(
@@ -4922,9 +4906,7 @@ private fun FileManagementScreen(
                                     } else {
                                         selectedDocument == null && openedFile == panelPath
                                     }
-                                    if (sameDocument) updateCurrentEditorText(panelPath, newText).also { changed ->
-                                        if (changed) botEditorActivity++
-                                    } else false
+                                    if (sameDocument) updateCurrentEditorText(panelPath, newText) else false
                                 },
                                 onTextEdit = { start, end, replacement ->
                                     val sameDocument = if (panelDocumentId != null) {
@@ -5425,44 +5407,6 @@ private fun FileManagementScreen(
         val display = androidx.compose.ui.platform.LocalConfiguration.current
         val hasEditorRail = openedFile != null && selectedDocument == null &&
             display.screenWidthDp >= 680 && display.screenHeightDp >= 560
-        val dockedMiniMascot = uiOptions.miniEditorMascot && when {
-            selectedDocument != null -> !standaloneDocumentLoading
-            openedFile != null -> activeEditorTab?.isLoading != true
-            else -> false
-        }
-        if (!experienceSettings.focus && !hasModalUi && !hasEditorRail && !dockedMiniMascot && LocalAppearance.current.assistant) {
-            FloatingAiAssistantButton(
-                homeMark = if (home) markBounds else null,
-                preferences = aiPreferences,
-                modifier = Modifier.fillMaxSize(),
-                activity = when {
-                    activeMainScreen == Screen.Search -> UserBotActivity.Search
-                    openedFile != null || selectedDocument != null -> UserBotActivity.Edit
-                    activeMainScreen == Screen.Files -> UserBotActivity.Browse
-                    else -> UserBotActivity.Idle
-                },
-                activityStamp = listOf(currentDirectory, expandedFolders, openedFile, editorCaretTextIndex, botEditorActivity),
-                idleGestures = uiOptions.idleGestures,
-                idleSequence = uiOptions.idleSequence,
-                accentColor = uiOptions.mascotAccent.color,
-                accessory = uiOptions.mascotAccessory,
-                activeAi = workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy,if(development.gate.pending!=null)Expression.Waiting else development.operationSystem?.pose),
-                actualPose=when{development.gate.pending!=null->MascotPose.Reviewing;!buildBusy&&!terminalBusy&&development.reconnectingRequests>0->MascotPose.Reconnecting;!buildBusy&&!terminalBusy&&development.job==null&&!aiBusy&&savingEditorPath!=null->MascotPose.Saving;else->null},
-                noticeRows=botNoticeRows(botBuildResult,buildBusy,terminalBotReceipt,terminalBusy,development.gate.pending!=null,buildDiagnostics),
-                onOpenNotice={notice->when(notice.target){
-                    BotNoticeTarget.Build->openAstraLink(AstraLink.BuildOutput)
-                    BotNoticeTarget.Terminal->openAstraLink(AstraLink.Terminal)
-                    BotNoticeTarget.Diagnostic->notice.diagnostic?.let(::openBuildProblem)
-                    BotNoticeTarget.Approval->Unit
-                }},
-                onOpenChat = { origin ->
-                    aiChatTransformOrigin = origin
-                    aiMessage = null
-                    showAiChat = true
-                },
-            )
-        }
-
         AnimatedVisibility(
             visible = showAiChat,
             modifier = Modifier.fillMaxSize().zIndex(10f),
@@ -7227,7 +7171,7 @@ private fun FileManagementScreen(
                         )
                     }
                     buildVerifiedAt?.let { at ->
-                        VerifiedAstraBotBadge("Gradle completed successfully",at,uiOptions)
+                        VerifiedOperationBadge("Gradle completed successfully")
                     }
                     BuildProblems(buildDiagnostics, ::openBuildProblem)
                     if (buildArtifacts.isNotEmpty()) {
@@ -7298,10 +7242,10 @@ private fun FileManagementScreen(
             }
             AstraScreenDesign(designStore[DesignScreen.Terminal]) { TerminalWindow(workspaceDisplayName, terminalWorkingDirectory,
                 terminalRunner.getOrNull()?.shellDescription ?: "unavailable", storage is FileManagementSystem,
-                terminalCommand, { terminalSource = null; terminalCommand = it;terminalBotReceipt=null },
-                terminalOutput, { terminalOutput = "";terminalBotReceipt=null;terminalBlocks.clear() }, terminalBusy, terminalSource != null,
+                terminalCommand, { terminalSource = null; terminalCommand = it },
+                terminalOutput, { terminalOutput = "";terminalBlocks.clear() }, terminalBusy, terminalSource != null,
                 ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
-                design = designStore[DesignScreen.Terminal], options = uiOptions,botReceipt=terminalBotReceipt,
+                design = designStore[DesignScreen.Terminal], options = uiOptions,
                 blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}},ptyRecords=if(storage is FileManagementSystem)development.records else null) }
         }
 

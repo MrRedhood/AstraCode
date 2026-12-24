@@ -83,7 +83,8 @@ internal fun missionHandoffs(state: MissionState): List<MissionHandoff> =
         }
     }
 
-internal data class MissionAgentActivity(val expression: Expression, val label: String)
+internal enum class MissionAgentStage { RunningWave, WaitingToResume, Other }
+internal data class MissionAgentActivity(val stage: MissionAgentStage, val label: String)
 
 internal fun missionAgentActivity(state: MissionState, live: Boolean): MissionAgentActivity? {
     if (state.assignmentGraph.isEmpty()) return null
@@ -95,25 +96,19 @@ internal fun missionAgentActivity(state: MissionState, live: Boolean): MissionAg
     }
     val inWave = state.phase == MissionPhase.IMPLEMENT && current > 0
     return when {
-        inWave && live -> MissionAgentActivity(Expression.Team, "$validated / $all proposals validated · current wave: $current")
-        inWave -> MissionAgentActivity(Expression.Waiting, "$validated / $all proposals validated · waiting to resume")
-        else -> MissionAgentActivity(Expression.Reading, "$validated / $all proposals validated · separate from build verification")
+        inWave && live -> MissionAgentActivity(MissionAgentStage.RunningWave, "$validated / $all proposals validated · current wave: $current")
+        inWave -> MissionAgentActivity(MissionAgentStage.WaitingToResume, "$validated / $all proposals validated · waiting to resume")
+        else -> MissionAgentActivity(MissionAgentStage.Other, "$validated / $all proposals validated · separate from build verification")
     }
 }
 
 @Composable
 internal fun MissionAssignmentGraphPanel(
-    state: MissionState, live: Boolean, workspaceUi: AstraWorkspaceOptions = AstraWorkspaceOptions(),
+    state: MissionState, live: Boolean,
 ) {
     if (state.assignmentGraph.isEmpty()) return
     missionAgentActivity(state, live)?.let { activity ->
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (LocalAppearance.current.assistant) AstraBot(
-                activity.expression, Modifier.size(35.dp), active = live && activity.expression == Expression.Team,
-                accentColor = workspaceUi.mascotAccent.color, announce = false,
-                accessory = workspaceUi.mascotAccessory,
-                taskProgress=RobotProgress(state.assignmentGraph.count{it.ordinal in state.validatedWorkers},state.assignmentGraph.size),
-            )
             Text(activity.label, style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -129,10 +124,6 @@ internal fun MissionAssignmentGraphPanel(
                 key(handoff.source.ordinal,handoff.target.ordinal) {
                     Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.testTag("mission-handoff-${handoff.source.ordinal}-${handoff.target.ordinal}")) {
-                        if (LocalAppearance.current.assistant) AstraBot(
-                            if (handoff.stage == MissionHandoffStage.Waiting) Expression.Waiting else Expression.Team,
-                            Modifier.size(29.dp),active = live && handoff.stage == MissionHandoffStage.Available,
-                            accentColor = workspaceUi.mascotAccent.color,announce = false,accessory = workspaceUi.mascotAccessory)
                         Column {
                             Text("#${handoff.source.ordinal + 1} ${handoff.source.role} → #${handoff.target.ordinal + 1} ${handoff.target.role}",style = MaterialTheme.typography.labelMedium)
                             if (ValueAnimator.areAnimatorsEnabled()&&LocalAstraMotionAllowed.current) AnimatedContent(handoff.stage,label = "Mission prerequisite handoff") {
@@ -156,16 +147,6 @@ internal fun MissionAssignmentGraphPanel(
         state.assignmentGraph.forEach { task ->
             val status=missionGraphStatus(task,state,live)
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                if(LocalAppearance.current.assistant && rememberBotExperience().visible) {
-                    val accent=RobotAccent.entries[Math.floorMod(task.ordinal,RobotAccent.entries.size)]
-                    val avatar=when(status){
-                        "Validated proposal"->Expression.Reading
-                        "Current wave"->Expression.Team
-                        else->Expression.Waiting
-                    }
-                    AstraBot(avatar,Modifier.size(30.dp),active=avatar==Expression.Team,
-                        accentColor=accent.color,announce=false)
-                }
                 Column {
                     Text("#" + (task.ordinal+1) + " · " + task.title,style = MaterialTheme.typography.labelLarge)
                     val dependencies = task.after.joinToString { "#$it" }.ifBlank { "none" }

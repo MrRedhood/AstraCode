@@ -42,13 +42,11 @@ class PocketResourceTest {
     }
 
     @Test fun lowProfileRetainsUserOptionsAndOnlyChangesEffectiveSettings(){
-        val original=AstraWorkspaceOptions(compactMinimap=true,miniEditorMascot=true,terminalScrollback=5000,parallelComparisonLimit=3,idleGestures=true,localSyntaxChecks=true)
+        val original=AstraWorkspaceOptions(compactMinimap=true,terminalScrollback=5000,parallelComparisonLimit=3,localSyntaxChecks=true)
         val reduced=pocketEffectiveUiOptions(original,true)
         assertFalse(reduced.compactMinimap)
-        assertFalse(reduced.miniEditorMascot)
         assertEquals(1000,reduced.terminalScrollback)
         assertEquals(1,reduced.parallelComparisonLimit)
-        assertFalse(reduced.idleGestures)
         assertTrue(reduced.localSyntaxChecks)
         assertEquals(5000,original.terminalScrollback)
         assertEquals(original,pocketEffectiveUiOptions(original,false))

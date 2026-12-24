@@ -218,16 +218,13 @@ internal fun ConsoleText(output: String, modifier: Modifier = Modifier) {
 internal fun TerminalWindow(workspace: String, directory: String, shell: String, privateWorkspace: Boolean,
     command: String, edit: (String) -> Unit, output: String, clear: () -> Unit,
     busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit, terminal: EmbeddedTerminal, interactive: Boolean,
-    design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions(),botReceipt:TerminalBotReceipt?=null,
+    design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions(),
     blocks:TerminalRecordBook?=null,openTerminalLink:((String,Int)->Unit)?=null,openTerminalLocal:((String)->Unit)?=null,ptyRecords:ProjectRecords?=null) {
     val shortcutContext=LocalContext.current
     var page by remember { mutableIntStateOf(if (interactive) 3 else 0) }
     var history by remember { mutableStateOf(emptyList<String>()) }
     var index by remember { mutableIntStateOf(0) }
     var help by remember { mutableStateOf(false) }
-    val botActivity=rememberUserBotActivity(if(page==0 && command.isNotBlank() || page==3 && terminal.activityStamp>0)UserBotActivity.Terminal else UserBotActivity.Idle,
-        Triple(page,if(page==0)command.hashCode() else 0,if(page==3)terminal.activityStamp else 0L))
-    val botOutcome=rememberTerminalBotOutcome(botReceipt)
     StudioWindow("Terminal","Run commands, build, and manage your project",Icons.Outlined.Terminal,close) {
         val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
         val availableTabs = design.visibleOrder
@@ -258,12 +255,8 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
         Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = (design.spacing.gap + 2).dp).glass()) {
             Row(Modifier.fillMaxWidth().background(Iris.copy(.08f)).padding(start = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                if(options.terminalMascot && LocalAppearance.current.assistant){
-                    val visibleOutcome=if(page==0)botOutcome else if(page==3 && terminal.failure!=null)TerminalBotOutcome.Unavailable else null
-                    val face=terminalBotExpression(reviewing && page==0,busy && page==0,botActivity,visibleOutcome)
-                    AstraBot(face,Modifier.size(40.dp).testTag("terminal-astrabot"),accentColor=options.mascotAccent.color,idle=options.idleGestures && face==Expression.Blink,idleSequence=options.idleSequence,accessory=options.mascotAccessory)
-                    if(visibleOutcome!=null && !busy && !reviewing)Text(visibleOutcome.label,Modifier.padding(horizontal=3.dp).widthIn(max=88.dp),style=MaterialTheme.typography.labelSmall,maxLines=2)
-                }else Text("●  ",color = if (busy) Lilac else Mint)
+                Text(if (reviewing && page==0) "Review · " else if (busy && page==0) "Running · " else "●  ",
+                    color = if (busy || reviewing) Lilac else Mint,style=MaterialTheme.typography.labelSmall)
                 Text(if (privateWorkspace) workspace else "Private terminal",Modifier.weight(1f),fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
                 IconButton({ help = !help }) { Icon(Icons.Outlined.Info,"Shell details") }

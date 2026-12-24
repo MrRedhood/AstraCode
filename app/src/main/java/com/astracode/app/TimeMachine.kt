@@ -39,8 +39,8 @@ private fun recordMap(raw:String):Map<String,String>{
     return obj.keys().asSequence().associateWith(obj::getString)
 }
 private val machineBenchKeys=setOf("rules","guard","compile","verify","output",ENV_PROFILE_KEY,ENV_ACTIVE_KEY)
-private val machineUiTypes=mapOf("tab" to "int","compact-minimap" to "bool","mini-editor-mascot" to "bool","terminal-mascot" to "bool","local-syntax" to "bool","sort" to "text","dotfiles" to "bool",
-    "font" to "int","scrollback" to "int","keys" to "bool","tokens" to "bool","comparison-limit" to "int","idle" to "bool","accessory" to "text","idle-sequence" to "text")
+private val machineUiTypes=mapOf("tab" to "int","compact-minimap" to "bool","local-syntax" to "bool","sort" to "text","dotfiles" to "bool",
+    "font" to "int","scrollback" to "int","keys" to "bool","tokens" to "bool","comparison-limit" to "int")
 private fun machineUi(context:Context,workspace:String):Map<String,String>{
     val prefs=context.getSharedPreferences("astracode_ai_preferences",Context.MODE_PRIVATE)
     val out=linkedMapOf<String,String>()
@@ -53,7 +53,6 @@ private fun machineUi(context:Context,workspace:String):Map<String,String>{
         require((type=="int"&&value is Int)||(type=="bool"&&value is Boolean)||(type=="text"&&value is String))
         out["ui:"+key]=value.toString().take(5000)
     }
-    prefs.getString("chat-robot-accent-$workspace",null)?.let{out["accent"]=RobotAccent.read(it).name}
     return out
 }
 private fun restoreMachineUi(context:Context,workspace:String,values:Map<String,String>){
@@ -68,13 +67,15 @@ private fun restoreMachineUi(context:Context,workspace:String,values:Map<String,
             }
             key.startsWith("ui:")->{
                 val suffix=key.removePrefix("ui:");val storageKey="astra-workspace-ui:$workspace:$suffix"
+                // Old snapshots may contain retired presentation-only robot fields. Ignore them.
+                if(suffix in setOf("mini-editor-mascot","terminal-mascot","idle","accessory","idle-sequence"))continue
                 when(requireNotNull(machineUiTypes[suffix])){
                     "int"->editor.putInt(storageKey,value.toInt())
                     "bool"->editor.putBoolean(storageKey,value.toBooleanStrict())
                     "text"->{require(value.length<=5000);editor.putString(storageKey,value)}
                 }
             }
-            key=="accent"->editor.putString("chat-robot-accent-$workspace",RobotAccent.read(value).name)
+            key=="accent"->Unit // legacy snapshot; never restore retired robot options
             else->error("Unexpected Time Machine UI setting.")
         }
     }
@@ -86,7 +87,7 @@ private fun clearMachineUi(context:Context,workspace:String){
     val editor=prefs.edit()
     for(screen in DesignScreen.entries)for(suffix in listOf("",":undo",":draft"))editor.remove("astra-design:$workspace:${screen.name}"+suffix)
     for(key in machineUiTypes.keys+"share-architecture")editor.remove("astra-workspace-ui:$workspace:$key")
-    editor.remove("chat-robot-accent-$workspace");editor.commit()
+    editor.commit()
 }
 internal suspend fun DevelopmentRun.captureTimeMachine(label:String):TimeMachineEntry{
     require(label.length in 1..80 && cleaned(label)==label && label.none(Char::isISOControl))

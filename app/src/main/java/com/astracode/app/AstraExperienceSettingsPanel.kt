@@ -41,7 +41,7 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
         Text("Distraction-free focus",Modifier.weight(1f))
         Switch(current.focus,{save(current.copy(focus=it))})
     }
-    Note("Focus hides optional floating controls/mini-robot and pauses decorative animation. Core navigation, errors and approval prompts remain reachable.")
+    Note("Focus hides optional presentation controls and pauses decorative animation. Core navigation, errors and approval prompts remain reachable.")
     Text("Motion policy",style=MaterialTheme.typography.bodySmall)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
         ExperienceMotion.entries.forEach{m->FilterChip(current.motion==m,{save(current.copy(motion=m))},{Text(m.label)})}
@@ -137,7 +137,7 @@ private fun PortableExperienceControls(workspace:AstraWorkspaceSettings,designs:
         }
     }
     SectionHeading("Portable experience settings")
-    Note("Transfer approved themes, configuration profiles, optional module visibility, editor/terminal presentation, robot settings and active native layouts. No API keys, account or provider identifiers, project source, chat history, workspace locations, inherited permissions, private signing keys or AstraOffline authorization.")
+    Note("Transfer approved themes, configuration profiles, optional module visibility, editor/terminal presentation and active native layouts. No API keys, account or provider identifiers, project source, chat history, workspace locations, inherited permissions, private signing keys or AstraOffline authorization.")
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
         TextButton({export.launch("astracode-experience.json")}){Text("Export experience settings")}
         TextButton({importer.launch(arrayOf("application/json","text/plain"))}){Text("Import experience settings")}
@@ -151,7 +151,6 @@ private fun PortableExperienceControls(workspace:AstraWorkspaceSettings,designs:
         AlertDialog(onDismissRequest={pending=null},title={Text("Apply reviewed experience preferences?")},
             text={Text(candidate.experience.profile.label+" · "+candidate.experience.motion.label+" · "+candidate.designs.size+" native layouts\n"+
                 "Reach controls "+candidate.experience.reach.label+" · touch haptics "+candidate.experience.touchHaptic+" · navigation icons "+candidate.experience.navigationIcons.label+"\n"+
-                "Robot visibility "+candidate.robot.visible+" · sound "+candidate.robot.sound+" · haptics "+candidate.robot.haptic+
                 "\n"+candidate.experience.disabled.size+" optional modules hidden/disabled. Existing privacy/permission settings stay unchanged. Previous presentation preferences saved for recovery.")},
             confirmButton={TextButton({
                 runCatching{applyAstraPortableExperience(candidate,context,appearance,workspace,designs)}

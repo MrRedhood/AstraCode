@@ -113,6 +113,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -122,6 +123,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -246,6 +249,7 @@ internal fun AiChatScreen(
     access: ChatAccess? = null,
     onClose: () -> Unit = {},
     onDesignShortcut:((String)->Unit)?=null,
+    replySource: ChatReplySource?=null,
 ) {
     val context = LocalContext.current
     val designs = designer ?: remember(preferences, activeWorkspaceId) { AstraDesignStore(preferences, activeWorkspaceId) }
@@ -338,11 +342,7 @@ internal fun AiChatScreen(
             offlineVoice.close()
         }
     }
-    var showBotActions by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
-    var showRobotColors by remember(activeWorkspaceId) { mutableStateOf(false) }
-    var showMascotStudio by remember(activeWorkspaceId) { mutableStateOf(false) }
-    val robotAccent = ui.mascotAccent
-    val robotAccessory = ui.mascotAccessory
+    var showChatActions by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var contextReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatContextReceipt?>(null) }
     var retainContextReceipt by remember(activeWorkspaceId) { mutableStateOf(false) }
@@ -376,11 +376,6 @@ internal fun AiChatScreen(
     }
     val disk = remember(activeWorkspaceId, preferences) { DraftRecovery(context, preferences, activeWorkspaceId) }
     val draft by drafts.text
-    // This value stays inside Compose. Typing is never recorded or sent as an activity signal.
-    val draftActivity = rememberUserBotActivity(
-        if (draft.isBlank()) UserBotActivity.Idle else UserBotActivity.Chat,
-        draft,
-    )
     val files = drafts.attachments[drafts.current].orEmpty()
     var confirmingFiles by remember(drafts.current) { mutableStateOf(false) }
     var pickingFor by remember { mutableStateOf<String?>(null) }
@@ -404,15 +399,6 @@ internal fun AiChatScreen(
     val typing = remember(activeWorkspaceId) { ReplyTyping() }
     AnimateReply(typing)
     var streamedText by remember { mutableStateOf("") }
-    var mascotTool by remember(activeWorkspaceId) { mutableStateOf<MascotToolSignal?>(null) }
-    var mascotProvider by remember(activeWorkspaceId) { mutableStateOf<Expression?>(null) }
-    LaunchedEffect(mascotTool) {
-        val completed = mascotTool as? MascotToolSignal.Finished ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(if (completed.succeeded) 450 else 1_200)
-        if (mascotTool == completed) mascotTool = null
-    }
-    val shuffle = remember { MotionDeck() }
-    var motion by remember { mutableStateOf(Motion.Orbit) }
     var activityStatus by remember { mutableStateOf("") }
     val liveActions = remember(activeWorkspaceId) { androidx.compose.runtime.mutableStateListOf<MessageActivity>() }
     var activityEvents by remember { mutableStateOf(emptyList<String>()) }
@@ -714,7 +700,7 @@ internal fun AiChatScreen(
         }
         val baseUrl = preferences.getString("base_url_" + provider.id, "").orEmpty()
         if (team.isEmpty() && local == null) {
-            if (!runCatching { assistant.isConfigured(provider) }.getOrDefault(false)) {
+            if (!runCatching { replySource?.configured(provider) ?: assistant.isConfigured(provider) }.getOrDefault(false)) {
                 showKeyDialog = true
                 return
             }
@@ -733,8 +719,10 @@ internal fun AiChatScreen(
             return
         }
         fileProblem(attached,selected,team.isNotEmpty())?.let { chatError = it; return }
+        val literalOnly = team.isEmpty() && local == null && !readOnly && attached.isEmpty() &&
+            com.astracode.connectors.isStandaloneLiteralPrompt(raw)
         val names = attached.joinToString("") { "\n📎 " + it.name }
-        val safePrompt = AiSecretRedactor.redact(requestPrompt + names).content
+        val safePrompt = if(literalOnly)raw else AiSecretRedactor.redact(requestPrompt + names).content
         val prepared = mutableListOf<com.astracode.connectors.ChatMedia>()
         val actualId = if (team.isEmpty()) selected.id else "team"
         val actualModel = if (team.isEmpty()) selected.modelLabel else team.joinToString { it.role }.take(200)
@@ -745,10 +733,7 @@ internal fun AiChatScreen(
         isSending = true
         chatError = null
         typing.reset(); streamedText = ""
-        mascotTool = null
-        mascotProvider = null
         activityStatus = "Preparing request…"
-        motion = shuffle.draw()
         activityEvents = emptyList()
         agentProgress = emptyList()
         usage = null
@@ -781,7 +766,7 @@ internal fun AiChatScreen(
                     }
                 }
             }
-            val (question,skillReferences) = withContext(Dispatchers.Default) {
+            val (question,skillReferences) = if(literalOnly) safePrompt to emptyList<String>() else withContext(Dispatchers.Default) {
                 val taskText = safePrompt + excerpts
                 val preparedSkills = prepareSkillContext(taskText,shelf?.skills.orEmpty())
                 (if (readOnly) planRequest(preparedSkills.text) else preparedSkills.text) to preparedSkills.references
@@ -813,6 +798,7 @@ internal fun AiChatScreen(
                 it.threadId == thread.id && it.role == AiConversationRole.USER && it.content == safePrompt
             }
             val cache = memory ?: ThreadMemory(thread.id)
+            val (contextLayers, continuation) = if(literalOnly) ChatContextLayers("","","","") to "" else {
             val projectDecisions = if (includeDecisions) withContext(Dispatchers.IO) {
                 runCatching { decisionMemory.list() }.getOrDefault(emptyList())
             } else emptyList()
@@ -830,7 +816,7 @@ internal fun AiChatScreen(
                 val archived = runCatching { conversationStore.olderUserExcerpts(workspaceId,thread.id) }.getOrDefault(emptyList())
                 (architecture+"\n"+twinContext).trim() to olderUserContext(archived)
             }
-            val (contextLayers, continuation) = withContext(Dispatchers.Default) {
+            withContext(Dispatchers.Default) {
                 cache.sync(transcript, retry?.id)
                 ChatContextLayers(
                     recent = cache.context(safePrompt),
@@ -839,7 +825,8 @@ internal fun AiChatScreen(
                     archived = olderChatContext,
                 ) to cache.context(safePrompt, followUp = true)
             }
-            val providerCacheEnabled=withContext(Dispatchers.IO){runCatching{ProjectRecords(context,workspaceId).read("workbench")["providerCacheShare"]=="on"}.getOrDefault(false)}
+            }
+            val providerCacheEnabled=!literalOnly && withContext(Dispatchers.IO){runCatching{ProjectRecords(context,workspaceId).read("workbench")["providerCacheShare"]=="on"}.getOrDefault(false)}
             val historyContext = contextLayers.wireText()
             val userMessage = retry ?: withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
@@ -889,27 +876,7 @@ internal fun AiChatScreen(
                     })
                 }
                 var firstCall = true
-                return toolTurn(task, tools, label, host, { title, body, action ->
-                    typing.reset(); streamedText = ""
-                    activityStatus = title
-                    gate.review(title, body, action)
-                }, { item ->
-                    host?.history?.invoke("Chat · "+item.kind.name+" · "+item.detail+" · "+if (item.succeeded) "done" else "failed")
-                    recordLive(item)
-                    activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
-                }, onMascotTool = { signal -> if (comparisonRole == null) mascotTool = signal },
-                    directives = (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),
-                    readOnlyReason = if (comparisonRole != null) "Comparison agents are limited to read-only tools." else null,
-                    recordPolicy = { event ->
-                        recordLive(event)
-                        activityEvents = (activityEvents + event.detail).takeLast(8)
-                        host?.history?.invoke("Chat policy · " + event.operationLabel + " · " + event.detail)
-                    },
-                    permissions = permissions, progress = { status ->
-                    typing.reset()
-                    streamedText = ""
-                    activityStatus = status
-                }) { prompt ->
+                val ask:suspend(String)->String = { prompt ->
                     if (!firstCall) includedFollowUp = true
                     val history = if (firstCall) historyContext else continuation
                     firstCall = false
@@ -933,41 +900,42 @@ internal fun AiChatScreen(
                             requireNotNull(comparisonRole),inputEstimate) { comparedUsage.add(it) }
                     } else kotlinx.coroutines.coroutineScope {
                         typing.reset(); streamedText = ""
-                        mascotProvider = null
                         val channel = Channel<AiStreamEvent>(64)
                         val collector = launch {
-                            for (event in channel) {
+                            // Real SSE deltas originate on IO. Batch only visual snapshots; never
+                            // simulate tokens, block the collector on a frame, or discard usage/tools.
+                            collectChatReply(channel, onText = { received ->
+                                streamedText = received
+                                typing.raw = received
+                            }, onEvent = { event ->
                                 trace.acceptAndRecord(event)?.let(::recordLive)
                                 when (event) {
-                                    is AiStreamEvent.TextDelta -> {
-                                    streamedText += event.text
-                                    typing.raw = streamedText
-                                }
-                                    is AiStreamEvent.Status -> activityStatus = event.message
+                                    is AiStreamEvent.TextDelta -> Unit
+                                    is AiStreamEvent.Status -> activityStatus = if(event.message.startsWith("Connecting to ",ignoreCase=true))"Preparing response…" else event.message
                                     is AiStreamEvent.ToolStarted -> {
-                                        mascotProvider = mascotForProviderTool(event.name) ?: Expression.Thinking
                                         activityStatus = "Using " + AiSecretRedactor.redact(event.name).content.take(60)
                                         activityEvents = (activityEvents + activityStatus).takeLast(8)
                                     }
-                                    is AiStreamEvent.ToolFinished -> {
-                                        mascotProvider = null
-                                        activityStatus = "Reading result"
-                                    }
+                                    is AiStreamEvent.ToolFinished -> activityStatus = "Reading result"
                                     is AiStreamEvent.Usage -> usage = usage?.plus(event.usage) ?: event.usage
                                 }
-                            }
+                            })
                         }
                         collector.invokeOnCompletion { channel.cancel() }
                         var reported: AiTokenUsage?=null
                         var returned=false
                         try {
                             withContext(Dispatchers.IO) {
-                                assistant.sendChatMessage(provider, model, baseUrl,
-                                    history, prompt, media = prepared,cacheScope=if(providerCacheEnabled)workspaceId else null) { event ->
+                                val callback: (AiStreamEvent) -> Unit = { event ->
                                     if(event is AiStreamEvent.Usage) reported=event.usage
                                     ensureActive()
-                                    channel.trySendBlocking(event)
+                                    channel.trySendBlocking(event).getOrThrow()
                                 }
+                                val cacheScope=if(providerCacheEnabled)workspaceId else null
+                                replySource?.send(destination.provider,destination.model,endpoint,history,prompt,prepared,cacheScope,literalOnly,callback)
+                                    ?: if(literalOnly)assistant.sendLiteralChatMessage(destination.provider,destination.model,endpoint,prompt,callback)
+                                    else assistant.sendChatMessage(destination.provider,destination.model,endpoint,
+                                        history,prompt,media=prepared,cacheScope=cacheScope,onEvent=callback)
                             }.also { returned=true }
                         } finally {
                             channel.close()
@@ -978,6 +946,28 @@ internal fun AiChatScreen(
                         }
                     }
                 }
+                if(literalOnly)return ask(task)
+                return toolTurn(task, tools, label, host, { title, body, action ->
+                    typing.reset(); streamedText = ""
+                    activityStatus = title
+                    gate.review(title, body, action)
+                }, { item ->
+                    host?.history?.invoke("Chat · "+item.kind.name+" · "+item.detail+" · "+if (item.succeeded) "done" else "failed")
+                    recordLive(item)
+                    activityEvents = (activityEvents + if (item.kind == ActivityKind.COMMAND) item.detail else item.kind.label).takeLast(8)
+                },
+                    directives = (destination.cli == null && destination.provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)),
+                    readOnlyReason = if (comparisonRole != null) "Comparison agents are limited to read-only tools." else null,
+                    recordPolicy = { event ->
+                        recordLive(event)
+                        activityEvents = (activityEvents + event.detail).takeLast(8)
+                        host?.history?.invoke("Chat policy · " + event.operationLabel + " · " + event.detail)
+                    },
+                    permissions = permissions, progress = { status ->
+                    typing.reset()
+                    streamedText = ""
+                    activityStatus = status
+                }, ask=ask)
             }
             val teamReplies = mutableMapOf<ChatAgent,String>()
             val comparison = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
@@ -1170,6 +1160,7 @@ internal fun AiChatScreen(
                     connection = { showKeyDialog = true }, settings = { showPermissions = true }, browser = { context.openBrowser() }, close = onClose,
                     providers = { showProviders = true }, models = { showModelSheet = true },
                     newChat = ::createNewConversation,
+                    actions = { showChatActions = true },
                     design = design,
                     onDesignShortcut=onDesignShortcut,
                 )
@@ -1184,11 +1175,8 @@ internal fun AiChatScreen(
                     item(key="chat-welcome") {
                         Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if(rememberBotExperience().visible) {
-                            AstraBot(userBotExpression(null, draftActivity), Modifier.size(92.dp).testTag("astrabot-quick-actions")
-                                 .clickable(enabled = !opening, onClickLabel = "Open AstraBot actions") { showBotActions = true }, accentColor = robotAccent.color, idle = ui.idleGestures, idleSequence = ui.idleSequence, accessory = robotAccessory)
-                            } else TextButton(onClick={showBotActions=true},enabled=!opening,
-                                modifier=Modifier.testTag("astrabot-quick-actions")){Text("AI actions")}
+                            TextButton(onClick={showChatActions=true},enabled=!opening,
+                                modifier=Modifier.testTag("chat-actions")) { Text("Open chat controls") }
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
                         }
                     }
@@ -1197,12 +1185,6 @@ internal fun AiChatScreen(
                     ChatMessageItem(
                         message = message,
                         latest = !isSending && message.id == messages.lastOrNull()?.id,
-                        onBotActions = { if (!opening && !isSending) showBotActions = true },
-                        robotAccent = robotAccent.color,
-                        robotAccessory = robotAccessory,
-                        idleSequence = ui.idleSequence,
-                        userActivity = draftActivity,
-                        idleGestures = ui.idleGestures,
                         showTokens = ui.chatTokens,
                         openFile = access?.openFile?.takeUnless { isSending || opening },
                         typing = typing.takeIf { it.finalId == message.id },
@@ -1308,13 +1290,27 @@ internal fun AiChatScreen(
                     streaming -> "Replying…"
                     else -> activityStatus.ifBlank { "Thinking…" }
                 }
-                LaunchedEffect(status) {
-                    if (status != "Preparing request…") motion = shuffle.draw()
+                val preparingOnly=!streaming && !compare && gate.pending==null &&
+                    status in setOf("Preparing request…","Preparing response…","Thinking…")
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp).testTag("streaming-status"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if(preparingOnly && allowDecorativeMotion){
+                        Box(Modifier.weight(1f),contentAlignment=Alignment.CenterStart){
+                            CircularProgressIndicator(Modifier.size(18.dp).semantics{contentDescription="Preparing response"},strokeWidth=2.dp)
+                        }
+                    }else{
+                        if (allowDecorativeMotion && gate.pending == null) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Text(if(preparingOnly)"Preparing response" else status,style=MaterialTheme.typography.labelMedium,modifier=Modifier.weight(1f))
+                        if(!preparingOnly)Text(if (compare) "Team" else route.modelLabel,style=MaterialTheme.typography.labelSmall,
+                            maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
                 }
-                LiveAction(activeChatMascot(mascotTool,mascotProvider,awaitingApproval = gate.pending != null,
-                    comparing = agentProgress.isNotEmpty(),draftingCode = code,speaking = streaming && !drafting),
-                    motion,status,if (compare) "Team" else route.modelLabel,liveActions.lastOrNull { it.kind != ActivityKind.SUMMARY }, robotAccent.color, robotAccessory)
-                if (agentProgress.isNotEmpty()) AstraBotTeamStrip(agentProgress,robotAccent.color,robotAccessory)
+                if (agentProgress.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),
+                        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        agentProgress.forEach { progress -> Text(progress.wireLine(), style=MaterialTheme.typography.bodySmall) }
+                    }
+                }
             }
 
             if (voiceConversation) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),verticalAlignment = Alignment.CenterVertically) {
@@ -1331,7 +1327,6 @@ internal fun AiChatScreen(
                 Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (activityStatus == "Request failed") AstraBot(Expression.Confused,Modifier.size(40.dp),accessory = robotAccessory)
                         Column(Modifier.weight(1f).heightIn(max = 130.dp)
                             .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(10.dp)) {
                             Text(message, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
@@ -1536,73 +1531,39 @@ internal fun AiChatScreen(
         }
         ComparisonReviewDialog(visibleComparison.replies,testPair=pairAction) { showComparisonReview=false }
     }
-    if (showBotActions) AlertDialog(
-        onDismissRequest = { showBotActions = false },
-        title = { Text("AstraBot actions") },
+    if (showChatActions) AlertDialog(
+        onDismissRequest = { showChatActions = false },
+        title = { Text("AI actions") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                AstraBot(Expression.Waving, Modifier.size(49.dp), accentColor = robotAccent.color,
-                    pose = MascotPose.TapWake, announce = false, accessory = robotAccessory)
-                BotSuggestionPanel(suggestAstraBotAction(
-                    busy = isSending || opening || gate.pending != null,
-                    lastToolFailed = messages.lastOrNull { it.role == AiConversationRole.ASSISTANT }
-                        ?.activity?.lastOrNull { it.kind != ActivityKind.SUMMARY }?.succeeded == false,
-                    fileOpen = !access?.editor.isNullOrBlank(),
-                    draftEmpty = draft.isBlank(),
-                    inProject = !access?.directory.isNullOrBlank(),
-                )) { next ->
-                    showBotActions = false
-                    when (next) {
-                        BotSuggestion.ReviewFailedAction -> lookup = true
-                        BotSuggestion.DraftFileReview -> if (draft.isBlank() && !isSending && !opening)
-                            updateDraft("Review the active file and suggest improvements. Do not make any edits.")
-                        BotSuggestion.OpenProjectTasks -> showWorkspaceTasks = true
-                    }
-                }
-                val botSettings=rememberBotExperience()
-                if(botSettings.showNotices){
-                    Text(botContextTip(UserBotActivity.Chat),style=MaterialTheme.typography.bodySmall)
-                    BotTutorialPanel{step->
-                        showBotActions=false
-                        when(step){
-                            BotTutorialStep.Permissions->showPermissions=true
-                            BotTutorialStep.Tasks->showWorkspaceTasks=true
-                            BotTutorialStep.Checkpoint->showArchitectureMemory=true
-                            BotTutorialStep.Designer->showDesigner=true
-                            BotTutorialStep.Studio->showMascotStudio=true
-                        }
-                    }
-                }
                 Note("Voice conversation uses your Android recognizer for an editable draft; the installed offline voice reads new completed replies aloud only while visible. Dictation provider may use internet; Send remains explicit.")
                 TextButton(onClick = {
-                    showBotActions = false
+                    showChatActions = false
                     queuedVoice = null
                     voiceConversation = !voiceConversation
                     voiceConversationThread = currentThread?.id
                     if (!voiceConversation) offlineVoice.stop()
                 },enabled = !isSending && !opening) { Text(if (voiceConversation) "End voice conversation" else "Start voice conversation") }
-                TextButton(onClick = { showBotActions = false; showTools = true }) { Text("Choose tools") }
-                TextButton(onClick = { showBotActions = false; showPermissions = true }) { Text("Review permissions") }
-                TextButton(onClick = { showBotActions = false; showModelSheet = true }) { Text("Choose a model") }
-                TextButton(onClick = { showBotActions = false; showContextInspector = true }) { Text("Inspect chat context") }
-                if (visibleComparison != null) TextButton(onClick = { showBotActions = false; showComparisonReview = true }) {
+                TextButton(onClick = { showChatActions = false; showTools = true }) { Text("Choose tools") }
+                TextButton(onClick = { showChatActions = false; showPermissions = true }) { Text("Review permissions") }
+                TextButton(onClick = { showChatActions = false; showModelSheet = true }) { Text("Choose a model") }
+                TextButton(onClick = { showChatActions = false; showContextInspector = true }) { Text("Inspect chat context") }
+                if (visibleComparison != null) TextButton(onClick = { showChatActions = false; showComparisonReview = true }) {
                     Text("Review model comparison")
                 }
-                TextButton(onClick = { showBotActions = false; showRobotColors = true }) { Text("Customize AstraBot") }
-                TextButton(onClick = { showBotActions = false; showMascotStudio = true }) { Text("Animation studio") }
-                TextButton(onClick = { showBotActions = false; showDesigner = true }) { Text("AstraBot UI Designer") }
-                TextButton(onClick = { showBotActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
-                TextButton(onClick = { showBotActions = false; showProjectDecisions = true }) { Text("Project decisions") }
-                TextButton(onClick = { showBotActions = false; showProjectCorrections = true }) { Text("Saved AI corrections") }
-                TextButton(onClick = { showBotActions = false; showAiRules = true }) { Text("Project AI rules") }
-                TextButton(onClick = { showBotActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
-                TextButton(onClick = { showBotActions = false; showOlderChatMemory = true }) { Text("Older chat memory") }
-                if (access?.pairedCheckpoints != null) TextButton(onClick = { showBotActions = false; showPairedCheckpoints = true }) {
+                TextButton(onClick = { showChatActions = false; showDesigner = true }) { Text("UI Designer") }
+                TextButton(onClick = { showChatActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
+                TextButton(onClick = { showChatActions = false; showProjectDecisions = true }) { Text("Project decisions") }
+                TextButton(onClick = { showChatActions = false; showProjectCorrections = true }) { Text("Saved AI corrections") }
+                TextButton(onClick = { showChatActions = false; showAiRules = true }) { Text("Project AI rules") }
+                TextButton(onClick = { showChatActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
+                TextButton(onClick = { showChatActions = false; showOlderChatMemory = true }) { Text("Older chat memory") }
+                if (access?.pairedCheckpoints != null) TextButton(onClick = { showChatActions = false; showPairedCheckpoints = true }) {
                     Text("Chat and source checkpoint")
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { showBotActions = false }) { Text("Close") } },
+        confirmButton = { TextButton(onClick = { showChatActions = false }) { Text("Close") } },
     )
 
     if (showPairedCheckpoints) access?.pairedCheckpoints?.let { checkpoints ->
@@ -1644,35 +1605,6 @@ internal fun AiChatScreen(
                 newlySavedTask=null
             }
         },
-    )
-
-    if (showMascotStudio) MascotStudio(robotAccent.color,ui.idleSequence,robotAccessory,
-        save = { sequence -> settings.save(settings.options.copy(idleSequence = sequence)) }) { showMascotStudio = false }
-
-    if (showRobotColors) AlertDialog(
-        onDismissRequest = { showRobotColors = false },
-        title = { Text("AstraBot accent") },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AstraBot(Expression.Blink, Modifier.size(54.dp).testTag("mascot-style-preview-" + robotAccessory.name),
-                    accentColor = robotAccent.color,accessory = robotAccessory)
-                RobotAccent.entries.forEach { option ->
-                    TextButton(onClick = {
-                        settings.save(settings.options.copy(mascotAccent = option))
-                        showRobotColors = false
-                    }) { Text(option.label + if (robotAccent == option) " (selected)" else "") }
-                }
-                Text("Accessories",style = MaterialTheme.typography.labelLarge)
-                RobotAccessory.entries.forEach { option ->
-                    TextButton(onClick = { settings.save(settings.options.copy(mascotAccessory = option)) },
-                        modifier = Modifier.testTag("mascot-accessory-" + option.name)) {
-                        Text(option.label + if (robotAccessory == option) " (selected)" else "")
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { showRobotColors = false },
-            modifier = Modifier.testTag("close-mascot-style")) { Text("Close") } },
     )
 
     if (showContextInspector) {
@@ -2030,12 +1962,6 @@ private fun ChatMessageItem(
     openFile: ((String) -> Unit)?,
     typing: ReplyTyping?,
     providerName: String,
-    onBotActions: () -> Unit,
-    robotAccent: Color,
-    robotAccessory: RobotAccessory,
-    idleSequence: List<IdlePoseBeat>,
-    userActivity: UserBotActivity,
-    idleGestures: Boolean,
     showTokens: Boolean,
     onCopy: () -> Unit,
     onShare: () -> Unit,
@@ -2069,30 +1995,8 @@ private fun ChatMessageItem(
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                var showOutcome by remember(message.id, latest) { mutableStateOf(latest) }
-                LaunchedEffect(message.id, latest, typing != null) {
-                    if (latest && typing == null) {
-                        kotlinx.coroutines.delay(2_400)
-                        showOutcome = false
-                    }
-                }
-                val face = when {
-                    typing != null -> Expression.Speaking
-                    latest && userActivity != UserBotActivity.Idle -> userBotExpression(null, userActivity)
-                    !showOutcome -> Expression.Blink
-                    message.activity.any { !it.succeeded } || message.content.startsWith("Response interrupted") ||
-                        message.content.startsWith("**Action not run**") -> Expression.Confused
-                    hasVerifiedMascotOutcome(message.activity) -> Expression.Happy
-                    else -> Expression.Blink
-                }
-                if(rememberBotExperience().visible) {
-                AstraBot(face, Modifier.size(41.dp).clickable(onClickLabel = "Open AstraBot actions", onClick = onBotActions),
-                    active = latest, accentColor = robotAccent, idle = latest && idleGestures,
-                    accessory = robotAccessory, idleSequence = idleSequence,
-                    pose = if (face == Expression.Happy) verifiedCelebration(true, message.id.toInt()) else null)
-                } else TextButton(onClick=onBotActions,modifier=Modifier.testTag("astrabot-message-actions")){Text("AI")}
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("AstraBot", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text("Assistant", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 message.durationMillis?.let {
@@ -2130,22 +2034,27 @@ private fun ChatMessageItem(
 internal fun CodeMessageCard(language: String, code: String, review: ((String) -> Unit)? = null) {
     val clipboard = LocalClipboardManager.current
     var expanded by remember(code) { mutableStateOf(false) }
-    val colored = remember(language, code) {
-        val extension = when (language.lowercase()) {
-            "kotlin" -> "kt"
-            "python" -> "py"
-            "javascript" -> "js"
-            "typescript" -> "ts"
-            "shell","bash" -> "sh"
-            else -> language.lowercase()
-        }
-        androidx.compose.ui.text.buildAnnotatedString {
-            append(code)
-            if (code.length <= 24000) findSyntaxHighlightSpans(code, "sample.$extension").forEach {
-                addStyle(it.style, it.start, it.end)
+    val parsed by produceState<Pair<Pair<String,String>,AnnotatedString>?>(null,language,code) {
+        val target=language to code
+        value=withContext(Dispatchers.Default) {
+            val extension = when (language.lowercase()) {
+                "kotlin" -> "kt"
+                "python" -> "py"
+                "javascript" -> "js"
+                "typescript" -> "ts"
+                "shell","bash" -> "sh"
+                else -> language.lowercase()
+            }
+            target to androidx.compose.ui.text.buildAnnotatedString {
+                append(code)
+                if (code.length <= 24000) runCatching { findSyntaxHighlightSpans(code, "sample.$extension") }
+                    .getOrDefault(emptyList()).forEach {
+                        addStyle(it.style, it.start, it.end)
+                    }
             }
         }
     }
+    val colored=parsed?.takeIf { it.first==(language to code) }?.second ?: remember(code) { AnnotatedString(code) }
     @Composable fun panel(full: Boolean) {
         Column(Modifier.fillMaxWidth().chatPane(9)) {
             Row(Modifier.fillMaxWidth().background(Color(0xFF242039)).padding(horizontal = 8.dp),

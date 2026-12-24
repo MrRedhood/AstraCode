@@ -38,7 +38,6 @@ internal fun EditorFrame(
     shellLog: String, buildLog: String, diagnostics: List<BuildDiagnostic>,
     openIssue: (BuildDiagnostic) -> Unit, go: (Destination) -> Unit,
     jump: (Int) -> Unit, sourceTools: () -> Unit, compactMinimap: Boolean = false,
-    miniMascot: EditorMascotState? = null,
     localSyntaxChecks: Boolean = false,
     comparisonTabs: List<EditorTab> = emptyList(),
     comparisonWorkspace: String = "",
@@ -64,9 +63,6 @@ internal fun EditorFrame(
         }.getOrElse{it.message?:"Could not save workspace layout"}
     }
     var referencePath by remember(comparisonWorkspace) { mutableStateOf<String?>(null) }
-    var editorBounds by remember(path){mutableStateOf<Rect?>(null)}
-    var lastEditorTouch by remember(path){mutableStateOf<Offset?>(null)}
-    val currentBounds by rememberUpdatedState(editorBounds)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 680.dp && !standalone
         val room = maxHeight >= 460.dp
@@ -97,22 +93,7 @@ internal fun EditorFrame(
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (wide && showTree && !layout.treeRight) Box(Modifier.width(treeWidth).fillMaxHeight()) { explorer() }
                     Row(Modifier.weight(1f).fillMaxHeight().glass(radius = 11)) {
-                        Box(Modifier.weight(1f).onGloballyPositioned { coords ->
-    val next=coords.boundsInRoot()
-    if(editorBounds!=next){editorBounds=next;lastEditorTouch=null}
-}.pointerInput(path) {
-    awaitPointerEventScope{
-        while(true){
-            val event=awaitPointerEvent(PointerEventPass.Initial)
-            val touch=event.changes.firstOrNull{it.pressed}
-            val bounds=currentBounds
-            if(touch!=null&&bounds!=null){
-                val p=bounds.topLeft+touch.position
-                if(bounds.contains(p))lastEditorTouch=p
-            }
-        }
-    }
-}){editor()}
+                        Box(Modifier.weight(1f)){editor()}
                         if (showMinimap && text.length in 1..160_000) CodeMap(text,caret,jump)
                     }
                     if (wide && showTree && layout.treeRight) Box(Modifier.width(treeWidth).fillMaxHeight()) { explorer() }
@@ -174,11 +155,6 @@ internal fun EditorFrame(
                     }
                 }
                 if (localSyntaxChecks) LocalEditorIssueSummary(path,text,jump)
-                if (miniMascot != null && (!wide || text.length > 160_000)) {
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End) {
-                        EditorMiniAstraBot(miniMascot,gazeTargetInRoot=lastEditorTouch ?: editorBounds?.center) { go(Destination.CHAT) }
-                    }
-                }
                 if (wide && text.length <= 160_000) {
                     val at = caret.coerceIn(0,text.length)
                     val line = remember(text,at) { 1 + text.take(at).count { it == '\n' } }
@@ -189,7 +165,6 @@ internal fun EditorFrame(
                         Spacer(Modifier.weight(1f))
                         Text("Ln $line, Col $column",fontSize = 11.sp)
                         Text(path.substringAfterLast('.',"Text").uppercase(),fontSize = 11.sp,color = Lilac)
-                        if (miniMascot != null) EditorMiniAstraBot(miniMascot,gazeTargetInRoot=lastEditorTouch ?: editorBounds?.center) { go(Destination.CHAT) }
                     }
                 }
             }
