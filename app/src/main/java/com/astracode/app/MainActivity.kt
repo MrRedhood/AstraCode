@@ -2373,12 +2373,13 @@ private fun FileManagementScreen(
 
     fun executeBuildTasks() {
         if (buildBusy) return
+        // Every new request clears prior result evidence, even if local preflight rejects it.
+        buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput=""
         if(com.astracode.connectors.AstraOfflineNetwork.enabled){
             buildMessage="AstraOffline: use Workbench → Builds → Pocket offline build engine. It never invokes the downloading Gradle wrapper."
             studioPage=StudioPage.WORKBENCH
             return
         }
-        buildVerifiedAt = null
         val requestedStorage = storage
         val workspace = (requestedStorage as? FileManagementSystem)?.rootDirectory?.toFile()
         if (workspace == null) {
@@ -2483,6 +2484,12 @@ private fun FileManagementScreen(
                 while(true){delay(80);flush()}
             }
             try {
+                val ctx=currentCoroutineContext()
+                val scanner=BuildArtifactScanner(maximumFiles=64,maximumArtifactBytes=512L*1024*1024,maximumTotalBytes=768L*1024*1024,checkCancelled={ctx.ensureActive()})
+                val dirs=withContext(Dispatchers.IO){val base=workspace.canonicalFile;listOf(File(base,"app/build/outputs"),File(base,"build/outputs"),File(base,"app/build/libs"))}
+                val (prior,scanStart)=withContext(Dispatchers.IO){
+                    dirs.flatMap{scanner.snapshot(it).entries}.associate{it.key to it.value} to System.currentTimeMillis()
+                }
                 val result=runCatchingCancellable {
                     withContext(Dispatchers.IO) {
                         BuildProcessRunner().run(profile,token){event->
@@ -2504,8 +2511,11 @@ private fun FileManagementScreen(
                 result.onSuccess{execution->
                     val evidence=withContext(Dispatchers.IO){
                         val diagnostics=BuildDiagnosticParser().parse(execution.output,workspace)
-                        val dirs=listOf(File(workspace,"app/build/outputs"),File(workspace,"build/outputs"),File(workspace,"app/build/libs"))
-                        val artifacts=dirs.flatMap{BuildArtifactScanner().scan(it)}.distinctBy{it.file.absolutePath}
+                        val artifacts=if(execution.succeeded)dirs.flatMap{directory->scanner.scan(directory){file->
+                            val before=prior[file.absolutePath]
+                            val changed=before==null||before.bytes!=file.length()||before.modifiedMillis!=file.lastModified()
+                            changed && (before!=null || file.lastModified()>=scanStart)
+                        }}.distinctBy{it.file.absolutePath} else emptyList()
                         diagnostics to artifacts
                     }
                     if(storage===requestedStorage){
@@ -2516,7 +2526,7 @@ private fun FileManagementScreen(
                             execution.cancelled->"Build cancelled."
                             execution.timedOut->"Build timed out."
                             execution.failureMessage!=null->execution.failureMessage
-                            execution.succeeded->"Build succeeded · "+execution.durationMillis+" ms · "+buildArtifacts.size+" artifact(s) found."
+                            execution.succeeded->"Build succeeded · "+execution.durationMillis+" ms · "+buildArtifacts.size+" new/changed artifact(s) inspected."
                             else->"Build failed with exit code "+execution.exitCode+" · "+buildDiagnostics.size+" compiler diagnostic(s)."
                         }
                     }
@@ -2586,7 +2596,7 @@ private fun FileManagementScreen(
             try{
             val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
-                    runner.execute(command, workingDirectory, timeoutMillis = 900_000L).also { result ->
+                    embeddedTerminal.projectCommandRunner().execute(command, workingDirectory, timeoutMillis = 900_000L).also { result ->
                         if (source != null) runCatching {
                             val label = command.takeWhile { !it.isWhitespace() }.takeIf { it in setOf(
                                 "ls", "pwd", "cat", "gradle", "./gradlew", "git", "node", "npm", "flutter",
@@ -5423,6 +5433,7 @@ private fun FileManagementScreen(
                 },
                 diagnostics = buildDiagnostics, onProblem = ::openBuildProblem,
                 onBuildLog = { output ->
+                    buildVerifiedAt=null
                     buildOutput = output
                     buildDiagnostics = emptyList()
                     buildArtifacts = emptyList()
@@ -5439,6 +5450,7 @@ private fun FileManagementScreen(
                     if (!buildBusy) {
                         buildTaskInput = task
                         buildMessage = null
+                        buildVerifiedAt=null;buildArtifacts=emptyList();buildDiagnostics=emptyList();buildOutput=""
                     }
                     returnToChat = false
                     studioPage = null
@@ -5764,6 +5776,7 @@ private fun FileManagementScreen(
                             }
                             DrawerAction.RunTests -> {
                                 showEditorDrawer = false
+                                buildVerifiedAt=null
                                 buildOutput = ""
                                 buildDiagnostics = emptyList()
                                 buildArtifacts = emptyList()

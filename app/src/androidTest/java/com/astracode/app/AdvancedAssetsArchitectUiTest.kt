@@ -31,13 +31,21 @@ class AdvancedAssetsArchitectUiTest {
                 val run=DevelopmentRun(context,id,storage,context.getSharedPreferences("asset-architect-test",Context.MODE_PRIVATE),ExtensionShelf(context,id),Mutex()).apply{loaded=true}
                 val access=ChatAccess(null,root.path,{error("Unexpected external call")},{},shelf=run.shelf)
                 run.latest={access}
+                run.prefs.edit().putBoolean("chat-plan-$id",true).commit()
+                assertTrue(runCatching{run.requireAssetArchitectEdit()}.isFailure)
+                run.prefs.edit().putBoolean("chat-plan-$id",false).commit()
+                run.requireAssetArchitectEdit()
                 compose.setContent{AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){Workbench(run,rememberCoroutineScope(),access){}}}}
                 compose.onNodeWithTag("workbench-open-assets").performScrollTo().performClick()
                 compose.onNodeWithText("AstraAssets · Offline asset studio").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("advanced-artwork-preview").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Image lab").performScrollTo().performClick()
+                compose.onNodeWithText("Inspect interrupted image exports").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("Palette").performScrollTo().performClick()
                 compose.onNodeWithText("Gradient").performScrollTo().performClick()
                 compose.onNodeWithTag("advanced-gradient-preview").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("References").performScrollTo().performClick()
+                compose.onNodeWithText("Run offline unused-resource lint").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("workbench-back-directory").performScrollTo().performClick()
                 compose.onNodeWithTag("workbench-open-architect").performScrollTo().performClick()
                 compose.onNodeWithText("AstraArchitect · Architecture studio").performScrollTo().assertIsDisplayed()

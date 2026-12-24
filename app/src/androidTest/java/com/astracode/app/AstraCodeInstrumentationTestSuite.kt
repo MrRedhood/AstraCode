@@ -23,6 +23,7 @@ import org.junit.runners.Suite
     BlueprintActivityUiTest::class,
     ManagedToolTransferUiTest::class,
     WorkbenchDirectoryUiTest::class,
+    AdvancedDirectoryRoutingUiTest::class,
     StudioDeviceTest::class,
     OfflineDroidArtifactInstrumentedTest::class,
     OfflineDroidToolsUiTest::class,

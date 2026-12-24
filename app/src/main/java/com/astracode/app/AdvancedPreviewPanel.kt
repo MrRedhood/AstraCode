@@ -35,9 +35,10 @@ import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
 
 @Composable
-internal fun Bench.advancedPreviewPanel(privateProject:Boolean){
+internal fun Bench.advancedPreviewPanel(privateProject:Boolean,onWebView:(WebView?)->Unit={}){
     var mode by remember(run.workspace){mutableStateOf("Web")}
     var path by remember(run.workspace){mutableStateOf("index.html")}
     var opened by remember(run.workspace){mutableStateOf<String?>(null)}
@@ -92,7 +93,7 @@ internal fun Bench.advancedPreviewPanel(privateProject:Boolean){
     if(!privateProject)return
     val entry=opened?:return
     key(run.workspace,entry,mode){
-        if(mode=="Web")advancedWebPanel(entry,device,dark,revision)
+        if(mode=="Web")advancedWebPanel(entry,device,dark,revision,onWebView)
         else advancedAndroidPanel(entry,device,dark,locale,revision)
     }
 }
@@ -104,11 +105,27 @@ private val advancedPreviewMime=mapOf(
 )
 private const val advancedCsp="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; worker-src 'none'; media-src 'none'; base-uri 'none'"
 private fun blockedPreview()=WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),ByteArrayInputStream(byteArrayOf()))
+private class IsolatedPreviewWebView(context:android.content.Context):WebView(context){
+    private val lifecycle=PreviewRenderLifecycle()
+    fun lostRenderer(){lifecycle.markLost()}
+    fun releasePreview(){lifecycle.close({stopLoading()},{destroy()})}
+}
 private data class PreviewCssDraft(val path:String,val before:String,val draft:String)
 private data class DomPreviewItem(val index:Int,val tag:String,val description:String,val properties:String)
 
+private suspend fun previewEvaluate(browser:WebView,expression:String):String=
+    withTimeout(8000){
+        suspendCancellableCoroutine{continuation->
+            browser.evaluateJavascript(expression){result->if(continuation.isActive)continuation.resume(result.orEmpty())}
+        }
+    }
+private fun matchingPreviewPage(view:WebView,host:String,entry:String):Boolean{
+    val uri=Uri.parse(view.url.orEmpty())
+    return uri.scheme=="https"&&uri.host==host&&uri.port==-1&&uri.path.orEmpty().removePrefix("/")==entry
+}
+
 @Composable
-private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolean,requestedRevision:Int){
+private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolean,requestedRevision:Int,onWebView:(WebView?)->Unit){
     val scope=rememberCoroutineScope()
     val storage=run.storage
     val origin=remember(storage,entry){"https://"+UUID.randomUUID()+".invalid"}
@@ -119,6 +136,10 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
     var reload by remember{mutableIntStateOf(0)}
     var change by remember{mutableIntStateOf(0)}
     var ready by remember{mutableStateOf(false)}
+    var rendererFailed by remember(requestedRevision){mutableStateOf(false)}
+    var readRevoked by remember(requestedRevision){mutableStateOf(false)}
+    var mainDigest by remember{mutableStateOf<String?>(null)}
+    var formProposal by remember{mutableStateOf<PreviewFormState?>(null)}
     var fault by remember{mutableStateOf("")}
     var logs by remember{mutableStateOf<List<String>>(emptyList())}
     var dom by remember{mutableStateOf<List<DomPreviewItem>>(emptyList())}
@@ -156,13 +177,22 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
     LaunchedEffect(visibleDraft){
         delay(250);cssShown=visibleDraft;reload++
     }
-    LaunchedEffect(reload,scripts,requestedRevision,device,dark){ready=false;fault="";dom=emptyList();selected=-1}
+    LaunchedEffect(reload,scripts,requestedRevision,device,dark){if(!rendererFailed){ready=false;fault="";dom=emptyList();selected=-1;formProposal=null}}
+    LaunchedEffect(storage,entry,requestedRevision){
+        while(isActive){
+            if(ChatTool.READ !in run.enabled()){readRevoked=true;scripts=false;break}
+            delay(600)
+        }
+    }
+    if(readRevoked){XStudioCard("Preview paused","Project read permission is disabled",Icons.Outlined.Preview){
+        Note("The local browser has been closed. Re-enable project read and leave/reopen this preview explicitly.")
+    };return}
     XStudioCard("Live web viewport","Actual local WebView · scripts off by default",Icons.Outlined.Language){
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            OutlinedButton({reload++},enabled=idle){Icon(Icons.Outlined.Refresh,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Reload")}
-            if(!scripts)task("Enable local scripts"){
+            OutlinedButton({if(rendererFailed){rendererFailed=false;scripts=false;fault=""};reload++},enabled=idle){Icon(Icons.Outlined.Refresh,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Reload")}
+            if(!scripts)task("Enable local scripts",!rendererFailed&&ready){
                 require(gate.review("Enable trusted project JavaScript?",
-                    "Run this project's own scripts in a local preview. External web requests and file/content access are blocked. Only enable for code you trust.", "Enable scripts"))
+                    "Run this project's own scripts in a local preview. External resource requests and file/content access are blocked, not an Android firewall. Only enable code you trust.", "Enable scripts"))
                 scripts=true
                 "Trusted local scripts enabled for this preview session."
             }else OutlinedButton({scripts=false},enabled=idle){Text("Disable scripts")}
@@ -170,17 +200,21 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
         Text(if(ready)"Loaded · $entry" else if(fault.isNotBlank())fault else "Loading local preview",
             style=MaterialTheme.typography.labelLarge,color=if(fault.isNotBlank())MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         if(!ready&&fault.isBlank())LinearProgressIndicator(Modifier.fillMaxWidth())
-        BoxWithConstraints(Modifier.fillMaxWidth().height(410.dp).clip(RoundedCornerShape(14.dp))
+        if(rendererFailed)Note("Renderer lost. Tap Reload to open a new local preview with project scripts disabled.")
+        else BoxWithConstraints(Modifier.fillMaxWidth().height(410.dp).clip(RoundedCornerShape(14.dp))
             .border(1.dp,MaterialTheme.colorScheme.outlineVariant,RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),
             contentAlignment=Alignment.Center){
             val scale=minOf(maxWidth.value/device.width,maxHeight.value/device.height,1f).coerceAtLeast(.1f)
             key(reload,scripts,requestedRevision,device,dark,cssShown){
                 Layout(content={
                     AndroidView(modifier=Modifier.testTag("advanced-preview-render"),factory={context->
-                        WebView(context).apply{
-                            view=this
+                        IsolatedPreviewWebView(context).apply{
+                            view=this;mainDigest=null;onWebView(this)
                             settings.allowFileAccess=false;settings.allowContentAccess=false
                             settings.blockNetworkLoads=true;settings.cacheMode=WebSettings.LOAD_NO_CACHE
+                            settings.safeBrowsingEnabled=false // synthetic private preview origin only
+                            importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this,false)
                             settings.javaScriptEnabled=scripts;settings.javaScriptCanOpenWindowsAutomatically=false
                             settings.domStorageEnabled=false;settings.databaseEnabled=false
                             settings.setGeolocationEnabled(false);settings.setSupportMultipleWindows(false)
@@ -197,16 +231,17 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
                             }
                             webViewClient=object:WebViewClient(){
                                 override fun shouldOverrideUrlLoading(v:WebView,request:WebResourceRequest)=
-                                    request.url.scheme!="https"||request.url.host!=host||request.url.port!=-1
+                                    request.url.scheme!="https"||request.url.host!=host||request.url.port!=-1||request.url.userInfo!=null
                                 override fun shouldInterceptRequest(v:WebView,request:WebResourceRequest):WebResourceResponse{
                                     return try{
                                         val uri=request.url
-                                        require(uri.scheme=="https"&&uri.host==host&&uri.port==-1&&request.method=="GET"&&ChatTool.READ in run.enabled())
+                                        require(uri.scheme=="https"&&uri.host==host&&uri.port==-1&&uri.userInfo==null&&request.method=="GET"&&ChatTool.READ in run.enabled())
                                         val file=advancedPreviewPath(uri.path.orEmpty().removePrefix("/"))
                                         require(previewResourceAllowed(entry,file))
                                         val ext=file.substringAfterLast('.').lowercase()
                                         val mime=advancedPreviewMime.getValue(ext)
                                         var bytes=advancedPreviewResource(storage,entry,file)
+                                        if(request.isForMainFrame&&file==entry){val digest=contentId(bytes);scope.launch{if(view===v)mainDigest=digest}}
                                         val fingerprint=findWorkspaceEntry(storage,file)?.let{it.sizeBytes.toString()+":"+it.modifiedAt}.orEmpty()
                                         synchronized(tracked){if(tracked.size<32||tracked.containsKey(file))tracked[file]=fingerprint}
                                         val changed=appliedCss
@@ -219,14 +254,19 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
                                         blockedPreview()
                                     }
                                 }
-                                override fun onPageFinished(v:WebView,url:String){if(view===v&&fault.isBlank())ready=true}
+                                override fun onPageFinished(v:WebView,url:String){if(view===v&&fault.isBlank()&&!rendererFailed)ready=true}
                                 override fun onReceivedError(v:WebView,request:WebResourceRequest,error:WebResourceError){
-                                    if(request.isForMainFrame&&view===v){fault="Local preview load failed";ready=false}
+                                    if(request.isForMainFrame&&view===v&&!rendererFailed){fault="Local preview load failed";ready=false}
+                                }
+                                override fun onRenderProcessGone(v:WebView,detail:RenderProcessGoneDetail):Boolean{
+                                    (v as? IsolatedPreviewWebView)?.lostRenderer()
+                                    if(view===v){rendererFailed=true;scripts=false;ready=false;mainDigest=null;formProposal=null;dom=emptyList();fault="Preview renderer stopped"}
+                                    return true // Compose removes the failed view; onRelease destroys the instance exactly once.
                                 }
                             }
                             loadUrl("$origin/"+Uri.encode(entry,"/"))
                         }
-                    },onRelease={if(view===it)view=null;it.stopLoading();it.destroy()},update={})
+                    },onRelease={if(view===it){view=null;onWebView(null)};it.releasePreview()},update={})
                 }){measurables,constraints->
                     val width=device.width.dp.roundToPx();val height=device.height.dp.roundToPx()
                     val child=measurables.single().measure(Constraints.fixed(width,height))
@@ -287,6 +327,58 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
         }
         Note("The console supports listed read-only expressions and bounded arithmetic, not arbitrary debugging programs.")
     }
+    XStudioCard("Preview test state","Save reviewed checkbox, radio, slider and single-select state locally",Icons.Outlined.Save){
+        Note("Only simple visible controls with stable unique IDs are supported. No text/password/hidden inputs, cookies, credentials, authentication state, selected option values, or form submission is captured. Restore changes preview DOM properties only; it does not dispatch application events.")
+        task("Inspect test controls",scripts&&ready&&view!=null&&mainDigest!=null){
+            val browser=requireNotNull(view);check(matchingPreviewPage(browser,host,entry)){"Return to the selected preview page first"}
+            authorize(ChatTool.READ,"Inspect safe fixture control values in "+entry)
+            val digest=requireNotNull(mainDigest)
+            check(withContext(Dispatchers.IO){contentId(requireNotNull(projectText(storage,entry)).toByteArray())}==digest){"Reload the changed source before capturing test state"}
+            val raw=previewEvaluate(browser,previewFormCaptureScript)
+            check(view===browser&&matchingPreviewPage(browser,host,entry)){"Preview changed during capture"}
+            val json=JSONTokener(raw.take(12000)).nextValue() as? String?:error("No control state available")
+            require(json!="[]"){"No supported visible fixture controls with stable IDs were found"}
+            val controls=PreviewFormState.controls(json)
+            formProposal=PreviewFormState(entry,digest,controls)
+            "${controls.size} supported fixture controls captured in draft; no state saved."
+        }
+        formProposal?.let{state->
+            state.controls.forEach{control->
+                ListItem(headlineContent={Text(control.id)},supportingContent={Text(control.kind+" · "+control.value)})
+            }
+            task("Save reviewed test state",scripts&&ready){
+                val browser=requireNotNull(view)
+                check(matchingPreviewPage(browser,host,entry)&&mainDigest==state.digest){"Preview source changed"}
+                check(withContext(Dispatchers.IO){contentId(requireNotNull(projectText(storage,entry)).toByteArray())}==state.digest)
+                check(gate.review("Save local test state?",entry+"\n"+state.controls.joinToString("\n"){it.id+" · "+it.kind+" = "+it.value},"Save test state"))
+                check(view===browser&&matchingPreviewPage(browser,host,entry)&&mainDigest==state.digest&&ChatTool.READ in enabled())
+                check(withContext(Dispatchers.IO){contentId(requireNotNull(projectText(storage,entry)).toByteArray())}==state.digest)
+                withContext(Dispatchers.IO){records.save(advancedPreviewFormSlot,state.encode())}
+                formProposal=null
+                "Saved ${state.controls.size} reviewed test controls in encrypted project records."
+            }
+            TextButton({formProposal=null}){Text("Discard captured state")}
+        }
+        task("Restore test state",scripts&&ready&&view!=null&&mainDigest!=null){
+            val state=withContext(Dispatchers.IO){requireNotNull(PreviewFormState.decode(records.read(advancedPreviewFormSlot))){"No saved test state"}}
+            val browser=requireNotNull(view)
+            check(state.entry==entry&&state.digest==mainDigest&&matchingPreviewPage(browser,host,entry)){"Saved state belongs to another exact preview source"}
+            check(withContext(Dispatchers.IO){contentId(requireNotNull(projectText(storage,entry)).toByteArray())}==state.digest){"Reload changed source first"}
+            authorize(ChatTool.READ,"Restore saved test controls in "+entry)
+            check(gate.review("Restore local test state?",entry+"\n"+state.controls.joinToString("\n"){it.id+" = "+it.value},"Restore controls"))
+            check(view===browser&&state.digest==mainDigest&&matchingPreviewPage(browser,host,entry)&&ChatTool.READ in enabled())
+            check(withContext(Dispatchers.IO){contentId(requireNotNull(projectText(storage,entry)).toByteArray())}==state.digest)
+            val applied=previewEvaluate(browser,previewFormRestoreScript(state)).toIntOrNull()?.takeIf{it in 0..state.controls.size}?:error("Could not verify restored controls")
+            "Restored $applied of ${state.controls.size} supported test controls; unmatched controls unchanged."
+        }
+        task("Delete saved test state"){
+            check(gate.review("Delete stored preview test state?","Only the encrypted local test-control snapshot is deleted.","Delete state"))
+            withContext(Dispatchers.IO){records.save(advancedPreviewFormSlot,emptyMap())}
+            formProposal=null
+            "Local test state removed."
+        }
+    }
+
     XStudioCard("CSS live editor","Draft replaces a linked local stylesheet in preview only",Icons.Outlined.Edit){
         OutlinedTextField(cssPath,{cssPath=it.take(300);css=null},singleLine=true,label={Text("Linked CSS path")},enabled=idle,modifier=Modifier.fillMaxWidth().testTag("advanced-preview-css-path"))
         task("Load stylesheet",cssPath.isNotBlank()){

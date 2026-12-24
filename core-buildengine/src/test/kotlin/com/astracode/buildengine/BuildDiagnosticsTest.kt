@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.test.assertFailsWith
 
 class BuildDiagnosticsTest {
     @Test
@@ -121,6 +122,45 @@ class BuildDiagnosticsTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test fun deniesSymlinkRootsAndNestedFilesAndCanSelectChangedOutputs(){
+        val root=java.nio.file.Files.createTempDirectory("build-root").toFile()
+        val outside=java.nio.file.Files.createTempDirectory("build-outside").toFile()
+        try{
+            val old=File(root,"old.apk")
+            writeZip(old,mapOf("AndroidManifest.xml" to "old".toByteArray()))
+            val prior=BuildArtifactScanner().snapshot(root)
+            writeZip(File(outside,"unrelated.apk"),mapOf("AndroidManifest.xml" to "external".toByteArray()))
+            java.nio.file.Files.createSymbolicLink(File(root,"link").toPath(),outside.toPath())
+            val fresh=File(root,"fresh.apk");writeZip(fresh,mapOf("AndroidManifest.xml" to "new".toByteArray()))
+            val scan=BuildArtifactScanner()
+            assertTrue(scan.scan(File(root,"link")).isEmpty())
+            assertEquals(listOf(fresh),scan.scan(root){it.absolutePath !in prior}.map{it.file})
+            assertTrue(scan.scan(root).none{it.file.name=="unrelated.apk"})
+            assertFailsWith<InterruptedException>{BuildArtifactScanner(checkCancelled={throw InterruptedException()}).scan(root)}
+        }finally{java.nio.file.Files.deleteIfExists(File(root,"link").toPath());root.deleteRecursively();outside.deleteRecursively()}
+    }
+    @Test fun rejectsCorruptCrcAndBoundsCombinedHashing(){
+        val root=java.nio.file.Files.createTempDirectory("build-crc").toFile()
+        try{
+            val target=File(root,"bad.apk")
+            val data="manifest-unique-data".toByteArray()
+            ZipOutputStream(target.outputStream()).use{zip->
+                val entry=ZipEntry("AndroidManifest.xml").apply{method=ZipEntry.STORED;size=data.size.toLong();crc=java.util.zip.CRC32().apply{update(data)}.value}
+                zip.putNextEntry(entry);zip.write(data);zip.closeEntry()
+            }
+            val raw=target.readBytes()
+            val at=(0..raw.size-data.size).first{index->data.indices.all{raw[index+it]==data[it]}}
+            raw[at]=(raw[at].toInt() xor 1).toByte();target.writeBytes(raw)
+            val broken=BuildArtifactScanner().scan(root).single()
+            assertFalse(broken.valid)
+            assertTrue(broken.validationMessage.orEmpty().contains("ZIP verification"))
+            val other=File(root,"good.apk")
+            writeZip(other,mapOf("AndroidManifest.xml" to data))
+            val limit=maxOf(target.length(),other.length())
+            assertEquals(1,BuildArtifactScanner(maximumTotalBytes=limit).scan(root).size)
+        }finally{root.deleteRecursively()}
     }
 
     private fun writeZip(file: File, entries: Map<String, ByteArray>) {

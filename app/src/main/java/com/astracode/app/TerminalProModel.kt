@@ -98,12 +98,18 @@ internal fun terminalLocalDirectory(root:File,relative:String):File{
 /** No loader/path/profile override and no likely credentials in the plain local project profile. */
 internal fun validateTerminalEnvironment(name:String,value:String){
     require(name.matches(Regex("[A-Z][A-Z0-9_]{0,49}"))){"Use a capitalized variable name"}
-    require(name !in setOf("PATH","HOME","SHELL","PREFIX","TMPDIR","TMP","TEMP","ENV","BASH_ENV","IFS","CDPATH","PWD","OLDPWD","SHELLOPTS","BASHOPTS","PS1","PS4","PROMPT_COMMAND","TERM","TERMINFO","LANG","SUDO_ASKPASS","SSH_ASKPASS","USER","LOGNAME","JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","PYTHONPATH","PYTHONHOME","RUBYOPT","PERL5OPT","NODE_OPTIONS","GCONV_PATH","SSL_CERT_FILE","SSL_CERT_DIR","CURL_CA_BUNDLE")&&
+    require(name !in setOf("PATH","HOME","SHELL","PREFIX","PROJECT","TMPDIR","TMP","TEMP","ENV","BASH_ENV","IFS","CDPATH","PWD","OLDPWD","SHELLOPTS","BASHOPTS","PS1","PS4","PROMPT_COMMAND","TERM","TERMINFO","LANG","SUDO_ASKPASS","SSH_ASKPASS","USER","LOGNAME","JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","PYTHONPATH","PYTHONHOME","RUBYOPT","PERL5OPT","NODE_OPTIONS","GCONV_PATH","SSL_CERT_FILE","SSL_CERT_DIR","CURL_CA_BUNDLE")&&
         listOf("ASTRA","ANDROID","LC_","LD_","DYLD_","BASH_","GIT_","SSH_","APT_","DPKG_","MAVEN_","GRADLE_","PROOT_","JAVA_").none(name::startsWith)){"This variable is reserved for the runtime"}
     require(!Regex("(?i)(PASSWORD|PASSWD|SECRET|TOKEN|KEY|CREDENTIAL|COOKIE|AUTH)").containsMatchIn(name)){"Do not store credentials here"}
     require(value.length<=1024&&value.none(Char::isISOControl)&&!terminalRetentionSensitive("",name+"="+value)){"Unsafe or sensitive value"}
 }
 
+/** The profile may extend the managed launch configuration, never replace existing runtime keys. */
+internal fun mergeTerminalProjectEnvironment(runtime:Map<String,String>,custom:Map<String,String>):Map<String,String>{
+    require(custom.size<=30)
+    custom.forEach{(name,value)->validateTerminalEnvironment(name,value);require(name !in runtime){"This variable is managed by the runtime"}}
+    return runtime+custom
+}
 private const val BOOKMARK_ARGUMENT_MARKER = "{{arg}}"
 internal fun validateCommandBookmark(bookmark:CommandBookmark){
     require(bookmark.name.matches(Regex("[A-Za-z0-9 _.-]{1,40}"))&&bookmark.command.length in 1..2048&&

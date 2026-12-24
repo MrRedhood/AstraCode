@@ -70,6 +70,7 @@ internal enum class WorkbenchFeature(
     BENCH("bench","AstraBench","Measure local cache I/O, runtime hashing and phone resources.","Builds",AstraSystem.CORE,Icons.Outlined.Speed,"Measured performance"),
     ZERO("zero","AstraZero","Manage external-request blocking and check offline build readiness.","Builds",AstraSystem.RUNTIME,Icons.Outlined.CloudOff,"Offline policy");
 
+    val advanced:Boolean get()=ordinal>OPERATING.ordinal
     fun visible(settings:AstraExperiencePrefs):Boolean =
         experienceWorkbenchAllowed(category,settings) &&
             (studio==null || experienceStudioAllowed(studio,settings)) &&
@@ -79,7 +80,7 @@ internal enum class WorkbenchFeature(
     fun matches(query:String):Boolean= listOf(title,purpose,category,scopeHint,id).any{it.contains(query.trim(),ignoreCase=true)}
 }
 
-internal val workbenchCategories=listOf("All","Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots","Automation","Operating")
+internal val workbenchCategories=listOf("All","Advanced","Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots","Automation","Operating")
 
 @Composable
 internal fun WorkbenchDirectory(settings:AstraExperiencePrefs,category:String,query:String,
@@ -96,7 +97,7 @@ internal fun WorkbenchDirectory(settings:AstraExperiencePrefs,category:String,qu
         categories.forEach{item->FilterChip(category==item,{onCategory(item)},{Text(item)},enabled=canOpen,
             modifier=Modifier.testTag("workbench-category-"+item.lowercase()))}
     }
-    val features=WorkbenchFeature.entries.filter{it.visible(settings)&&(category=="All"||it.category==category)&&it.matches(query)}
+    val features=WorkbenchFeature.entries.filter{it.visible(settings)&&(category=="All"||(category=="Advanced"&&it.advanced)||it.category==category)&&it.matches(query)}
     Text("${features.size} systems & tools",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
     if(features.isEmpty())Note("No matching enabled systems. Clear search or select another category.")
     // The surrounding studio already scrolls; never nest a lazy scroll container here.
@@ -116,12 +117,12 @@ internal fun WorkbenchDirectory(settings:AstraExperiencePrefs,category:String,qu
     // Existing pages remain available for people who prefer the complete page layout.
     SectionHeading("All tools")
     Note("Open the familiar complete category view when you need the full collection.")
-    if(category!="All" && category in categories){
+    if(category !in setOf("All","Advanced") && category in categories){
         OutlinedButton({legacy(category)},enabled=canOpen,modifier=Modifier.fillMaxWidth().testTag("workbench-legacy-"+category.lowercase())){
             Icon(Icons.Outlined.ViewList,null);Spacer(Modifier.width(8.dp));Text("All $category tools")
         }
     }else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-        categories.filter{it!="All"}.forEach{page->
+        categories.filter{it !in setOf("All","Advanced")}.forEach{page->
             OutlinedButton({legacy(page)},enabled=canOpen,modifier=Modifier.testTag("workbench-legacy-"+page.lowercase())){Text("All $page tools")}
         }
     }

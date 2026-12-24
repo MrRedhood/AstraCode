@@ -50,6 +50,12 @@ class TerminalWorkspaceSessionsAndroidTest {
                 assertTrue(loaded.sessions.all{it.terminal.session==null})
                 assertEquals("src",loaded.sessions.first().terminal.reviewedDirectory().first)
                 assertEquals("debug",restored.proStore.environment()["APP_VARIANT"])
+                val command="test -n \"\$HOME\" && test -n \"\$PATH\" && test -n \"\$PROJECT\" && printf '%s' \"\$APP_VARIANT\""
+                val first=restored.projectCommandRunner().execute(command,timeoutMillis=15000)
+                assertTrue(first.succeeded);assertEquals("debug",first.standardOutput)
+                restored.proStore.saveEnvironment(mapOf("APP_VARIANT" to "release"))
+                val secondRun=restored.projectCommandRunner().execute(command,timeoutMillis=15000)
+                assertTrue(secondRun.succeeded);assertEquals("release",secondRun.standardOutput)
                 assertEquals("List",restored.proStore.bookmarks().single().name)
                 loaded.forgetLayout()
                 assertNull(restored.proStore.layout())

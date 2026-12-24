@@ -116,6 +116,9 @@ dependencies {
     implementation("androidx.javascriptengine:javascriptengine:1.0.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.18.3")
+    // Safe local data-only validators with input/depth/alias limits in Editor X.
+    implementation("org.snakeyaml:snakeyaml-engine:2.9")
+    implementation("org.tomlj:tomlj:1.1.1")
     implementation("org.smali:dexlib2:2.5.2")
     implementation(project(":core-filesystem"))
     implementation(project(":feature-editor"))

@@ -1,6 +1,5 @@
 package com.astracode.app
 
-import com.astracode.connectors.ActivityKind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import com.astracode.connectors.ActivityKind
 import kotlin.math.min
 
 @Composable
@@ -98,10 +98,16 @@ private fun Bench.editorXBytePanel(mode:String){
             Note("An interrupted byte transaction is recorded. Restore its exact original bytes before starting another write. Any foreign change blocks restoration.")
             task("Review byte recovery",journalReady){
                 check(!dirty()&&!pending)
+                check(!prefs.getBoolean("chat-plan-$workspace",false)){"Leave Plan mode first"}
                 val saved=record;val edit=requireNotNull(EditorXByteEdit.read(saved))
                 authorize(ChatTool.WRITE,"Restore original bytes of "+edit.path)
                 check(gate.review("Restore interrupted byte edit?",edit.path+"\nOriginal SHA-256 "+contentId(edit.before),"Restore original"))
-                withContext(NonCancellable+Dispatchers.IO){recoverEditorXBytes(storage,records,saved)}
+                withGuardedLocalMutation{
+                    withContext(NonCancellable+Dispatchers.IO){
+                        check(!prefs.getBoolean("chat-plan-$workspace",false)){"Leave Plan mode first"}
+                        recoverEditorXBytes(storage,records,saved,ProjectAiRuleMemory(app,workspace))
+                    }
+                }
                 refresh(mapOf(edit.path to ActivityKind.EDITED));journalRefresh++;snapshot=null;proposal=null
                 "Recovered and verified original bytes."
             }
@@ -182,7 +188,12 @@ private fun Bench.editorXBytePanel(mode:String){
                 authorize(ChatTool.WRITE,"Write reviewed local byte change to "+edit.path)
                 check(gate.review("Apply exact byte change?",edit.path+"\nOld SHA-256 "+contentId(edit.before)+"\nNew SHA-256 "+contentId(edit.after),"Apply"))
                 try{
-                    withContext(NonCancellable+Dispatchers.IO){applyEditorXBytes(storage,records,edit)}
+                    withGuardedLocalMutation{
+                        withContext(NonCancellable+Dispatchers.IO){
+                            check(!prefs.getBoolean("chat-plan-$workspace",false)){"Leave Plan mode first"}
+                            applyEditorXBytes(storage,records,edit,ProjectAiRuleMemory(app,workspace))
+                        }
+                    }
                     refresh(mapOf(edit.path to ActivityKind.EDITED))
                     snapshot=XByteSnapshot(edit.path,edit.after);proposal=null
                     "Verified exact new bytes."
@@ -204,7 +215,7 @@ private fun Bench.editorXAnalysisPanel(mode:String){
     var matches by remember{mutableStateOf<List<EditorX.RegexHit>?>(null)}
     var config by remember{mutableStateOf<EditorX.ConfigReport?>(null)}
     fun invalidate(){result=emptyList();matches=null;config=null}
-    XStudioCard(mode,when(mode){"Unicode"->"Inspect invisible and non-ASCII code points";"Regex"->"Bounded local pattern playground";else->"Strict supported configuration subset"},Icons.Outlined.FindInPage){
+    XStudioCard(mode,when(mode){"Unicode"->"Inspect invisible and non-ASCII code points";"Regex"->"Bounded local pattern playground";else->"Offline YAML 1.2 and TOML 1.0 parsing"},Icons.Outlined.FindInPage){
         if(mode!="Regex"){
             XField(path,{path=it},"Optional saved source path",idle)
             task("Load saved source",path.isNotBlank()){
@@ -238,10 +249,10 @@ private fun Bench.editorXAnalysisPanel(mode:String){
             Note("Simple expressions only; no lookaround, alternation, backreferences or repeated groups. Results use UTF-16 offsets.")
         }
         config?.let{report->
-            Text(if(report.supported&&report.findings.isEmpty())"Valid within supported subset" else if(report.supported)"Issues found" else "Not fully validated: unsupported syntax",
+            Text(if(report.supported&&report.findings.isEmpty())"Configuration accepted" else if(report.supported)"Issues found" else "Not fully validated: safety limit",
                 color=if(report.findings.isEmpty())MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             report.findings.forEach{Note(it)}
-            Note("Supports simple YAML mappings and TOML scalar keys/tables. Anchors, lists/arrays, richer quoting, block syntax and other grammar require a full parser.")
+            Note("Bundled YAML 1.2 CoreSchema and TOML 1.0 parsers work offline. Input/depth limits apply; YAML aliases, custom tags and recursive structures are rejected. This checks syntax and parser constraints, not application-specific schema.")
         }
     }
 }

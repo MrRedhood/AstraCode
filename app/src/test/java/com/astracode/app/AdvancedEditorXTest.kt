@@ -40,12 +40,21 @@ class AdvancedEditorXTest {
         val yaml=EditorX.configValidate("YAML","app:\n  name: demo\n  version: 1\n")
         assertTrue(yaml.supported)
         assertTrue(yaml.findings.isEmpty())
-        assertTrue(EditorX.configValidate("YAML","app:\n  name: demo\n  name: next").findings.any{it.contains("Duplicate")})
-        assertFalse(EditorX.configValidate("YAML","list:\n  - value").supported)
+        assertTrue(EditorX.configValidate("YAML","app:\n  name: demo\n  name: next").findings.any{it.contains("duplicate",ignoreCase=true)})
+        val yamlList=EditorX.configValidate("YAML","list:\n  - value\n  - second\n---\n{other: true}")
+        assertTrue(yamlList.supported&&yamlList.findings.isEmpty())
+        assertFalse(EditorX.configValidate("YAML","root: &alias [one]\ncopy: *alias").supported)
+        assertFalse(EditorX.configValidate("YAML","bad: !!java.lang.Runtime {}").supported)
+        assertFalse(EditorX.configValidate("YAML","nested: "+"[".repeat(45)+"1"+"]".repeat(45)).supported)
+        assertTrue(EditorX.configValidate("YAML","bad: [one").findings.isNotEmpty())
         val toml=EditorX.configValidate("TOML","[app]\nversion = 1\nactive = true\nname = \"Demo\"")
         assertTrue(toml.supported)
         assertTrue(toml.findings.isEmpty())
-        assertFalse(EditorX.configValidate("TOML","items = [1,2]").supported)
+        val tomlArray=EditorX.configValidate("TOML","items = [1,2]\n[fixture]\nvalue = {alpha=1, beta = true}")
+        assertTrue(tomlArray.supported&&tomlArray.findings.isEmpty())
+        assertTrue(EditorX.configValidate("TOML","key = 1\nkey = 2").findings.isNotEmpty())
+        assertFalse(EditorX.configValidate("TOML","nested = "+"[".repeat(45)+"1"+"]".repeat(45)).supported)
+        assertTrue(EditorX.configValidate("TOML","broken = [1,").findings.isNotEmpty())
     }
     @Test fun typedJsonTreeChangesRetainNestedStructure(){
         val source="""{"a":{"items":[1,2],"keep":true},"name":"demo"}"""
@@ -80,9 +89,41 @@ class AdvancedEditorXTest {
         assertFalse(allowedPreviewExpression("fetch('https://outside.example')"))
         val page=themedPreviewDocument("<html><body><h2>Local</h2></body></html>",true)
         assertTrue(page.contains("color-scheme:dark"))
+        assertTrue(page.contains("RTCPeerConnection"))
+        validatePreviewVectorPath("M0 0 L24 24 Z",24f,24f)
+        assertTrue(runCatching{validatePreviewVectorPath("M1e30 0",24f,24f)}.isFailure)
+        assertTrue(runCatching{validatePreviewVectorPath("M0 0",.00001f,24f)}.isFailure)
         assertTrue(page.contains("name=\"viewport\""))
         assertEquals("app/src/main/res/values/strings.xml" to "app/src/main/res/values-hi-rIN/strings.xml",
             previewStringPaths("app/src/main/res/layout/main.xml","hi-IN"))
         assertEquals("नमस्ते",localizedPreviewLabel("@string/title",mapOf("title" to "नमस्ते")))
+    }
+
+    @Test fun previewFormStateOnlySafeReviewedControlKinds(){
+        val state=PreviewFormState("index.html","a".repeat(64),listOf(
+            PreviewFormControl("fixture-toggle","checkbox","true"),
+            PreviewFormControl("fixture-options","select","2"),
+            PreviewFormControl("fixture-range","range","12.5")
+        ))
+        assertEquals(state,PreviewFormState.decode(state.encode()))
+        assertTrue(previewFormRestoreScript(state).contains("fixture-toggle"))
+        assertTrue(runCatching{PreviewFormControl("api-token","checkbox","true")}.isFailure)
+        assertTrue(runCatching{PreviewFormControl("fixture-text","text","secret")}.isFailure)
+        assertTrue(runCatching{PreviewFormControl("fixture-select","select","12345")}.isFailure)
+        assertTrue(runCatching{PreviewFormState("index.html","bad",state.controls)}.isFailure)
+        assertTrue(runCatching{PreviewFormState("index.html","a".repeat(64),state.controls+state.controls.first())}.isFailure)
+    }
+
+    @Test fun lostRendererIsReleasedOnceWithoutReusingOrStoppingIt(){
+        var stops=0;var destroys=0
+        val lost=PreviewRenderLifecycle()
+        lost.markLost()
+        lost.close({stops++},{destroys++})
+        lost.close({stops++},{destroys++})
+        assertEquals(0,stops);assertEquals(1,destroys)
+        val normal=PreviewRenderLifecycle()
+        normal.close({stops++},{destroys++})
+        normal.close({stops++},{destroys++})
+        assertEquals(1,stops);assertEquals(2,destroys)
     }
 }

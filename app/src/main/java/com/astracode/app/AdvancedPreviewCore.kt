@@ -67,6 +67,11 @@ internal fun themedPreviewDocument(html:String,dark:Boolean):String {
     document.head().prependElement("style").appendText(if(dark)
         ":root{color-scheme:dark;background:#161c20;color:#eaf1f3;} body{background-color:#161c20;color:#eaf1f3;}"
         else ":root{color-scheme:light;background:#ffffff;color:#192125;} body{background-color:#ffffff;color:#192125;}")
+    // Known direct peer/network APIs are disabled ahead of trusted source scripts.
+    // CSP, native request interception and WebView blockNetworkLoads remain the
+    // primary browser-resource boundaries; this is not an Android firewall.
+    document.head().prependElement("script").appendChild(org.jsoup.nodes.DataNode(
+        "(function(){['RTCPeerConnection','webkitRTCPeerConnection','WebTransport'].forEach(function(k){try{Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false});}catch(e){}});})();"))
     return document.outerHtml()
 }
 internal val advancedPreviewConsoleExpressions=listOf("document.title","document.readyState","location.pathname","window.innerWidth","window.innerHeight","window.devicePixelRatio","document.body.childElementCount")
@@ -100,6 +105,17 @@ private fun androidColor(value:String):Int{
     val expanded=if(value.length in 4..5)"#"+value.drop(1).flatMap{listOf(it,it)}.joinToString("") else value
     return android.graphics.Color.parseColor(expanded)
 }
+internal fun validatePreviewVectorPath(data:String,width:Float,height:Float){
+    require(width.isFinite()&&height.isFinite()&&width in 1f..2048f&&height in 1f..2048f){"Invalid bounded vector viewport"}
+    require(data.length in 1..4000&&data.all{it.isDigit()||it in "MmLlHhVvCcSsQqTtAaZzEe+-. ,\r\n\t"}){"Unsupported vector path data"}
+    val numbers=Regex("""[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?""").findAll(data).toList()
+    require(numbers.size in 1..512){"Vector coordinate count exceeded"}
+    val coordinateLimit=minOf(32768f,maxOf(width,height)*64f)
+    require(numbers.all{part->
+        val value=part.value.toFloatOrNull()
+        value!=null&&value.isFinite()&&kotlin.math.abs(value)<=coordinateLimit
+    }){"Vector coordinate magnitude exceeded"}
+}
 internal fun androidDrawablePreview(source:String,density:Float):Bitmap{
     require(source.length in 1..65536 && density in 1f..4f&&!source.contains("<!DOCTYPE",true)&&!source.contains("<!ENTITY",true))
     val doc=Jsoup.parse(source,"",Parser.xmlParser())
@@ -130,16 +146,20 @@ internal fun androidDrawablePreview(source:String,density:Float):Bitmap{
             }
             "vector"->{
                 val width=num(root.attr("android:viewportWidth"),0f);val height=num(root.attr("android:viewportHeight"),0f)
-                require(width>0&&height>0&&root.childrenSize() in 1..64&&root.children().all{it.tagName()=="path"}){"Supports literal vector paths, without group transforms/clip paths"}
+                require(width in 1f..2048f&&height in 1f..2048f&&root.childrenSize() in 1..64&&root.children().all{it.tagName()=="path"}){"Supports literal vector paths, without group transforms/clip paths"}
                 canvas.scale(size/width,size/height)
                 root.children().forEach{element->
-                    val data=element.attr("android:pathData");require(data.length in 1..4000)
+                    val data=element.attr("android:pathData");validatePreviewVectorPath(data,width,height)
                     val path=requireNotNull(PathParser.createPathFromPathData(data))
+                    val measured=RectF()
+                    path.computeBounds(measured,true)
+                    val bound=minOf(32768f,maxOf(width,height)*128f)
+                    require(listOf(measured.left,measured.top,measured.right,measured.bottom).all{it.isFinite()&&kotlin.math.abs(it)<=bound}){"Vector path extends beyond the safe render bound"}
                     path.fillType=if(element.attr("android:fillType")=="evenOdd")android.graphics.Path.FillType.EVEN_ODD else android.graphics.Path.FillType.WINDING
                     val fill=element.attr("android:fillColor")
                     if(fill.isNotBlank()){paint.style=Paint.Style.FILL;paint.color=androidColor(fill);canvas.drawPath(path,paint)}
                     val stroke=element.attr("android:strokeColor")
-                    if(stroke.isNotBlank()){paint.style=Paint.Style.STROKE;paint.color=androidColor(stroke);paint.strokeWidth=num(element.attr("android:strokeWidth"),1f);canvas.drawPath(path,paint)}
+                    if(stroke.isNotBlank()){paint.style=Paint.Style.STROKE;paint.color=androidColor(stroke);paint.strokeWidth=num(element.attr("android:strokeWidth"),1f).also{require(it<=maxOf(width,height)*4)};canvas.drawPath(path,paint)}
                     require(fill.isNotBlank()||stroke.isNotBlank()){"Vector paths need a literal fill or stroke color"}
                 }
             }
@@ -147,4 +167,90 @@ internal fun androidDrawablePreview(source:String,density:Float):Bitmap{
         }
         return bitmap
     }catch(e:Throwable){bitmap.recycle();throw e}
+}
+
+internal const val advancedPreviewFormSlot="advanced-preview-form-v1"
+private val sensitiveFormName=Regex("(?i)(pass|pwd|token|secret|auth|cookie|credential|pin|otp|credit|card|key|account|phone|email|login)")
+internal data class PreviewFormControl(val id:String,val kind:String,val value:String){
+    init{
+        require(id.matches(Regex("[A-Za-z][A-Za-z0-9_-]{0,63}"))&&!sensitiveFormName.containsMatchIn(id)&&cleaned(id)==id)
+        when(kind){
+            "checkbox","radio"->require(value in setOf("true","false"))
+            "select"->require(value.length<=5&&(value.toIntOrNull() ?: -2) in -1..1024)
+            "range"->require(value.length in 1..18&&value.matches(Regex("-?[0-9]+(?:\\.[0-9]+)?"))&&value.toDoubleOrNull()?.isFinite()==true)
+            else->error("Unsupported preview form control")
+        }
+    }
+}
+internal data class PreviewFormState(val entry:String,val digest:String,val controls:List<PreviewFormControl>){
+    init{
+        require(advancedPreviewPath(entry)==entry&&entry.substringAfterLast('.').lowercase() in setOf("html","htm"))
+        require(digest.matches(Regex("[a-f0-9]{64}"))&&controls.size in 1..32&&controls.map{it.id}.distinct().size==controls.size)
+    }
+    fun controlJson():String=org.json.JSONArray().also{result->
+        controls.forEach{control->
+            result.put(org.json.JSONArray().put(control.id).put(control.kind).put(control.value))
+        }
+    }.toString()
+    fun encode()=mapOf("entry" to entry,"digest" to digest,"controls" to controlJson())
+    companion object{
+        fun controls(json:String):List<PreviewFormControl>{
+            require(json.length<=12000)
+            val values=ContractJson(json,12000).parse() as? List<*>?:error("Invalid preview test state")
+            require(values.size in 1..32)
+            return values.map{row->
+                val cells=row as? List<*>?:error("Invalid preview control")
+                require(cells.size==3)
+                PreviewFormControl(cells[0] as String,cells[1] as String,cells[2] as String)
+            }
+        }
+        fun decode(data:Map<String,String>):PreviewFormState?{
+            if(data.isEmpty())return null
+            require(data.keys==setOf("entry","digest","controls"))
+            return PreviewFormState(data.getValue("entry"),data.getValue("digest"),controls(data.getValue("controls")))
+        }
+    }
+}
+internal const val previewFormCaptureScript="""(function(){
+var rows=[],deny=/(pass|pwd|token|secret|auth|cookie|credential|pin|otp|credit|card|key|account|phone|email|login)/i;
+var nodes=document.querySelectorAll('input[type=checkbox],input[type=radio],input[type=range],select:not([multiple])');
+for(var i=0;i<nodes.length&&i<256&&rows.length<32;i++){
+ var e=nodes[i],id=e.id||'',kind=e.tagName==='SELECT'?'select':e.type;
+ if(e.disabled||e.offsetParent===null||!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(id)||deny.test(id+' '+(e.name||'')+' '+(e.autocomplete||''))||document.querySelectorAll('[id="'+id+'"]').length!==1)continue;
+ var value=kind==='select'?String(e.selectedIndex):kind==='range'?String(e.value):String(e.checked);
+ if(kind==='range'&&!/^-?[0-9]+(?:\.[0-9]+)?$/.test(value))continue;
+ if(kind==='select'&&(Number(value)<-1||Number(value)>1024))continue;
+ if(value.length>18)continue;
+ rows.push([id,kind,value]);
+}
+return JSON.stringify(rows);
+})()"""
+internal fun previewFormRestoreScript(state:PreviewFormState):String=
+    """(function(){
+var rows=${state.controlJson()},applied=0,deny=/(pass|pwd|token|secret|auth|cookie|credential|pin|otp|credit|card|key|account|phone|email|login)/i;
+for(var i=0;i<rows.length;i++){
+ var a=rows[i],e=document.getElementById(a[0]),kind=a[1],value=a[2];
+ if(!e||e.disabled||e.offsetParent===null||deny.test(a[0]+' '+(e.name||'')+' '+(e.autocomplete||''))||document.querySelectorAll('[id="'+a[0]+'"]').length!==1)continue;
+ if(kind==='select'&&e.tagName==='SELECT'&&!e.multiple&&Number(value)>=-1&&Number(value)<e.options.length){
+  e.selectedIndex=Number(value);if(String(e.selectedIndex)===value)applied++;
+ }else if(e.tagName==='INPUT'&&e.type===kind){
+  if(kind==='checkbox'||kind==='radio'){e.checked=value==='true';if(String(e.checked)===value)applied++;}
+  else if(kind==='range'){e.value=value;if(String(e.value)===value)applied++;}
+ }
+}
+return applied;
+})()"""
+
+/** A lost WebView renderer's instance cannot be reused. Close it exactly once,
+ * and do not invoke stopLoading on a dead renderer. */
+internal class PreviewRenderLifecycle{
+    private var lost=false
+    private var closed=false
+    @Synchronized fun markLost(){lost=true}
+    @Synchronized fun close(stop:()->Unit,destroy:()->Unit){
+        if(closed)return
+        closed=true
+        if(!lost)runCatching(stop)
+        runCatching(destroy)
+    }
 }

@@ -98,7 +98,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
     val page=selected?.category?:legacyPage
     val canOpen=run.loaded&&!run.active
     fun back(){activeId=null;legacyPage=null}
-    fun showLegacy(name:String){if(experienceWorkbenchAllowed(name,experience)){activeId=null;legacyPage=name}}
+    fun showLegacy(name:String){if(name !in setOf("All","Advanced") && experienceWorkbenchAllowed(name,experience)){activeId=null;legacyPage=name}}
     LaunchedEffect(experience.disabled,run.active,activeId,legacyPage){
         if(!run.active){
             if(selected?.visible(experience)==false || legacyPage?.let{!experienceWorkbenchAllowed(it,experience)}==true)back()

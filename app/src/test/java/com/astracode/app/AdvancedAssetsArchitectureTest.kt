@@ -111,4 +111,141 @@ class AdvancedAssetsArchitectureTest {
         }
     }
 
+    @Test fun lintEvidenceMustHaveExactSingleResourceAndEveryInputByteStillMatched(){
+        val root=Files.createTempDirectory("lint-unused").toFile().canonicalFile
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+                val png="app/src/main/res/drawable/mark.png"
+                val font="app/src/main/res/font/type.ttf"
+                storage.writeText("Main.kt","fun main() {}")
+                storage.writeBytes(png,byteArrayOf(1,2,3))
+                storage.writeBytes(font,byteArrayOf(4,5,6))
+                val input=advancedLintInputFingerprint(root)
+                val report="""<issues format="6" by="lint 9.0">
+ <issue id="UnusedResources" severity="Warning" message="The resource R.drawable.mark appears to be unused"><location file="${root.path}/$png"/></issue>
+ <issue id="UnusedResources" severity="Warning" message="The resource R.font.type appears to be unused"><location file="src/main/res/font/type.ttf"/><location file="src/main/res/font-hdpi/type.ttf"/></issue>
+ <issue id="UnusedResources" severity="Warning" message="The resource R.drawable.other appears to be unused"><location file="$png"/></issue>
+ <issue id="UnusedResources" severity="Ignore" message="R.font.type"><location file="$font"/></issue>
+ <issue id="ObsoleteLayoutParam" severity="Warning" message="R.font.type"><location file="$font"/></issue>
+ <issue id="UnusedResources" severity="Warning" message="R.drawable.mark"><location file="/outside/project/$png"/></issue>
+ <issue id="UnusedResources" severity="Warning" message="R.drawable.mark"><location file="app/src/main/res/drawable/mark.xml"/></issue>
+ </issues>"""
+                storage.writeText(ADVANCED_LINT_REPORT,report)
+                assertEquals(setOf(png),advancedLintCandidates(root.path,report))
+                val receipt=advancedLintReceipt(storage,root,input,report.toByteArray(),null)
+                assertEquals(setOf(png),receipt.assets.keys)
+                assertArrayEquals(byteArrayOf(1,2,3),verifyAdvancedLintRemoval(storage,root,receipt,png))
+                assertTrue(runCatching{verifyAdvancedLintRemoval(storage,root,receipt,font)}.isFailure)
+                storage.writeText(ADVANCED_LINT_REPORT,report.replace("lint 9.0","lint 9.1"))
+                assertTrue(runCatching{verifyAdvancedLintRemoval(storage,root,receipt,png)}.isFailure)
+                storage.writeText(ADVANCED_LINT_REPORT,report)
+                storage.writeText("Main.kt","fun main() { println(1) }")
+                assertTrue(runCatching{verifyAdvancedLintRemoval(storage,root,receipt,png)}.isFailure)
+                storage.writeText("Main.kt","fun main() {}")
+                storage.writeBytes(png,byteArrayOf(1,2,4))
+                assertTrue(runCatching{verifyAdvancedLintRemoval(storage,root,receipt,png)}.isFailure)
+                assertTrue(runCatching{advancedLintCandidates(root.path,"<!DOCTYPE issues><issues format=\"6\" by=\"lint\"/>")}.isFailure)
+            }
+        }finally{root.deleteRecursively()}
+    }
+    @Test fun localDataFlowChainsVersionsAndBindsUniqueCallsWithoutJoiningBranchesOrOverloads(){
+        val files=mapOf("Example.kt" to """
+fun relay(input: String) {
+    val first = input
+    var second = first
+    second = input
+    consume(second)
+    ambiguous(second)
+}
+fun consume(item: String) {
+    val finalValue = item
+}
+fun ambiguous(a: String) {}
+fun ambiguous(b: Int) {}
+fun separate(input: String) {
+    val finalValue = input
+}
+fun branched(input: String) {
+    if (ready) {
+        val hidden = input
+    }
+    consume(input)
+}
+fun compound(input: String) {
+    val early = input
+    val unknown = early + suffix
+    consume(early)
+}
+""".trimIndent())
+        val graph=architectSnapshot(files).data
+        val all=graph.nodes.associateBy{it.id}
+        fun has(from:(ArchitectNode)->Boolean,to:(ArchitectNode)->Boolean)=graph.edges.any{edge->
+            from(all.getValue(edge.from))&&to(all.getValue(edge.to))
+        }
+        assertTrue(has({it.name=="input"&&":relay:param:" in it.id},{it.name=="first"&&":relay:" in it.id}))
+        assertTrue(has({it.name=="first"&&":relay:" in it.id},{it.name=="second"&&it.kind=="local definition"}))
+        assertTrue(has({it.name=="input"&&":relay:param:" in it.id},{it.name=="second"&&it.kind=="assignment version"}))
+        assertTrue(has({it.name=="second"&&it.kind=="assignment version"},{it.kind=="argument 1 to consume"}))
+        assertFalse(has({it.name=="second"&&it.kind=="local definition"},{it.kind=="argument 1 to consume"}))
+        assertTrue(has({it.kind=="argument 1 to consume"&&":relay:" in it.id},{it.name=="item"&&":consume:param:" in it.id}))
+        assertTrue(has({it.name=="item"&&":consume:param:" in it.id},{it.name=="finalValue"&&":consume:" in it.id}))
+        assertFalse(has({it.kind=="argument 1 to ambiguous"},{":ambiguous:param:" in it.id}))
+        assertFalse(graph.nodes.any{it.name=="hidden"})
+        assertFalse(graph.nodes.any{":compound:" in it.id&&it.kind=="argument 1 to consume"})
+        assertFalse(has({":separate:" in it.id},{":consume:" in it.id}))
+    }
+
+    @Test fun hiddenAssetRecoveryOnlyClearsExactReceiptAndPayloadNeverPublishedOutput(){
+        val root=Files.createTempDirectory("asset-stage-recovery")
+        try{
+            FileManagementSystem(root).use{storage->
+                val path="app/src/main/res/drawable/kept.png"
+                val bytes=byteArrayOf(1,2,3,4)
+                val original=byteArrayOf(9,8,7)
+                storage.writeBytes(path,original)
+                assertTrue(com.astracode.app.storage.WorkspaceSafety.isReservedPath(ADVANCED_ASSET_STAGE_ROOT))
+                storage.createDirectory(ADVANCED_ASSET_STAGE_ROOT)
+                val receipt=AdvancedAssetStageReceipt(path,bytes.size,contentId(bytes))
+                fun stage(id:String,withPayload:Boolean=true):String {
+                    val folder="$ADVANCED_ASSET_STAGE_ROOT/$id"
+                    storage.createDirectory(folder)
+                    storage.writeText("$folder/receipt.txt",receipt.encode())
+                    if(withPayload)storage.writeBytes("$folder/payload.bin",bytes)
+                    return folder
+                }
+                val good="asset-12345678-1234-1234-1234-123456789abc"
+                val wrong="asset-12345678-1234-1234-1234-123456789abd"
+                val unknown="asset-12345678-1234-1234-1234-123456789abe"
+                val receiptOnly="asset-12345678-1234-1234-1234-123456789abf"
+                val goodFolder=stage(good)
+                val wrongFolder=stage(wrong)
+                val unknownFolder=stage(unknown)
+                val receiptFolder=stage(receiptOnly,false)
+                storage.writeBytes("$wrongFolder/payload.bin",byteArrayOf(2,3,4,5))
+                storage.writeText("$unknownFolder/user-note.txt","keep")
+                var inspected=inspectAdvancedAssetStages(storage).associateBy{it.id}
+                assertTrue(inspected.getValue(good).recoverable)
+                assertFalse(inspected.getValue(wrong).recoverable)
+                assertFalse(inspected.getValue(unknown).recoverable)
+                assertFalse(inspected.getValue(receiptOnly).recoverable) // target differs
+                val old=inspected.getValue(good)
+                storage.writeBytes("$goodFolder/payload.bin",byteArrayOf(8,8,8,8))
+                assertTrue(runCatching{cleanAdvancedAssetStage(storage,old)}.isFailure)
+                assertTrue(storage.exists("$goodFolder/payload.bin"))
+                storage.writeBytes("$goodFolder/payload.bin",bytes)
+                inspected=inspectAdvancedAssetStages(storage).associateBy{it.id}
+                cleanAdvancedAssetStage(storage,inspected.getValue(good))
+                assertFalse(storage.exists(goodFolder))
+                assertArrayEquals(original,storage.readBytes(path))
+                assertTrue(storage.exists("$wrongFolder/payload.bin"))
+                assertTrue(storage.exists("$unknownFolder/user-note.txt"))
+                assertTrue(storage.exists("$receiptFolder/receipt.txt"))
+                val output="app/src/main/res/drawable/new.png"
+                advancedAssetExport(storage,output,bytes)
+                assertArrayEquals(bytes,storage.readBytes(output))
+                assertEquals(3,inspectAdvancedAssetStages(storage).size)
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
 }

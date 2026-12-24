@@ -56,18 +56,23 @@ internal data class DevicePackageCard(
     val packageName:String,val version:String,val versionCode:Long,val targetSdk:Int,val minSdk:Int,
     val debuggable:Boolean,val permissions:List<DevicePermissionLine>,val components:List<String>
 )
+internal fun safeDeviceDisplay(value:String,limit:Int=240):String=
+    if(value.length>4096)"[oversized metadata label]" else cleaned(value).filterNot{it.isISOControl()||it in '\u202a'..'\u202e'||it in '\u2066'..'\u2069'}.take(limit)
+
 @Suppress("DEPRECATION")
 internal fun devicePackageCard(info:PackageInfo,installed:Boolean):DevicePackageCard{
     val application=info.applicationInfo ?: error("No application metadata returned")
+    require(info.requestedPermissions.orEmpty().size<=1000&&
+        info.activities.orEmpty().size.toLong()+info.services.orEmpty().size+info.receivers.orEmpty().size+info.providers.orEmpty().size<=2000L){"Package metadata exceeds preview limit."}
     val perms=info.requestedPermissions.orEmpty().mapIndexed{index,name->
         val granted=info.requestedPermissionsFlags?.getOrNull(index)?.let{it and PackageInfo.REQUESTED_PERMISSION_GRANTED!=0}
-        DevicePermissionLine(name,if(installed)granted else null)
+        DevicePermissionLine(safeDeviceDisplay(name),if(installed)granted else null)
     }.distinctBy{it.name}.sortedBy{it.name}.take(1000)
     val components=(info.activities.orEmpty().map{"Activity · "+it.name}+
         info.services.orEmpty().map{"Service · "+it.name}+
         info.receivers.orEmpty().map{"Receiver · "+it.name}+
-        info.providers.orEmpty().map{"Provider · "+it.name}).take(2000).sorted()
-    return DevicePackageCard(info.packageName,info.versionName.orEmpty(),
+        info.providers.orEmpty().map{"Provider · "+it.name}).take(2000).map{safeDeviceDisplay(it,300)}.sorted()
+    return DevicePackageCard(safeDeviceDisplay(info.packageName,180),safeDeviceDisplay(info.versionName.orEmpty()),
         if(Build.VERSION.SDK_INT>=28)info.longVersionCode else info.versionCode.toLong(),
         application.targetSdkVersion,application.minSdkVersion,
         application.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE !=0,perms,components)
@@ -142,22 +147,54 @@ internal fun developmentIntent(pkg:String,raw:String):Intent{
     return Intent(Intent.ACTION_VIEW,uri).setPackage(pkg).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
+/** Recognized Android local document authorities only; unknown providers may use cloud I/O. */
+internal fun localDevelopmentDocumentAuthority(authority:String?):Boolean=authority in setOf(
+    "com.android.externalstorage.documents","com.android.providers.downloads.documents","com.android.providers.media.documents"
+)
+
+internal fun safeDeviceApkEntryName(name:String):Boolean{
+    if(name.isEmpty()||name.length>1024||name.startsWith('/')||'\\' in name||
+        name.any{it.isISOControl()||it in '\u202a'..'\u202e'||it in '\u2066'..'\u2069'})return false
+    val parts=name.removeSuffix("/").split('/')
+    return parts.none{it.isBlank()||it=="."||it==".."}
+}
+
 internal data class DeviceApkInventory(val card:DevicePackageCard,val bytes:Long,val resourceEntries:Map<String,String>,val manifestStamp:String,val complete:Boolean)
 @Suppress("DEPRECATION")
 internal suspend fun deviceApkInventory(context:Context,file:File):DeviceApkInventory{
     preflightLocalZip(file,60000,16L*1024*1024)
-    val pkg=context.packageManager.getPackageArchiveInfo(file.absolutePath,devicePackageQueryFlags)?:error("Select an Android APK")
     val rows=linkedMapOf<String,String>();var manifest="";var complete=true
     ZipFile(file).use{zip->
         val iter=zip.entries();var count=0
+        val indexedNames=HashSet<String>()
         while(iter.hasMoreElements()){
             currentCoroutineContext().ensureActive()
-            val entry=iter.nextElement();require(++count<=60_000&&entry.name.length<=1024)
+            val entry=iter.nextElement()
+            require(++count<=60_000&&safeDeviceApkEntryName(entry.name)&&indexedNames.add(entry.name)){"Ambiguous or unsafe APK entry name"}
+            require(entry.size>=0&&entry.crc>=0){"Unknown ZIP inventory fields"}
             if(entry.name=="AndroidManifest.xml"){
                 require(!entry.isDirectory&&entry.size in 1..2_097_152)
                 val bytes=ByteArray(entry.size.toInt())
-                java.io.DataInputStream(zip.getInputStream(entry)).use{it.readFully(bytes)}
+                java.io.DataInputStream(zip.getInputStream(entry)).use{input->
+                    input.readFully(bytes);require(input.read()==-1){"Manifest decompressed beyond declared size"}
+                }
                 verifyLocalZipCrc(entry,bytes);manifest=contentId(bytes)
+            }
+            if(entry.name=="resources.arsc"){
+                // The package parser may need the resource table. Bound and validate actual
+                // decompressed bytes before giving Android the untrusted archive.
+                require(!entry.isDirectory&&entry.size in 1..32L*1024*1024){"APK resource table exceeds inspection limit"}
+                val checksum=java.util.zip.CRC32()
+                val buffer=ByteArray(32768);var total=0L
+                zip.getInputStream(entry).use{input->
+                    while(true){
+                        currentCoroutineContext().ensureActive()
+                        val count=input.read(buffer);if(count<0)break
+                        total+=count;require(total<=entry.size){"Resource table decompressed beyond declared size"}
+                        checksum.update(buffer,0,count)
+                    }
+                }
+                require(total==entry.size&&checksum.value==entry.crc){"Resource table CRC mismatch"}
             }
             if(!entry.isDirectory&&(entry.name.startsWith("res/")||entry.name=="resources.arsc"||entry.name.startsWith("assets/"))){
                 // Inventory comparison uses ZIP CRC/size, not a cryptographic identity claim.
@@ -168,6 +205,8 @@ internal suspend fun deviceApkInventory(context:Context,file:File):DeviceApkInve
         }
     }
     require(manifest.isNotBlank())
+    // Invoke Android's native package parser only after bounding and verifying the manifest.
+    val pkg=context.packageManager.getPackageArchiveInfo(file.absolutePath,devicePackageQueryFlags)?:error("Select an Android APK")
     return DeviceApkInventory(devicePackageCard(pkg,false),file.length(),rows,manifest,complete)
 }
 
@@ -263,4 +302,28 @@ internal fun dayBuckets(timestamps:List<Long>,now:Long,days:Int=28,zone:java.tim
         java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
     }.eachCount()
     return List(days){i->val day=today.minusDays((days-1-i).toLong());day to (counts[day]?:0)}
+}
+
+/** Exact identity state for a single static preview. Renderer loss never creates another view. */
+internal class StaticPreviewRendererState<T:Any>{
+    private var current:T?=null
+    var failed:Boolean=false
+        private set
+    fun attach(view:T){
+        check(current==null&&!failed){"A preview must be explicitly restarted before attaching a replacement."}
+        current=view
+    }
+    fun lose(view:T):Boolean{
+        if(current!==view||failed)return false
+        failed=true
+        return true
+    }
+    fun release(view:T){
+        if(current===view)current=null
+    }
+    fun restart():Boolean{
+        if(!failed||current!=null)return false
+        failed=false
+        return true
+    }
 }

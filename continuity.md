@@ -1,6 +1,182 @@
 # AstraCode — Development Continuity
 
-Updated 2026-12-24 · AstraCode 1.1.0 (Android versionCode 17)
+Updated 2026-12-24 · Advanced Workstation development candidate (1.1.0 is the last delivered release)
+
+## Advanced Workstation 5.0 · active implementation and verification ledger
+
+Aman's new scope extends the historical numbered roadmap to 400, with the original 30 dedicated robot concepts retired (#1–10 and #241–260). The new target is 370 active numbered workflows. Ordinary independent voice/dictation/TTS remains available without any robot; it is not counted as a dedicated companion concept. Old implementation counts are historical, not a claim about active robot features.
+
+Workstations now has independent endpoint routes for AstraTerminal Pro, AstraGit Pro, AstraNetwork, AstraToolchain, AstraPreview, AstraEditor X, AstraAssets, AstraArchitect, AstraDevice, AstraWorkspace, plus six shared systems. The Advanced filter shows those 16 systems without hiding existing categories. Every route uses actual controls, not decorative feature titles. UI refresh includes rounded configurable card surfaces, modern home dashboard, active project and genuine build/terminal evidence, accessible chat/model controls, settings cards, responsive editor space, explorer tree/cards, terminal follow control, and build output progress. Basic development remains local/offline after compatible toolchain setup. No bundled LLM, robotic companion, mandatory root or cloud; native external AI remains optional.
+
+### Six flagships
+
+- **AstraKernel:** shared reviewed workspace task/audit receipts, resource limits, cancellations, interrupted-state recovery; manual Gradle and one-shot command receipts now participate without storing raw command/source/credential data. Native arbitrary user shells/other apps are outside the audited subset, not an OS kernel replacement.
+- **AstraSandbox:** project-specific private records/settings, shell profile/environment, compatible isolated Linux userspace, permissions, path locks and resource caps. Not an OS security sandbox for untrusted native code.
+- **AstraDoctor:** actual measured resource and source/Gradle readiness diagnostics, offline dependency probe, interrupted receipts, existing reviewed recognized repair engine and recovery panels. No speculative repair or automatic deletion.
+- **AstraBlocks:** visual data-only text/conditional/bounded repeat program, actual local evaluated output, encrypted saved draft and reviewed generated Python. Existing guarded offline dependency workflow builder handles supported formatting, build, test and shell nodes.
+- **AstraBench:** bounded private-cache synced write/read/CPU hashing probe, samples app PSS/RAM/battery/thermal, actual local build receipt timing/resource observations and current UI frame intervals, recommendations from existing adaptive build scheduler. Device battery/PSS are samples, not isolated energy or compiler-only allocations; re-used output bytes are not proof of a cache hit.
+- **AstraZero:** one authoritative AstraOffline managed external-request gate, active external lease count, exact local readiness and supported localhost services. Arbitrary trusted project code and other Android apps can use the device network; airplane mode is the whole-device boundary.
+
+### Status and release prerequisites
+
+Implementation candidates are integrated on main but exact full CI and five QA passes are still required. Do not treat version 1.1.0 as containing this new roadmap. Five distinct final repair passes: functional feature/entry-point and state tests; actual offline toolchain/protocol and dependency cache tests; security/privacy/permissions/transactions and interruption recovery; Android UI/accessibility/small phone and tablet navigation; performance/responsiveness/resource consumption and smoke/upgrade release validation. Fix each discovered reproducible defect and re-run affected regressions. Full exact all-five workflows must be green before a new signed owner release is delivered. Physical Android/third-party interoperability remains separate; no guarantee of zero bugs, device-dependent toolchains or arbitrary language/runtime support.
+
+
+### Advanced Workstation: Terminal Pro and Git Pro (301–320)
+
+Open **Terminal → interactive shell → Terminal Pro** for Sessions, Profiles, Commands and Debugger. Open **Terminal → Quick Run → Command tools** to load saved command bookmarks or inspect dependencies. Expand a real Quick Run block in the output history to filter it or chart recognized numeric rows. Open **Source Control → Git Pro** for independent advanced Git workflows. Git Pro is local and requires a compatible installed Git binary for native operations; existing JGit-based normal Source Control and the local graph remain available independently. No online AI or cloud is required. No new project scripts execute automatically.
+
+| # | Workflow and benefit | Supported scope / limitations |
+|---|---|---|
+| 301 | Review and save named PTY layout, launch folders, active tab and split. Restore on a new app session. | When Android permits, inspect the owned process's actual current directory; otherwise show explicit launch-directory fallback, editable before save. No stopped process, command history, shell variables or credential replay. |
+| 302 | Select installed Bash, POSIX sh, Zsh or Fish for new PTYs. | Zsh/Fish only if a compatible shell has been installed; existing PTYs unchanged. |
+| 303 | Named independent PTYs, two-pane split and selection with memory/session cap. | Reuses existing actual multiplexing, with focused Terminal Pro controls. |
+| 304 | Check command names in simple pipelines against local tools, before running. | Built-ins and installed executables; no complex shell parser or transitive package dependency inference. |
+| 305 | Review a saved script, run Bash syntax check and explicit Bash execution trace with exit/time, captured expanded values and cancel. | Scoped tracing alone; not a full interactive breakpoint/step/variable debugger. Trusted script executes with Android app permissions; possible sensitive output withheld. |
+| 306 | Filter bounded actual output by errors, warnings or matching text. | Recognized textual diagnostic patterns; not all tool-specific log formats. |
+| 307 | Store non-sensitive named command templates and one literal quoted argument; load into Quick Run without execution. | No automatic execution or arbitrary interpolation. |
+| 308 | Inspect actual owned named PTY process IDs and state; stop one exact active session after review. | Not arbitrary apps, native descendant process enumeration or system-wide process termination. |
+| 309 | Visual editor for project non-secret environment values, applied to newly started PTYs, reviewed direct Quick Run and reviewed Bash debugger runs. | Does not override protected runtime/loader variables, current processes or all external/build environments. |
+| 310 | Convert recognized labeled numeric or percentage output rows into visual bars with exact values. | Explicit limited numeric format; no inferred live progress, percentages based on command-reported data. |
+| 311 | Visually reorder/pick/squash/edit a reviewed clean linear range, then invoke native interactive rebase; continue or abort when paused. | Compatible Git, at most 25 commits, no merge range. Local history rewrite only, explicit confirmation. |
+| 312 | Select added/deleted lines or a full hunk, verify exact current diff/index, then stage with checked Git apply. | Bounded tracked regular text changes; unsupported binary, add/delete, mode/rename, and partial no-final-newline hunks use ordinary Git tools. |
+| 313 | Review tracked stash creation, compare and apply actual retained stashes. | Untracked files not included; apply requires clean working tree; no implicit stash drop. |
+| 314 | Create/list/remove native independent detached managed worktrees, path supplied to terminal. | No force remove, dirty worktrees retained, project registry/editor handoff is not claimed. |
+| 315 | Reuse actual interactive existing commit relationship explorer, linked from Git Pro. | No remote history fetching. |
+| 316 | Inspect actual reflog and make a new recovery branch for an existing commit; preserve current branch. | No destructive reset. |
+| 317 | Inspect staged/working changes, save/remove non-sensitive offline review notes bound to exact HEAD/path/patch digest. | No GitHub sharing; notes local. |
+| 318 | Configure deterministic app-managed pre-commit whitespace check and post-commit receipt, wired to normal AstraCode commit. | Not arbitrary native hook scripts; external Git commands do not run app policies. |
+| 319 | Run real Git connectivity diagnostics; explicit exit and bounded output. | No implicit prune, GC or repair. |
+| 320 | Export Git --all bundle (128 MiB bound) through user-selected Android document; verify and atomically import branch/tag refs in an isolated namespace. | Bundle history can contain deleted secrets; not encrypted. Existing working files/branches/tags unchanged. Imports supported branch/tag refs rather than automatically restoring arbitrary extra refs. |
+
+Security: local native Git blocks remote protocols, disables implicit hooks, maintenance and fsmonitor, and refuses repositories with configured external clean/smudge/process filters. It cannot provide a full Android OS sandbox for trusted project tools. Mutations require reviewed controls and dirty editor drafts are blocked where appropriate. Git operations use the app-owned temporary process runner, a bounded capture, cancellation/timeout, and existing workspace. Tool availability and physical Android compatibility depend on installed supported toolchain. No production/public publication.
+
+Verification to run: existing Android terminal and Git graph suites now include private persisted launch layout/profile data and deterministic app hook UI/commit policy tests. JVM fixtures execute real Git rather than mock success, including selective staging, stale-stage refusal, stash compare/apply, dirty-worktree refusal, reflog recovery without moving HEAD, local linear reorder/squash, verified bundle import, path refusal and external filter refusal. No claim that these tests passed until the exact integration revision is green.
+
+
+### AstraNetwork and AstraToolchain (321–340)
+
+| ID | Supported local workflow and benefit |
+|---|---|
+| 321 | HTTP Request Studio: reviewed numeric loopback HTTP/HTTPS and exact private LAN trusted HTTPS; bounded status, headers, body and elapsed result. LAN uses managed external network lease. |
+| 322 | GraphQL Playground: actual reviewed GraphQL JSON requests and schema introspection/types with bounded response. |
+| 323 | WebSocket Inspector: real classic local WebSocket handshake, bounded text/binary/control frame inspection; no arbitrary external WS. |
+| 324 | API Collection Manager: encrypted workspace request templates, run/reopen/remove; no credential/session/query persistence. |
+| 325 | Local Network Discovery: explicitly authorized Android DNS-SD development service discovery, names only, no automatic connections, strict offline blocks LAN. |
+| 326 | Port Manager: actual Pocket listener/process registry and one exact reviewed port probe. |
+| 327 | HTTP Traffic Inspector: transient own-station HTTP/GraphQL requests with result evidence; no other-app interception. |
+| 328 | Local TLS Certificate Manager: reviewed compatible OpenSSL self-signed cert/key generation+inspection/public export/retirement, no global device trust changes. |
+| 329 | OpenAPI Studio: create, validate and browse bounded OpenAPI 3.0 operations and selected schema. |
+| 330 | API Response Comparator: expected observed status and exact body digest; no AI tokens. |
+| 331 | Universal Package Interface: separate working APT/Python wheel/Gradle/SDK package workflows in unified station. |
+| 332 | Dependency Graph Explorer: actual npm lock v2/v3 nested direct/transitive graph and installed offline Gradle resolution graph. |
+| 333 | Package Version Comparator: local APT policy and dpkg ordering; no remote catalog required for installed data. |
+| 334 | Resumable Tool Downloads: true existing signed acquisition and pinned SDK byte transfer, pause/cancel only supported stages, verified completion. |
+| 335 | Installation Journal: bounded persistent APT/SDK phase and elapsed events, observed result, not invented progress. |
+| 336 | Integrity Verification: local archive SHA verifier plus signed APT and pinned SDK verification. |
+| 337 | Toolchain Rollback: explicitly review and select retained verified compatible Gradle distribution; no arbitrary system/APT downgrade. |
+| 338 | Dependency Deduplication: immutable exact hashed Python wheel reuse with separate environment isolation; no unsafe generic file dedup. |
+| 339 | Package Archive Importer: compatible local Gradle archive and exact pinned Google SDK ZIP SAF review/import/restore. |
+| 340 | Compatibility Matrix: detected selected project requirements versus actual installed runtime, Java/SDK/wrapper and compatible retained Gradle evidence. |
+
+LAN, DNS-SD, APT, OpenSSL and Android runtime/package compatibility remain device-dependent. No cloud or AI required for these local workflows after setup; additional downloads require connectivity. Local HTTPS requires ordinary trusted transport, not insecure certificate bypass. Tests cover real local HTTP/GraphQL/WebSocket, exact digest, redirect/oversize refusal, managed ports, OpenAPI fixture, OpenSSL and dpkg compatible host operations, actual Android loopback and LAN refusal in offline mode. Candidate evidence awaits exact integrated CI.
+
+### AstraPreview and AstraEditor X (341–360)
+
+| ID | Supported workflow and benefit |
+|---|---|
+| 341 | Web Hot Reload: actual local WebView updates on eligible storage events and bounded polling of loaded local asset fingerprints. |
+| 342 | Multi-Viewport Preview: phone/tablet and custom compatible measured viewport presets. |
+| 343 | DOM Inspector: separate trusted-script opt-in, actual rendered DOM tags, bounded properties and selected element highlighting. |
+| 344 | CSS Live Editor: local in-memory stylesheet overlay, reviewed stale-checked source writes through revisions. |
+| 345 | JavaScript Console: real bounded local log capture and supported read-only expressions/arithmetic; no arbitrary live shell/debug JS. |
+| 346 | Android Resource Preview: supported native layout and drawable XML previews, no full runtime inflation claim. |
+| 347 | Localization Preview: eligible selected locale strings and base fallback in supported resource views. |
+| 348 | Dark/Light Preview: actual local preview colors and supported Android resource theme rendering, not OS-level UI mode changes. |
+| 349 | Preview State Manager: persisted configuration and reviewed encrypted visible non-text form controls, digest-bound to selected HTML; no text fields/passwords/cookies/secrets or automatic event dispatch. |
+| 350 | Device Configuration Simulator: actual viewport dimensions, density sampling and orientation presets, not an emulator. |
+| 351 | Hex Editor: inspect bounded authorized binary data and reviewed exact byte patch with protected-path and transaction recovery. |
+| 352 | Binary Diff Viewer: exact local byte comparison with bounded displayed offsets and hashes. |
+| 353 | Unicode Inspector: reveal invisible Unicode and encoding-relevant scalar/offset evidence. |
+| 354 | Encoding Converter: strict reversible compatible text encodings, byte verification, reviewed stale-checked publication. |
+| 355 | Regex Playground: bounded sample, match groups and explicit limits; rejects unsupported/unsafe patterns. |
+| 356 | JSON Tree Editor: real typed nested values via supported visual edit and reviewed exact source transaction. |
+| 357 | YAML/TOML Validator: pinned offline SnakeYAML Engine and TomlJ, strict safe schema/alias/tag/depth limits, bounded syntax and sanitized diagnostics. |
+| 358 | Structural Code Diff: supported brace declaration structures with comparison evidence; no full compiler semantic diff. |
+| 359 | Cross-File Undo: actual selected checkpoint revision review and guarded transaction rollback. |
+| 360 | Live File Conflict Resolver: bounded saved-source external change detection, exact three-way merge/manual resolve and stale source guard. |
+
+Local WebView uses a private synthetic origin and blocked external network/file/content requests, no cookies/permission bypass; project scripts are off by default and require explicit review. Real UI, text/binary transactions, Android drawable/DOM/form tests and parser fixtures await exact integrated CI. 
+
+
+### AstraAssets / AstraArchitect — Advanced Workstation features 361–380
+
+Scope: local private project, stored sources and explicit user review for edits. This is a candidate implementation; verification is pending exact-revision integration CI. Screens: Workstations → AstraAssets and AstraArchitect.
+
+| # | Capability | Supported workflow and limits |
+|---|---|---|
+| 361 | Vector Drawable Editor | Interactive rectangle/diamond/circle/custom path geometry, viewport preview and fill. Import and reviewed save of a single opaque 24×24 path. Complex drawables and multi-path/transformed/vector groups are refused, not discarded. |
+| 362 | SVG Editor | Same native canvas and exact XML generation/edit for a single opaque 24×24 SVG path. No SVG WebView, external loading, scripts, gradients, transforms or general SVG authoring. |
+| 363 | Adaptive Icon Generator | Inspect existing same-module supported vector or raster drawable, preview foreground/background, produce distinct adaptive-v26 and fallback legacy layers plus background XML via reviewed source transaction. Does not modify manifest or replace launcher automatically. |
+| 364 | Image Compression Studio | Android decoder/encoder with explicit four-megapixel and 8 MiB bounds, max edge and format/quality, before/after pixels and actual bytes. New file only; verified staged no-overwrite publication. Hidden app-owned stage has exact target/size/digest receipt; reviewed cleanup only removes matching temporary bytes, never output or unrelated files. |
+| 365 | Image Format Converter | same concrete PNG/JPG/WebP encode/preview/export, original retained. Animation/metadata/profile preservation unsupported; JPEG alpha loss disclosed. |
+| 366 | Font Inspector | Inspect TTF/OTF sfnt using Android Typeface and native sample rendering, actual bounded Unicode cmap format 4/12 mapping count and supplied-character coverage, with maxp glyph validation. Other cmap formats unsupported; platform rendering can shape missing characters using fallback. |
+| 367 | Color Palette Studio | local swatches and checked multi-color Android values XML generation. |
+| 368 | Gradient Designer | two-stop color and angle controls, actual Canvas visual plus checked Android drawable XML. |
+| 369 | Asset Reference Tracker | bounded saved-source filename/path and literal R.type.name/@type/name hits with path/line jumps. Dynamic and generated uses explicitly unknown. |
+| 370 | Unused Resource Cleaner | actual reviewed cache-only :app:lintDebug re-run via pinned installed Gradle with fresh XML output (old report archived); exact bounded project input digest includes binary assets; exact single UnusedResources main-resource finding, report digest and asset bytes checked before reviewed guarded Trash. Additional literal scan blocks known candidates. Dynamic references, generated/other variant uses, alternate resource groups and XML containers explicitly excluded. No global non-use claim. |
+| 371 | UML Class Diagram Generator | bounded supported C-family/Python-like class/interface declarations and unique simple inheritance candidates with visual graph/links. Not a full compiler UML extractor. |
+| 372 | Module Dependency Visualizer | literal Gradle project dependency calls between recognized build directories, directed graph and evidence. No dynamic Gradle or transitive resolution. |
+| 373 | Circular Dependency Detector | actual DFS cycle evidence on observed literal module graph; no claim of full graph cycle absence. |
+| 374 | Architecture Rule Validator | forbidden path-edge rules, persisted in existing architecture guardian setting, rescan freshness and observed links. Not full semantic enforcement. Existing mission guard remains independent. |
+| 375 | Call Hierarchy Explorer | incoming/outgoing unique unqualified function name candidates in supported declaration regions, focus graph and source jumps. Overloads/membership/dispatch not guaranteed. |
+| 376 | Data Flow Visualizer | supported simple Kotlin/Java/JS/TS flat brace-function parameter/local definition and versioned assignment chains, direct identifier arguments bound to unique same-arity callee parameters, visual read→write/argument edges and safe stops for branch/unsupported expressions; outside function isolated assignments remain candidates. No compiler binding, aliases, runtime-return propagation or taint analysis. |
+| 377 | Navigation Graph Designer | inspect explicit Android Navigation XML destination/action links; add reviewed action between existing same-graph concrete destinations, checked ID and exact source, checkpoint. No dynamic/custom/Compose routing inference. |
+| 378 | Architecture Decision Journal | create, reopen, remove project decisions/rationale in encrypted ProjectRecords; bounds and recognized secret refusal. |
+| 379 | Complexity Heatmap | observed lines, decision-token counts and call candidate coupling, visually ranked files and aggregated nearest Gradle module estimates. Not cyclomatic complexity. |
+| 380 | Technical Debt Dashboard | source TODO/FIXME/HACK markers, decision tokens and cross-file estimated coupling; relative visual hotspots and source jumps, not debt severity or historical trend. |
+
+Unit fixtures include original source/target no-overwrite semantics, XML strict import and export, known module cycle and negative commented dependency, literal reference boundaries, inheritance, source-backed scoped definition/assignment/call chains and negative branch/overload/stale lint report or input cases, and local navigation action mutation. Android instrumentation visits each real focused station from Workbench, renders artwork/gradient, and exercises Android image conversion; CI and physical-phone performance remain to be verified.
+
+
+### Advanced Workstation 5.0 — AstraDevice and AstraWorkspace (301–400 roadmap subset)
+
+These panels are native Workstations routes, not AI or cloud services. Scope below describes actual supported behavior in the candidate; no CI pass or physical-device interoperability is claimed until the integrated revision is tested. Device commands use the existing review, permission, project-command, resource-limit and cancellation mechanisms. All persistent workspace records are encrypted app-private `ProjectRecords`; project source is not modified by these tools.
+
+| ID | Supported workflow / limit |
+|---|---|
+| 381 | Device → Connect: explicit authorized private IPv4 endpoint, six-digit pairing code held only during reviewed ADB pair, separately reviewed main-port connection/disconnect, refresh and select `adb devices -l` authorization result. Compatible ADB and Android debugging required; no root, blind discovery, or pairing bypass. Nonliteral-loopback targets acquire the app network lease; external ADB daemon sessions are not an OS firewall. |
+| 382 | Device → Logs: review and capture recent 200 entries for exact selected authorized serial/package running main PID; verify PID unchanged, filter actual threadtime by level/tag/text, display redacted local excerpt; no AI upload/all-device logs/ongoing background monitor. |
+| 383 | Device → Builds: inspect selected Android-visible installed package ID, version/SDK/debuggable metadata, retain inspected cards this session and profile package IDs between sessions; install/update stays in signed Preview. Does not enumerate hidden unrelated installed apps or uninstall. |
+| 384 | Device → APK compare: select two authorized local APK documents, bounded private temp copy (old abandoned copies cleaned in its exact cache namespace), ZIP preflight with safe unique inventory paths, bounded/CRC-checked manifest and resource table before Android's native package parser, parsed Android package metadata, exact manifest SHA-256, declared permissions/components, resource/asset ZIP size and CRC changes, limited-inventory disclosure, no install or source changes. Not signature/in-place-update verification. |
+| 385 | Device → Permissions: requested permission names and PackageManager-reported granted flags for selected visible installed packages, searchable with component declarations; does not infer AppOps, special grants or access hidden packages. |
+| 386 | Device → Device: real Build model/API/ABIs, reported hardware features, available logical CPUs, RAM and data-volume free metrics. Features do not guarantee permission or runtime support. |
+| 387 | Device → Device: current resource pixels/window DP/density/font scale/orientation. These are app configuration values, not complete hardware-display profiling. |
+| 388 | Device → Storage: bounded no-symlink aggregate scan of AstraCode app-files, cache and protected-record folders (counts/bytes only); Testing → Files reuses actual reviewed authorized ADB run-as browser for debuggable test apps. No other-app sandbox or root access. |
+| 389 | Device → Intent: exact package-scoped BROWSABLE ACTION_VIEW URI, check accessible resolver then review launch; safe schema rejects protected/credential-bearing URL forms, no extras, no private component bypass, no forced URI grant. App dispatch is not handler outcome. External/non-loopback dispatch gated by AstraOffline; external app's own behavior cannot be controlled. |
+| 390 | Device → Profiles: encrypted per-project named package/serial/endpoint profile create/load/remove; no PIN, credential, command, inherited approval or silent reconnect. |
+| 391 | Workspace → Dashboard: measure eligible saved files/bytes, locally persisted board tasks/timer sessions and retained actual operation receipts, hide/reorder/reset independent widgets and save layout. Source snapshot intentionally bounded/protected-path filtered. |
+| 392 | Workspace → Panels: separately movable/storable terminal, preview and diagnostic panes inside the focused workstation, accessible corner controls, overlapping panes can be brought forward. Actual reviewed one-shot project command output, isolated static saved HTML WebView (no script/network/navigation/file access; renderer death removes failed view, explicit reload), actual task receipts; full interactive terminal remains separate. |
+| 393 | Workspace → Session: invoke editor's actual no-eviction save/restore of open tab paths, active file, pins/groups; save active cursor's exact UTF-16 line+column against unchanged eligible saved file digest and restore via typed source jump. Floating pane visibility and independent normalized positions persist. Root integration extends exact source-digest-matching previously visited saved tab cursor recovery across the session; unsaved text and changed files are not restored. |
+| 394 | Workspace → Scratchpad: independent encrypted capped notes/source draft with Save/Revert; no project writes, AI, automatic compilation or credential-like persisted input. |
+| 395 | Workspace → Notebook: up to twelve ordered persistent JavaScript source cells, explicit review and fresh compatible Android JavaScriptSandbox isolate for each execution, bounded memory/time and local output; no shell, DOM, files, network, cross-cell shared state or automatic rerun. Unsupported WebView fails closed. |
+| 396 | Workspace → Kanban: offline persisted task cards in To do/In progress/Done columns, explicit move/removal review, counts and horizontally scrollable columns on phone. |
+| 397 | Workspace → Time: explicit project/task stopwatch measured by monotonic time with Stop & save, bounded 24-hour session, encrypted entry history and totals; does not claim auto-active-edit measurement or count unsaved interrupted timers. |
+| 398 | Workspace → Heatmap: 28-day calendar with actual retained task-attempt and separate saved timer-session counts and intensity; not all historical work, not a success-only chart. |
+| 399 | Workspace → Compare: explicitly selected document-provider folder versus current saved workspace, bounded eligible text/config hash diff and link to current file; no automatic merge, binaries/sensitive/unsupported data excluded, absent bounded path is not proof of deletion. Unknown document providers acquire a managed online lease and are refused in AstraOffline; recognized Android local document authorities remain supported. Android visibility and provider implementation restrictions apply. |
+| 400 | Workspace → Help: searchable bundled platform help chapters plus previously saved/importable offline local documentation; no internet or AI needed to query built-in help. |
+
+#### Verification added
+
+* `AdvancedDeviceWorkspaceAndroidTest`: Android regex and local-only address guard; command target safety and package-specific intent guard; real installed package and actual test APK inventory/manifest hash; Android capability and filesystem measurement; static renderer loss identity/restart state regression (without deliberately crashing a real renderer); incomplete resource inventory comparison; encrypted project-state round trip and cross-workspace isolation; calendar boundaries and eligible path comparison.
+* `AdvancedWorkspaceEntryUiTest`: Compose user-facing workspace scratchpad Save and session actions, actual encrypted records, editor cursor checkpoint from saved source and captured exact navigation, and unchanged project file. Root integrates these tests into the API26 suite alongside the Android UI workflow.
+
+Physical wireless ADB, external device/app intent handling, per-hardware feature combinations, optional toolchains and JavaScriptSandbox availability remain dependent on the user's authorized compatible device. The focused routes intentionally use local measured data, not invented device or project status.
+
+
+---
+
+### Historical 1.1.0 handoff (not the new candidate)
 
 ## Current handoff: Blueprint Workbench, API-only chat, AstraBot retired
 
@@ -419,7 +595,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 |---:|---|---|---|
 | 1 | Interactive AstraBot | Retired (owner request) | Normal AI actions menu remains available. Previously validated in 1.0.0. |
 | 2 | Emotion engine | Retired (owner request) | Robot-specific capability removed. Previously validated in 1.0.0. |
-| 3 | Voice conversations | Implemented | Chat → AI actions → Start voice conversation enables session-scoped spoken replies with the installed offline TTS voice. Dictate via Android recognizer, review/edit and explicitly Send; only newly completed replies in the armed visible conversation are read aloud, recognized secrets/code omitted, stop on hide/switch/end. Recognition follows Android provider availability/preferences; no continuous microphone or automatic send. |
+| 3 | Dedicated robot voice conversations | Retired (owner roadmap) | Ordinary independent Chat voice dictation and local TTS remain, with explicit editable Send, session scope and device recognition availability; this companion concept is no longer counted. |
 | 4 | Floating AstraBot | Retired (owner request) | Robot-specific capability removed. Previously validated in 1.0.0. |
 | 5 | Robot customization | Retired (owner request) | Robot-specific capability removed. Previously validated in 1.0.0. |
 | 6 | Robot-to-agent interaction | Retired (owner request) | Independent agent and verified task graph remain available. Previously validated in 1.0.0. |
@@ -445,7 +621,7 @@ This ledger follows the 60-feature roadmap and its shared systems. Partial means
 | 26 | AI response comparison | Implemented | Chat comparison opens independent saved replies and complete proposed diffs side by side. For two single, unredacted, bounded Git text diffs, private clean local HEAD and user-reviewed trusted test command, optionally run a baseline and each patch in separate fresh detached worktrees, validate paths and actual Git apply, isolate original tree and record observed exit outcomes only. Exact base/patch/test digests and paired timestamps persist with the owning comparison and erase with it. Different runs are labeled, no original patch apply, no model test claims, no OS sandbox, no unsupported/binary/oversized patches. |
 | 27 | Chat-to-task conversion | Implemented | Save as project task persists redacted message text per workspace; list, toggle completion, remove, or add to a draft. Nothing executes automatically. |
 | 28 | Intelligent error cards | Implemented | BuildProblems provides bounded source-linked diagnostics and expandable local suggested checks for known error categories. Failed Chat requests show matching safe provider/network checks. PackageInspector imports/pastes stack traces, shows matching known workspace frame links with ambiguity preserved and local classified suggestions, and can draft a repair for review. Unknown formats remain unsupported; no automatic fixes. |
-| 29 | Context inspector | Implemented | Chat → AstraBot → Inspect chat context shows the exact bounded initial prepared recent/older conversation and project decisions/corrections/architecture layers, follow-up excerpts, plan state and actual prepared attachment references/character counts plus selected skills whose instructions or catalog entries were included. Historical receipt is redacted, opt-in and scoped; erase on disable. Raw attachment/skill/tool bodies, private reasoning and provider transport formatting are deliberately excluded; Actions shows subsequent tool activity. |
+| 29 | Context inspector | Implemented | Chat → AI actions → Inspect chat context shows the exact bounded initial prepared recent/older conversation and project decisions/corrections/architecture layers, follow-up excerpts, plan state and actual prepared attachment references/character counts plus selected skills whose instructions or catalog entries were included. Historical receipt is redacted, opt-in and scoped; erase on disable. Raw attachment/skill/tool bodies, private reasoning and provider transport formatting are deliberately excluded; Actions shows subsequent tool activity. |
 | 30 | Token and cost dashboard | Implemented | Workspace Resources & usage distinguishes assistant-entry estimates from per-request provider/model/agent attempts (including interrupted attempts with reported usage) and priced subsets without double-counting. Development API/CLI accounting saves attempts plus returned/failed/interrupted outcomes, separate approximate text and provider-reported input/output/cache metrics and estimated cost when provider metadata exists. Old records decode, unknown/CLI billing remains unknown, synthetic usage-only failure notices are kept in transcript but excluded from retry/model history. No prompt/media billing claim or actual invoice total. |
 | 31 | Project-wide symbol index | Implemented | Workbench → Project → Project-wide scoped symbols incrementally indexes recognized nested Kotlin/Java, JS/TS and Python declarations, exact qualified owners, source jumps and candidate references. Stream saved content one file at a time, reuse unchanged digest-bound trees, support up to 10,000 eligible files / 64 MiB source / 100,000 declarations; stale source rejected. Existing JVM explicit-import resolution and configured LSP complement lexical engine. Not arbitrary compiler type resolution. Real 1,027-file and >4 MiB fixtures. |
 | 32 | Intelligent code completion | Implemented | Editor merges actual configured language-server completion with local language-aware identifier suggestions and an additional offline saved-project Java/Kotlin index: package-visible and explicit/alias/wildcard imported unique top-level declarations, excludes inaccessible/ambiguous names and quoted/comment prefix, bounded incremental refresh after storage changes. Stale asynchronous results bound to exact file/source/caret; selecting uses existing safe editor transaction. No automatic imports, AI key or full compiler parity. |
@@ -537,7 +713,7 @@ Agent workflow editing can now load guarded read-only templates and reorder inde
 
 - In **Workbench → Project map**, scan the current project, pick a symbol and tap **References**. Tap an occurrence to open its source line. Results are lexical suggestions, not compiler-resolved references.
 - In **Preview built app**, select a signed standalone APK and tap **Export APK review** to save a local integrity and update-compatibility report before installing. Android still makes the final install decision.
-- In **Chat → AstraBot actions → Inspect chat context**, review memory prepared for the most recent completed turn by layer. This is not a saved provider transcript and avoids showing raw file and tool contents.
+- In **Chat → AI actions → Inspect chat context**, review memory prepared for the most recent completed turn by layer. This is not a saved provider transcript and avoids showing raw file and tool contents.
 - In **Visual Studio → New Android layout**, rotation keeps the editing state, and **Save draft** / **Restore draft** retain a private project-specific draft across navigation without touching XML. Restore asks before replacing a different open draft. **Save layout** still writes reviewed project XML.
 - Phone build results now require readable, nonempty APK/AAB manifests and verified ZIP payload sizes and CRCs before entering the artifact cache. Compressed network input remains bounded, with a separate 512 MiB uncompressed validation limit. This is an integrity check, not a signature or trust decision.
 - On a wide workspace editor (at least 900 dp), open two source tabs and choose **Open split reference**. The second source scrolls independently; use **Edit this file** to swap it into the real editor or **Close split** to leave both tabs unchanged.
@@ -553,31 +729,31 @@ Status labels are summarized in this document’s feature ledger. This map expla
 2. **Emotion engine** (Implemented): Use Explorer, editor and Chat normally. Typed active read, edit, search, shell and team signals take precedence while work is underway; approved operations and verified outcomes govern the expressions.
 3. **Voice conversations** (Partial): In Chat, Dictate inserts Android speech recognition into the draft. Send it, then open the assistant reply’s Message options → Read aloud offline. Requires an installed offline Android voice, with manual turns and no continuous session.
 4. **Floating AstraBot** (Implemented): Long-press and drag the floating AstraBot. Accessibility actions move to corners or reset position.
-5. **Robot customization** (Implemented): Chat → AstraBot → Customize AstraBot. Pick accent and an accessory; idle sequence editing is in Animation studio.
+5. **Robot customization** (Implemented): Chat → AI actions → Customize AstraBot. Pick accent and an accessory; idle sequence editing is in Animation studio.
 6. **Robot-to-agent interaction** (Implemented): In Chat, a comparison team shows actual provider handoff progress. In Develop → Mission → Show task dependencies, Worker handoffs displays source and dependent agents with animated actual prerequisite availability and validation; AstraBot distinguishes these proposal states from separate verified build evidence.
 7. **Mini robot mode** (Implemented): Settings → Editor → Mini AstraBot in editor, then open a file and tap the small character to open Chat.
 8. **Achievement animations** (Implemented): Successful Gradle commands and completed, evidenced Missions show AstraBot badges. Merely streaming or printing “success” cannot trigger them.
-9. **Smart suggestions** (Implemented): Chat → AstraBot actions → Suggested next. It may open tool activity or Tasks, or fill a blank review draft without sending.
-10. **Robot Animation Studio** (Implemented): Chat → AstraBot → Animation studio. Choose poses, use Idle sequence to order and time beats, preview, then Use idle sequence.
+9. **Smart suggestions** (Implemented): Chat → AI actions → Suggested next. It may open tool activity or Tasks, or fill a blank review draft without sending.
+10. **Robot Animation Studio** (Implemented): Chat → AI actions → Animation studio. Choose poses, use Idle sequence to order and time beats, preview, then Use idle sequence.
 11. **Autonomous goal engine** (Partial): Develop → Mission. Enter a goal and acceptance criteria, choose a target and explicitly start. Review evidence and current device/provider availability.
 12. **AI task dependency graph** (Implemented): Develop → Mission → Show task dependencies. Read each task's prerequisites, wave and validated checkpoint state.
 13. **Self-correction engine** (Partial): Develop → Mission uses bounded retries, selected dependency refresh and source guards. Review the actual failure before retrying.
 14. **AI confidence estimation** (Implemented): Chat → Actions shows recorded change outcomes without inventing verification. Develop → Mission → Verification evidence lists the actual scope and missing checks, not a probability of correctness.
 15. **Autonomous test generation** (Partial): Analyze → Focused test generation may propose a new Kotlin test from one reviewed source. Preview and save it, then separately review the configured test command. For a local JUnit class, a refreshed exact class report can verify passing tests; other runners need their own evidence.
-16. **Smart context compression** (Implemented): Chat → AstraBot → Older chat memory. Off by default; enable bounded excerpts explicitly. Turn off and erase to remove them.
-17. **Long-term project knowledge** (Partial): Project health & dependencies → Refresh architecture memory. Chat → AstraBot → Project architecture memory or Project decisions to review and separately opt in to model sharing.
+16. **Smart context compression** (Implemented): Chat → AI actions → Older chat memory. Off by default; enable bounded excerpts explicitly. Turn off and erase to remove them.
+17. **Long-term project knowledge** (Partial): Project health & dependencies → Refresh architecture memory. Chat → AI actions → Project architecture memory or Project decisions to review and separately opt in to model sharing.
 18. **Multi-model consensus** (Partial): Chat → compare a team with Offer a consensus review. Review the exact excerpts and recipient before approving a separate synthesis.
 19. **Automatic agent specialization** (Implemented): Develop → Mission → Show task dependencies. See temporary specialist roles matched to assigned files. If you approved configured workers, routing uses the validated file category and never expands tool or file permissions.
 20. **Autonomous task resumption** (Partial): Develop → Mission → Resume reattaches to verified work when source/settings have not changed. Interrupted commits require review.
 21. **Interactive tool timeline** (Implemented): While Chat works, expand Live actions. After the turn, open the reply’s Actions. Inspect the individual command, file or skill’s recorded outcome, duration and available file link; blocked attempts show reasons.
 22. **Live code diff streaming** (Partial): As Chat receives a model’s diff or patch fence, read the colored live proposed patch. The preview never writes files; inspect normal tool activity to confirm what was actually changed.
-23. **Chat checkpoints** (Implemented): Chat → AstraBot → Chat and source checkpoint. Save a paired point, review affected paths and restore into a new chat branch with guarded source edits.
+23. **Chat checkpoints** (Implemented): Chat → AI actions → Chat and source checkpoint. Save a paired point, review affected paths and restore into a new chat branch with guarded source edits.
 24. **Branching conversations** (Implemented): Chat message menu → Branch from here. The original chat remains and previous tools do not replay.
 25. **Multi-model chat rooms** (Partial): Chat → Team/Compare answers. Use two to four independent model routes in one turn; no persistent freely conversing AI room.
 26. **AI response comparison** (Partial): After Team/Compare answers produces at least two replies, choose AstraBot actions → Review model comparison. Compare independent responses or proposed diff blocks side by side. The comparison does not run tests or apply patches.
 27. **Chat-to-task conversion** (Implemented): Chat message menu → Save as project task. Open AstraBot → Project tasks to reopen or draft a saved item.
 28. **Intelligent error cards** (Implemented): Build and test exposes compiler problems, source jumps and expandable Suggested check guidance. Failed Chat requests show local guidance for recognized connection or permission errors. Analyze → APK & AAB inspector → Crash localization imports/pastes trace, locates candidate source frames and suggests checks without automatically modifying source.
-29. **Context inspector** (Partial): Chat → AstraBot → Inspect chat context after a completed turn. See separate recent/older chat, project decisions and project architecture layers with attachment counts; not raw prompt/provider logs.
+29. **Context inspector** (Partial): Chat → AI actions → Inspect chat context after a completed turn. See separate recent/older chat, project decisions and project architecture layers with attachment counts; not raw prompt/provider logs.
 30. **Token and cost dashboard** (Partial): Project health & dependencies → Resources & usage. Read provider/model and saved comparison-agent costs where known; absent prices are not billed totals.
 31. **Project-wide symbol index** (Partial): Workbench → Project map → Scan project and compatibility. Pick a symbol, open References, and tap a saved source match to jump. Java, Kotlin and JavaScript/TypeScript matches are lexical, not scope-resolved.
 32. **Intelligent code completion** (Partial): Type in the editor; compatible source text and language rules yield local completion candidates. Tap a candidate to insert without changing unrelated ranges.
@@ -657,8 +833,8 @@ The additional requested work is tracked independently of the original 60 items 
 | 73 | AI Context Graph | Implemented | Workbench → Project → AI context graph & impact maintains encrypted typed requirement, source, error, decision and test nodes with explicit relationships, current saved-file fingerprints and stale references. Local query retrieves bounded related nodes/edges with labels; separately review and stage exact context as reference into actual development memory. No automatic provider sharing or fabricated inferred links. |
 | 74 | Adaptive Reasoning Budget | Implemented | Mission has opt-in local structural difficulty allocation (quick/standard/complex initial request and estimated-text envelopes), visible before start and during run. Actual request/text accounting expands envelope only when observed demand needs it, never above existing 24-request or configured token hard limits; tier persists with mission and resumes from recorded counts. Uses task shape, criteria and target, not provider hidden reasoning or billing estimates. Manual fixed budget remains default. |
 | 75 | AI Strategy Library | Implemented | Develop → Agents → Workflow can opt in to retain a reusable encrypted candidate only when every actual tool step completed and independently matched an explicit acceptance phrase; save a named historical workflow with exact recipe/selected-skill revisions, source fingerprint, timestamp and count. Load creates a nonexecuting draft with fresh approval on every step, rejects stale recipe/skill revisions; remove/erase without touching source. No raw tool output, automatic reuse or behavioral proof from literal checks. |
-| 76 | Project-Specific AI Rules | Implemented | Chat → AstraBot actions → Project AI rules stores typed architecture/coding/testing instructions and exact protected file/subtree paths encrypted per workspace. Explicit sharing includes rules in actual Chat/Development model context; direct AI/tool mutations and AI application batches reject protected paths even under Full Access, guarded shell/package commands require fresh approval. Manual reviewed edits and external process sandbox limitations are explicit. |
-| 77 | AI Learning from Corrections | Implemented | Chat → AstraBot actions → Saved AI corrections explicitly records user-authored topic and corrected guidance in encrypted workspace memory. Separate opt-in retrieves only bounded matching topics in real future Chat/Development requests; remove each at will. Off-by-default sharing, no model training, automatic retention, credential storage or cross-workspace reuse. |
+| 76 | Project-Specific AI Rules | Implemented | Chat → AI actions → Project AI rules stores typed architecture/coding/testing instructions and exact protected file/subtree paths encrypted per workspace. Explicit sharing includes rules in actual Chat/Development model context; direct AI/tool mutations and AI application batches reject protected paths even under Full Access, guarded shell/package commands require fresh approval. Manual reviewed edits and external process sandbox limitations are explicit. |
+| 77 | AI Learning from Corrections | Implemented | Chat → AI actions → Saved AI corrections explicitly records user-authored topic and corrected guidance in encrypted workspace memory. Separate opt-in retrieves only bounded matching topics in real future Chat/Development requests; remove each at will. Off-by-default sharing, no model training, automatic retention, credential storage or cross-workspace reuse. |
 | 78 | Semantic Code Search | Implemented | Workbench → Project → Semantic code search indexes saved source with offline weighted functional concept vectors (recognized implementation signals for persistence, networking, authentication, scheduling, accessibility and others), cosine ranks natural-language functionality even without literal keyword overlap, shows matched concepts and evidence lines with source jumps. No provider/network or learned embedding; bounded approximate functionality retrieval complements normal symbol search. |
 | 79 | Predictive Impact Analysis | Implemented | Workbench → Project → AI context graph & impact accepts unsaved proposed replacement, compares removed declaration names against saved project and calculates direct/transitive candidate dependents and actual candidate regression test paths, including current user-curated graph links. Source unchanged; stale references excluded. A conservative pre-change prediction, not proof of compile/runtime behavior; full relevant tests still required. |
 | 80 | AI Requirement Validator | Implemented | Mission acceptance criteria get the existing AI diff/check reviewer plus independent typed evidence rows for explicit build exit, test exit/count, exact eligible source path/literal, authorized matching-APK launch and exact user-reviewed journey expectations. Results persist in the encrypted mission snapshot, linked to the verified source fingerprint; unmet/unsupported explicit checks enter bounded repair and prevent completion/badge. Free-form criteria remain reviewer-only, never represented as independently proven. |

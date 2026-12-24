@@ -152,7 +152,7 @@ private fun TerminalProProfiles(store:TerminalProStore,runtime:TermuxShell?){
             }
         }
     }
-    TerminalProCard("Project environment","Non-secret variables for new interactive shells and this debugger. Loader/runtime keys are protected. This is local configuration, not a credential vault."){
+    TerminalProCard("Project environment","Non-secret variables for new interactive shells, reviewed direct Quick Run and this debugger. Runtime keys are protected. This is local configuration, not a credential vault."){
         values.toSortedMap().forEach{(key,data)->
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){Text(key,fontFamily=FontFamily.Monospace);Text(data.take(100),style=MaterialTheme.typography.bodySmall)}
@@ -264,7 +264,7 @@ private fun TerminalProDebugger(root:File,store:TerminalProStore,runtime:TermuxS
                     val options=if(trace)"-x" else "-n"
                     val command=terminalShellQuote(active.bash)+" "+options+" -- "+terminalShellQuote(receipt.path)
                     TerminalCommandRunner(root,maxOutputCharacters=24000,maximumTimeoutMillis=60_000,
-                        shellOverride=active.bash,shellEnvironment=active.environment(root)+store.environment()).execute(command,timeoutMillis=30_000)
+                        shellOverride=active.bash,shellEnvironment=mergeTerminalProjectEnvironment(active.environment(root),store.environment())).execute(command,timeoutMillis=30_000)
                 }
                 val captured=result.standardOutput+"\n"+result.standardError
                 output=if(terminalRetentionSensitive("",captured))"[Possible sensitive trace withheld.]" else safeTerminalDisplay(captured).take(20000)

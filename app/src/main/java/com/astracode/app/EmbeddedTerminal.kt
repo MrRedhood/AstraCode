@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.astracode.terminal.TerminalCommandRunner
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
@@ -37,6 +38,12 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
     private val app = context.applicationContext
     internal val proStore = TerminalProStore(app,workspace)
     internal fun projectDirectory()=workspace
+    /** Create a fresh one-shot runner so each reviewed direct Quick Run sees the latest project profile. */
+    internal fun projectCommandRunner():TerminalCommandRunner{
+        val runtime=TermuxShell.get(app)
+        return TerminalCommandRunner(workspace,shellOverride=runtime.bash,maximumTimeoutMillis=900_000L,
+            shellEnvironment=mergeTerminalProjectEnvironment(runtime.environment(workspace),proStore.environment()))
+    }
     private var restoredDirectory: String? = null
     private var lastStartRelative: String? = null
     internal fun restoreStartDirectory(relative:String){ lastStartRelative=null;restoredDirectory=runCatching{proStore.directory(relative).relativeTo(workspace).invariantSeparatorsPath}.getOrNull() }
@@ -104,7 +111,7 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
                 TerminalShellProfile.ZSH->arrayOf("zsh","-f","-i")
                 TerminalShellProfile.FISH->arrayOf("fish","--no-config","-i")
             }
-            val env = (runtime.environment(workspace)+proStore.environment()+mapOf("SHELL" to shell.path)).map { (key,value) -> "$key=$value" }
+            val env = (mergeTerminalProjectEnvironment(runtime.environment(workspace),proStore.environment())+mapOf("SHELL" to shell.path)).map { (key,value) -> "$key=$value" }
             ended = false
             outputStamp = 0L
             val next = TerminalSession(shell.path,cwd.path,args,env.toTypedArray(),scrollback.coerceIn(1_000,5_000),this)

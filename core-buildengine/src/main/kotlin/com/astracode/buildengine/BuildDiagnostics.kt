@@ -4,6 +4,9 @@ import java.io.File
 import java.net.URI
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import java.util.zip.CRC32
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 enum class BuildDiagnosticSeverity {
     ERROR,
@@ -132,123 +135,160 @@ data class BuildArtifact(
  * Finds likely build outputs and performs structural checks. A passing archive
  * check does not prove that an APK/AAB is signed, installable, or Play-ready.
  */
+data class BuildArtifactStamp(val bytes:Long,val modifiedMillis:Long)
+
+/** Bounded no-follow local output evidence. This proves ZIP integrity and required
+ * entries, not an Android package signature or installability. */
 class BuildArtifactScanner(
     private val maximumFiles: Int = 2_000,
     private val maximumArtifactBytes: Long = 1024L * 1024L * 1024L,
+    private val maximumTotalBytes: Long = 1024L * 1024L * 1024L,
+    private val checkCancelled: () -> Unit = {
+        if(Thread.currentThread().isInterrupted)throw InterruptedException("Artifact scan cancelled")
+    },
 ) {
     init {
         require(maximumFiles in 1..20_000)
         require(maximumArtifactBytes in 1..(4L * 1024L * 1024L * 1024L))
+        require(maximumTotalBytes in 1..(4L * 1024L * 1024L * 1024L))
     }
 
-    fun scan(buildOutputDirectory: File): List<BuildArtifact> {
-        if (!buildOutputDirectory.isDirectory) return emptyList()
-        val root = runCatching { buildOutputDirectory.canonicalFile }.getOrNull() ?: return emptyList()
-        val candidates = mutableListOf<File>()
-        val pending = ArrayDeque<File>()
-        pending.add(root)
-        var visited = 0
-
-        while (pending.isNotEmpty() && candidates.size < maximumFiles && visited < maximumFiles * 10) {
-            val directory = pending.removeLast()
-            for (entry in directory.listFiles().orEmpty()) {
-                visited++
-                if (visited > maximumFiles * 10) break
-                val canonical = runCatching { entry.canonicalFile }.getOrNull() ?: continue
-                if (!canonical.toPath().normalize().startsWith(root.toPath().normalize())) continue
-
-                when {
-                    canonical.isDirectory && !canonical.isHidden -> pending.add(canonical)
-                    canonical.isFile && canonical.length() in 1..maximumArtifactBytes &&
-                        artifactKind(canonical) != BuildArtifactKind.UNKNOWN -> candidates += canonical
-                }
-                if (candidates.size >= maximumFiles) break
-            }
-        }
-
-        return candidates.distinctBy { it.absolutePath }
-            .map(::inspect)
-            .sortedByDescending { it.file.lastModified() }
+    private fun exact(file:File):File? {
+        val absolute=file.toPath().toAbsolutePath().normalize().toFile()
+        val canonical=runCatching{file.canonicalFile}.getOrNull()?:return null
+        return absolute.takeIf{it==canonical&&!Files.isSymbolicLink(it.toPath())}
     }
 
-    private fun inspect(file: File): BuildArtifact {
-        val kind = artifactKind(file)
-        val validation = validateArchive(file, kind)
-        return BuildArtifact(
-            file = file,
-            kind = kind,
-            sizeBytes = file.length(),
-            sha256 = sha256(file),
-            valid = validation == null,
-            validationMessage = validation,
-        )
-    }
-
-    private fun validateArchive(file: File, kind: BuildArtifactKind): String? {
-        if (kind == BuildArtifactKind.UNKNOWN) return "Unsupported artifact type"
-        return runCatching {
-            ZipFile(file).use { zip ->
-                val entries = zip.entries()
-                var count = 0
-                var hasManifest = false
-                var hasBundleConfig = false
-                var hasJarContent = false
-                var hasClassesJar = false
-                while (entries.hasMoreElements() && count < MAX_ZIP_ENTRIES) {
-                    val entry = entries.nextElement()
-                    count++
-                    when (entry.name) {
-                        "AndroidManifest.xml",
-                        "base/manifest/AndroidManifest.xml" -> hasManifest = true
-                        "BundleConfig.pb" -> hasBundleConfig = true
-                        "META-INF/MANIFEST.MF" -> hasJarContent = true
-                        "classes.jar" -> hasClassesJar = true
+    private fun candidates(buildOutputDirectory:File):List<File>{
+        val root=exact(buildOutputDirectory)?.takeIf{it.isDirectory}?:return emptyList()
+        val found=mutableListOf<File>()
+        val pending=ArrayDeque<File>();pending.add(root)
+        var visited=0
+        while(pending.isNotEmpty()&&found.size<maximumFiles&&visited<maximumFiles*10){
+            checkCancelled()
+            val directory=exact(pending.removeLast())?:continue
+            if(!directory.toPath().startsWith(root.toPath())||!directory.isDirectory)continue
+            try { Files.newDirectoryStream(directory.toPath()).use{entries->
+                for(path in entries){
+                    checkCancelled()
+                    if(++visited>maximumFiles*10)break
+                    val entry=exact(path.toFile())?:continue
+                    if(!entry.toPath().startsWith(root.toPath()))continue
+                    when{
+                        entry.isDirectory&&!entry.isHidden->pending.add(entry)
+                        entry.isFile&&entry.length() in 1..maximumArtifactBytes&&artifactKind(entry)!=BuildArtifactKind.UNKNOWN->found+=entry
                     }
-                    if (entry.name.endsWith(".class")) hasJarContent = true
+                    if(found.size>=maximumFiles)break
                 }
-                when (kind) {
-                    BuildArtifactKind.APK ->
-                        if (!hasManifest) "APK is missing AndroidManifest.xml" else null
-                    BuildArtifactKind.AAB ->
-                        if (!hasBundleConfig || !hasManifest) {
-                            "AAB is missing BundleConfig.pb or the base Android manifest"
-                        } else null
-                    BuildArtifactKind.JAR ->
-                        if (!hasJarContent) "JAR has no manifest or class entries" else null
-                    BuildArtifactKind.AAR ->
-                        if (!hasClassesJar) "AAR is missing classes.jar" else null
-                    BuildArtifactKind.ZIP ->
-                        if (count == 0) "ZIP archive is empty" else null
-                    BuildArtifactKind.UNKNOWN -> "Unsupported artifact type"
-                }
-            }
-        }.getOrElse { "Artifact is not a readable ZIP archive: " + (it.message ?: "invalid archive") }
+            }} catch(_:java.io.IOException){continue} catch(_:java.nio.file.DirectoryIteratorException){continue}
+        }
+        return found.distinctBy{it.absolutePath}.sortedByDescending{it.lastModified()}
     }
 
-    private fun sha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buffer = ByteArray(16 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
+    fun snapshot(buildOutputDirectory:File):Map<String,BuildArtifactStamp> =
+        candidates(buildOutputDirectory).associate{it.absolutePath to BuildArtifactStamp(it.length(),it.lastModified())}
+
+    fun scan(buildOutputDirectory:File, include:(File)->Boolean={true}):List<BuildArtifact>{
+        var remainingHash=maximumTotalBytes
+        var remainingProof=maximumTotalBytes
+        val output=mutableListOf<BuildArtifact>()
+        for(file in candidates(buildOutputDirectory)){
+            checkCancelled()
+            if(!include(file))continue
+            val stamp=BuildArtifactStamp(file.length(),file.lastModified())
+            if(stamp.bytes !in 1..remainingHash)continue
+            remainingHash-=stamp.bytes
+            val artifact=inspect(file,stamp){count->
+                require(count in 0..remainingProof){"Combined archive integrity verification exceeds limit"}
+                remainingProof-=count
             }
+            if(artifact!=null)output+=artifact
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return output.sortedByDescending{it.file.lastModified()}
     }
 
-    private fun artifactKind(file: File): BuildArtifactKind =
-        when (file.extension.lowercase()) {
-            "apk" -> BuildArtifactKind.APK
-            "aab" -> BuildArtifactKind.AAB
-            "jar" -> BuildArtifactKind.JAR
-            "aar" -> BuildArtifactKind.AAR
-            "zip" -> BuildArtifactKind.ZIP
-            else -> BuildArtifactKind.UNKNOWN
-        }
+    private fun inspect(file:File,stamp:BuildArtifactStamp,consume:(Long)->Unit):BuildArtifact?{
+        if(exact(file)==null||!file.isFile)return null
+        val kind=artifactKind(file)
+        val validation=validateArchive(file,kind,consume)
+        val digest=try{sha256(file,stamp.bytes)}catch(cancel:java.util.concurrent.CancellationException){throw cancel}
+            catch(interrupted:InterruptedException){throw interrupted}catch(_:java.io.IOException){return null}
+        if(exact(file)==null||!file.isFile||BuildArtifactStamp(file.length(),file.lastModified())!=stamp)return null
+        return BuildArtifact(file,kind,stamp.bytes,digest,validation==null,validation)
+    }
 
-    private companion object {
-        const val MAX_ZIP_ENTRIES = 100_000
+    private fun validateArchive(file:File,kind:BuildArtifactKind,consume:(Long)->Unit):String?{
+        if(kind==BuildArtifactKind.UNKNOWN)return "Unsupported artifact type"
+        return try{
+            ZipFile(file).use{zip->
+                require(zip.size() in 1..MAX_ZIP_ENTRIES){"Invalid archive entry count"}
+                val names=HashSet<String>()
+                var hasManifest=false;var hasBundleManifest=false;var hasBundleConfig=false;var hasJarContent=false;var hasClassesJar=false
+                var inflated=0L
+                val buffer=ByteArray(64*1024)
+                val entries=zip.entries()
+                while(entries.hasMoreElements()){
+                    checkCancelled()
+                    val entry=entries.nextElement()
+                    require(names.add(entry.name)&&entry.name.length in 1..1024&&!entry.name.startsWith("/")&&
+                        '\\' !in entry.name&&'\u0000' !in entry.name&&entry.name.split('/').none{it==".."}){"Unsafe or duplicate archive entry"}
+                    require(entry.size in 0L..(MAX_INFLATED-inflated)&&entry.crc in 0L..0xffffffffL){"Invalid archive size or CRC metadata"}
+                    val crc=CRC32()
+                    var count=0L
+                    zip.getInputStream(entry).use{input->
+                        while(true){
+                            checkCancelled()
+                            val n=input.read(buffer);if(n<0)break
+                            require(n>0&&n.toLong()<=entry.size-count&&n.toLong()<=MAX_INFLATED-inflated){"Archive exceeds verification bounds"}
+                            consume(n.toLong());count+=n;inflated+=n;crc.update(buffer,0,n)
+                        }
+                    }
+                    require(count==entry.size&&crc.value==entry.crc){"Archive entry failed ZIP integrity verification"}
+                    if(entry.isDirectory||entry.size==0L)continue
+                    when(entry.name){
+                        "AndroidManifest.xml"->hasManifest=true
+                        "base/manifest/AndroidManifest.xml"->hasBundleManifest=true
+                        "BundleConfig.pb"->hasBundleConfig=true
+                        "META-INF/MANIFEST.MF"->hasJarContent=true
+                        "classes.jar"->hasClassesJar=true
+                    }
+                    if(entry.name.endsWith(".class"))hasJarContent=true
+                }
+                when(kind){
+                    BuildArtifactKind.APK->if(!hasManifest)"APK is missing AndroidManifest.xml" else null
+                    BuildArtifactKind.AAB->if(!hasBundleConfig||!hasBundleManifest)"AAB is missing BundleConfig.pb or the base Android manifest" else null
+                    BuildArtifactKind.JAR->if(!hasJarContent)"JAR has no manifest or class entries" else null
+                    BuildArtifactKind.AAR->if(!hasClassesJar)"AAR is missing classes.jar" else null
+                    BuildArtifactKind.ZIP->null
+                    BuildArtifactKind.UNKNOWN->"Unsupported artifact type"
+                }
+            }
+        }catch(cancel:java.util.concurrent.CancellationException){throw cancel}
+        catch(interrupted:InterruptedException){throw interrupted}
+        catch(error:Exception){"Artifact failed bounded ZIP verification: "+(error.message?:"invalid archive").take(300)}
+    }
+
+    private fun sha256(file:File,expected:Long):String{
+        val digest=MessageDigest.getInstance("SHA-256")
+        Files.newInputStream(file.toPath(),LinkOption.NOFOLLOW_LINKS).buffered().use{input->
+            val buffer=ByteArray(64*1024)
+            var observed=0L
+            while(true){checkCancelled();val count=input.read(buffer);if(count<0)break
+                if(count.toLong()>expected-observed)throw java.io.IOException("Artifact changed during hashing")
+                observed+=count;digest.update(buffer,0,count)
+            }
+            if(observed!=expected)throw java.io.IOException("Artifact changed during hashing")
+        }
+        return digest.digest().joinToString(""){"%02x".format(it)}
+    }
+
+    private fun artifactKind(file:File):BuildArtifactKind=when(file.extension.lowercase()){
+        "apk"->BuildArtifactKind.APK;"aab"->BuildArtifactKind.AAB;"jar"->BuildArtifactKind.JAR
+        "aar"->BuildArtifactKind.AAR;"zip"->BuildArtifactKind.ZIP;else->BuildArtifactKind.UNKNOWN
+    }
+
+    private companion object{
+        const val MAX_ZIP_ENTRIES=20_000
+        const val MAX_INFLATED=512L*1024L*1024L
     }
 }

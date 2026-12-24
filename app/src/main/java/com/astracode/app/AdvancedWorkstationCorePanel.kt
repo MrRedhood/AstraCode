@@ -162,6 +162,7 @@ internal fun Bench.advancedBlocksPage(){
     result?.let{SelectionContainer{Text(it,Modifier.fillMaxWidth().glass(radius=10).padding(12.dp).testTag("blocks-result"),fontFamily=FontFamily.Monospace)}}
     OutlinedTextField(path,{path=it.take(160)},label={Text("New Python file")},modifier=Modifier.fillMaxWidth(),enabled=idle)
     task("Review and save generated source",valid&&path.endsWith(".py")){
+        check(!prefs.getBoolean("chat-plan-$workspace",false)){"Leave Plan mode before writing generated source."}
         val selected=com.astracode.app.storage.WorkspaceSafety.validatePath(path)
         require(isAiWorkspaceTextFile(selected))
         val code=visualBlocksPython(nodes)

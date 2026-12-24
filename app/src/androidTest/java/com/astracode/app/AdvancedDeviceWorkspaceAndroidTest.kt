@@ -34,6 +34,15 @@ class AdvancedDeviceWorkspaceAndroidTest {
         assertTrue(command.contains("Selected process changed"))
         assertTrue(runCatching{advancedLogCommand("device;id","dev.astra.fixture")}.isFailure)
         assertTrue(runCatching{advancedLogCommand("device","dev.astra.fixture;id")}.isFailure)
+        assertTrue(localDevelopmentDocumentAuthority("com.android.externalstorage.documents"))
+        assertFalse(localDevelopmentDocumentAuthority("example.remote.files"))
+        assertFalse(localDevelopmentDocumentAuthority(null))
+        assertTrue(safeDeviceApkEntryName("res/drawable/icon.png"))
+        assertEquals("safe label",safeDeviceDisplay("safe\u202e label"))
+        assertEquals("[oversized metadata label]",safeDeviceDisplay("x".repeat(4097)))
+        listOf("/absolute","assets/../escape","assets//double","assets/\\back","res/\u202eunsafe","res/\nunsafe").forEach{
+            assertFalse(it,safeDeviceApkEntryName(it))
+        }
         val raw="""Exit 0
 12-24 13:10:25.111  123  124 I Demo : ready
 12-24 13:10:26.222  123  124 E Demo : error fixture
@@ -80,6 +89,23 @@ Unrelated shell output"""
         }finally{folder.deleteRecursively()}
     }
 
+    @Test fun staticPreviewRendererRequiresExplicitRestartAndRejectsStaleCallbacks(){
+        val preview=StaticPreviewRendererState<Any>()
+        val first=Any();val replacement=Any()
+        preview.attach(first)
+        assertTrue(preview.lose(first));assertTrue(preview.failed)
+        assertFalse(preview.lose(first))
+        assertFalse(preview.restart())
+        assertTrue(runCatching{preview.attach(replacement)}.isFailure)
+        preview.release(first);assertTrue(preview.failed)
+        assertTrue(preview.restart());assertFalse(preview.failed)
+        preview.attach(replacement)
+        assertFalse(preview.lose(first));assertFalse(preview.failed)
+        preview.release(first)
+        assertTrue(preview.lose(replacement))
+        preview.release(replacement);assertTrue(preview.failed)
+    }
+
     @Test fun localProjectRecordsRetainIndependentProfilesBoardNotebookLayoutAndTimer(){
         val context=ApplicationProvider.getApplicationContext<Context>();val id=UUID.randomUUID().toString()
         val records=ProjectRecords(context,id);val other=ProjectRecords(context,UUID.randomUUID().toString())
@@ -122,7 +148,9 @@ class AdvancedWorkspaceEntryUiTest {
             FileManagementSystem(root.toPath()).use{storage->
                 var jumped:Triple<String,Int,Int>?=null
                 var saveTabs=0;var restoreTabs=0
-                val run=DevelopmentRun(context,id,storage,context.getSharedPreferences("advanced-space-ui",Context.MODE_PRIVATE),ExtensionShelf(context,id),Mutex()).apply{loaded=true}
+                val preferences=context.getSharedPreferences("advanced-space-ui",Context.MODE_PRIVATE)
+                ChatPermissions(AccessLevel.CUSTOM,setOf(Grant.READ)).save(preferences,id)
+                val run=DevelopmentRun(context,id,storage,preferences,ExtensionShelf(context,id),Mutex()).apply{loaded=true}
                 val access=ChatAccess("Main.kt",root.path,{error("Unexpected tool request")},{},shelf=run.shelf,
                     saveWorkspaceTabs={saveTabs++},restoreWorkspaceTabs={restoreTabs++},jumpWorkspaceCursor={path,line,col->jumped=Triple(path,line,col)})
                 run.latest={access};run.editorSource={source};run.caret={source.indexOf("answer")}

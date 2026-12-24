@@ -28,22 +28,124 @@ internal fun advancedAssetRead(storage: WorkspaceStorage, path: String): ByteArr
     return storage.readBytes(path).also { require(it.size.toLong()==entry.sizeBytes) { "Asset changed during read" } }
 }
 
-/** Prepared binary file is published using a no-overwrite move. Original stays untouched. */
+
+internal const val ADVANCED_ASSET_STAGE_ROOT=".astracode-operations/asset-export"
+private val assetStageName=Regex("asset-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+internal data class AdvancedAssetStageReceipt(val target:String,val size:Int,val digest:String){
+    init{
+        advancedAssetPath(target,advancedImageExtensions)
+        require(size in 1..ADVANCED_ASSET_BYTES&&digest.matches(Regex("[0-9a-f]{64}")))
+    }
+    fun encode()="ASTRA_ASSET_EXPORT_V1\n"+target+"\n"+size+"\n"+digest+"\n"
+    companion object{
+        fun parse(text:String):AdvancedAssetStageReceipt{
+            require(text.length<=500)
+            val lines=text.split('\n')
+            require(lines.size==5&&lines.first()=="ASTRA_ASSET_EXPORT_V1"&&lines.last().isEmpty())
+            return AdvancedAssetStageReceipt(lines[1],requireNotNull(lines[2].toIntOrNull()),lines[3])
+        }
+    }
+}
+internal data class AdvancedAssetStage(val id:String,val receipt:AdvancedAssetStageReceipt?,val payloadPresent:Boolean,val problem:String?){
+    val recoverable get()=receipt!=null&&problem==null
+}
+
+private fun stageFolder(id:String):String {
+    require(assetStageName.matches(id)){"Unrecognized asset staging ID"}
+    return "$ADVANCED_ASSET_STAGE_ROOT/$id"
+}
+private fun stageReceipt(storage:WorkspaceStorage,folder:String):AdvancedAssetStageReceipt {
+    val entries=storage.listDirectory(folder)
+    val rec=requireNotNull(entries.singleOrNull{it.name=="receipt.txt"}){"No unique staging receipt"}
+    require(rec.type==FileEntryType.FILE&&rec.sizeBytes in 1L..500L)
+    val text=storage.readTextFresh(rec.path)
+    require(!text.wasRepaired&&!text.hadLeadingBom)
+    return AdvancedAssetStageReceipt.parse(text.text)
+}
+private fun verifiedStage(storage:WorkspaceStorage,id:String):AdvancedAssetStage{
+    val folder=stageFolder(id)
+    val receipt=stageReceipt(storage,folder)
+    val entries=storage.listDirectory(folder)
+    require(entries.size in 1..2&&entries.all{it.type==FileEntryType.FILE&&it.name in setOf("receipt.txt","payload.bin")}){"Stage contains unexpected files; preserved"}
+    val payload=entries.firstOrNull{it.name=="payload.bin"}
+    if(payload!=null){
+        require(payload.sizeBytes==receipt.size.toLong()&&contentId(storage.readBytes(payload.path))==receipt.digest){"Stage bytes do not match receipt; preserved"}
+    }
+    // A receipt-only stage interrupted before writing bytes is safe to forget if target
+    // absent. If target exists and does not match, preserve ambiguous evidence.
+    if(payload==null&&storage.exists(receipt.target)){
+        val target=advancedAssetRead(storage,receipt.target)
+        require(target.size==receipt.size&&contentId(target)==receipt.digest){"Published target differs from receipt; preserved"}
+    }
+    return AdvancedAssetStage(id,receipt,payload!=null,null)
+}
+
+internal fun inspectAdvancedAssetStages(storage:WorkspaceStorage):List<AdvancedAssetStage>{
+    require(storage is FileManagementSystem)
+    if(!storage.exists(ADVANCED_ASSET_STAGE_ROOT))return emptyList()
+    val items=storage.listDirectory(ADVANCED_ASSET_STAGE_ROOT)
+    require(items.size<=64){"Too many staging items; inspect recovery folder manually"}
+    return items.sortedBy{it.name}.map{entry->
+        if(entry.type!=FileEntryType.DIRECTORY||!assetStageName.matches(entry.name)){
+            AdvancedAssetStage(entry.name,null,false,"Unrecognized staging entry; preserved")
+        }else runCatching{verifiedStage(storage,entry.name)}.getOrElse{
+            AdvancedAssetStage(entry.name,null,false,"Receipt, payload or output cannot be verified; preserved")
+        }
+    }
+}
+
+/** Only remove exact reviewed app-owned temporary bytes or receipt, never the output.
+ * No recursive removal: unexpected or concurrently added entries cannot be deleted. */
+internal fun cleanAdvancedAssetStage(storage:WorkspaceStorage,expected:AdvancedAssetStage){
+    require(storage is FileManagementSystem&&expected.recoverable)
+    val receipt=requireNotNull(expected.receipt)
+    WorkspaceSafety.withPathLocks(storage,listOf(receipt.target)){
+        cleanAdvancedAssetStageLocked(storage,expected)
+    }
+}
+private fun cleanAdvancedAssetStageLocked(storage:WorkspaceStorage,expected:AdvancedAssetStage){
+    val verified=verifiedStage(storage,expected.id)
+    require(verified==expected){"Staging evidence changed; inspect again"}
+    val folder=stageFolder(expected.id)
+    if(verified.payloadPresent)storage.delete("$folder/payload.bin",recursive=false)
+    // Reconfirm receipt and only expected remaining entry before deleting receipt.
+    require(stageReceipt(storage,folder)==verified.receipt&&storage.listDirectory(folder).map{it.name}==listOf("receipt.txt"))
+    storage.delete("$folder/receipt.txt",recursive=false)
+    require(storage.listDirectory(folder).isEmpty()){"Unexpected staging file retained"}
+    storage.delete(folder,recursive=false)
+}
+
+/** Prepared binary file is published using a no-overwrite move, with an app-owned hidden
+ * staging receipt for explicit restart cleanup. The original and pre-existing output remain untouched. */
 internal fun advancedAssetExport(storage: WorkspaceStorage, path: String, bytes: ByteArray) {
     require(storage is FileManagementSystem)
     advancedAssetPath(path,advancedImageExtensions)
     require(bytes.size in 1..ADVANCED_ASSET_BYTES)
-    val stage="astra-asset-stage-"+UUID.randomUUID()+".bin"
-    WorkspaceSafety.withPathLocks(storage,listOf(path,stage)){
+    val id="asset-"+UUID.randomUUID()
+    val folder=stageFolder(id)
+    val receipt=AdvancedAssetStageReceipt(path,bytes.size,contentId(bytes))
+    WorkspaceSafety.withPathLocks(storage,listOf(path)){
         require(!storage.exists(path)) { "Output already exists. Choose a new name." }
+        if(!storage.exists(ADVANCED_ASSET_STAGE_ROOT))storage.createDirectory(ADVANCED_ASSET_STAGE_ROOT)
+        val stages=storage.listDirectory(ADVANCED_ASSET_STAGE_ROOT)
+        require(stages.size<64){"Inspect interrupted asset staging before exporting more."}
+        require(!storage.exists(folder))
+        storage.createDirectory(folder)
         try {
-            require(!storage.exists(stage))
-            storage.writeBytes(stage,bytes)
-            check(storage.readBytes(stage).contentEquals(bytes))
-            storage.move(stage,path,false)
+            storage.writeText("$folder/receipt.txt",receipt.encode())
+            require(stageReceipt(storage,folder)==receipt)
+            storage.writeBytes("$folder/payload.bin",bytes)
+            require(verifiedStage(storage,id)==AdvancedAssetStage(id,receipt,true,null))
+            storage.move("$folder/payload.bin",path,false)
             check(storage.readBytes(path).contentEquals(bytes)) { "Output verification failed" }
         } finally {
-            if(storage.exists(stage) && storage.readBytes(stage).contentEquals(bytes)) storage.delete(stage)
+            // Normal completion/failure cleans only exact own receipt and bytes. If the
+            // process is killed or evidence changes, the hidden record survives for review.
+            runCatching{
+                val stage=verifiedStage(storage,id)
+                require(stage.receipt==receipt)
+                cleanAdvancedAssetStageLocked(storage,stage)
+            }
         }
     }
 }
@@ -262,4 +364,144 @@ internal fun advancedFontCoverage(bytes:ByteArray,sample:String):AdvancedFontCov
         }
     }
     return AdvancedFontCoverage(format,glyphs,mapped,requested.count{it in found},requested.size)
+}
+
+
+internal const val ADVANCED_LINT_REPORT = "app/build/reports/lint-results-debug.xml"
+private const val ADVANCED_LINT_REPORT_LIMIT=2*1024*1024
+private val lintAssetName=Regex("""app/src/main/res/(drawable|mipmap|font|raw)(?:-[A-Za-z0-9_-]+)?/([a-z][a-z0-9_]{0,62})\.(png|jpg|jpeg|webp|ttf|otf|svg|xml)""")
+
+internal fun advancedLintResource(path:String):String?{
+    val match=lintAssetName.matchEntire(path)?:return null
+    val type=match.groupValues[1]
+    val ext=match.groupValues[3]
+    // Do not treat arbitrary XML containers as a single removable resource.
+    if(ext=="xml")return null
+    if(type=="font"&&ext !in setOf("ttf","otf"))return null
+    if(type in setOf("drawable","mipmap")&&ext !in advancedImageExtensions)return null
+    return "R.$type."+match.groupValues[2]
+}
+
+internal fun advancedLintCandidates(rootPath:String,xml:String):Set<String>{
+    require(xml.toByteArray(Charsets.UTF_8).size in 1..ADVANCED_LINT_REPORT_LIMIT)
+    require(!xml.contains("http://www.w3.org/2001/XInclude"))
+    val root=xmlRoot(xml)
+    require(root.tagName=="issues"&&(root.getAttribute("format").toIntOrNull()?:0) in 1..10&&
+        root.getAttribute("by").startsWith("lint",ignoreCase=true)){"Expected Android lint XML report"}
+    val issues=root.getElementsByTagName("issue")
+    require(issues.length<=4000){"Lint issue limit exceeded"}
+    fun locationToPath(raw:String):String?{
+        if(raw.length>800||raw.any(Char::isISOControl)||'\\' in raw)return null
+        val path=when{
+            raw.startsWith(rootPath.trimEnd('/')+"/")->raw.removePrefix(rootPath.trimEnd('/')+"/")
+            raw.startsWith("app/")->raw
+            raw.startsWith("src/main/")->"app/$raw"
+            else->return null
+        }
+        return path.takeIf{advancedLintResource(it)!=null&&runCatching{advancedAssetPath(it)}.isSuccess}
+    }
+    return buildSet{
+        repeat(issues.length){i->
+            val row=issues.item(i) as Element
+            if(row.parentNode!=root||row.getAttribute("id")!="UnusedResources"||
+                row.getAttribute("severity") !in setOf("Warning","Error","Fatal"))return@repeat
+            val locations=row.getElementsByTagName("location")
+            // Qualified alternatives/manifests or multiple locations are intentionally not
+            // claimed as single-file removal candidates.
+            if(locations.length!=1)return@repeat
+            val location=locations.item(0) as Element
+            if(location.parentNode!=row)return@repeat
+            val path=locationToPath(location.getAttribute("file"))?:return@repeat
+            val key=requireNotNull(advancedLintResource(path))
+            val message=row.getAttribute("message")
+            require(message.length<=4096)
+            if(!Regex("(?<![A-Za-z0-9_])"+Regex.escape(key)+"(?![A-Za-z0-9_])").containsMatchIn(message))return@repeat
+            add(path)
+            require(size<=256){"Too many unused-resource findings; narrow the project"}
+        }
+    }
+}
+
+/** Exact bounded non-generated input bytes, including binary assets. Excluded generated/cache
+ * and Astra recovery dirs mirror the build snapshot policy; symlinks and signing inputs refuse. */
+internal fun advancedLintInputFingerprint(root:java.io.File,cancel:()->Unit={}):ArtifactInputFingerprint{
+    val canonical=root.canonicalFile
+    require(root.absoluteFile==canonical&&canonical.isDirectory)
+    val base=canonical.toPath()
+    val digests=linkedMapOf<String,String>()
+    val excluded=setOf(".git",".gradle",".idea",".dart_tool","node_modules","build","dist",".next",".venv","venv","__pycache__","target")
+    var total=0L
+    java.nio.file.Files.walkFileTree(base,object:java.nio.file.SimpleFileVisitor<java.nio.file.Path>(){
+        private fun name(path:java.nio.file.Path)=base.relativize(path).toString().replace(java.io.File.separatorChar,'/')
+        override fun preVisitDirectory(dir:java.nio.file.Path,attrs:java.nio.file.attribute.BasicFileAttributes):java.nio.file.FileVisitResult{
+            cancel()
+            if(dir!=base&&(dir.fileName.toString() in excluded||WorkspaceSafety.isReservedPath(name(dir))))return java.nio.file.FileVisitResult.SKIP_SUBTREE
+            require(!attrs.isSymbolicLink)
+            return java.nio.file.FileVisitResult.CONTINUE
+        }
+        override fun visitFile(file:java.nio.file.Path,attrs:java.nio.file.attribute.BasicFileAttributes):java.nio.file.FileVisitResult{
+            cancel()
+            val path=name(file)
+            if(WorkspaceSafety.isReservedPath(path))return java.nio.file.FileVisitResult.CONTINUE
+            require(attrs.isRegularFile&&!attrs.isSymbolicLink&&path.length in 1..240&&path.none(Char::isISOControl)){"Unsupported input file"}
+            require(!isSigningMaterial(path)){"Move protected signing inputs out of the project before checking unused resources."}
+            require(digests.size<10000&&attrs.size() in 0L..(256L*1024*1024-total)){"Lint input scan exceeds 256 MiB / 10,000 files."}
+            val md=java.security.MessageDigest.getInstance("SHA-256")
+            val buffer=ByteArray(65536);var read=0L
+            java.nio.file.Files.newInputStream(file,java.nio.file.StandardOpenOption.READ,java.nio.file.LinkOption.NOFOLLOW_LINKS).use{input->
+                while(true){
+                    cancel()
+                    val n=input.read(buffer)
+                    if(n<0)break
+                    require(n>0);read+=n
+                    require(read<=attrs.size())
+                    md.update(buffer,0,n)
+                }
+            }
+            val after=java.nio.file.Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes::class.java,java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            require(after.isRegularFile&&after.size()==read&&attrs.size()==read&&attrs.lastModifiedTime()==after.lastModifiedTime()&&attrs.fileKey()==after.fileKey()){"Input changed during scan"}
+            digests[path]=md.digest().joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
+            total+=read
+            return java.nio.file.FileVisitResult.CONTINUE
+        }
+    })
+    require(digests.isNotEmpty())
+    val digest=contentId(digests.toSortedMap().entries.joinToString("\n"){(path,hash)->path.length.toString()+":"+path+":"+hash}.toByteArray())
+    return ArtifactInputFingerprint(digest,digests.size,total)
+}
+
+internal fun advancedLintReportRead(storage:WorkspaceStorage):ByteArray{
+    val entry=requireNotNull(findWorkspaceEntry(storage,ADVANCED_LINT_REPORT)){"Expected generated Android lint report not found."}
+    require(entry.type==FileEntryType.FILE&&entry.sizeBytes in 1L..ADVANCED_LINT_REPORT_LIMIT.toLong()){"Lint XML must be a bounded regular file (2 MiB)."}
+    return storage.readBytes(ADVANCED_LINT_REPORT).also{require(it.size.toLong()==entry.sizeBytes)}
+}
+internal fun advancedLintDecode(bytes:ByteArray)=Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+
+internal data class AdvancedLintReceipt(
+    val inputs:ArtifactInputFingerprint,val reportDigest:String,val assets:Map<String,String>,val previousReport:String?
+)
+internal fun advancedLintReceipt(storage:WorkspaceStorage,root:java.io.File,input:ArtifactInputFingerprint,
+    report:ByteArray,previous:String?,cancel:()->Unit={}):AdvancedLintReceipt{
+    val found=advancedLintCandidates(root.path,advancedLintDecode(report))
+    val assets=linkedMapOf<String,String>();var total=0L
+    found.sorted().forEach{path->
+        cancel()
+        if(storage.exists(path)){
+            val bytes=advancedAssetRead(storage,path)
+            total+=bytes.size
+            require(total<=64L*1024*1024){"Unused asset candidate bytes exceed 64 MiB"}
+            assets[path]=contentId(bytes)
+        }
+    }
+    require(advancedLintInputFingerprint(root,cancel)==input){"Inputs changed during lint; evidence not attached."}
+    require(contentId(advancedLintReportRead(storage))==contentId(report)){"Lint report changed during verification."}
+    return AdvancedLintReceipt(input,contentId(report),assets,previous)
+}
+
+internal fun verifyAdvancedLintRemoval(storage:WorkspaceStorage,root:java.io.File,receipt:AdvancedLintReceipt,path:String,cancel:()->Unit={}):ByteArray{
+    require(advancedLintResource(path)!=null&&path in receipt.assets){"No lint evidence for this asset"}
+    require(advancedLintInputFingerprint(root,cancel)==receipt.inputs){"Project inputs changed; rerun lint."}
+    val report=advancedLintReportRead(storage)
+    require(contentId(report)==receipt.reportDigest&&path in advancedLintCandidates(root.path,advancedLintDecode(report))){"Lint evidence changed; rerun lint."}
+    return advancedAssetRead(storage,path).also{require(contentId(it)==receipt.assets[path]){"Asset changed; rerun lint."}}
 }

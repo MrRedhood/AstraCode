@@ -27,6 +27,10 @@ import kotlinx.coroutines.*
 import java.io.ByteArrayOutputStream
 import java.io.File
 
+
+internal fun DevelopmentRun.requireAssetArchitectEdit(){
+    check(!prefs.getBoolean("chat-plan-$workspace",false)){"Leave Plan mode before making development changes."}
+}
 private fun assetColor(value:String):Color=Color(android.graphics.Color.parseColor(advancedColor(value)))
 private fun validArtwork(art:AdvancedArtwork): android.graphics.Path{
     val path=requireNotNull(PathParser.createPathFromPathData(art.pathData))
@@ -127,9 +131,11 @@ private fun Bench.advancedArtworkEditor(){
     revision?.let{change->
         SelectionContainer{Text(exactDroidReviewDiff(change),style=MaterialTheme.typography.bodySmall)}
         task("Review and save artwork"){
+            requireAssetArchitectEdit()
             require(revision==change)
             require(withContext(Dispatchers.IO){projectText(storage,change.path)==change.before}){"Source changed; load again"}
             check(gate.review("Apply artwork source?",exactDroidReviewDiff(change),"Save"))
+            requireAssetArchitectEdit()
             checkpoint();applyBatch(listOf(change),true)
             loaded=change.path to requireNotNull(change.after);clear()
             "Saved ${change.path}"
@@ -182,9 +188,11 @@ private fun Bench.advancedAdaptiveIcon(){
     prepared?.let{files->
         files.forEach{(p,s)->SelectionContainer{Text(p+"\n"+s,style=MaterialTheme.typography.bodySmall)}}
         task("Review and create adaptive icon"){
+            requireAssetArchitectEdit()
             require(prepared==files&&sourceDigest.isNotEmpty())
             check(gate.review("Create launcher resources?",files.entries.joinToString("\n\n"){it.key+"\n"+it.value},"Create XML"))
             require(withContext(Dispatchers.IO){contentId(advancedAssetRead(storage,path))==sourceDigest}){"Foreground changed"}
+            requireAssetArchitectEdit()
             makeFiles(files);prepared=null
             "Created adaptive and fallback icon resources."
         }
@@ -233,8 +241,52 @@ internal fun advancedRasterConvert(bitmap:Bitmap,format:String,quality:Int,maxEd
 private data class AdvancedRaster(val path:String,val digest:String,val size:Int,val bitmap:Bitmap)
 private data class AdvancedRasterResult(val target:String,val bytes:ByteArray,val bitmap:Bitmap)
 
+
+@Composable
+private fun Bench.advancedImageStageRecovery(){
+    var stages by remember{mutableStateOf<List<AdvancedAssetStage>?>(null)}
+    SectionHeading("Interrupted image export recovery")
+    Note("Temporary image bytes and their exact receipt are stored in hidden app-owned project staging. Review verified held copies; cleanup never touches the original or published output. Unrecognized or changed entries are preserved.")
+    task("Inspect interrupted image exports"){
+        authorize(ChatTool.READ,"Inspect exact app-owned temporary image receipts and bytes.")
+        val checked=withContext(Dispatchers.IO){inspectAdvancedAssetStages(storage)}
+        stages=checked
+        "${checked.size} interrupted staging entries; ${checked.count{it.recoverable}} eligible for reviewed cleanup."
+    }
+    stages?.let{entries->
+        if(entries.isEmpty())Note("No interrupted staging entries.")
+        entries.forEach{entry->
+            Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerHigh){
+                Column(Modifier.fillMaxWidth().padding(10.dp)){
+                    val receipt=entry.receipt
+                    if(receipt==null){
+                        Text("Unverified stage")
+                        Note(entry.problem.orEmpty()+" · "+entry.id.filterNot(Char::isISOControl).take(100))
+                    }else{
+                        Text(receipt.target,style=MaterialTheme.typography.titleSmall)
+                        Note((if(entry.payloadPresent)"Exact temporary copy" else "Receipt only")+
+                            " · ${receipt.size} bytes · SHA-256 ${receipt.digest}")
+                        task("Review staging cleanup",entry.recoverable){
+                            requireAssetArchitectEdit()
+                            check(gate.review("Clear this interrupted image staging record?",
+                                receipt.target+"\nOnly the exact hidden temp copy/receipt will be removed. Any existing published output and original source remain untouched.","Clear staging"))
+                            requireAssetArchitectEdit()
+                            withGuardedLocalMutation {
+                                withContext(NonCancellable+Dispatchers.IO){cleanAdvancedAssetStage(storage,entry)}
+                            }
+                            stages=withContext(Dispatchers.IO){inspectAdvancedAssetStages(storage)}
+                            "Verified staging cleanup complete."
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Bench.advancedRasterLab(){
+    advancedImageStageRecovery()
     var path by remember{mutableStateOf("")}
     var source by remember{mutableStateOf<AdvancedRaster?>(null)}
     var result by remember{mutableStateOf<AdvancedRasterResult?>(null)}
@@ -286,14 +338,18 @@ private fun Bench.advancedRasterLab(){
         }
         result?.let{candidate->
             task("Review and export image"){
+                requireAssetArchitectEdit()
                 require(result===candidate&&source===original)
                 check(!dirty()&&!pending&&mission==null){"Save drafts and finish active mission before exporting assets."}
                 check(gate.review("Export a new image?",candidate.target+"\n${candidate.bytes.size} bytes · SHA-256 "+contentId(candidate.bytes)+"\nOriginal remains unchanged.","Export"))
                 authorize(ChatTool.CREATE,"Create verified new raster output: "+candidate.target)
-                withContext(NonCancellable+Dispatchers.IO){
-                    require(contentId(advancedAssetRead(storage,original.path))==original.digest){"Original changed; decode again"}
-                    ProjectAiRuleMemory(app,workspace).read().checkMutation(listOf(candidate.target))
-                    advancedAssetExport(storage,candidate.target,candidate.bytes)
+                requireAssetArchitectEdit()
+                withGuardedLocalMutation {
+                    withContext(NonCancellable+Dispatchers.IO){
+                        require(contentId(advancedAssetRead(storage,original.path))==original.digest){"Original changed; decode again"}
+                        ProjectAiRuleMemory(app,workspace).read().checkMutation(listOf(candidate.target))
+                        advancedAssetExport(storage,candidate.target,candidate.bytes)
+                    }
                 }
                 refresh(mapOf(candidate.target to ActivityKind.CREATED))
                 result=null
@@ -396,12 +452,78 @@ private fun Bench.advancedPalettePanel(){
     preview?.let{(target,xml)->
         SelectionContainer{Text(xml)}
         task("Review and create resource"){
+            requireAssetArchitectEdit()
             require(preview==(target to xml))
             check(gate.review("Create resource?",target+"\n"+xml,"Create"))
+            requireAssetArchitectEdit()
             makeFiles(mapOf(target to xml));preview=null
             "Created $target"
         }
     }
+}
+
+
+internal suspend fun DevelopmentRun.runAdvancedUnusedLint():AdvancedLintReceipt {
+    requireAssetArchitectEdit()
+    require(ChatTool.READ in enabled()&&ChatTool.TERMINAL in enabled())
+    check(!dirty()&&!pending&&mission==null){"Save drafts and clear current mission before checking assets."}
+    authorize(ChatTool.READ,"Fingerprint private project inputs and read generated Android lint XML.")
+    val root=projectRoot()
+    val operation=currentCoroutineContext()
+    suspend fun fingerprint()=withContext(Dispatchers.IO){advancedLintInputFingerprint(root){operation.ensureActive()}}
+    val before=fingerprint()
+    val requirements=withContext(Dispatchers.IO){pocketProjectRequirements(PocketTarget.ANDROID,projectSources(storage))}
+    val (version,sdk)=requirements
+    val settings=benchSettings.filterKeys{it in pocketToolKeys}
+    require(settings.values.all{it==cleaned(it)})
+    val d='$'
+    val script=envScript(settings)+pocketGradleChooser(version)+"""
+set -eu
+test -f app/build.gradle.kts || test -f app/build.gradle
+test -f "${d}{ANDROID_HOME:?Android SDK absent}/platforms/android-$sdk/android.jar"
+command -v javac >/dev/null
+if [ -x "${d}{PREFIX:-}/bin/aapt2" ]; then
+  sh "${d}astra_gradle" --offline --no-daemon --rerun-tasks --no-build-cache --max-workers=2 --console=plain -Pandroid.aapt2FromMavenOverride="${d}PREFIX/bin/aapt2" :app:lintDebug
+else
+  sh "${d}astra_gradle" --offline --no-daemon --rerun-tasks --no-build-cache --max-workers=2 --console=plain :app:lintDebug
+fi
+printf 'ASTRA_UNUSED_LINT_OK\n'
+"""
+    val archived=withContext(Dispatchers.IO){
+        if(storage.exists(ADVANCED_LINT_REPORT)){
+            advancedLintReportRead(storage).let{contentId(it)}
+        }else null
+    }
+    val archivePath=archived?.let{"app/build/reports/lint-results-debug-before-"+java.util.UUID.randomUUID()+".xml"}
+    require(fingerprint()==before){"Project inputs changed before review."}
+    check(gate.review("Run Android lint for unused assets?",
+        script+"\nOnly trusted single app module Debug setup with a locally available SDK/cached Gradle/dependencies. Existing report "+
+            (archivePath?.let{"will be moved safely to $it (preserved)."}?:"is absent.")+
+            " This is a local lint run; trusted project build scripts can run arbitrary code, including network access. Use airplane mode for strict disconnection. No resource will be removed by this check.","Run reviewed lint"))
+    require(fingerprint()==before){"Project inputs changed during review."}
+    requireAssetArchitectEdit()
+    withGuardedLocalMutation {
+        withContext(NonCancellable+Dispatchers.IO){
+            WorkspaceSafety.withPathLocks(storage,listOf(ADVANCED_LINT_REPORT)+listOfNotNull(archivePath)){
+                if(archivePath!=null){
+                    require(contentId(advancedLintReportRead(storage))==archived&&!storage.exists(archivePath)){"Existing report changed"}
+                    storage.move(ADVANCED_LINT_REPORT,archivePath,false)
+                    require(contentId(storage.readBytes(archivePath))==archived){"Previous report archive not verified"}
+                }
+                require(!storage.exists(ADVANCED_LINT_REPORT)){"Report path is not fresh"}
+            }
+        }
+    }
+    val started=System.currentTimeMillis()
+    requireAssetArchitectEdit()
+    val execution=command(script,privateOutput=true)
+    require(execution.ok&&execution.text.lineSequence().any{it.trim()=="ASTRA_UNUSED_LINT_OK"}){"Lint did not report success; inspect local build diagnostics and offline toolchain."}
+    val receipt=withContext(Dispatchers.IO){
+        freshFile(root,ADVANCED_LINT_REPORT,started)
+        val xml=advancedLintReportRead(storage)
+        advancedLintReceipt(storage,root,before,xml,archivePath){operation.ensureActive()}
+    }
+    return receipt
 }
 
 private data class AssetReferenceScan(val path:String,val references:List<AdvancedAssetReference>,val fingerprint:String,val digest:String,val scanned:Int)
@@ -410,6 +532,7 @@ private fun Bench.advancedReferencePanel(access:ChatAccess){
     var path by remember{mutableStateOf("")}
     var result by remember{mutableStateOf<AssetReferenceScan?>(null)}
     var assets by remember{mutableStateOf<List<String>>(emptyList())}
+    var lint by remember{mutableStateOf<AdvancedLintReceipt?>(null)}
     Note("Locate literal Android resource IDs and filename/path mentions in bounded saved text. Dynamic lookup, generated code and unsupported sources may refer to any asset; absence is a candidate, never proof of non-use.")
     task("List saved assets"){
         authorize(ChatTool.READ,"List eligible private project asset paths.")
@@ -431,6 +554,27 @@ private fun Bench.advancedReferencePanel(access:ChatAccess){
         result=AssetReferenceScan(selected,refs,sourceFingerprint(files),hash,files.size)
         "${refs.size} literal reference candidates in ${files.size} scanned files (up to 160)."
     }
+    SectionHeading("Android lint removal evidence")
+    Note("Run a fresh local :app:lintDebug with a prepared compatible SDK and cached Gradle. Only exact single-file UnusedResources findings for supported main res assets enter the removal list; alternate-resource groups, XML containers, generated assets and unsupported report paths are excluded. Dynamic use and other variants still require independent review.")
+    task("Run offline unused-resource lint"){
+        lint=null;result=null
+        val verified=runAdvancedUnusedLint()
+        lint=verified
+        "${verified.assets.size} supported single-file candidates reported by successful Debug lint. Input SHA-256 ${verified.inputs.digest} · Report SHA-256 ${verified.reportDigest}."+
+            if(verified.previousReport!=null)" Prior report preserved at "+verified.previousReport else ""
+    }
+    lint?.let{receipt->
+        Text("${receipt.assets.size} lint-reported assets",style=MaterialTheme.typography.titleMedium)
+        Note("Inputs: "+receipt.inputs.digest.take(12)+" · report: "+receipt.reportDigest.take(12))
+        receipt.assets.keys.take(120).forEach{candidate->
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text(candidate,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                TextButton({path=candidate;result=null},enabled=idle){Text("Inspect")}
+            }
+        }
+        if(receipt.assets.size>120)Note("Showing 120 findings; enter a candidate path exactly to inspect other entries.")
+        if(receipt.assets.isEmpty())Note("No supported unused-file candidates in the fresh selected report; this is not proof all assets are used.")
+    }
     result?.let{scan->
         Text("${scan.references.size} observed candidates · ${scan.scanned} source files",style=MaterialTheme.typography.titleMedium)
         scan.references.take(50).forEach{ref->
@@ -440,22 +584,31 @@ private fun Bench.advancedReferencePanel(access:ChatAccess){
             }
         }
         if(scan.references.isEmpty()){
-            Note("No literal reference found in the scanned sources. You must independently verify actual non-use before moving this asset to Trash.")
-            // Deliberately limit removal to binary images/fonts and SVG. XML resource containers can define several resources.
-            task("Review candidate removal",scan.path.substringAfterLast('.') in setOf("png","jpg","jpeg","webp","svg","ttf","otf")){
-                check(!dirty()&&!pending&&mission==null)
-                check(gate.review("Move this candidate to project Trash?",scan.path+"\nNo literal use found in scanned files. This is not proof: dynamic and generated references may exist. Only confirm if you independently know this asset is unused.","Move to Trash"))
-                authorize(ChatTool.DELETE,"Move only reviewed asset candidate to Trash: "+scan.path)
-                withContext(NonCancellable+Dispatchers.IO){
-                    val bytes=advancedAssetRead(storage,scan.path)
-                    require(contentId(bytes)==scan.digest&&sourceFingerprint(projectSources(storage))==scan.fingerprint){"Asset or source changed; scan again"}
-                    ProjectAiRuleMemory(app,workspace).read().checkMutation(listOf(scan.path))
-                    WorkspaceSafety.moveToTrash(storage,scan.path,expectedBytes=bytes)
-                    check(!storage.exists(scan.path))
+            Note("No literal reference found in scanned sources. Removal still needs fresh selected lint evidence.")
+            val receipt=lint
+            if(receipt!=null&&receipt.assets[scan.path]==scan.digest){
+                task("Review lint-reported candidate removal"){
+                    requireAssetArchitectEdit()
+                    check(!dirty()&&!pending&&mission==null)
+                    val root=projectRoot()
+                    val operation=currentCoroutineContext()
+                    check(gate.review("Move this lint-reported candidate to project Trash?",scan.path+
+                        "\nSuccessful Debug lint reported this exact asset against matched saved inputs, and no literal use was found in the additional bounded scan. Dynamic, generated and other-variant references may exist. Independently verify actual non-use; rerun build and tests after removing. Project Trash is recoverable.","Move to Trash"))
+                    authorize(ChatTool.DELETE,"Move only reviewed lint-reported asset candidate to Trash: "+scan.path)
+                    requireAssetArchitectEdit()
+                    withGuardedLocalMutation {
+                        withContext(NonCancellable+Dispatchers.IO){
+                            val bytes=verifyAdvancedLintRemoval(storage,root,receipt,scan.path){operation.ensureActive()}
+                            require(contentId(bytes)==scan.digest&&sourceFingerprint(projectSources(storage))==scan.fingerprint){"Asset or source changed; rerun scans"}
+                            ProjectAiRuleMemory(app,workspace).read().checkMutation(listOf(scan.path))
+                            WorkspaceSafety.moveToTrash(storage,scan.path,expectedBytes=bytes)
+                            check(!storage.exists(scan.path))
+                        }
+                    }
+                    refresh(mapOf(scan.path to ActivityKind.DELETED));result=null;lint=null
+                    "Moved selected verified lint-reported candidate to project Trash. Re-run lint and tests; all prior evidence is now stale."
                 }
-                refresh(mapOf(scan.path to ActivityKind.DELETED));result=null
-                "Moved selected candidate to project Trash."
             }
-        }
+        }else Note("A literal candidate reference exists; automated cleanup is not offered even if lint reported non-use.")
     }
 }

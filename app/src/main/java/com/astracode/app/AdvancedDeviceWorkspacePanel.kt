@@ -8,6 +8,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.RenderProcessGoneDetail
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -36,6 +37,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import com.astracode.app.storage.SafWorkspaceStorage
 import com.astracode.connectors.AstraOfflineNetwork
+import com.astracode.filesystem.WorkspaceStorage
 import com.astracode.ui.theme.BlueprintLabel
 import com.astracode.ui.theme.glass
 import kotlinx.coroutines.*
@@ -82,6 +84,14 @@ private suspend fun DevelopmentRun.advancedDeviceCommand(target:String,script:St
         return command(script,privateOutput=true)
     return AstraOfflineNetwork.beginExternal().use{command(script,privateOutput=true)}
 }
+
+private suspend fun <T> withAdvancedDocumentRead(uri:Uri,block:suspend ()->T):T{
+    require(uri.scheme=="content"){"Choose an Android document from a content provider."}
+    return if(localDevelopmentDocumentAuthority(uri.authority))block()
+    else AstraOfflineNetwork.beginExternal().use{block()}
+}
+private suspend fun <T> withAdvancedStorageRead(storage:WorkspaceStorage,block:suspend ()->T):T =
+    if(storage is SafWorkspaceStorage)withAdvancedDocumentRead(storage.treeUri,block)else block()
 
 @Composable
 private fun DevicePackageDetails(card:DevicePackageCard){
@@ -348,7 +358,7 @@ private fun Bench.advancedApkComparePanel(){
             val slot=target
             if(slot=="Before")old=null else current=null
             action("Inspect "+slot.lowercase()+" APK"){
-                val inventory=withContext(Dispatchers.IO){readDeviceApkDocument(context,uri)}
+                val inventory=withAdvancedDocumentRead(uri){withContext(Dispatchers.IO){readDeviceApkDocument(context,uri)}}
                 if(slot=="Before")old=inventory else current=inventory
                 "Read APK metadata, manifest digest and resource inventory. Nothing installed."
             }
@@ -359,6 +369,7 @@ private fun Bench.advancedApkComparePanel(){
             OutlinedButton({target="Before";launcher.launch(arrayOf("*/*"))},enabled=idle,modifier=Modifier.weight(1f).testTag("advanced-apk-before")){Text("Before APK")}
             OutlinedButton({target="After";launcher.launch(arrayOf("*/*"))},enabled=idle,modifier=Modifier.weight(1f).testTag("advanced-apk-after")){Text("After APK")}
         }
+        Note("With AstraOffline on, use a file from a recognized local Android document provider; other providers may need connectivity.")
         old?.let{Note("Before · "+it.card.packageName+" "+it.card.version+" ("+it.card.versionCode+")")}
         current?.let{Note("After · "+it.card.packageName+" "+it.card.version+" ("+it.card.versionCode+")")}
         val a=old;val b=current
@@ -379,7 +390,7 @@ private fun Bench.advancedApkComparePanel(){
             if(!a.complete||!b.complete)Note("Inventory limit reached. Unobserved additions/removals are not inferred.")
             OutlinedTextField(filter,{filter=it.take(100)},label={Text("Filter resources")},singleLine=true,modifier=Modifier.fillMaxWidth())
             Column(Modifier.fillMaxWidth().heightIn(max=280.dp).verticalScroll(rememberScrollState())){
-                diff.filter{it.path.contains(filter,true)}.take(250).forEach{row->Note(row.kind+" · "+row.path)}
+                diff.filter{it.path.contains(filter,true)}.take(250).forEach{row->Note(row.kind+" · "+safeDeviceDisplay(row.path,300))}
             }
             Note("Resource comparison uses ZIP size/CRC metadata, not a signature check. APK identity, signer and install compatibility require separate verification.")
         }
@@ -387,7 +398,25 @@ private fun Bench.advancedApkComparePanel(){
 }
 
 private suspend fun readDeviceApkDocument(context:Context,uri:Uri):DeviceApkInventory{
-    val temp=File.createTempFile("device-apk-",".apk",context.cacheDir)
+    val folder=File(context.cacheDir,"advanced-apk-comparison")
+    val cache=context.cacheDir.canonicalFile
+    require((folder.isDirectory||folder.mkdir())&&!java.nio.file.Files.isSymbolicLink(folder.toPath())&&
+        folder.canonicalFile.parentFile==cache){"APK comparison cache is unavailable"}
+    // Recover private temporary documents abandoned by a process kill. Only this exact
+    // namespace, regular no-follow files, and old copies are candidates; never user assets.
+    val cutoff=System.currentTimeMillis()-86_400_000L
+    java.nio.file.Files.newDirectoryStream(folder.toPath()).use{items->
+        for(candidate in items.asSequence().take(64)){
+            currentCoroutineContext().ensureActive()
+            val name=candidate.fileName.toString()
+            if(name.startsWith("device-apk-")&&name.endsWith(".apk")&&
+                java.nio.file.Files.isRegularFile(candidate,java.nio.file.LinkOption.NOFOLLOW_LINKS)){
+                val modified=java.nio.file.Files.getLastModifiedTime(candidate,java.nio.file.LinkOption.NOFOLLOW_LINKS).toMillis()
+                if(modified in 1L..cutoff)java.nio.file.Files.deleteIfExists(candidate)
+            }
+        }
+    }
+    val temp=File.createTempFile("device-apk-",".apk",folder)
     try{
         requireNotNull(context.contentResolver.openInputStream(uri)).use{input->
             temp.outputStream().buffered().use{output->
@@ -553,7 +582,8 @@ private fun Bench.advancedDashboardPanel(){
         Text(run.storage.displayName,style=MaterialTheme.typography.titleLarge)
         Button({action("Refresh measured project dashboard"){
             sourceCount=null;sourceBytes=null;board=null;times=null;latestRows=null
-            val files=readSources();sourceCount=files.size;sourceBytes=files.values.sumOf{it.toByteArray().size.toLong()}
+            authorize(ChatTool.READ,"Measure eligible saved project text.")
+            val files=withAdvancedStorageRead(storage){readSources()};sourceCount=files.size;sourceBytes=files.values.sumOf{it.toByteArray().size.toLong()}
             board=records.loadBoard();times=records.loadTime();latestRows=operationLedger.read()
             "Refreshed eligible saved-text snapshot, local task board, tracked time and retained operation receipts."
         }},enabled=idle&&loaded,modifier=Modifier.fillMaxWidth().testTag("advanced-dashboard-measure")){Text("Refresh actual measurements")}
@@ -649,7 +679,8 @@ private fun Bench.advancedFloatingPanel(access:ChatAccess){
                     val path=previewPath
                     action("Load isolated floating HTML preview"){
                         check(path.endsWith(".html",true)||path.endsWith(".htm",true))
-                        val html=withContext(Dispatchers.IO){requireNotNull(projectText(storage,path)){"Choose a saved eligible HTML file."}}
+                        authorize(ChatTool.READ,"Read the selected saved static HTML source.")
+                        val html=withAdvancedStorageRead(storage){withContext(Dispatchers.IO){requireNotNull(projectText(storage,path)){"Choose a saved eligible HTML file."}}}
                         require(html.length<=160_000){"Choose HTML under 160,000 characters for this pane."}
                         previewHtml=html;"Loaded saved static HTML into a network-isolated viewer."
                     }
@@ -721,8 +752,15 @@ private fun Bench.advancedFloatingPanel(access:ChatAccess){
 @Composable
 private fun SafeFloatingHtml(html:String,modifier:Modifier){
     val context=LocalContext.current
-    val holder=remember{arrayOfNulls<WebView>(1)}
-    DisposableEffect(Unit){onDispose{holder[0]?.stopLoading();holder[0]?.destroy();holder[0]=null}}
+    val lifecycle=remember{StaticPreviewRendererState<WebView>()}
+    var rendererGone by remember{mutableStateOf(false)}
+    if(rendererGone){
+        Column(modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Note("The HTML preview renderer stopped. The workspace and source are unchanged.")
+            OutlinedButton({if(lifecycle.restart())rendererGone=false}){Text("Reload static preview")}
+        }
+        return
+    }
     AndroidView(modifier=modifier,factory={
         WebView(context).apply{
             settings.javaScriptEnabled=false
@@ -735,10 +773,23 @@ private fun SafeFloatingHtml(html:String,modifier:Modifier){
                 override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse?{
                     return if(request.url.scheme=="data")null else WebResourceResponse("text/plain","UTF-8",ByteArrayInputStream(ByteArray(0)))
                 }
+                override fun onRenderProcessGone(view:WebView,detail:RenderProcessGoneDetail):Boolean{
+                    // Returning true prevents Android's default activity/process crash. The
+                    // failed view is removed on recomposition and destroyed by onRelease.
+                    if(lifecycle.lose(view)){
+                        view.visibility=android.view.View.GONE
+                        rendererGone=true
+                    }
+                    return true
+                }
             }
+            lifecycle.attach(this)
             loadDataWithBaseURL(null,html,"text/html","UTF-8",null)
-        }.also{holder[0]=it}
-    })
+        }
+    },onRelease={released->
+        lifecycle.release(released)
+        runCatching{released.stopLoading()};runCatching{released.destroy()}
+    },update={})
 }
 
 private data class WorkspaceCaretReceipt(val path:String,val digest:String,val line:Int,val column:Int){
@@ -779,9 +830,10 @@ private fun Bench.advancedSessionPanel(access:ChatAccess){
         Button({action("Capture active saved editor cursor"){
             check(!dirty()){"Save drafts before capturing a cursor checkpoint."}
             val path=latest?.invoke()?.editor?:error("Open a saved editor file first.")
+            authorize(ChatTool.READ,"Read current saved editor source and capture its cursor.")
             val source=editorSource?.invoke()?:error("Open an eligible workspace text file.")
             val index=this.caret().coerceIn(0,source.length)
-            val stored=withContext(Dispatchers.IO){projectText(storage,path)}
+            val stored=withAdvancedStorageRead(storage){withContext(Dispatchers.IO){projectText(storage,path)}}
             check(stored==source){"The editor differs from saved source."}
             val prefix=source.substring(0,index)
             val checkpoint=WorkspaceCaretReceipt(path,contentId(source.toByteArray()),prefix.count{it=='\n'}+1,
@@ -793,7 +845,8 @@ private fun Bench.advancedSessionPanel(access:ChatAccess){
             Note(saved.path+" · line "+saved.line+" · column "+saved.column)
             Button({action("Restore verified saved editor cursor"){
                 check(!dirty()){"Save drafts before navigating to the saved cursor."}
-                val found=withContext(Dispatchers.IO){projectText(storage,saved.path)}
+                authorize(ChatTool.READ,"Verify the unchanged saved cursor source before opening.")
+                val found=withAdvancedStorageRead(storage){withContext(Dispatchers.IO){projectText(storage,saved.path)}}
                 check(found!=null&&contentId(found.toByteArray())==saved.digest){"Saved source changed; choose a fresh cursor checkpoint."}
                 val jump=access.jumpWorkspaceCursor?:error("Exact cursor navigation is unavailable.")
                 jump(saved.path,saved.line,saved.column)
@@ -871,6 +924,7 @@ private fun Bench.advancedNotebookPanel(){
                     val id=cell.id;val script=cell.source
                     action("Execute isolated notebook cell"){
                         require(withContext(Dispatchers.Default){script==cleaned(script)}){"Remove sensitive credential-like text first."}
+                        authorize(ChatTool.SANDBOX,"Run one reviewed local notebook cell in a compatible isolate.")
                         check(gate.review("Run this isolated JavaScript cell?",script+"\nFresh sandbox with bounded heap and time; no project files or network.","Execute"))
                         outputs=outputs-id
                         val output=SnippetSandbox.evaluate(app,script)
@@ -1060,12 +1114,13 @@ private fun Bench.advancedWorkspaceComparePanel(access:ChatAccess){
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri:Uri?->
         if(uri!=null)action("Compare selected project folder"){
             check(gate.review("Compare authorized project folder?","Read bounded eligible saved text and configuration from this workspace and the explicitly selected folder. Compare hashes locally; no source edits or external AI.","Compare"))
+            authorize(ChatTool.READ,"Read eligible saved text hashes from the selected project trees.")
             diff=null
-            val currentText=readSources()
+            val currentText=withAdvancedStorageRead(storage){readSources()}
             val current=withContext(Dispatchers.Default){currentText.mapValues{contentId(it.value.toByteArray())}}
-            val other=withContext(Dispatchers.IO){
+            val other=withAdvancedDocumentRead(uri){withContext(Dispatchers.IO){
                 SafWorkspaceStorage(context,uri).use{source->projectSources(source).mapValues{contentId(it.value.toByteArray())}}
-            }
+            }}
             sourceSizes=current.size to other.size
             diff=withContext(Dispatchers.Default){workspaceDigestDiff(current,other)}
             "Compared eligible text from two project snapshots."
@@ -1073,7 +1128,7 @@ private fun Bench.advancedWorkspaceComparePanel(access:ChatAccess){
     }
     AdvancedStationCard("Workspace comparison","Read-only comparison of two authorized source trees",Icons.Outlined.CompareArrows){
         Button({launcher.launch(null)},enabled=idle,modifier=Modifier.fillMaxWidth().testTag("advanced-workspace-compare-pick")){Text("Choose comparison folder")}
-        Note("Choose a local project folder using Android's folder picker. Cloud-backed document providers may require their own connectivity. Private app folders not exposed by the provider cannot be read through it.")
+        Note("Choose a local project folder using Android's folder picker. AstraOffline allows this scan only through recognized local Android providers; other providers may require their own connectivity. Private app folders not exposed by the provider cannot be read through it.")
         diff?.let{rows->
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 AdvancedStat("Current eligible",sourceSizes.first.toString(),Modifier.weight(1f))
@@ -1084,8 +1139,8 @@ private fun Bench.advancedWorkspaceComparePanel(access:ChatAccess){
             Column(Modifier.fillMaxWidth().heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 rows.filter{it.path.contains(filter,true)}.take(240).forEach{row->
                     Row(Modifier.fillMaxWidth().glass(radius=5).padding(6.dp),verticalAlignment=Alignment.CenterVertically){
-                        Column(Modifier.weight(1f)){Text(row.path,style=MaterialTheme.typography.bodySmall);Note(row.kind)}
-                        if(row.kind!="Only comparison")TextButton({access.openFile?.invoke(row.path)},enabled=access.openFile!=null&&idle){Text("Open current")}
+                        Column(Modifier.weight(1f)){Text(safeDeviceDisplay(row.path,300),style=MaterialTheme.typography.bodySmall);Note(row.kind)}
+                        if(row.kind!="Only comparison")TextButton({access.openFile?.invoke(row.path)},enabled=access.openFile!=null&&idle&&astraValidLink(AstraLink.File(row.path))){Text("Open current")}
                     }
                 }
             }

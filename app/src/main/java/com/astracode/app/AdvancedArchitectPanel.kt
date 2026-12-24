@@ -66,7 +66,7 @@ internal fun Bench.advancedArchitectPanel(access:ChatAccess){
             ArchitectGraph(model.calls,access)
         }
         "Data flow"->{
-            Note("Direct name-to-name assignment statements (val/var/let/const) only. This is lexical local evidence, not interprocedural data flow or security taint analysis.")
+            Note("Visual straight-line definition/read/write chains and simple identifier arguments to unique same-arity supported local functions. Kotlin/Java/JS/TS flat function regions only; unsupported control flow or complex expressions stop a chain. No compiler binding, alias/return propagation or security taint analysis. Standalone assignment candidates are unlinked.")
             ArchitectGraph(model.data,access)
         }
         "Navigation"->{
@@ -78,9 +78,11 @@ internal fun Bench.advancedArchitectPanel(access:ChatAccess){
             OutlinedTextField(rules,{rules=it.take(3000);violations=null},label={Text("Forbidden directory pairs (one A/ -> B/ per line)")},
                 enabled=idle,minLines=3,modifier=Modifier.fillMaxWidth())
             task("Save and validate architecture boundaries"){
+                requireAssetArchitectEdit()
                 val current=withContext(Dispatchers.IO){sourceFingerprint(projectSources(storage))}
                 require(current==originalScope){"Sources changed; rescan before validating."}
                 violations=withContext(Dispatchers.Default){architectBoundaryViolations(model,rules)}
+                requireAssetArchitectEdit()
                 configureBench(mapOf("rules" to rules))
                 "${violations.orEmpty().size} observed candidate violations (max 160)."
             }
@@ -267,8 +269,10 @@ private fun Bench.advancedNavigationDesigner(){
     change?.let{revision->
         SelectionContainer{Text(exactDroidReviewDiff(revision),style=MaterialTheme.typography.bodySmall)}
         task("Review and apply navigation link"){
+            requireAssetArchitectEdit()
             require(change==revision&&withContext(Dispatchers.IO){projectText(storage,revision.path)==revision.before}){"Source changed"}
             check(gate.review("Apply navigation source edit?",exactDroidReviewDiff(revision),"Apply"))
+            requireAssetArchitectEdit()
             checkpoint();applyBatch(listOf(revision),true)
             source=null;graph=null;change=null
             "Saved navigation action. Build and test before relying on it."
@@ -292,7 +296,9 @@ private fun Bench.advancedDecisionJournal(entries:Map<String,String>,update:(Map
                 Text(value.substringBefore('\n'),style=MaterialTheme.typography.titleSmall)
                 SelectionContainer{Text(value.substringAfter('\n',""))}
                 task("Remove this decision"){
+                    requireAssetArchitectEdit()
                     check(gate.review("Remove architecture decision?",value.substringBefore('\n'),"Remove"))
+                    requireAssetArchitectEdit()
                     val next=withContext(Dispatchers.IO){
                         val current=records.read(ARCH_DECISION_SLOT)
                         require(current[id]==value){"Journal changed; reload"}
@@ -306,6 +312,7 @@ private fun Bench.advancedDecisionJournal(entries:Map<String,String>,update:(Map
     OutlinedTextField(title,{title=it.take(120)},label={Text("Decision title")},enabled=idle,modifier=Modifier.fillMaxWidth())
     OutlinedTextField(body,{body=it.take(2000)},label={Text("Decision, rationale and alternatives")},enabled=idle,minLines=4,modifier=Modifier.fillMaxWidth())
     task("Save architecture decision",title.isNotBlank()&&body.isNotBlank()){
+        requireAssetArchitectEdit()
         val value=title.trim().replace('\n',' ')+"\n"+body.trim()
         require(value==cleaned(value)){"Remove credentials before saving."}
         val id=System.currentTimeMillis().toString()+"-"+java.util.UUID.randomUUID()
