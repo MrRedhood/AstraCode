@@ -160,6 +160,7 @@ internal fun codeFoldingVisualTransformation(
     cursorTint: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color(0xFF55D8DC),
     analysisHighlights: List<SyntaxHighlightSpan> = emptyList(),
     inlayHints: List<EditorInlayHint> = emptyList(),
+    codeLenses: List<EditorCodeLens> = emptyList(),
 ): VisualTransformation = VisualTransformation { input ->
     val text = input.text
     val displayText=appearance.glyphs(text)
@@ -234,6 +235,7 @@ internal fun codeFoldingVisualTransformation(
         }
         emitHint(end)
     }
+    val lensByLine=codeLenses.filter{it.line in 1..lineCount}.associateBy{it.line}
     var hiddenThrough = 0
     for (lineIndex in starts.indices) {
         val line = lineIndex + 1
@@ -244,6 +246,12 @@ internal fun codeFoldingVisualTransformation(
             for (offset in start until end) offsets[offset] = output.length
             offsets[end] = output.length
             continue
+        }
+        lensByLine[line]?.let{lens->
+            if(showLineNumbers)output.append(line.toString().padStart(digitWidth)+" │ ")
+            output.pushStyle(androidx.compose.ui.text.SpanStyle(color=androidx.compose.ui.graphics.Color(0xFF92A3BA),
+                fontStyle=androidx.compose.ui.text.font.FontStyle.Italic))
+            output.append(EDITOR_CODE_LENS_MARKER+lens.text.take(140)+"\n");output.pop()
         }
         if (showLineNumbers) {
             output.append(line.toString().padStart(digitWidth))

@@ -74,8 +74,73 @@ internal fun analyzeEditorSemantics(path:String,source:String):SemanticEditorRec
             stack.removeAt(stack.lastIndex);rainbow+=span(token,colors[stack.size%colors.size])
         }
     }
-    return SemanticEditorReceipt(path,source,tree,semantic.distinctBy{it.start to it.end}.sortedBy{it.start},rainbow.sortedBy{it.start},hints.distinctBy{it.offset})
+    return SemanticEditorReceipt(path,source,tree,semantic.distinctBy{it.start to it.end}.sortedBy{it.start},rainbow.sortedBy{it.start},(hints+localParameterHints(tree)).distinctBy{it.offset})
 }
+internal data class EditorCodeLens(val line:Int,val text:String)
+internal const val EDITOR_CODE_LENS_MARKER="\u2063↳ "
+internal fun buildEditorCodeLenses(receipt:SemanticEditorReceipt,diagnosticLines:List<Int>?):List<EditorCodeLens>{
+    val sourceLines=receipt.source.lines()
+    val tree=receipt.tree
+    val counts=tree.tokens.filter{it.kind=="id"}.groupingBy{it.text}.eachCount()
+    val grouped=tree.declarations.groupingBy{it.name}.eachCount()
+    return tree.declarations.asSequence().filter{it.kind in setOf("fun","function","class","interface","object","enum","record")}
+        .take(60).map{decl->
+            val start=tree.lineAt(tree.tokens[decl.index].start)
+            val end=decl.body?.let{tree.lineAt(tree.nodes[it].end)}?:start
+            val refs=if(grouped[decl.name]==1)"~${((counts[decl.name]?:1)-1).coerceAtLeast(0)} refs" else "ambiguous refs"
+            val diagnostics=diagnosticLines?.count{it in start..end}?.let{"$it diagnostics"}?:"diagnostics unavailable"
+            val annotation=sourceLines.subList((start-3).coerceAtLeast(0),start).any{
+                it.trimStart().matches(Regex("@(?:org[.]junit(?:[.]jupiter[.]api)?[.])?Test(?:[ \t]*\\(.*\\))?(?:[ \t]+.*)?"))
+            }
+            EditorCodeLens(start,refs+" · "+diagnostics+(if(annotation)" · test declaration (not run)" else ""))
+        }.distinctBy{it.line}.toList()
+}
+
+/** Local same-file parameter names only, no external overload or compiler inference. */
+internal fun localParameterHints(tree:LocalStructure.Tree):List<EditorInlayHint>{
+    if(!tree.valid)return emptyList()
+    val declarations=tree.declarations.groupBy{it.name}
+    val groupsByStart=tree.nodes.filter{it.kind=="parameters/expression"}.associateBy{it.start}
+    val tokensByGroup=tree.tokens.groupBy{it.group}
+    val functions=linkedMapOf<String,List<String>>()
+    fun directArguments(open:LocalStructure.Token):List<List<LocalStructure.Token>>?{
+        val node=groupsByStart[open.start]?:return null
+        val direct=tokensByGroup[node.id].orEmpty().filter{it.start>node.start&&it.end<node.end}
+        if(direct.isEmpty())return emptyList()
+        val result=mutableListOf<MutableList<LocalStructure.Token>>(mutableListOf())
+        for(token in direct){
+            if(token.text==",")result+=mutableListOf<LocalStructure.Token>()
+            else result.last()+=token
+        }
+        return result.takeIf{it.size<=12&&it.all{row->row.isNotEmpty()}}
+    }
+    for(decl in tree.declarations.filter{it.kind in setOf("fun","function")}.take(100)){
+        val keyword=tree.tokens[decl.index]
+        if(keyword.group!=0||declarations[decl.name]?.size!=1)continue
+        val open=tree.tokens.getOrNull(decl.index+2)?.takeIf{it.text=="("}?:continue
+        val params=directArguments(open)?:continue
+        val names=params.mapNotNull{part->
+            val first=part.first()
+            if(first.kind!="id"||part.any{it.text in setOf("=","...","{","[")})null
+            else if(part.size>1&&part[1].text!=":")null else first.text
+        }
+        if(names.size==params.size&&names.distinct().size==names.size)functions[decl.name]=names
+    }
+    val result=mutableListOf<EditorInlayHint>()
+    for((index,token) in tree.tokens.withIndex()){
+        val names=functions[token.text]?:continue
+        if(names.isEmpty()||tree.tokens.getOrNull(index-1)?.text in setOf("fun","function",".","?.","::","new"))continue
+        val open=tree.tokens.getOrNull(index+1)?.takeIf{it.text=="("}?:continue
+        val args=directArguments(open)?:continue
+        if(args.size!=names.size||args.any{part->part.any{it.text=="="}})continue
+        args.zip(names).forEach{(argument,name)->
+            if(result.size<60&&argument.first().text!=name)result+=EditorInlayHint(argument.first().start,name+": ")
+        }
+        if(result.size>=60)break
+    }
+    return result
+}
+
 internal fun mergeEditorSyntaxSpans(base:List<SyntaxHighlightSpan>,overlay:List<SyntaxHighlightSpan>):List<SyntaxHighlightSpan>{
     if(overlay.isEmpty())return base
     val sorted=overlay.sortedBy{it.start}

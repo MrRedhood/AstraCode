@@ -67,6 +67,8 @@ import org.junit.runners.Suite
     LocalCredentialVaultAndroidTest::class,
     ProtectedWorkspaceAndroidTest::class,
     ProtectedLeaseAndroidTest::class,
+    ProtectedDraftAndroidTest::class,
+    ScheduledAuditAndroidTest::class,
     AstraOperationLedgerUiTest::class,
     ProviderCooldownUiTest::class,
     DatabaseMigrationUiTest::class,

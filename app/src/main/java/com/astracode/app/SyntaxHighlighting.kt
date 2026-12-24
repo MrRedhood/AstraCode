@@ -119,8 +119,22 @@ internal class EditorViewportTracker(
         val lineStart = if (safeOffset == 0) 0 else text.lastIndexOf('\n', safeOffset - 1) + 1
         val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
         val separator = text.indexOf(" │ ", lineStart)
-        if (separator < lineStart || separator > lineEnd) return null
-        return text.substring(lineStart, separator).trim().toIntOrNull()
+        if (separator in lineStart..lineEnd) text.substring(lineStart,separator).trim().toIntOrNull()?.let{return it}
+        // In compact mode count transformed logical lines, skipping virtual lens
+        // headers and adding actual folded source-line counts. Wrapped visual rows
+        // share the same newline-delimited transformed source position.
+        if(EDITOR_CODE_LENS_MARKER in text){
+            var logical=1
+            val folded=Regex(" … ([0-9]+) lines folded …$")
+            text.substring(0,lineStart).lines().dropLast(1).forEach{row->
+                if(!row.startsWith(EDITOR_CODE_LENS_MARKER)){
+                    logical++
+                    logical+=folded.find(row)?.groupValues?.getOrNull(1)?.toIntOrNull()?:0
+                }
+            }
+            return logical
+        }
+        return null
     }
 }
 
@@ -474,11 +488,11 @@ internal fun findSyntaxHighlightSpans(
     val lastLine = requestedRange.last.coerceIn(firstLine, totalLines)
     val sourceStart = lineStarts[firstLine - 1]
     val sourceEnd = if (lastLine < totalLines) lineStarts[lastLine] else sourceText.length
-    val text = sourceText.substring(sourceStart, sourceEnd)
-    if (text.length > MAX_HIGHLIGHTED_CHARS) return emptyList()
+    val visibleText = sourceText.substring(sourceStart, sourceEnd)
+    if (visibleText.length > MAX_HIGHLIGHTED_CHARS) return emptyList()
     LocalTextMateGrammars.match(path)?.let { grammar ->
         val complete=sourceText.length<=160000
-        val rendered=LocalTextMateGrammars.render(grammar,if(complete)sourceText else text)
+        val rendered=LocalTextMateGrammars.render(grammar,if(complete)sourceText else visibleText)
         if(rendered!=null){
             val base=if(complete)0 else sourceStart
             return rendered.mapNotNull{span->
@@ -490,53 +504,48 @@ internal fun findSyntaxHighlightSpans(
     val definition = detectSyntaxLanguage(path) ?: return emptyList()
     val profile = definition.profile
     if(profile==SyntaxProfile.PLAIN)return emptyList()
-    if (profile == SyntaxProfile.HTML) {
-        return highlightMarkup(text).map { it.copy(start = it.start + sourceStart, end = it.end + sourceStart) }
+    // Carry multiline lexical state for ordinary buffers. Large views stay bounded.
+    val scanBase = if (sourceEnd <= 64 * 1024) 0 else sourceStart
+    val text = if (scanBase == sourceStart) visibleText else sourceText.substring(scanBase, sourceEnd)
+    fun clip(spans: List<SyntaxHighlightSpan>) = spans.mapNotNull { span ->
+        val start = maxOf(span.start + scanBase, sourceStart)
+        val end = minOf(span.end + scanBase, sourceEnd)
+        if (start < end) span.copy(start = start, end = end) else null
     }
-    if (profile == SyntaxProfile.MARKDOWN) {
-        return highlightMarkdown(text).map { it.copy(start = it.start + sourceStart, end = it.end + sourceStart) }
+    if (profile == SyntaxProfile.HTML) return clip(highlightMarkup(text))
+    if (profile == SyntaxProfile.MARKDOWN) return clip(highlightMarkdown(text))
+    val dialect = syntaxDialect(definition.name)
+    val insensitive = definition.ignoreKeywordCase || profile == SyntaxProfile.SQL || dialect?.ignoreCase == true
+    val standardKeywords = keywordsFor(profile).let { words ->
+        if (insensitive) words.mapTo(hashSetOf()) { it.lowercase(Locale.ROOT) } else words
     }
     val spans = ArrayList<SyntaxHighlightSpan>()
     fun add(start: Int, end: Int, kind: String) {
         if (end > start) spans += SyntaxHighlightSpan(start, end, styleFor(kind))
     }
-    fun lineCommentAt(index: Int): String? = when (profile) {
+    val lineComments = dialect?.line ?: when (profile) {
         SyntaxProfile.PYTHON, SyntaxProfile.SHELL, SyntaxProfile.RUBY, SyntaxProfile.R,
-        SyntaxProfile.YAML, SyntaxProfile.TOML, SyntaxProfile.CONFIG -> "#"
-        SyntaxProfile.SQL, SyntaxProfile.LUA, SyntaxProfile.HASKELL ->
-            if (text.startsWith("--", index)) "--" else null
-        SyntaxProfile.JSON -> null
-        SyntaxProfile.JSON_WITH_COMMENTS -> if (text.startsWith("//", index)) "//" else null
-        else -> if (text.startsWith("//", index)) "//" else null
+        SyntaxProfile.YAML, SyntaxProfile.TOML, SyntaxProfile.CONFIG -> listOf("#")
+        SyntaxProfile.SQL, SyntaxProfile.LUA, SyntaxProfile.HASKELL -> listOf("--")
+        SyntaxProfile.JSON -> emptyList()
+        else -> listOf("//")
     }
-    val supportsBlockComments = profile in setOf(
-        SyntaxProfile.C_LIKE, SyntaxProfile.SQL, SyntaxProfile.CSS, SyntaxProfile.JSON_WITH_COMMENTS,
-    )
+    val blockComments = dialect?.block ?: when (profile) {
+        SyntaxProfile.C_LIKE, SyntaxProfile.SQL, SyntaxProfile.CSS, SyntaxProfile.JSON_WITH_COMMENTS -> listOf("/*" to "*/")
+        SyntaxProfile.LUA -> listOf("--[[" to "]]")
+        SyntaxProfile.HASKELL -> listOf("{-" to "-}")
+        else -> emptyList()
+    }
     var i = 0
     while (i < text.length) {
-        if (profile == SyntaxProfile.LUA && text.startsWith("--[[", i)) {
-            val close = text.indexOf("]]", i + 4)
-            val end = if (close < 0) text.length else close + 2
+        val block = blockComments.firstOrNull { text.startsWith(it.first, i) }
+        if (block != null) {
+            val close = text.indexOf(block.second, i + block.first.length)
+            val end = if (close < 0) text.length else close + block.second.length
             add(i, end, "comment"); i = end; continue
         }
-        val commentPrefix = lineCommentAt(i)
-        if (commentPrefix != null && text.startsWith(commentPrefix, i)) {
+        if (lineComments.any { text.startsWith(it, i) }) {
             val end = text.indexOf('\n', i).let { if (it < 0) text.length else it }
-            add(i, end, "comment"); i = end; continue
-        }
-        if (supportsBlockComments && text.startsWith("/*", i)) {
-            val close = text.indexOf("*/", i + 2)
-            val end = if (close < 0) text.length else close + 2
-            add(i, end, "comment"); i = end; continue
-        }
-        if (profile == SyntaxProfile.LUA && text.startsWith("--[[", i)) {
-            val close = text.indexOf("]]", i + 4)
-            val end = if (close < 0) text.length else close + 2
-            add(i, end, "comment"); i = end; continue
-        }
-        if (profile == SyntaxProfile.HASKELL && text.startsWith("{-", i)) {
-            val close = text.indexOf("-}", i + 2)
-            val end = if (close < 0) text.length else close + 2
             add(i, end, "comment"); i = end; continue
         }
         val c = text[i]
@@ -544,7 +553,9 @@ internal fun findSyntaxHighlightSpans(
             (c.code == 96 && profile in setOf(SyntaxProfile.C_LIKE, SyntaxProfile.SHELL, SyntaxProfile.CSS))
         ) {
             val quote = c
-            val triple = profile == SyntaxProfile.PYTHON && i + 2 < text.length &&
+            val triple = (profile == SyntaxProfile.PYTHON ||
+                (quote == '"' && definition.name in TRIPLE_DOUBLE_QUOTE_LANGUAGES) ||
+                (definition.name == "Dart")) && i + 2 < text.length &&
                 text[i + 1] == quote && text[i + 2] == quote
             val delimiterSize = if (triple) 3 else 1
             var end = i + delimiterSize
@@ -583,13 +594,15 @@ internal fun findSyntaxHighlightSpans(
                 SyntaxProfile.JSON, SyntaxProfile.JSON_WITH_COMMENTS, SyntaxProfile.YAML,
                 SyntaxProfile.TOML, SyntaxProfile.CONFIG, SyntaxProfile.CSS,
             )
-            val comparisonWord = if (definition.ignoreKeywordCase || profile == SyntaxProfile.SQL) word.lowercase(Locale.ROOT) else word
+            val comparisonWord = if (insensitive) word.lowercase(Locale.ROOT) else word
             val kind = when {
                 comparisonWord in definition.customKeywords -> "keyword"
+                comparisonWord in (dialect?.keywords ?: emptySet()) -> "keyword"
                 profile == SyntaxProfile.SQL && comparisonWord in SQL_KEYWORDS -> "keyword"
                 word in CONSTANT_WORDS -> "constant"
-                word in TYPE_WORDS || word.firstOrNull()?.isUpperCase() == true -> "type"
-                word in keywordsFor(profile) -> "keyword"
+                word in TYPE_WORDS -> "type"
+                comparisonWord in standardKeywords -> "keyword"
+                word.firstOrNull()?.isUpperCase() == true -> "type"
                 next < text.length && text[next] == '(' -> "function"
                 propertyProfile && next < text.length && text[next] == ':' -> "property"
                 else -> null
@@ -599,8 +612,43 @@ internal fun findSyntaxHighlightSpans(
         }
         i++
     }
-    return spans.map { it.copy(start = it.start + sourceStart, end = it.end + sourceStart) }
+    return clip(spans)
 }
+
+private data class SyntaxDialect(
+    val line: List<String>,
+    val block: List<Pair<String, String>> = emptyList(),
+    val keywords: Set<String> = emptySet(),
+    val ignoreCase: Boolean = false,
+)
+private val TRIPLE_DOUBLE_QUOTE_LANGUAGES = setOf("Kotlin", "Gradle Kotlin DSL", "Java", "Swift", "Scala", "Groovy", "Dart", "Julia")
+private fun dialect(line: String, words: String, block: List<Pair<String,String>> = emptyList(), ignoreCase: Boolean = false) =
+    SyntaxDialect(line.split(' ').filter { it.isNotEmpty() }, block, words.split(' ').filter { it.isNotEmpty() }.toSet(), ignoreCase)
+private val syntaxDialects = buildMap<String, SyntaxDialect> {
+    fun languages(names: String, d: SyntaxDialect) { names.split('|').forEach { put(it,d) } }
+    languages("Visual Basic", dialect("'", "dim sub function end byval byref as then elseif each next imports namespace property select case nothing module handles option explicit", ignoreCase=true))
+    languages("Fortran", dialect("!", "program module contains implicit none integer real logical character subroutine function result intent allocate deallocate use parameter print write read stop end type select case do cycle exit", ignoreCase=true))
+    languages("COBOL", dialect("*>", "identification environment data procedure division section working-storage linkage perform until display accept move compute evaluate when stop run pic picture occurs redefines", ignoreCase=true))
+    languages("Pascal|Delphi", dialect("//", "program unit uses interface implementation begin end procedure function var const type record case repeat until downto inherited", listOf("(*" to "*)", "{" to "}"),true))
+    languages("Ada|VHDL", dialect("--", "procedure function package body task type subtype range record access pragma elsif loop exit select architecture entity signal variable process port generic component library use others downto",ignoreCase=true))
+    languages("Prolog", dialect("%", "is mod fail true false dynamic module use_module",listOf("/*" to "*/")))
+    languages("Erlang", dialect("%", "after begin case catch cond end fun if let of receive try when andalso orelse"))
+    languages("Elixir", dialect("#", "def defp defmodule defstruct defprotocol defimpl do end fn case cond receive try rescue after with unless alias import require use"))
+    languages("Julia", dialect("#", "mutable struct abstract primitive type where begin let macro quote baremodule module using import export local global const function end elseif try catch finally",listOf("#=" to "=#")))
+    languages("GraphQL", dialect("#", "query mutation subscription fragment schema type input interface enum union scalar directive extend implements on"))
+    languages("Nix", dialect("#", "let in inherit rec with assert or if then else",listOf("/*" to "*/")))
+    languages("CMake", dialect("#", "cmake_minimum_required project add_executable add_library target_link_libraries target_compile_options find_package set unset foreach endforeach if endif elseif else function endfunction include",ignoreCase=true))
+    languages("Terraform HCL|HCL|OpenTofu HCL",dialect("# //","resource data variable output module provider terraform locals dynamic for_each depends_on count",listOf("/*" to "*/")))
+    languages("Clojure|Common Lisp|Scheme|Racket|Emacs Lisp|Fennel",dialect(";","lambda define defun defmacro defvar defparameter defn let letfn letrec progn quote quasiquote unquote setq set! cond loop recur do nil t",listOf("#|" to "|#")))
+    languages("OCaml|Standard ML", dialect("", "let rec in and fun function match with type of module struct sig end open include exception raise try val datatype case fn handle local",listOf("(*" to "*)")))
+    languages("x86 Assembly|ARM Assembly|MIPS Assembly|RISC-V Assembly|LLVM IR",dialect(";","mov add sub mul div cmp jmp call ret push pop lea load store define declare alloca br switch phi ret getelementptr",ignoreCase=true))
+    languages("PowerShell",dialect("#","param begin process end function filter foreach switch trap throw try catch finally return using class enum",listOf("<#" to "#>"),true))
+    languages("PHP|Hack",dialect("# //","namespace trait use include require include_once require_once echo print foreach elseif endif endforeach match readonly",listOf("/*" to "*/")))
+    languages("INI|Git Config",dialect("# ;","true false yes no on off",ignoreCase=true))
+    languages("MATLAB|Octave",dialect("%","function end elseif for parfor while switch case otherwise try catch classdef properties methods events",listOf("%{" to "%}")))
+    languages("CoffeeScript",dialect("#","unless until yes no on off isnt is unless then when loop class extends super",listOf("###" to "###")))
+}
+private fun syntaxDialect(name: String): SyntaxDialect? = syntaxDialects[name]
 
 private fun keywordsFor(profile: SyntaxProfile): Set<String> = when (profile) {
     SyntaxProfile.PYTHON -> PYTHON_KEYWORDS + COMMON_KEYWORDS

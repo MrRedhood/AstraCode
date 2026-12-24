@@ -55,7 +55,7 @@ internal fun AdvancedEditorToolbar(
         LocalEditorCommand("Surround complete lines with exception handler",writable){session.wrapBlock(value,path,"try",commit)},
         LocalEditorCommand("Insert function template and placeholders",writable){session.insertTemplate(value,path,commit)},
         LocalEditorCommand("Next template placeholder",writable&&session.placeholders!=null){session.nextPlaceholder(value,commit)},
-        LocalEditorCommand(if(session.recording)"Stop recording macro" else "Record local edit macro",writable){session.toggleRecord()},
+        LocalEditorCommand(if(session.recording)"Stop recording macro" else "Record local edit macro",writable){session.toggleRecord(value)},
         LocalEditorCommand("Replay local macro",writable&&!session.recording&&session.macro.isNotEmpty()){session.playback(value,commit)},
         LocalEditorCommand("End multi-selection or placeholder mode",session.multi!=null||session.placeholders!=null){session.resetSelections()}
     )
@@ -70,7 +70,7 @@ internal fun AdvancedEditorToolbar(
             session.placeholders?.let {
                 TextButton({perform{session.nextPlaceholder(value,commit)}},Modifier.testTag("editor-next-placeholder")){Text("Next slot")}
             }
-            if(session.recording)TextButton({session.toggleRecord()}){Text("Stop macro")}
+            if(session.recording)TextButton({session.toggleRecord(value)}){Text("Stop macro")}
             val latestValue by rememberUpdatedState(value)
             val latestCommit by rememberUpdatedState(commit)
             val currentGesture by rememberUpdatedState<(String)->Unit>({action->

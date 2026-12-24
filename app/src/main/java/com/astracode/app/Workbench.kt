@@ -87,7 +87,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
     val experience=rememberAstraExperience()
     LaunchedEffect(experience.disabled,run.active){if(!experienceWorkbenchAllowed(page,experience)&&!run.active)page="Project"}
     val b = remember(run,page) { Bench(run,owner,astraWorkbenchSystem(page)) }
-    b.choices(listOf("Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots","Operating").filter{experienceWorkbenchAllowed(it,experience)},page) { page=it }
+    b.choices(listOf("Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots","Automation","Operating").filter{experienceWorkbenchAllowed(it,experience)},page) { page=it }
     if (run.active) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
         TextButton({run.cancel()}) { Text("Stop") }
@@ -116,6 +116,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             "Services" -> b.servicesPage()
             "Quality" -> b.qualityPage()
             "Maintenance" -> b.engineering(access)
+            "Automation" -> b.offlineAutomationPanel()
             "Snapshots" -> { ActionRow("Project recovery center","Interrupted transactions, drafts and multi-file undo",{open(StudioPage.SOURCE)}); b.credentialVaultPanel(); b.protectedTextWorkspacePanel(); b.protectedLeasePanel(); b.vaultHistoryPanel(); b.revisions() }
             "Operating" -> { b.operatingLayerPage{page=it};b.unlimitedWorkflowPage() }
         }

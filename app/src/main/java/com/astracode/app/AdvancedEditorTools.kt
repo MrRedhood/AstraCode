@@ -285,6 +285,7 @@ internal class AdvancedEditorSession {
     var palette by mutableStateOf(false)
     var recording by mutableStateOf(false);private set
     var macro by mutableStateOf<List<EditorMacroStep>>(emptyList());private set
+    private var recordingExpected:TextFieldValue?=null
     fun resetSelections(){multi=null;placeholders=null}
     fun begin(value:TextFieldValue,columns:Boolean,commit:(TextFieldValue)->Boolean){
         val next=if(columns)MultiCursorEditing.column(value) else MultiCursorEditing.occurrences(value)
@@ -314,6 +315,9 @@ internal class AdvancedEditorSession {
         return true
     }
     fun reconcile(value:TextFieldValue){
+        if(recording&&recordingExpected?.let{it.text!=value.text||it.selection!=value.selection}!=false){
+            recording=false;recordingExpected=null
+        }
         val m=multi
         if(m!=null && (m.source!=value.text || value.selection.min!=m.ranges[m.primary].start ||
             value.selection.max!=m.ranges[m.primary].end))multi=null
@@ -322,6 +326,9 @@ internal class AdvancedEditorSession {
             value.selection.max>p.ranges[p.active].end))placeholders=null
     }
     fun input(old:TextFieldValue,next:TextFieldValue,commit:(TextFieldValue)->Boolean,message:(String)->Unit):Boolean{
+        if(recording&&recordingExpected?.let{it.text!=old.text||it.selection!=old.selection}!=false){
+            recording=false;recordingExpected=null;message("Macro stopped after an external edit or cursor move.")
+        }
         val session=multi
         val mirror=try{session?.let{MultiCursorEditing.mirror(old,next,it)}}catch(error:IllegalArgumentException){
             message(error.message?:"Multi-cursor edit refused");return false
@@ -336,7 +343,7 @@ internal class AdvancedEditorSession {
         val value=linked?.first?:initial
         val updated=linked?.second?:placeholder?.let{EditorAdvancedText.updatePlaceholder(old,value,it)}
         if(recording && old.text==value.text && old.selection!=value.selection){
-            recording=false;message("Macro recording stopped at a manual cursor move.")
+            recording=false;recordingExpected=null;message("Macro recording stopped at a manual cursor move.")
         }
         val step=if(recording&&old.text!=value.text)captureMacroStep(old,value) else null
         if(!commit(value))return false
@@ -344,12 +351,16 @@ internal class AdvancedEditorSession {
         placeholders=updated
         if(step!=null){
             if(macro.size>=32 || macro.sumOf{it.expected.length+it.replacement.length}+step.expected.length+step.replacement.length>8192){
-                recording=false;message("Macro stopped at safety limit.")
+                recording=false;recordingExpected=null;message("Macro stopped at safety limit.")
             }else macro=macro+step
         }
+        if(recording)recordingExpected=value
         return true
     }
-    fun toggleRecord(){if(recording)recording=false else {macro=emptyList();recording=true}}
+    fun toggleRecord(value:TextFieldValue){
+        if(recording){recording=false;recordingExpected=null}
+        else{macro=emptyList();recordingExpected=value;recording=true}
+    }
     fun playback(value:TextFieldValue,commit:(TextFieldValue)->Boolean){
         require(!recording){"Stop recording first"}
         val next=replayMacro(value,macro)

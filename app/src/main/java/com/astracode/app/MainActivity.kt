@@ -599,6 +599,7 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                             val name=request.name.trim()
                             require(name.length in 1..80&&cleaned(name)==name&&name.none(Char::isISOControl))
                             require((listOf(workspaceNameOverrides[PRIVATE_WORKSPACE_ID]?:"Private workspace")+managedWorkspaceFolders.map{it.name}+savedWorkspaceFolders.map{it.name}).none{it.equals(name,true)})
+                            require(ProtectedDraftQueue.load(request.origin,records)==null){"Save or discard the retained protected preview before unlocking."}
                             val lease=withContext(Dispatchers.IO){beginProtectedLease(this@MainActivity,request.origin,parent,name,request.minutes)}
                             // Inert new workspace: AI tool access is disabled by
                             // default, never inherit origin approvals or provider context.
@@ -3206,6 +3207,7 @@ private fun FileManagementScreen(
         contentToSave: String,
     ): Result<EditorTabSaveOutcome> {
         val requestedStorage = storage
+        val formatEnabled = aiPreferences.getBoolean(offlineFormatKey(activeWorkspaceId), false) && requestedStorage is FileManagementSystem
         val saved = try {
             editorSaveMutex.lock()
             savingEditorPath = path
@@ -3225,7 +3227,8 @@ private fun FileManagementScreen(
                             check(imported.original.path == path) { "The file moved. Reopen it before importing edits." }
                             imported.original.checkDisk(requestedStorage)
                         }
-                        requestedStorage.writeText(path, contentToSave)
+                        val persistedDraft = if(imported==null) offlineJsonOnSave(path,contentToSave,formatEnabled) else contentToSave
+                        requestedStorage.writeText(path, persistedDraft)
                     }
                 } ?: return Result.failure(
                     java.io.IOException(
@@ -4156,6 +4159,24 @@ private fun FileManagementScreen(
             )
             if (snapshot.sourceByteLength > MAX_EDITOR_FILE_BYTES) {
                 throw java.io.IOException("Files larger than 8 MiB cannot be opened in the editor yet.")
+            }
+            val pathologicalLine=withContext(Dispatchers.Default){
+                var start=0;var oversized=false
+                snapshot.text.forEachIndexed{index,char->
+                    if(char=='\n'){if(index-start>128*1024)oversized=true;start=index+1}
+                    else if(index-start>128*1024)oversized=true
+                }
+                oversized
+            }
+            if(pathologicalLine){
+                if(storage is FileManagementSystem&&BufferedLargeFile.supports(path)){
+                    editorTabs=editorTabs.filterNot{it.path==path}
+                    clearEditorAutosaveSchedule(path)
+                    if(openedFile==path)openedFile=editorTabs.lastOrNull()?.path
+                    bufferedLargePath=path
+                    return@LaunchedEffect
+                }
+                throw java.io.IOException("Extremely long single lines need the private buffered viewer.")
             }
             val otherBufferBytes = editorTabs.asSequence()
                 .filterNot { it.path == path }
@@ -8851,6 +8872,12 @@ private fun EditorPanel(
         }
     }
     val currentSemantic=editorSemantic?.takeIf{it.matches(path,editorFieldValue.text)}
+    val editorCodeLenses=remember(currentSemantic,lspDiagnosticReceipt,editorAppearance.lenses){
+        if(editorAppearance.lenses)currentSemantic?.let{receipt->
+            val rows=lspDiagnosticReceipt?.takeIf{it.matches(path,receipt.source)}?.rows?.mapNotNull{it.line}
+            buildEditorCodeLenses(receipt,rows)
+        }.orEmpty() else emptyList()
+    }
     val editorHorizontalScrollState = rememberScrollState()
     var collapsedFoldStarts by remember(path, useVirtualizedEditor) { mutableStateOf(emptySet<Int>()) }
     val foldableRegions = remember(path,editorFieldValue.text.takeUnless { useVirtualizedEditor }) {
@@ -8928,13 +8955,13 @@ private fun EditorPanel(
             editorFieldValue.text.getOrNull(it)?.let{c->c!='\n' && c!='\r' && !Character.isSurrogate(c)}==true
     }
     val editorVisualTransformation = remember(
-        foldableRegions, collapsedFoldStarts, path, syntaxHighlightLines, expandedEditor, advancedEditor.multi,editorAppearance,cursorCell,editorTint,currentSemantic,
+        foldableRegions, collapsedFoldStarts, path, syntaxHighlightLines, expandedEditor, advancedEditor.multi,editorAppearance,cursorCell,editorTint,currentSemantic,editorCodeLenses,
     ) {
         codeFoldingVisualTransformation(
             foldableRegions,
             collapsedFoldStarts,
             path,
-            syntaxHighlightLines,
+            if(editorCodeLenses.isNotEmpty())null else syntaxHighlightLines,
             showLineNumbers = editorAppearance.showNumbers(expandedEditor),
             appearance = editorAppearance,
             cursorCell = cursorCell,
@@ -8943,6 +8970,7 @@ private fun EditorPanel(
                 (if(editorAppearance.semantic)it.semantic else emptyList())+(if(editorAppearance.rainbow)it.rainbow else emptyList())
             }.orEmpty(),
             inlayHints = currentSemantic?.hints?.takeIf{editorAppearance.inlays}.orEmpty(),
+            codeLenses = editorCodeLenses,
             selectionHighlights = advancedEditor.multi?.let { multi ->
                 multi.ranges.filterIndexed { index,_ -> index!=multi.primary }.map { it.selection() }
             }.orEmpty(),

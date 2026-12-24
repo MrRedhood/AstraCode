@@ -17,6 +17,7 @@ internal class ProtectedTextWorkspace(private val records:ProjectRecords){
         var bytes=0L
         files.forEach{(path,text)->
             require(protectedWorkspacePath(path)==path)
+            require(wellFormedProtectedText(text)){"Repair invalid Unicode before saving protected text."}
             val size=text.toByteArray(Charsets.UTF_8).size
             require(size<=524288)
             bytes+=size+path.toByteArray().size

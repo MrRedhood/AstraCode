@@ -25,6 +25,7 @@ internal fun Bench.localStructurePanel(jump:(String,Int)->Unit) {
         val unused=withContext(Dispatchers.Default){LocalStructure.localUnusedCandidates(parsed)}
         val dead=withContext(Dispatchers.Default){LocalStructure.unreachableCandidates(parsed)}
         val duplicates=withContext(Dispatchers.Default){LocalStructure.duplicateBodies(parsed)}
+        val patterns=withContext(Dispatchers.Default){LocalStructure.duplicatePatterns(parsed)}
         buildString {
             appendLine("${parsed.nodes.size} syntax nodes; ${parsed.declarations.size} recognized declarations")
             appendLine(if(parsed.valid)"Balanced delimiters; not a compiler syntax check" else parsed.notice)
@@ -33,6 +34,7 @@ internal fun Bench.localStructurePanel(jump:(String,Int)->Unit) {
             appendLine("Potential unused direct immutable locals: "+unused.joinToString{it.name})
             appendLine("Potential unreachable direct declarations at lines: "+dead.joinToString())
             appendLine("Repeated function bodies: "+duplicates.joinToString("; "){group->group.joinToString{it.name}})
+            appendLine("Possible structurally repeated bodies (identifier/literal-normalized, review only): "+patterns.joinToString("; "){group->group.joinToString{it.name}})
             appendLine("Explicit or supported expression type hints:")
             parsed.declarations.filter{it.typeHint!=null}.take(40).forEach{appendLine("${it.name}: ${it.typeHint}")}
         }

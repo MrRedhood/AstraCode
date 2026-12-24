@@ -222,13 +222,26 @@ internal object LocalStructure {
                 tree.tokens[decl.index].group in bodyIds && counts[decl.name]==1
         }.take(200).filter{decl->strings.none{it.contains(decl.name)}}.toList()
     }
-    fun duplicateBodies(tree:Tree):List<List<Declaration>> {
-        val candidates=tree.declarations.filter { it.kind in setOf("fun","function") && it.body!=null }.take(200)
-        return candidates.groupBy { declaration ->
-            val block=tree.nodes[requireNotNull(declaration.body)]
-            tree.tokens.filter { it.start>block.start && it.end<block.end }.joinToString("\u0001"){it.text}
-        }.filter { (key,value)->key.length>=24 && value.size>1 }.values.toList()
+    private fun repeatedBodyGroups(tree:Tree,normalize:Boolean):List<List<Declaration>>{
+        val candidates=tree.declarations.filter{it.kind in setOf("fun","function")&&it.body!=null}.take(200)
+        return candidates.mapNotNull{decl->
+            val block=tree.nodes[requireNotNull(decl.body)]
+            val body=tree.tokens.asSequence().filter{it.start>block.start&&it.end<block.end}.take(4001).toList()
+            if(body.size !in 6..4000)return@mapNotNull null
+            val ids=linkedMapOf<String,Int>()
+            val pattern=body.joinToString("\u0001"){token->
+                when{
+                    !normalize->token.text
+                    token.kind=="id"->"id"+ids.getOrPut(token.text){ids.size}
+                    token.kind in setOf("number","string")->token.kind
+                    else->token.text
+                }
+            }
+            contentId(pattern.toByteArray()) to decl
+        }.groupBy({it.first},{it.second}).values.filter{it.size>1}
     }
+    fun duplicateBodies(tree:Tree):List<List<Declaration>> = repeatedBodyGroups(tree,false)
+    fun duplicatePatterns(tree:Tree):List<List<Declaration>> = repeatedBodyGroups(tree,true)
     fun renameLocal(tree:Tree,old:String,new:String):String {
         require(tree.valid){"Fix structural errors first"}
         require(tree.tokens.none{it.text=="/" || it.text=="/=" || (it.kind=="string" && it.text.firstOrNull()?.code==96)}){"Regular expression, division or quoted identifier needs a language server"}
@@ -288,12 +301,20 @@ internal object LocalStructure {
         val lines=tree.source.lines()
         val bodyIds=tree.declarations.filter{it.kind in setOf("fun","function")}.mapNotNull{it.body}.toSet()
         val out=mutableListOf<Int>()
+        val previousCode=arrayOfNulls<String>(lines.size)
+        var previousText:String?=null
+        for(i in lines.indices){
+            previousCode[i]=previousText
+            if(lines[i].isNotBlank())previousText=lines[i].trim()
+        }
+        var checked=0
         for((index,t) in tree.tokens.withIndex()){
             if(t.text!="return" || t.group !in bodyIds)continue
+            if(++checked>250)break
             val n=tree.lineAt(t.start)
             val raw=lines[n-1].trim()
             if(!raw.matches(Regex("return(?:[ \t]+[-A-Za-z0-9_.]+)?;?")))continue
-            val previous=lines.take(n-1).lastOrNull{it.isNotBlank()}?.trim().orEmpty()
+            val previous=previousCode[n-1].orEmpty()
             if(!previous.endsWith("{") && !previous.endsWith(";") && !previous.endsWith("}"))continue
             if(previous.startsWith("if") || previous.startsWith("else") || previous.startsWith("while") || previous.startsWith("for"))continue
             val next=tree.tokens.asSequence().drop(index+1).take(80).firstOrNull{

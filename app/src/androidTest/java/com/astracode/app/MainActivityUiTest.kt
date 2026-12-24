@@ -123,6 +123,38 @@ class MainActivityUiTest {
     }
 
     @Test
+    fun optedInJsonSaveFormatsActualFileAndValidBuffer() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("astracode_ai_preferences", android.content.Context.MODE_PRIVATE)
+        val key = offlineFormatKey("private")
+        val previous = prefs.getBoolean(key, false)
+        val workspace = context.filesDir.toPath().resolve("workspace")
+        Files.createDirectories(workspace)
+        val target = workspace.resolve("OfflineFormat.json")
+        Files.write(target, byteArrayOf())
+        prefs.edit().putBoolean(key,true).commit()
+        try {
+            recreateToFiles()
+            composeRule.waitUntil(timeoutMillis=5000) {
+                runCatching { composeRule.onNodeWithTag("workspace-file-list").assertIsDisplayed() }.isSuccess
+            }
+            composeRule.onNodeWithTag("workspace-file-list").performScrollToNode(hasTestTag("entry-OfflineFormat.json"))
+            composeRule.onNodeWithTag("entry-OfflineFormat.json").performClick()
+            val editor=composeRule.onNodeWithTag("file-editor-input")
+            composeRule.waitUntil(timeoutMillis=5000){runCatching{editor.assertIsDisplayed()}.isSuccess}
+            editor.performClick().performTextInput("""{"a":1}""")
+            val expected="{\n  \"a\": 1\n}\n"
+            composeRule.onNodeWithTag("save-file-button").performClick()
+            composeRule.waitUntil(timeoutMillis=10000){
+                runCatching{String(Files.readAllBytes(target),Charsets.UTF_8)==expected && currentEditableEditorText()==expected}.getOrDefault(false)
+            }
+            assertEquals(expected,String(Files.readAllBytes(target),Charsets.UTF_8))
+            assertEquals(expected,currentEditableEditorText())
+        }finally{prefs.edit().putBoolean(key,previous).commit()}
+    }
+
+
+    @Test
     fun kotlinAutocompleteSuggestsAndAppliesThroughTheWorkspaceEditor() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val workspace = context.filesDir.toPath().resolve("workspace")

@@ -37,7 +37,7 @@ data class GitGraphCommit(
 data class GitGraphChange(val operation: String, val path: String)
 
 data class GitBlameLine(val line:Int,val commit:String,val author:String,val epochSeconds:Long,val summary:String)
-data class GitMergeInputs(val head:String,val base:String,val incoming:String)
+data class GitMergeInputs(val head:String,val base:String,val incoming:String,val ours:String?=null,val conflictSignature:String?=null)
 
 /** Local index and object database operations. No implicit network or shell commands. */
 class WorkspaceGit(directory: File) {
@@ -175,6 +175,74 @@ class WorkspaceGit(directory: File) {
             }
             GitMergeInputs(head.name,text(base),text(incoming))
         }
+    }
+
+    private fun conflictEntries(index:org.eclipse.jgit.dircache.DirCache,path:String):List<org.eclipse.jgit.dircache.DirCacheEntry>{
+        val entries=(0 until index.entryCount).map{index.getEntry(it)}.filter{it.pathString==path}
+        require(entries.map{it.stage}==listOf(1,2,3)){"Only three-stage regular text conflicts are supported"}
+        require(entries.all{it.fileMode in setOf(FileMode.REGULAR_FILE,FileMode.EXECUTABLE_FILE)}&&
+            entries.map{it.fileMode.bits}.distinct().size==1){"A mode, add/delete or binary conflict needs manual Git handling"}
+        return entries
+    }
+    private fun conflictSignature(entries:List<org.eclipse.jgit.dircache.DirCacheEntry>):String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(entries.joinToString("\n"){
+            "${it.stage}:${it.fileMode.bits}:${it.objectId.name}"
+        }.toByteArray()).joinToString(""){"%02x".format(it)}
+    /** Exact stage 1/2/3 source from the local index; no repository edits. */
+    fun mergeConflictInputs(path:String):GitMergeInputs=read{git->
+        validate(path)
+        val head=requireNotNull(git.repository.resolve(Constants.HEAD))
+        val entries=conflictEntries(git.repository.readDirCache(),path)
+        fun source(entry:org.eclipse.jgit.dircache.DirCacheEntry):String=git.repository.open(entry.objectId,Constants.OBJ_BLOB)
+            .getBytes(512*1024).decodeToString(throwOnInvalidSequence=true).also{
+                require(it.length<=160000&&'\u0000' !in it&&!it.startsWith('\ufeff')){"Unsupported conflict text"}
+            }
+        GitMergeInputs(head.name,source(entries[0]),source(entries[2]),source(entries[1]),conflictSignature(entries))
+    }
+    /**
+     * Explicit stage of reviewed resolution only. Hold the index lock, verify
+     * original conflict stages/HEAD, and stage exact approved text bytes (not
+     * whatever concurrent external writes may leave in the working file).
+     */
+    fun stageResolvedConflict(path:String,reviewedHead:String,reviewedSignature:String,expected:String):String=read{git->
+        validate(path)
+        val bytes=expected.toByteArray(Charsets.UTF_8)
+        require(bytes.size<=512*1024&&expected==AiSecretRedactor.redact(expected).content&&
+            expected.lines().none{it.startsWith("<<<<<<<")||it.startsWith("=======")||it.startsWith(">>>>>>>")})
+        val file=File(root,path)
+        val index=git.repository.lockDirCache()
+        try{
+            require(git.repository.resolve(Constants.HEAD)?.name==reviewedHead){"Git HEAD changed"}
+            val original=conflictEntries(index,path)
+            require(conflictSignature(original)==reviewedSignature){"Conflict index stages changed"}
+            validate(path)
+            require(file.isFile&&file.length()==bytes.size.toLong()){"Saved resolution changed"}
+            file.inputStream().use{input->
+                val buffer=ByteArray(8192);var offset=0
+                while(offset<bytes.size){
+                    val count=input.read(buffer,0,minOf(buffer.size,bytes.size-offset))
+                    require(count>0){"Saved resolution truncated"} 
+                    for(i in 0 until count)require(buffer[i]==bytes[offset+i]){"Saved resolution changed"}
+                    offset+=count
+                }
+                require(input.read()==-1){"Saved resolution grew"}
+            }
+            val id=git.repository.newObjectInserter().use{writer->
+                val inserted=writer.insert(Constants.OBJ_BLOB,bytes);writer.flush();inserted
+            }
+            val replacement=org.eclipse.jgit.dircache.DirCacheEntry(path).apply{
+                setFileMode(original[1].fileMode);setObjectId(id);setLength(bytes.size)
+            }
+            val builder=index.builder()
+            var added=false
+            for(i in 0 until index.entryCount){
+                val entry=index.getEntry(i)
+                if(entry.pathString==path){if(!added){builder.add(replacement);added=true}}
+                else builder.add(entry)
+            }
+            require(added);check(builder.commit()){"Could not commit the resolved index"}
+            id.name
+        }finally{index.unlock()}
     }
 
     fun stage(path: String) {

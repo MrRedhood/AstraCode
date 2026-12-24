@@ -130,6 +130,7 @@ internal fun describeLeaseReview(before:Map<String,String>,after:Map<String,Stri
 internal fun beginProtectedLease(context:Context,origin:String,parent:File,name:String,minutes:Int):ProtectedLease{
     val records=ProjectRecords(context,origin)
     require(protectedLeaseRead(records)==null&&records.read(protectedLeaseBacklink).isEmpty())
+    require(ProtectedPreviewStore(records).read()==null){"Save or discard the encrypted protected preview before unlocking."}
     require(minutes in setOf(15,30,60))
     val files=ProtectedTextWorkspace(records).leaseSnapshot()
     require(files.isNotEmpty())
