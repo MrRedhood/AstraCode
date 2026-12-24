@@ -15,7 +15,10 @@ internal fun isSigningMaterial(path: String): Boolean {
 }
 
 /** Direct tools work with both private projects and Android's document tree. */
-internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: ((String)->Unit)? = null,expectedBridge:ManualWebBaseline?=null): String {
+internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: ((String)->Unit)? = null):String =
+    changeChatFile(storage,call,preview,expectedBridge=null)
+
+internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: ((String)->Unit)? = null,expectedBridge:ManualWebBaseline?): String {
     fun checked(path: String): String {
         WorkspaceSafety.validatePath(path)
         require(!isSigningMaterial(path)) { "Manage signing material in Release signing" }

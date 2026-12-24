@@ -29,7 +29,7 @@ internal fun ManualWebBridgeDialog(
     val context=LocalContext.current
     val clipboard=LocalClipboardManager.current
     val scope=rememberCoroutineScope()
-    val gate=remember(workspace){ToolGate(InterventionLedger(ProjectRecords(context,workspace),"Manual web proposal"))}
+    val gate=remember(workspace){ToolGate(InterventionLedger(ProjectRecords(context,workspace),"Chat"))}
     val liveEnabled by rememberUpdatedState(enabled)
     val livePlan by rememberUpdatedState(planning)
     val liveAccess by rememberUpdatedState(currentAccess)
