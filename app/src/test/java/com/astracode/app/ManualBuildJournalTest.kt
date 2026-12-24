@@ -15,6 +15,18 @@ class ManualBuildJournalTest {
         assertFalse(runCatching{first.copy(tasks=listOf("assemble;touch bad"))}.isSuccess)
         assertFalse(runCatching{first.copy(exit=1)}.isSuccess)
     }
+    @Test fun aiRepairDraftUsesBoundedParsedEvidenceNotRawLog(){
+        val issue=com.astracode.buildengine.BuildDiagnostic("src/Main.kt",12,4,com.astracode.buildengine.BuildDiagnosticSeverity.ERROR,
+            "Unresolved reference: Example","RAW_BUILD_OUTPUT_SHOULD_NOT_LEAK")
+        val draft=compactBuildRepairBrief(listOf(":app:assembleDebug"),listOf(issue,issue,issue.copy(path="../outside.kt")))
+        assertNotNull(draft)
+        assertTrue(draft!!.contains("src/Main.kt:12:4"))
+        assertTrue(draft.contains(":app:assembleDebug"))
+        assertFalse(draft.contains("RAW_BUILD_OUTPUT_SHOULD_NOT_LEAK"))
+        assertFalse(draft.contains("../outside.kt"))
+        assertEquals(1,Regex("src/Main.kt:12:4").findAll(draft).count())
+        assertNull(compactBuildRepairBrief(emptyList(),emptyList()))
+    }
     @Test fun interruptedReceiptDoesNotImplySuccessOrReplay(){
         val active=ManualBuildReceipt("running",listOf("assembleDebug"),1)
         assertEquals(ManualBuildPhase.STARTED,recoveredManualBuild(active,setOf(active.id)).phase)

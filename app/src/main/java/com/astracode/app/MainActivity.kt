@@ -1515,6 +1515,7 @@ private fun FileManagementScreen(
     var buildVerifiedAt by remember(storage) { mutableStateOf<Long?>(null) }
     var buildCancellation by remember(storage) { mutableStateOf<BuildCancellationToken?>(null) }
     var buildDiagnostics by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildDiagnostic>()) }
+    var buildDiagnosticTasks by remember(storage){mutableStateOf(emptyList<String>())}
     var buildArtifacts by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildArtifact>()) }
     val manualBuildJournal=remember(storage){ManualBuildJournal(development.records)}
     var manualBuildHistoryRevision by remember(storage){mutableIntStateOf(0)}
@@ -2381,7 +2382,7 @@ private fun FileManagementScreen(
     fun executeBuildTasks() {
         if (buildBusy) return
         // Every new request clears prior result evidence, even if local preflight rejects it.
-        buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput=""
+        buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
         if(development.active||terminalBusy||aiBusy||savingEditorPath!=null||editorTabs.any{!it.isLoading&&it.text!=it.savedText}){
             buildMessage="Finish running project tasks and save open drafts before building."
             return
@@ -2461,6 +2462,7 @@ private fun FileManagementScreen(
         }
 
         buildBusy = true
+        buildDiagnosticTasks=tasks
         buildMessage = "Starting " + profile.taskName + " with JDK " + runtime.version + " (" +
             runtime.architecture.name.lowercase() + ")…"
         buildOutput = ""
@@ -5491,7 +5493,7 @@ private fun FileManagementScreen(
                 },
                 diagnostics = buildDiagnostics, onProblem = ::openBuildProblem,
                 onBuildLog = { output ->
-                    buildVerifiedAt=null
+                    buildVerifiedAt=null;buildDiagnosticTasks=emptyList()
                     buildOutput = output
                     buildDiagnostics = emptyList()
                     buildArtifacts = emptyList()
@@ -5508,7 +5510,7 @@ private fun FileManagementScreen(
                     if (!buildBusy) {
                         buildTaskInput = task
                         buildMessage = null
-                        buildVerifiedAt=null;buildArtifacts=emptyList();buildDiagnostics=emptyList();buildOutput=""
+                        buildVerifiedAt=null;buildArtifacts=emptyList();buildDiagnostics=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
                     }
                     returnToChat = false
                     studioPage = null
@@ -5835,7 +5837,7 @@ private fun FileManagementScreen(
                             }
                             DrawerAction.RunTests -> {
                                 showEditorDrawer = false
-                                buildVerifiedAt=null
+                                buildVerifiedAt=null;buildDiagnosticTasks=emptyList()
                                 buildOutput = ""
                                 buildDiagnostics = emptyList()
                                 buildArtifacts = emptyList()
@@ -7287,7 +7289,7 @@ private fun FileManagementScreen(
                     ManualBuildJournalPanel(manualBuildJournal,manualBuildHistoryRevision,buildBusy){task->
                         if(!buildBusy){
                             buildTaskInput=task;buildMessage="Prepared tasks from local history. Review and press Run."
-                            buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput=""
+                            buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
                         }
                     }
                     BlueprintActivityStrip(buildBusy,"Running Gradle build…",tag="gradle-build-activity")
@@ -7305,6 +7307,17 @@ private fun FileManagementScreen(
                         VerifiedOperationBadge("Gradle completed successfully")
                     }
                     BuildProblems(buildDiagnostics, ::openBuildProblem)
+                    val repairBrief=remember(buildDiagnosticTasks,buildDiagnostics){compactBuildRepairBrief(buildDiagnosticTasks,buildDiagnostics)}
+                    if(!buildBusy&&repairBrief!=null){
+                        OutlinedButton({
+                            homeText=listOf(homeText,repairBrief).filter{it.isNotBlank()}.joinToString("\n\n").take(96000)
+                            showBuildPanel=false;returnToChat=false
+                            continueInChat("Debug")
+                        },modifier=Modifier.fillMaxWidth().testTag("draft-build-repair")){
+                            Icon(Icons.Outlined.PlayArrow,null);Spacer(Modifier.width(8.dp));Text("Draft compact repair in chat")
+                        }
+                        Note("Opens an editable draft with observed diagnostics only. No model request is sent.")
+                    }
                     if (buildArtifacts.isNotEmpty()) {
                         BuiltAppPreview(storage,null)
                         Text("Artifacts", style = MaterialTheme.typography.labelLarge)

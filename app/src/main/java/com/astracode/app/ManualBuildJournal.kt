@@ -104,3 +104,24 @@ internal class ManualBuildJournal(private val records:ProjectRecords){
 internal suspend fun eligibleManualBuildSource(storage:WorkspaceStorage):String? = try{
     withContext(Dispatchers.IO){val sources=projectSources(storage);if(sources.isEmpty())null else sourceFingerprint(sources)}
 }catch(cancel:CancellationException){throw cancel}catch(_:Exception){null}
+
+/** Draft-only handoff from actual parsed build diagnostics. Never copies raw output,
+ * environment, arbitrary source or artifact contents into model context. */
+internal fun compactBuildRepairBrief(tasks:List<String>,issues:List<com.astracode.buildengine.BuildDiagnostic>):String?{
+    val selected=issues.sortedBy{it.severity}.mapNotNull{issue->
+        val path=runCatching{com.astracode.app.storage.WorkspaceSafety.validatePath(issue.path)}.getOrNull()?:return@mapNotNull null
+        if(path!=cleaned(path)||!isAiWorkspaceTextFile(path)||issue.line<1)return@mapNotNull null
+        val message=cleaned(issue.message).replace(Regex("\\s+")," ").take(350)
+        if(message.isBlank())return@mapNotNull null
+        val location=path+":"+issue.line+(issue.column?.takeIf{it>0}?.let{":"+it}?:"")
+        issue.severity.name+" · "+location+" · "+message
+    }.distinct().take(8)
+    if(selected.isEmpty())return null
+    val verifiedTasks=tasks.filter{it.length in 1..128&&it.matches(Regex("^(?:[A-Za-z][A-Za-z0-9_.-]*|:[A-Za-z0-9_.:-]+)$"))&&cleaned(it)==it}.take(16)
+    return buildString{
+        appendLine("Investigate these actual compiler/build diagnostics. Inspect only relevant source and dependencies first, make targeted changes, then run relevant tests/build commands and report verified results.")
+        appendLine("Recorded Gradle tasks: "+verifiedTasks.joinToString(" ").ifBlank{"not available for this log"})
+        appendLine("Bounded parsed diagnostics (not full console output):")
+        selected.forEach{appendLine("- "+it)}
+    }.take(4200)
+}
