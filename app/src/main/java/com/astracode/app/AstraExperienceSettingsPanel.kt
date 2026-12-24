@@ -93,8 +93,11 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
         ExperienceShape.entries.forEach{shape->FilterChip(current.shape==shape,{save(current.copy(shape=shape))},{Text(shape.label)})}
     }
     Text("Navigation icon style",style=MaterialTheme.typography.bodySmall)
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-        ExperienceNavigationIcons.entries.forEach{style->FilterChip(current.navigationIcons==style,{save(current.copy(navigationIcons=style))},{Text(style.label)})}
+    Column(Modifier.fillMaxWidth()){
+        ExperienceNavigationIcons.entries.forEach{style->
+            FilterChip(current.navigationIcons==style,{save(current.copy(navigationIcons=style))},{Text(style.label)},
+                modifier=Modifier.fillMaxWidth().testTag("experience-nav-icon-"+style.name))
+        }
     }
     Note("Applies to the actual bottom navigation and one-handed reach shortcuts. Icon color comes from the validated custom icon tint (selected navigation uses the accent).")
     SectionHeading("Feature control center")

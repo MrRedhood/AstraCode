@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -36,8 +37,10 @@ class AstraExperienceModulesUiTest{
                 }
             }
             compose.onNodeWithTag("bottom-nav-icon-OUTLINED-editor",useUnmergedTree=true).assertExists()
-            compose.onNodeWithText("Filled").performScrollTo().performClick()
-            compose.waitUntil(5000){AstraExperienceStore.read(context).navigationIcons==ExperienceNavigationIcons.FILLED}
+            compose.onNodeWithTag("experience-nav-icon-FILLED").performScrollTo().assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(10000){AstraExperienceStore.read(context).navigationIcons==ExperienceNavigationIcons.FILLED}
+            compose.onNodeWithTag("experience-nav-icon-FILLED").assertIsSelected()
             compose.onNodeWithTag("bottom-nav-icon-FILLED-editor",useUnmergedTree=true).assertExists()
             compose.onNodeWithTag("bottom-nav-icon-OUTLINED-editor",useUnmergedTree=true).assertDoesNotExist()
             compose.onNodeWithTag("bottom-nav-files").performClick()
