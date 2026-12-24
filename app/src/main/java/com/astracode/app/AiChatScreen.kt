@@ -129,6 +129,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -284,6 +286,8 @@ internal fun AiChatScreen(
     replySource: ChatReplySource?=null,
 ) {
     val context = LocalContext.current
+    val historyFocus = LocalFocusManager.current
+    val historyKeyboard = LocalSoftwareKeyboardController.current
     val designs = designer ?: remember(preferences, activeWorkspaceId) { AstraDesignStore(preferences, activeWorkspaceId) }
     val settings = workspaceUi ?: remember(preferences, activeWorkspaceId) { AstraWorkspaceSettings(preferences, activeWorkspaceId) }
     val allowDecorativeMotion=LocalAstraMotionAllowed.current
@@ -542,7 +546,8 @@ internal fun AiChatScreen(
         val filter=inboxes.historyFilter
         val generation=++inboxes.historyGeneration
         historyLoading = true
-        history=emptyList()
+        // Keep the existing same-filter/search rows composed during refresh. Clearing
+        // them disposes an open per-row options popup before the user's next tap.
         scope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) { conversationStore.listOrganizedThreads(activeWorkspaceId, query, filter) }
@@ -555,8 +560,21 @@ internal fun AiChatScreen(
         }
     }
 
+    fun openHistoryDrawer(){
+        historyKeyboard?.hide()
+        historyFocus.clearFocus()
+        // Changed search results are cleared; matching rows remain stable until refreshed.
+        if(historySearch.isNotEmpty()){
+            historySearch=""
+            history=emptyList()
+        }
+        historyLoading=true
+        // The drawer-open/search/filter effect performs the one actual refresh.
+        if(drawerState.isOpen)refreshHistory("")else scope.launch{drawerState.open()}
+    }
+
     fun organizeThread(item:AiOrganizedThread,pin:Boolean?=null,archive:Boolean?=null){
-        if(inboxes.historyMutating||isSending||opening)return
+        if(historyLoading||inboxes.historyMutating||isSending||opening)return
         inboxes.historyMutating=true
         inboxes.historyNotice=""
         scope.launch{
@@ -888,9 +906,7 @@ internal fun AiChatScreen(
                 }
                 "/history" -> {
                     updateDraft("")
-                    historySearch = ""
-                    refreshHistory("")
-                    scope.launch { drawerState.open() }
+                    openHistoryDrawer()
                     return true
                 }
                 "/settings" -> {
@@ -1559,7 +1575,7 @@ internal fun AiChatScreen(
                     model = if (compare) "${workers.size} agents" else displayModelLabel,
                     enabled = !isSending && !opening,
                     notices = messages.lastOrNull { it.activity.isNotEmpty() }?.id?.let { it != seen } == true,
-                    history = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
+                    history = ::openHistoryDrawer,
                     search = { lookup = false },
                     inbox = { seen = messages.lastOrNull { it.activity.isNotEmpty() }?.id; lookup = true },
                     connection = { showKeyDialog = true }, settings = { showPermissions = true }, browser = { context.openBrowser() }, close = onClose,
@@ -2363,7 +2379,7 @@ private fun HistoryDrawer(
         if(notice.isNotBlank())Text(notice,Modifier.padding(horizontal=13.dp,vertical=3.dp),
             style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
         if (loading||mutating) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=12.dp))
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=12.dp).testTag("chat-history-loading"))
         }
         if (!loading && threads.isEmpty()) {
             Text(if(filter==AiConversationFilter.ACTIVE&&search.isBlank())"No conversations yet."else"No matching conversations.",
@@ -2374,7 +2390,7 @@ private fun HistoryDrawer(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            val grouped = (if(loading)emptyList()else threads).groupBy { item ->
+            val grouped = threads.groupBy { item ->
                 if(item.pinned&&!item.archived)"Pinned"else historyGroup(item.thread.updatedAtEpochMillis)
             }
             val order = listOf("Pinned","Today", "Yesterday", "Previous 7 Days", "Earlier")
@@ -2391,7 +2407,7 @@ private fun HistoryDrawer(
                         var menuExpanded by remember(thread.id) { mutableStateOf(false) }
                         Row(
                             modifier = Modifier.fillMaxWidth().glass(active=thread.id==currentThreadId,radius=14)
-                                .combinedClickable(enabled=!mutating,onClick = { onOpen(thread) }, onLongClick = { menuExpanded = true })
+                                .combinedClickable(enabled=!mutating&&!loading,onClick = { onOpen(thread) }, onLongClick = { menuExpanded = true })
                                 .heightIn(min=56.dp).testTag("chat-history-thread-"+thread.id)
                                 .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -2407,21 +2423,21 @@ private fun HistoryDrawer(
                                     color=colors.onSurfaceVariant,style=MaterialTheme.typography.labelSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
                             }
                             Box {
-                                IconButton(onClick={menuExpanded=true},modifier=Modifier.size(48.dp).testTag("chat-history-options-"+thread.id),enabled=!mutating){
+                                IconButton(onClick={menuExpanded=true},modifier=Modifier.size(48.dp).testTag("chat-history-options-"+thread.id),enabled=!mutating&&!loading){
                                     Icon(Icons.Filled.MoreVert,contentDescription="Conversation options",tint=colors.onSurfaceVariant,modifier=Modifier.size(20.dp))
                                 }
                                 DropdownMenu(expanded=menuExpanded,onDismissRequest={menuExpanded=false}){
                                     DropdownMenuItem(text={Text(if(item.pinned)"Unpin conversation"else"Pin conversation")},
-                                        leadingIcon={Icon(Icons.Outlined.PushPin,null)},enabled=!mutating,
+                                        leadingIcon={Icon(Icons.Outlined.PushPin,null)},enabled=!mutating&&!loading,
                                         modifier=Modifier.testTag("chat-history-pin-"+thread.id),
                                         onClick={menuExpanded=false;onPin(item)})
                                     DropdownMenuItem(text={Text(if(item.archived)"Restore conversation"else"Archive conversation")},
-                                        leadingIcon={Icon(Icons.Outlined.Archive,null)},enabled=!mutating,
+                                        leadingIcon={Icon(Icons.Outlined.Archive,null)},enabled=!mutating&&!loading,
                                         modifier=Modifier.testTag("chat-history-archive-"+thread.id),
                                         onClick={menuExpanded=false;onArchive(item)})
-                                    if(onExport!=null)DropdownMenuItem(text={Text("Export")},onClick={menuExpanded=false;onExport(thread)})
-                                    DropdownMenuItem(text={Text("Rename")},onClick={menuExpanded=false;onRename(thread)})
-                                    DropdownMenuItem(text={Text("Delete")},onClick={menuExpanded=false;onDelete(thread)})
+                                    if(onExport!=null)DropdownMenuItem(text={Text("Export")},enabled=!mutating&&!loading,onClick={menuExpanded=false;onExport(thread)})
+                                    DropdownMenuItem(text={Text("Rename")},enabled=!mutating&&!loading,onClick={menuExpanded=false;onRename(thread)})
+                                    DropdownMenuItem(text={Text("Delete")},enabled=!mutating&&!loading,onClick={menuExpanded=false;onDelete(thread)})
                                 }
                             }
                         }
