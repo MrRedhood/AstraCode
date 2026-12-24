@@ -68,7 +68,9 @@ internal enum class WorkbenchFeature(
     DOCTOR("doctor","AstraDoctor","Run local infrastructure checks and review supported recovery.","Maintenance",AstraSystem.SHIELD,Icons.Outlined.HealthAndSafety,"Actual diagnostics"),
     BLOCKS("blocks","AstraBlocks","Build and execute supported visual blocks and reviewed offline workflows.","Automation",AstraSystem.CORE,Icons.Outlined.AccountTree,"Editable local workflows"),
     BENCH("bench","AstraBench","Measure local cache I/O, runtime hashing and phone resources.","Builds",AstraSystem.CORE,Icons.Outlined.Speed,"Measured performance"),
-    ZERO("zero","AstraZero","Manage external-request blocking and check offline build readiness.","Builds",AstraSystem.RUNTIME,Icons.Outlined.CloudOff,"Offline policy");
+    ZERO("zero","AstraZero","Manage external-request blocking and check offline build readiness.","Builds",AstraSystem.RUNTIME,Icons.Outlined.CloudOff,"Offline policy"),
+    TEST_EVIDENCE("test-evidence","Test Evidence","Inspect actual local test reports, compare retained results, and review target reruns.","Quality",AstraSystem.LAB,Icons.Outlined.CheckCircle,"Local verification evidence"),
+    WORKSPACE_PROBLEMS("workspace-problems","Workspace Problems","Scan eligible saved source, jump to exact findings and review supported fixes.","Quality",AstraSystem.SHIELD,Icons.Outlined.BugReport,"Local source diagnostics");
 
     val advanced:Boolean get()=ordinal>OPERATING.ordinal
     fun visible(settings:AstraExperiencePrefs):Boolean =

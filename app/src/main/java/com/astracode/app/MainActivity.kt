@@ -1636,6 +1636,7 @@ private fun FileManagementScreen(
     var skippedDuplicateFiles by remember(storage) { mutableStateOf(0) }
 
     var bulkActionInProgress by remember(storage) { mutableStateOf(false) }
+    var explorerPlannerLease by remember(storage){mutableStateOf(false)}
     var standaloneDocumentLoading by remember(selectedDocument?.id) {
         mutableStateOf(selectedDocument != null)
     }
@@ -2384,7 +2385,7 @@ private fun FileManagementScreen(
         if (buildBusy) return
         // Every new request clears prior result evidence, even if local preflight rejects it.
         buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
-        if(development.active||terminalBusy||aiBusy||savingEditorPath!=null||editorTabs.any{!it.isLoading&&it.text!=it.savedText}){
+        if(development.active||terminalBusy||aiBusy||bulkActionInProgress||savingEditorPath!=null||editorTabs.any{!it.isLoading&&it.text!=it.savedText}){
             buildMessage="Finish running project tasks and save open drafts before building."
             return
         }
@@ -2599,7 +2600,7 @@ private fun FileManagementScreen(
     }
 
     fun executeTerminalCommand() {
-        if(terminalBusy)return
+        if(terminalBusy||bulkActionInProgress||buildBusy||development.active||aiBusy){if(!terminalBusy)notify("Finish the current managed workspace task first.");return}
         val command = terminalCommand.trim()
         if (command.isBlank()) {
             terminalOutput = (terminalOutput + "\nEnter a command first.\n").takeLast(96 * 1024)
@@ -4821,10 +4822,18 @@ private fun FileManagementScreen(
         }
     }
     var markBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    fun canExplorerPlannerMutation():Boolean=
+        storage is FileManagementSystem && storage===development.storage && !development.active && !development.pending &&
+            !terminalBusy && !buildBusy && !aiBusy && savingEditorPath==null &&
+            editorTabs.none{!it.isLoading&&it.text!=it.savedText} &&
+            (selectedDocument==null||standaloneEditorText==standaloneSavedText) &&
+            (!bulkActionInProgress||explorerPlannerLease) &&
+            !aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false)
     val renderTree: @Composable (Boolean) -> Unit = { embedded ->
         WorkspaceTreeDrawer(
             embedded = embedded,
             storage = storage,
+            refreshRevision=refreshKey,
             currentDirectory = currentDirectory,
             openedFile = openedFile,
             workspaces = buildList {
@@ -5174,6 +5183,20 @@ private fun FileManagementScreen(
                                 }
                             },
                             onOpenAdvancedFiles={showAdvancedFiles=true},
+                            navigator=ExplorerNavigatorAccess(
+                                storage=storage,records=development.records,workspaceId=activeWorkspaceId,
+                                currentDirectory=currentDirectory,currentFile=openedFile,recentPaths=recentEditorPaths,
+                                canMutate=::canExplorerPlannerMutation,
+                                onReveal={path->selectionMode=false;selectedPaths=emptySet();currentDirectory=parentPath(path);refreshKey++},
+                                onDiff={path,staged->openAstraLink(AstraLink.GitDiff(path,staged))},
+                                onCopiesChanged={_,trashed->trashed.forEach{removeWorkspacePathReferences(it,false)};refreshKey++},
+                                tryBeginMutation={
+                                    val allowed=canExplorerPlannerMutation()&&!bulkActionInProgress&&!explorerPlannerLease
+                                    if(allowed){explorerPlannerLease=true;bulkActionInProgress=true}
+                                    allowed
+                                },
+                                finishMutation={if(explorerPlannerLease){explorerPlannerLease=false;bulkActionInProgress=false}}
+                            ),
                             onOpenEntry = ::openWorkspaceEntry,
                             onInspectEntry = { inspectExplorerItem(it, false) },
                             onLongPressEntry = { inspectExplorerItem(it, true) },
@@ -5303,7 +5326,7 @@ private fun FileManagementScreen(
         }
 
         suspend fun runChatCommand(script: String, record: (MessageActivity) -> Unit, privateOutput: Boolean = false): String = commandQueue.withLock {
-            check(!terminalBusy && !aiBusy) { "Workspace is busy" }
+            check(!terminalBusy && !aiBusy && !bulkActionInProgress && !buildBusy) { "Workspace is busy" }
             val runner = terminalRunner.getOrThrow()
             val directory = File(terminalWorkingDirectory)
             terminalBusy = true
@@ -5448,7 +5471,7 @@ private fun FileManagementScreen(
             development.latest = ::currentChatAccess
             development.restoreTimeMachine = onCreateTimeMachineAlternative
             development.protectedLeaseAction = onProtectedLeaseAction
-            development.dirty = { editorTabs.any { !it.isLoading && it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy || buildBusy }
+            development.dirty = { editorTabs.any { !it.isLoading && it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy || buildBusy || bulkActionInProgress }
             development.refresh = ::refreshChatFiles
             development.caret = { editorCaretTextIndex }
             development.editorSource = { if (selectedDocument == null) editorTabs.find { it.path == openedFile && !it.isLoading }?.text else null }

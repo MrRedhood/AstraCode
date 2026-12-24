@@ -60,7 +60,7 @@ class AdvancedDirectoryRoutingUiTest {
         }}}
         compose.onNodeWithTag("workbench-category-advanced").performScrollTo().performClick()
         compose.onNodeWithTag("workbench-open-mind").assertDoesNotExist()
-        val ids=listOf("terminal-pro","git-pro","network-pro","toolchain-pro","preview-pro","editor-x","assets","architect","device-pro","workspace-pro","kernel","sandbox","doctor","blocks","bench","zero")
+        val ids=listOf("terminal-pro","git-pro","network-pro","toolchain-pro","preview-pro","editor-x","assets","architect","device-pro","workspace-pro","kernel","sandbox","doctor","blocks","bench","zero","test-evidence","workspace-problems")
         ids.forEach{id->
             compose.onNodeWithTag("workbench-open-"+id).performScrollTo().performClick()
             compose.runOnIdle{assertEquals(id,selected)}

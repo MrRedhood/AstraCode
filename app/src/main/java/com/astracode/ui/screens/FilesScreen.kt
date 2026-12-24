@@ -2,6 +2,13 @@ package com.astracode.ui.screens
 
 import com.astracode.app.DesignScreen
 import com.astracode.app.ScreenDesign
+import com.astracode.app.ExplorerNavigatorAccess
+import com.astracode.app.ExplorerNavigatorDialog
+import com.astracode.app.ExplorerGitBadge
+import com.astracode.app.ExplorerGitBadgeView
+import com.astracode.app.rememberExplorerGitSnapshot
+import com.astracode.app.readExplorerFavorites
+import com.astracode.app.ExplorerGitSnapshot
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -34,10 +41,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
@@ -59,6 +69,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -67,6 +78,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -131,17 +143,44 @@ internal fun FilesScreen(
     defaultOrder: FileOrder = FileOrder.DEFAULT,
     showDotfiles: Boolean = true,
     onOpenAdvancedFiles: (() -> Unit)? = null,
+    navigator: ExplorerNavigatorAccess? = null,
 ) {
     var order by remember(revision.first, defaultOrder) { mutableStateOf(defaultOrder) }
     var orderMenu by remember { mutableStateOf(false) }
     var searching by remember(currentDirectory, rootName) { mutableStateOf(false) }
     var filter by remember(currentDirectory, rootName) { mutableStateOf("") }
-    val visible = remember(items, filter, order, showDotfiles) {
-        folderView(if (showDotfiles) items else items.filterNot { it.name.startsWith('.') }, filter, order)
+    var showNavigator by remember(revision.first){mutableStateOf(false)}
+    var gitRefresh by remember(revision.first){mutableIntStateOf(0)}
+    var pinsRefresh by remember(revision.first){mutableIntStateOf(0)}
+    var gitChangedOnly by remember(revision.first){mutableStateOf(false)}
+    var favoritePaths by remember(revision.first){mutableStateOf(emptySet<String>())}
+    var revealTarget by remember(revision.first){mutableStateOf<String?>(null)}
+    val fileListState=rememberLazyListState()
+    val git=rememberExplorerGitSnapshot(navigator?.storage,revision to gitRefresh)
+    LaunchedEffect(navigator?.records,pinsRefresh){
+        val records=navigator?.records
+        favoritePaths=if(records==null)emptySet()else try{
+            withContext(Dispatchers.IO){readExplorerFavorites(records).map{it.path}.toSet()}
+        }catch(e:CancellationException){throw e}catch(_:Exception){emptySet()}
+    }
+    LaunchedEffect(revealTarget){val path=revealTarget?:return@LaunchedEffect;delay(5000);if(revealTarget==path)revealTarget=null}
+    val changedOnly=gitChangedOnly&&!selectionMode&&git.branch!=null
+    val visible = remember(items,filter,order,showDotfiles,revealTarget,git,changedOnly) {
+        val shown=items.filter{(showDotfiles||!it.name.startsWith('.')||it.path==revealTarget)&&
+            (!changedOnly||git.badge(it.path,it.isDirectory)!=null)}
+        folderView(shown,filter,order)
     }
     var folders by remember(revision,currentDirectory,showDotfiles) { mutableStateOf(emptyMap<String,FolderContents>()) }
+    val branchFolders=remember(folders,git,changedOnly){
+        if(!changedOnly)folders else folders.mapValues{(_,row)->row.copy(children=row.children.filter{git.badge(it.path,it.isDirectory)!=null})}
+    }
     val open = if (selectionMode || filter.isNotBlank()) emptySet() else expanded
-    val rows = remember(visible,open,folders,order) { fileBranches(visible,open,folders,order) }
+    val rows = remember(visible,open,branchFolders,order) { fileBranches(visible,open,branchFolders,order) }
+    LaunchedEffect(rows,revealTarget,currentDirectory){
+        val target=revealTarget?:return@LaunchedEffect
+        val index=rows.indexOfFirst{it.item.path==target}
+        if(index>=0)fileListState.scrollToItem(index)
+    }
     rows.filter { it.open && it.item.path !in folders }.forEach { branch ->
         val path = branch.item.path
         key(path) {
@@ -240,6 +279,16 @@ internal fun FilesScreen(
                 shape = MaterialTheme.shapes.medium,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
             ) { Text("Tools", maxLines = 1) }
+        }
+
+        if(navigator!=null)Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(7.dp)){
+            OutlinedButton({showNavigator=true},enabled=!selectionMode,modifier=Modifier.weight(1f).testTag("workspace-navigator")){
+                Icon(Icons.Outlined.TrackChanges,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Project navigator")
+            }
+            if(git.branch!=null)FilterChip(gitChangedOnly,{gitChangedOnly=!gitChangedOnly},{
+                Text(if(git.bounded)"Git Δ ${git.paths.size}+"else"Git Δ ${git.paths.size}")
+            },enabled=!selectionMode,modifier=Modifier.testTag("workspace-git-changes-only"))
         }
 
         Row(
@@ -343,10 +392,11 @@ internal fun FilesScreen(
                 }
             }
         } else if (visible.isEmpty()) {
-            TextButton(onClick = { filter = "" }, modifier = Modifier.fillMaxWidth()) { Text("No matches · Clear filter") }
+            TextButton(onClick = { filter = "";gitChangedOnly=false }, modifier = Modifier.fillMaxWidth()) { Text(if(changedOnly)"No present changed paths · Clear filter"else"No matches · Clear filter") }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("workspace-file-list"),
+                state=fileListState,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp,vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -383,11 +433,15 @@ internal fun FilesScreen(
                         onToggleSelection = { checked -> onToggleSelection(item.path, checked) },
                         onInspect = { onInspectEntry(item.path) },
                         onLongPress = if (selectionMode) null else { { onLongPressEntry(item.path) } },
+                        gitBadge=git.badge(item.path,item.isDirectory),
+                        favorite=item.path in favoritePaths,
+                        revealed=item.path==revealTarget,
                     )
-                    if (branch.open && folder?.children.isNullOrEmpty()) {
+                    if (branch.open && branchFolders[item.path]?.children.isNullOrEmpty()) {
                         val note = when {
                             folder == null -> "Loading…"
                             folder.failed -> "Unable to read · Retry"
+                            changedOnly -> "No present changed paths. See Navigator for missing Git files."
                             else -> "Empty folder"
                         }
                         Text(note,Modifier.padding(start=(36+branch.depth.coerceAtMost(6)*10).dp)
@@ -402,6 +456,12 @@ internal fun FilesScreen(
             }
         }
     }
+    if(showNavigator&&navigator!=null)ExplorerNavigatorDialog(
+        access=navigator,git=git,includeDotfiles=showDotfiles,onRefreshGit={gitRefresh++},
+        onOpen={path->showNavigator=false;onOpenEntry(path)},
+        onReveal={path->showNavigator=false;filter="";searching=false;gitChangedOnly=false;revealTarget=path;navigator.onReveal(path)},
+        onFavoritesChanged={pinsRefresh++},onDismiss={showNavigator=false}
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -417,6 +477,9 @@ private fun AtelierFileRow(
     onToggleSelection: (Boolean) -> Unit,
     onInspect: () -> Unit,
     onLongPress: (() -> Unit)?,
+    gitBadge: ExplorerGitBadge? = null,
+    favorite:Boolean=false,
+    revealed:Boolean=false,
 ) {
     // Keep the gesture attached while autosave refreshes the size and timestamp.
     val click = rememberUpdatedState(onClick)
@@ -431,13 +494,14 @@ private fun AtelierFileRow(
     val depth = branch.depth.coerceAtMost(6)
     val treeGuide = MaterialTheme.colorScheme.outlineVariant
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else if (branch.open) MaterialTheme.colorScheme.secondaryContainer.copy(alpha=.48f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else if(revealed)MaterialTheme.colorScheme.secondaryContainer else if (branch.open) MaterialTheme.colorScheme.secondaryContainer.copy(alpha=.48f) else MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth()
             .then(
                 if (selectionMode) Modifier
                 else gestures,
             )
+            .then(if(revealed)Modifier.semantics{stateDescription="Revealed path"}else Modifier)
             .testTag("entry-${item.name}"),
     ) {
         Row(
@@ -491,7 +555,11 @@ private fun AtelierFileRow(
                     )
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(item.name, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        Text(item.name,Modifier.weight(1f),color=MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        if(favorite)Icon(Icons.Outlined.Star,"Pinned favorite",Modifier.size(16.dp).testTag("explorer-favorite-"+item.path),tint=MaterialTheme.colorScheme.secondary)
+                        ExplorerGitBadgeView(gitBadge,item.path)
+                    }
                     Text(
                         buildString {
                             if (item.name.startsWith(".") && item.isDirectory) append("Hidden folder · ")

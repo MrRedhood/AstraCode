@@ -34,11 +34,11 @@ class AndroidVisualDebuggerTest{
                     assertEquals(expected,input.exact(n).toString(Charsets.US_ASCII))
                     output.write("OKAY".toByteArray());output.flush()
                 }
-                fun command(set:Int,cmd:Int,response:ByteArray=byteArrayOf()):ByteArray{
+                fun command(set:Int,cmd:Int,response:ByteArray=byteArrayOf(),error:Int=0):ByteArray{
                     val length=input.readInt();val id=input.readInt();assertEquals(0,input.readUnsignedByte())
                     assertEquals(set,input.readUnsignedByte());assertEquals(cmd,input.readUnsignedByte())
                     val data=input.exact(length-11)
-                    output.writeInt(response.size+11);output.writeInt(id);output.writeByte(128);output.writeShort(0);output.write(response);output.flush()
+                    output.writeInt(response.size+11);output.writeInt(id);output.writeByte(128);output.writeShort(error);output.write(response);output.flush()
                     return data
                 }
                 fun event(kind:Int,request:Int,index:Long){
@@ -58,12 +58,15 @@ class AndroidVisualDebuggerTest{
                 command(15,2)
                 command(11,7,body{writeInt(1)})
                 command(11,6,body{writeInt(1);writeLong(30);location(4)})
-                command(2,1,body{text("Ldemo/Worker;")});command(2,5,methods);command(6,1,lines)
+                command(2,1,body{text("Ldemo/Worker;")});command(2,5,methods);command(6,1,lines);command(2,7,body{text("Worker.kt")})
                 command(6,2,body{writeInt(0);writeInt(1);writeLong(0);text("count");text("I");writeInt(10);writeInt(1)})
                 command(16,1,body{writeInt(1);writeByte('I'.code);writeInt(42)})
                 val step=command(15,1,body{writeInt(9)})
                 assertEquals(1,step[0].toInt())
                 command(1,9);event(1,9,6);command(15,2)
+                command(11,7,body{writeInt(1)})
+                command(11,6,body{writeInt(1);writeLong(31);location(6)})
+                command(2,1,body{text("Ldemo/Worker;")});command(2,5,methods);command(6,1,lines);command(2,7,error=101)
                 command(1,6)
             }
         }
@@ -72,9 +75,11 @@ class AndroidVisualDebuggerTest{
                 assertEquals(4L,debugger.setBreakpoint("demo.Worker",10).index)
                 assertEquals(2,debugger.awaitStop().kind);assertTrue(debugger.paused)
                 val frame=debugger.stack(7).single();assertTrue(frame.label.contains("run:10"))
+                assertEquals("demo.Worker",frame.binaryClass);assertEquals("Worker.kt",frame.sourceFile);assertEquals(10,frame.sourceLine)
                 assertEquals("42",debugger.locals(7,frame).single().value)
                 assertEquals(6L,debugger.step(7,1).location!!.index)
                 assertTrue(debugger.paused)
+                val stripped=debugger.stack(7).single();assertNull(stripped.sourceFile);assertEquals(11,stripped.sourceLine);assertTrue(debugger.paused)
                 debugger.dispose()
             }
             future.get(15,TimeUnit.SECONDS)

@@ -30,6 +30,14 @@ data class GitSummary(
     val indexHash: Int,
 )
 
+data class GitExplorerStatus(
+    val branch: String,
+    val staged: List<String>,
+    val working: List<String>,
+    val conflicts: List<String>,
+    val partial: Boolean,
+)
+
 data class GitGraphCommit(
     val id: String, val title: String, val parents: List<String>, val localBranches: List<String>, val head: Boolean,
 )
@@ -89,6 +97,55 @@ class WorkspaceGit(directory: File) {
             } })
     }
 
+
+    /** Bounded decoration result: no revision history or index hashing. Caller must
+     * budget the repository's metadata and worktree before this read. Never expose
+     * protected or symlinked paths, including missing files beneath redirected parents. */
+    fun explorerStatus(maximum: Int = 4000): GitExplorerStatus = read { git ->
+        require(maximum in 32..5000)
+        fun cancelled() {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("Git status cancelled")
+        }
+        cancelled()
+        val status = git.status().setProgressMonitor(object : org.eclipse.jgit.lib.ProgressMonitor {
+            override fun start(totalTasks: Int) {}
+            override fun beginTask(title: String, totalWork: Int) {}
+            override fun update(completed: Int) {}
+            override fun endTask() {}
+            override fun isCancelled(): Boolean = Thread.currentThread().isInterrupted
+        }).call()
+        cancelled()
+        val seen = linkedSetOf<String>()
+        var partial = false
+        fun eligible(path: String): Boolean {
+            if (path.isEmpty() || path.length > 400 || '\\' in path ||
+                path.any { it.code < 32 || it.code == 127 || it.code in 0x202a..0x202e || it.code in 0x2066..0x2069 }) return false
+            if (path.split('/').any { part ->
+                val name = part.lowercase(java.util.Locale.ROOT)
+                name.isEmpty() || name == "." || name == ".." || name == ".git" ||
+                    name.startsWith(".astracode-") || name.startsWith(".env") ||
+                    name in setOf("key.properties","keystore.properties","local.properties","credentials","secrets","id_rsa","id_ed25519") ||
+                    listOf(".jks",".keystore",".p12",".pfx",".base64.txt",".pem",".key").any { name.endsWith(it) }
+            }) return false
+            if (AiSecretRedactor.redact(path).content != path) return false
+            val file = File(root, path)
+            return file.canonicalFile == file.absoluteFile &&
+                !Files.isSymbolicLink(file.toPath()) && !file.isDirectory
+        }
+        fun select(paths: Collection<String>): List<String> = buildList {
+            for (path in paths.sorted()) {
+                cancelled()
+                if (!eligible(path)) continue
+                if (path !in seen && seen.size >= maximum) { partial = true; continue }
+                seen += path
+                add(path)
+            }
+        }
+        val conflicts = select(status.conflicting)
+        val staged = select(status.added + status.changed + status.removed)
+        val working = select(status.modified + status.missing + status.untracked)
+        GitExplorerStatus(git.repository.branch, staged, working, conflicts, partial)
+    }
 
     /** Topological history of existing local branches and HEAD. Never writes refs or fetches. */
     fun historyGraph(maximum: Int = 60): List<GitGraphCommit> = read { git ->

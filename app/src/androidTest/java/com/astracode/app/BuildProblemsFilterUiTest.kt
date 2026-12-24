@@ -1,0 +1,34 @@
+package com.astracode.app
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import com.astracode.buildengine.BuildDiagnostic
+import com.astracode.buildengine.BuildDiagnosticSeverity
+import com.astracode.ui.theme.AstraCodeTheme
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class BuildProblemsFilterUiTest {
+    @get:Rule val compose=createComposeRule()
+    @Test fun actualParsedProblemsFilterAndOpenExactSource(){
+        fun issue(path:String,severity:BuildDiagnosticSeverity,message:String)=BuildDiagnostic(path,7,3,severity,message,"raw-source")
+        val issues=listOf(issue("src/Main.kt",BuildDiagnosticSeverity.ERROR,"Unresolved reference"),issue("src/Other.kt",BuildDiagnosticSeverity.ERROR,"Type mismatch"),
+            issue("src/Main.kt",BuildDiagnosticSeverity.WARNING,"Deprecated"),issue("src/App.java",BuildDiagnosticSeverity.INFO,"Info"))
+        var chosen=""
+        compose.setContent{AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){
+            BuildProblems(issues){chosen=it.path+":"+it.line+":"+it.column}
+        }}}
+        compose.onNodeWithTag("build-problems-open").performScrollTo().performClick()
+        compose.onNodeWithTag("build-problems-filter-ERROR").performScrollTo().performClick()
+        compose.onNodeWithTag("build-problems-search").performTextInput("Main")
+        compose.onNodeWithTag("build-problems-count").assertTextContains("1 matching / 4 parsed")
+        compose.onNodeWithTag("build-filtered-problem-src/Main.kt:7:3",useUnmergedTree=true).performClick()
+        compose.runOnIdle{assertEquals("src/Main.kt:7:3",chosen)}
+        assertFalse(copyableBuildProblemSummary(issues).contains("raw-source"))
+    }
+}

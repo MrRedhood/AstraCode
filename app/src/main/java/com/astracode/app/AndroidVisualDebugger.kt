@@ -10,7 +10,7 @@ internal data class DebugIdSizes(val field:Int,val method:Int,val objectId:Int,v
 }
 internal data class DebugLocation(val tag:Int,val type:Long,val method:Long,val index:Long)
 internal data class DebugEvent(val kind:Int,val request:Int,val thread:Long?,val location:DebugLocation?,val suspendPolicy:Int)
-internal data class DebugStackFrame(val id:Long,val location:DebugLocation,val label:String)
+internal data class DebugStackFrame(val id:Long,val location:DebugLocation,val label:String,val binaryClass:String?=null,val sourceFile:String?=null,val sourceLine:Int?=null)
 internal data class DebugThread(val id:Long,val name:String)
 internal data class DebugLocal(val name:String,val signature:String,val value:String)
 private val jdwpHandshake="JDWP-Handshake".toByteArray(Charsets.US_ASCII)
@@ -39,6 +39,7 @@ internal fun decodeDebugEvents(payload:ByteArray,sizes:DebugIdSizes):List<DebugE
     }
     require(input.read()==-1);events
 }
+private class DebugCommandError(val code:Int,set:Int,command:Int):IllegalArgumentException("JDWP command $set/$command failed with code $code")
 private data class DebugPacket(val id:Int,val reply:Boolean,val error:Int,val commandSet:Int,val command:Int,val body:ByteArray)
 private fun DataInputStream.debugPacket():DebugPacket{
     val length=readInt();require(length in 11..2_000_000)
@@ -94,7 +95,7 @@ internal class AndroidVisualDebugger private constructor(private val socket:Sock
             val p=input.debugPacket()
             if(p.reply){
                 require(p.id==id){"Unexpected JDWP response."}
-                require(p.error==0){"JDWP command "+set+"/"+command+" failed with code "+p.error}
+                if(p.error!=0)throw DebugCommandError(p.error,set,command)
                 return DataInputStream(ByteArrayInputStream(p.body))
             }
             require(p.commandSet==64 && p.command==100){"Unexpected JDWP command."}
@@ -136,10 +137,19 @@ internal class AndroidVisualDebugger private constructor(private val socket:Sock
         }}
     }
     private fun className(type:Long):String=request(2,1,debugBody{debugId(type,ids().reference)}).use{it.debugString()}.removePrefix("L").removeSuffix(";").replace('/','.')
+    // JDWP replies with protocol-level errors for stripped/native metadata.
+    // Do not catch transport errors or malformed packets: the caller must detach.
+    private fun <T> optionalMetadata(block:()->T):T?=try{block()}catch(error:DebugCommandError){
+        if(error.code in setOf(21,23,99,101,511))null else throw error
+    }
+    private fun sourceFile(type:Long):String=request(2,7,debugBody{debugId(type,ids().reference)}).use{reply->
+        val name=reply.debugString();require(reply.read()==-1){"Unexpected source file response"}
+        name
+    }
     private fun lineTable(type:Long,method:Long):List<Pair<Long,Int>>{
         val s=ids()
         return request(6,1,debugBody{debugId(type,s.reference);debugId(method,s.method)}).use{r->
-            r.readLong();r.readLong();List(r.debugCount(20000)){r.readLong() to r.readInt()}
+            r.readLong();r.readLong();List(r.debugCount(20000)){r.readLong() to r.readInt()}.also{require(r.read()==-1){"Unexpected line table response"}}
         }
     }
     @Synchronized fun setBreakpoint(binaryClass:String,line:Int):DebugLocation{
@@ -150,7 +160,7 @@ internal class AndroidVisualDebugger private constructor(private val socket:Sock
         }}.filter{(it.third and 2)!=0}
         val type=types.singleOrNull() ?:error("Expected one prepared loaded class. Open target screen first.")
         val candidates=methods(type.second).take(150).mapNotNull{method->
-            val match=runCatching{lineTable(type.second,method.id).filter{it.second==line}.minByOrNull{it.first}}.getOrNull()
+            val match=optionalMetadata{lineTable(type.second,method.id).filter{it.second==line}.minByOrNull{it.first}}
             match?.let{DebugLocation(type.first,type.second,method.id,it.first)}
         }
         val location=candidates.singleOrNull() ?:error("No unique executable line in loaded class.")
@@ -191,10 +201,12 @@ internal class AndroidVisualDebugger private constructor(private val socket:Sock
         return request(11,6,debugBody{debugId(thread,s.objectId);writeInt(0);writeInt(minOf(count,20))}).use{r->
             List(r.debugCount(20)){val id=r.debugId(s.frame);val where=r.debugLocation(s);id to where}
         }.map{(id,where)->
-            val name=runCatching{className(where.type)}.getOrDefault("type "+where.type)
-            val method=runCatching{methods(where.type).firstOrNull{it.id==where.method}?.name}.getOrNull().orEmpty()
-            val line=runCatching{lineTable(where.type,where.method).filter{it.first<=where.index}.maxByOrNull{it.first}?.second}.getOrNull()
-            DebugStackFrame(id,where,cleaned(name+"."+method+(line?.let{":"+it} ?: "")).take(180))
+            val name=optionalMetadata{className(where.type)}
+            val method=optionalMetadata{methods(where.type).firstOrNull{it.id==where.method}?.name}.orEmpty()
+            val line=optionalMetadata{lineTable(where.type,where.method).filter{it.first<=where.index&&it.second in 1..1_000_000}.maxByOrNull{it.first}?.second}
+            val file=optionalMetadata{sourceFile(where.type)}?.takeIf(::debugSourceFileName)
+            val binary=name?.takeIf{runCatching{debugClassSignature(it)}.isSuccess&&it==cleaned(it)}
+            DebugStackFrame(id,where,cleaned((name?:"type "+where.type)+"."+method+(line?.let{":"+it} ?: "")).take(180),binary,file,line)
         }
     }
     @Synchronized fun locals(thread:Long,frame:DebugStackFrame):List<DebugLocal>{

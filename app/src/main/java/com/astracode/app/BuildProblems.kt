@@ -1,6 +1,12 @@
 package com.astracode.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.platform.LocalContext
+import com.astracode.ui.theme.glass
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -60,36 +66,86 @@ internal fun diagnosticAdvice(message: String): String? {
     }
 }
 
+internal fun filterBuildProblems(diagnostics:List<BuildDiagnostic>,severity:BuildDiagnosticSeverity?,query:String):List<BuildDiagnostic>{
+    val term=query.trim()
+    return diagnostics.distinctBy{it.copy(rawLine="")}.filter{issue->
+        (severity==null||issue.severity==severity) && (term.isBlank()||
+            issue.path.contains(term,true)||issue.message.contains(term,true)||issue.severity.name.contains(term,true))
+    }.sortedBy{it.severity}
+}
+
+/** User-reviewed copy contains only sanitized parsed evidence; raw compiler output stays local. */
+internal fun copyableBuildProblemSummary(issues:List<BuildDiagnostic>):String=
+    issues.take(50).joinToString("\n"){issue->
+        val path=cleaned(issue.path).take(240)
+        val message=cleaned(issue.message).replace(Regex("\\s+")," ").take(350)
+        issue.severity.name+" · "+path+":"+issue.line+(issue.column?.let{":"+it}?:"")+" · "+message
+    }.take(12000)
+
 @Composable
 internal fun BuildProblems(diagnostics: List<BuildDiagnostic>, onOpen: (BuildDiagnostic) -> Unit) {
-    if (diagnostics.isEmpty()) return
-    val issues = remember(diagnostics) { diagnostics.distinctBy { it.copy(rawLine = "") }.sortedBy { it.severity } }
-    var showAll by remember(issues) { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Problems · " + issues.size, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-        if (issues.size > 3) TextButton({ showAll = true }) { Text("View all") }
+    if(diagnostics.isEmpty())return
+    val issues=remember(diagnostics){filterBuildProblems(diagnostics,null,"")}
+    var showAll by remember(issues){mutableStateOf(false)}
+    Row(verticalAlignment=Alignment.CenterVertically){
+        Text("Problems · "+issues.size,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+        TextButton({showAll=true},modifier=Modifier.testTag("build-problems-open")){Text(if(issues.size>3)"View all" else "Filter")}
     }
-    issues.take(3).forEach { ProblemRow(it, onOpen) }
-    if (showAll) AlertDialog(onDismissRequest = { showAll = false },
-        title = { Text("Build problems") },
-        text = {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 500.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(issues) { problem ->
-                    ProblemRow(problem) { showAll = false; onOpen(it) }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        BuildDiagnosticSeverity.entries.forEach{severity->
+            val count=issues.count{it.severity==severity}
+            if(count>0)Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerHigh){
+                Row(Modifier.padding(9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    Icon(when(severity){BuildDiagnosticSeverity.ERROR->Icons.Outlined.ErrorOutline;BuildDiagnosticSeverity.WARNING->Icons.Outlined.WarningAmber;BuildDiagnosticSeverity.INFO->Icons.Outlined.Info},
+                        null,Modifier.size(16.dp),tint=if(severity==BuildDiagnosticSeverity.ERROR)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
+                    Text(count.toString()+" "+severity.name.lowercase(),style=MaterialTheme.typography.labelMedium)
                 }
             }
-        },
-        confirmButton = { TextButton({ showAll = false }) { Text("Close") } })
+        }
+    }
+    issues.take(3).forEach{ProblemRow(it,onOpen)}
+    if(showAll)BuildProblemTriageDialog(issues,{showAll=false},{problem->showAll=false;onOpen(problem)})
 }
 
 @Composable
-private fun ProblemRow(issue: BuildDiagnostic, onOpen: (BuildDiagnostic) -> Unit) {
+private fun BuildProblemTriageDialog(issues:List<BuildDiagnostic>,close:()->Unit,open:(BuildDiagnostic)->Unit){
+    val context=LocalContext.current
+    var severity by remember{mutableStateOf<BuildDiagnosticSeverity?>(null)}
+    var query by remember{mutableStateOf("")}
+    var copied by remember{mutableStateOf(false)}
+    val matches=remember(issues,severity,query){filterBuildProblems(issues,severity,query)}
+    AlertDialog(onDismissRequest=close,title={Text("Build problems")},
+        text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                OutlinedTextField(query,{query=it.take(160);copied=false},modifier=Modifier.fillMaxWidth().testTag("build-problems-search"),singleLine=true,
+                    label={Text("Path, severity or diagnostic")},leadingIcon={Icon(Icons.Outlined.Search,null)})
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    FilterChip(severity==null,{severity=null;copied=false},{Text("All")},modifier=Modifier.testTag("build-problems-filter-all"))
+                    BuildDiagnosticSeverity.entries.forEach{item->FilterChip(severity==item,{severity=item;copied=false},{Text(item.name.lowercase().replaceFirstChar{it.uppercase()})},modifier=Modifier.testTag("build-problems-filter-"+item.name))}
+                }
+                Text("${matches.size} matching / ${issues.size} parsed",style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("build-problems-count"))
+                if(matches.isNotEmpty()){
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max=340.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        items(matches){problem->ProblemRow(problem,open,tagPrefix="build-filtered-problem-")}
+                    }
+                    TextButton({
+                        val clipboard=context.getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("AstraCode parsed problems",copyableBuildProblemSummary(matches)))
+                        copied=clipboard!=null
+                    },modifier=Modifier.testTag("build-problems-copy")){Icon(Icons.Outlined.ContentCopy,null,Modifier.size(17.dp));Spacer(Modifier.width(6.dp));Text(if(copied)"Copied" else "Copy matching (max 50)")}
+                }else Note("No matching parsed diagnostics.")
+            }
+        },confirmButton={TextButton(close){Text("Close")}})
+}
+
+@Composable
+private fun ProblemRow(issue: BuildDiagnostic, onOpen: (BuildDiagnostic) -> Unit,tagPrefix:String="build-problem-") {
     val error = issue.severity == BuildDiagnosticSeverity.ERROR
     val advice = remember(issue.message) { diagnosticAdvice(issue.message) }
     var expanded by remember(issue) { mutableStateOf(false) }
     val location = issue.path + ":" + issue.line + (issue.column?.let { ":" + it } ?: "")
     Surface(onClick = { onOpen(issue) }, shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth().testTag("build-problem-" + location),
+        modifier = Modifier.fillMaxWidth().testTag(tagPrefix + location),
         color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(issue.severity.name.lowercase().replaceFirstChar { it.uppercase() } + " · " + location,

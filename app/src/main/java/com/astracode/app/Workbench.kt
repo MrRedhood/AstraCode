@@ -196,6 +196,8 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             WorkbenchFeature.BLOCKS->b.advancedBlocksPage()
             WorkbenchFeature.BENCH->b.advancedBenchmarkPage()
             WorkbenchFeature.ZERO->b.zeroPage()
+            WorkbenchFeature.TEST_EVIDENCE->b.testEvidencePanel(access)
+            WorkbenchFeature.WORKSPACE_PROBLEMS->b.workspaceProblemsPanel(access)
             WorkbenchFeature.CANVAS,WorkbenchFeature.RELEASE->Unit // routed directly to Studio's real panel from the directory
         }
     }

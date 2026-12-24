@@ -39,8 +39,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -60,6 +62,9 @@ import com.astracode.filesystem.WorkspaceStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 internal enum class WorkspaceTreeWorkspaceKind { PRIVATE, MANAGED, EXTERNAL }
@@ -93,6 +98,7 @@ internal fun WorkspaceTreeDrawer(
     onSelectEntry: (String) -> Unit,
     onLongPressEntry: (FileEntry?) -> Unit,
     onDismiss: () -> Unit,
+    refreshRevision:Int=0,
 ) {
     var childrenByDirectory by remember(storage) {
         mutableStateOf(emptyMap<String, List<FileEntry>>())
@@ -101,32 +107,63 @@ internal fun WorkspaceTreeDrawer(
     var loadingDirectories by remember(storage) { mutableStateOf(emptySet<String>()) }
     var loadErrors by remember(storage) { mutableStateOf(emptyMap<String, String>()) }
     val scope = rememberCoroutineScope()
+    var folderEpoch by remember(storage){mutableIntStateOf(0)}
+    var storageChanges by remember(storage){mutableIntStateOf(0)}
+    val limits=remember(storage){Semaphore(4)}
+    val git=rememberExplorerGitSnapshot(storage,refreshRevision to storageChanges)
+    DisposableEffect(storage){
+        val subscription=storage.addChangeListener{scope.launch{storageChanges++}}
+        onDispose{subscription.close()}
+    }
 
-    fun requestChildren(directory: String) {
-        if (directory in childrenByDirectory || directory in loadingDirectories) return
+    fun requestChildren(directory: String,force:Boolean=false) {
+        if ((!force&&directory in childrenByDirectory) || directory in loadingDirectories) return
+        val requestedEpoch=folderEpoch
         loadingDirectories = loadingDirectories + directory
         scope.launch {
             try {
-                val entries = withContext(Dispatchers.IO) {
-                    storage.listDirectory(directory).filterNot { com.astracode.app.storage.WorkspaceSafety.isReservedPath(it.path) }.sortedWith(
-                        compareBy<FileEntry>(
-                            { it.type != FileEntryType.DIRECTORY },
-                            { it.name.lowercase() },
-                        ),
-                    )
+                val entries = limits.withPermit{
+                    explorerRead(storage){withContext(Dispatchers.IO) {
+                        storage.listDirectory(directory).filterNot { com.astracode.app.storage.WorkspaceSafety.isReservedPath(it.path) }.sortedWith(
+                            compareBy<FileEntry>(
+                                { it.type != FileEntryType.DIRECTORY },
+                                { it.name.lowercase() },
+                            ),
+                        )
+                    }}
                 }
-                childrenByDirectory = childrenByDirectory + (directory to entries)
-                loadErrors = loadErrors - directory
+                if(requestedEpoch==folderEpoch){
+                    childrenByDirectory = childrenByDirectory + (directory to entries)
+                    loadErrors = loadErrors - directory
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                loadErrors = loadErrors + (
-                    directory to (error.message ?: "Could not load this folder.")
-                )
+                if(requestedEpoch==folderEpoch){
+                    childrenByDirectory=childrenByDirectory-directory
+                    loadErrors = loadErrors + (directory to safeExplorerLabel(error.message ?: "Could not load this folder.",200))
+                }
             } finally {
-                loadingDirectories = loadingDirectories - directory
+                if(requestedEpoch==folderEpoch)loadingDirectories = loadingDirectories - directory
             }
         }
+    }
+
+    // A previously expanded editor tree used to retain cached children forever
+    // after local create/delete/rename. Coalesce actual storage events and the
+    // root's external-command revision, preserving the expanded layout while
+    // rejecting completions from an older directory read generation.
+    LaunchedEffect(storage,refreshRevision,storageChanges){
+        delay(180)
+        folderEpoch++
+        loadingDirectories=emptySet()
+        val wanted=(listOf("")+expandedDirectories.sortedBy{it.count{ch->ch=='/'}}).distinct()
+        // Keep the first bounded set of expanded branches. Additional branches
+        // can be reopened explicitly instead of retaining silently stale rows.
+        val retained=wanted.take(64)
+        if(wanted.size>retained.size)expandedDirectories=expandedDirectories.intersect(retained.toSet())
+        childrenByDirectory=childrenByDirectory.filterKeys{it in retained}
+        retained.forEach{directory->requestChildren(directory,force=true)}
     }
 
     fun toggleDirectory(path: String) {
@@ -288,6 +325,7 @@ internal fun WorkspaceTreeDrawer(
                         onToggleExpansion = { toggleDirectory("") },
                         onSelect = { onNavigateToDirectory("") },
                         onLongPress = { onLongPressEntry(null) },
+                        gitBadge=git.badge("",true),
                     )
                 }
                 items(visibleEntries, key = { it.entry.path }) { visible ->
@@ -307,6 +345,7 @@ internal fun WorkspaceTreeDrawer(
                             else onSelectEntry(entry.path)
                         },
                         onLongPress = { onLongPressEntry(entry) },
+                        gitBadge=git.badge(entry.path,isDirectory),
                     )
                 }
             }
@@ -359,6 +398,7 @@ private fun WorkspaceTreeRow(
     onToggleExpansion: () -> Unit,
     onSelect: () -> Unit,
     onLongPress: () -> Unit,
+    gitBadge:ExplorerGitBadge?=null,
 ) {
     val connectorColor = MaterialTheme.colorScheme.outlineVariant
     Row(
@@ -437,5 +477,6 @@ private fun WorkspaceTreeRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 9.dp, end = 6.dp).weight(1f),
         )
+        ExplorerGitBadgeView(gitBadge,path,Modifier.padding(end=4.dp))
     }
 }
