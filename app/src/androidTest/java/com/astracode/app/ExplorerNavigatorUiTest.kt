@@ -272,15 +272,22 @@ class ExplorerNavigatorEntryUiTest{
                 compose.onNodeWithTag("explorer-copy-add").performScrollTo().performClick()
                 compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-preview") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
                 compose.onNodeWithTag("explorer-copy-preview").performScrollTo().performClick()
-                compose.waitUntil(15_000){compose.onAllNodesWithTag("explorer-copy-apply").fetchSemanticsNodes().isNotEmpty()}
-                compose.onNodeWithTag("explorer-copy-apply").performScrollTo().performClick()
-                compose.onNodeWithText("Confirm reviewed action").performClick()
+                fun openReview(){
+                    compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-apply") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+                    compose.onNodeWithTag("explorer-copy-apply").performScrollTo().assertIsEnabled().assertIsDisplayed().performClick()
+                    compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-confirm") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+                    compose.onNodeWithTag("explorer-copy-confirmation").assertExists()
+                    compose.onNodeWithTag("explorer-copy-confirm").assertIsDisplayed().assertIsEnabled()
+                }
+                openReview()
+                assertNull(readExplorerCopyJournal(records));assertFalse(storage.exists("copy-sample.txt"))
+                compose.onNodeWithTag("explorer-copy-confirm").performClick()
                 compose.waitUntil(15_000){attempts==1}
                 compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-apply") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
                 assertNull(readExplorerCopyJournal(records));assertFalse(storage.exists("copy-sample.txt"));assertEquals(0,releases)
                 compose.runOnIdle{grant=true}
-                compose.onNodeWithTag("explorer-copy-apply").performScrollTo().performClick()
-                compose.onNodeWithText("Confirm reviewed action").performClick()
+                openReview()
+                compose.onNodeWithTag("explorer-copy-confirm").performClick()
                 compose.waitUntil(20_000){readExplorerCopyJournal(records)?.phases==listOf(ExplorerCopyPhase.PUBLISHED)}
                 assertEquals("offline fixture",storage.readText("sample.txt").text)
                 assertEquals("offline fixture",storage.readText("copy-sample.txt").text)

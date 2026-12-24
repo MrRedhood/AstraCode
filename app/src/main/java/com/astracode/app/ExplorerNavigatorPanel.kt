@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -386,10 +387,12 @@ private fun ExplorerCount(label:String,count:Int,modifier:Modifier){
 }
 
 private enum class CopyReviewAction{START,RESUME,ROLLBACK,FORGET}
+private data class CopyReviewConfirmation(val action:CopyReviewAction,val plan:ExplorerCopyPlan?,val receipt:ExplorerCopyJournal?)
 @Composable
 private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<String,String>,setRequests:(Map<String,String>)->Unit,
     job:Job?,setJob:(Job?)->Unit,onStatus:(String)->Unit,modifier:Modifier){
     val context=LocalContext.current
+    val focus=LocalFocusManager.current
     val latest by rememberUpdatedState(access)
     val scope=rememberCoroutineScope()
     var manualSource by remember{mutableStateOf("")}
@@ -399,7 +402,7 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
     var observed by remember(access.workspaceId){mutableStateOf(emptyList<ExplorerCopyObserved>())}
     var loaded by remember(access.workspaceId){mutableStateOf(false)}
     var failed by remember(access.workspaceId){mutableStateOf("")}
-    var confirmation by remember{mutableStateOf<CopyReviewAction?>(null)}
+    var confirmation by remember(access.workspaceId){mutableStateOf<CopyReviewConfirmation?>(null)}
     val privateWorkspace=access.storage is FileManagementSystem
     val canRun=privateWorkspace&&job==null&&loaded&&failed.isBlank()&&access.canMutate()
     LaunchedEffect(access.records){
@@ -413,10 +416,17 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
     }
     LaunchedEffect(requests){proposal=null}
     fun guard(paths:List<String>){ProjectAiRuleMemory(context,access.workspaceId).read().checkMutation(paths)}
-    fun executeCopy(action:CopyReviewAction){
+    fun requestReview(action:CopyReviewAction){
         if(!canRun||!latest.canMutate())return
-        val before=journal
-        val plan=proposal
+        if(action==CopyReviewAction.START&&proposal==null||action!=CopyReviewAction.START&&journal==null)return
+        focus.clearFocus(force=true)
+        confirmation=CopyReviewConfirmation(action,proposal,journal)
+    }
+    fun executeCopy(review:CopyReviewConfirmation){
+        if(!canRun||!latest.canMutate()||confirmation!=review)return
+        val action=review.action
+        val before=review.receipt
+        val plan=review.plan
         confirmation=null
         lateinit var running:Job
         running=scope.launch(start=CoroutineStart.LAZY){
@@ -484,6 +494,39 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
         }
         setJob(running);running.start()
     }
+    // The navigator itself is a full-screen Dialog. A second dialog above an
+    // active text-field/IME can lose focus or hide its actions on newer Android.
+    // Show the exact confirmation in the same window, with a fixed footer.
+    confirmation?.let{review->
+        val text=when(review.action){
+            CopyReviewAction.START->"Create only the reviewed absent destination files with exact source bytes and hashes. The sources remain untouched. A recoverable receipt is saved first."
+            CopyReviewAction.RESUME->"Resume only recorded waiting items whose source and absent destination still match. Ambiguous or changed files remain untouched."
+            CopyReviewAction.ROLLBACK->"Move only recorded, unchanged verified published copies to this workspace's Trash. Sources are not moved. Ambiguous/changed destinations and unexpected stage data are preserved."
+            CopyReviewAction.FORGET->"Keep all source and destination files. Remove only exact verified staging copies and clear the copy receipt. No published file is deleted."
+        }
+        val exact=if(review.action==CopyReviewAction.START)review.plan else review.receipt?.plan
+        Column(modifier.testTag("explorer-copy-confirmation"),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())){
+                NavigatorCard("Review local copy transaction",text){
+                    exact?.let{plan->
+                        BlueprintLabel("${plan.items.size} FILES · ${plan.items.sumOf{it.bytes}} BYTES")
+                        plan.items.forEachIndexed{index,item->
+                            Column(Modifier.fillMaxWidth().glass(radius=6).padding(7.dp)){
+                                SelectionContainer{Text(item.source+"\n→ "+item.destination+"\nSHA-256 "+item.digest,style=MaterialTheme.typography.bodySmall)}
+                                review.receipt?.phases?.getOrNull(index)?.let{Note("Recorded phase · "+it.name)}
+                            }
+                        }
+                    }
+                    if(!canRun)Note("Workspace is busy or Plan mode is active. Finish current work before confirming.")
+                }
+            }
+            Button({executeCopy(review)},enabled=canRun&&exact!=null,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-confirm")){
+                Text("Confirm reviewed action")
+            }
+            OutlinedButton({confirmation=null},modifier=Modifier.fillMaxWidth().testTag("explorer-copy-cancel")){Text("Cancel review")}
+        }
+        return
+    }
     Column(modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(!privateWorkspace){
             Note("Exact no-overwrite copy recovery requires an app-managed private file-backed workspace. External document trees keep their existing ordinary file operations.")
@@ -523,6 +566,7 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
                     }
                 }}
                 Button({
+                    focus.clearFocus(force=true)
                     lateinit var preview:Job
                     preview=scope.launch(start=CoroutineStart.LAZY){
                         try{
@@ -542,7 +586,7 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
                     plan.items.forEach{item->
                         SelectionContainer{Text(item.source+"\n→ "+item.destination+"\nSHA-256 "+item.digest,style=MaterialTheme.typography.bodySmall)}
                     }
-                    Button({confirmation=CopyReviewAction.START},enabled=canRun,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-apply")){Text("Review and create new copies")}
+                    Button({requestReview(CopyReviewAction.START)},enabled=canRun,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-apply")){Text("Review and create new copies")}
                 }
             }
         }
@@ -556,23 +600,13 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
                     }
                 }
                 if(record.phases.any{it==ExplorerCopyPhase.WAITING}&&record.phases.all{it==ExplorerCopyPhase.WAITING||it==ExplorerCopyPhase.PUBLISHED})
-                    Button({confirmation=CopyReviewAction.RESUME},enabled=canRun,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-resume")){Text("Review and resume pending copies")}
+                    Button({requestReview(CopyReviewAction.RESUME)},enabled=canRun,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-resume")){Text("Review and resume pending copies")}
                 if(record.phases.any{it==ExplorerCopyPhase.PUBLISHED||it==ExplorerCopyPhase.WAITING})
-                    OutlinedButton({confirmation=CopyReviewAction.ROLLBACK},enabled=canRun,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-rollback")){Text("Review rollback to Trash")}
-                OutlinedButton({confirmation=CopyReviewAction.FORGET},enabled=canRun,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-forget")){Text("Keep files & clear receipt")}
+                    OutlinedButton({requestReview(CopyReviewAction.ROLLBACK)},enabled=canRun,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-rollback")){Text("Review rollback to Trash")}
+                OutlinedButton({requestReview(CopyReviewAction.FORGET)},enabled=canRun,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-forget")){Text("Keep files & clear receipt")}
                 Note("An existing but unrecorded destination is ambiguous. Recovery preserves it. Changed outputs or unexpected stage contents are never silently deleted.")
             }
         }
     }
-    confirmation?.let{action->
-        val text=when(action){
-            CopyReviewAction.START->"Create only the reviewed absent destination files with exact source bytes and hashes. The sources remain untouched. A recoverable receipt is saved first."
-            CopyReviewAction.RESUME->"Resume only recorded waiting items whose source and absent destination still match. Ambiguous or changed files remain untouched."
-            CopyReviewAction.ROLLBACK->"Move only recorded, unchanged verified published copies to this workspace's Trash. Sources are not moved. Ambiguous/changed destinations and unexpected stage data are preserved."
-            CopyReviewAction.FORGET->"Keep all source and destination files. Remove only exact verified staging copies and clear the copy receipt. No published file is deleted."
-        }
-        AlertDialog(onDismissRequest={confirmation=null},title={Text("Review local copy transaction")},text={Text(text)},
-            confirmButton={TextButton({executeCopy(action)},enabled=canRun){Text("Confirm reviewed action")}},
-            dismissButton={TextButton({confirmation=null}){Text("Cancel")}})
-    }
+
 }
