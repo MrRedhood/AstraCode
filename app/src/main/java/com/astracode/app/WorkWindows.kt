@@ -219,7 +219,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
     command: String, edit: (String) -> Unit, output: String, clear: () -> Unit,
     busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit, terminal: EmbeddedTerminal, interactive: Boolean,
     design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions(),botReceipt:TerminalBotReceipt?=null,
-    blocks:TerminalRecordBook?=null,openTerminalLink:((String,Int)->Unit)?=null) {
+    blocks:TerminalRecordBook?=null,openTerminalLink:((String,Int)->Unit)?=null,openTerminalLocal:((String)->Unit)?=null) {
     val shortcutContext=LocalContext.current
     var page by remember { mutableIntStateOf(if (interactive) 3 else 0) }
     var history by remember { mutableStateOf(emptyList<String>()) }
@@ -283,7 +283,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                         Text(line,Modifier.fillMaxWidth().clickable(enabled = !busy) { edit(line); page = 0 }.padding(10.dp),
                             fontFamily = FontFamily.Monospace)
                     }
-                    blocks?.let { TerminalBlocksPanel(it,busy,openTerminalLink) }
+                    blocks?.let { TerminalBlocksPanel(it,busy,openTerminalLink,openTerminalLocal) }
                 }
                 3 -> {
                     TerminalMultiplexerPane(terminal, directory, Modifier.fillMaxWidth().weight(1f), options)

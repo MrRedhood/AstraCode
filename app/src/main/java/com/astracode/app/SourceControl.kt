@@ -22,7 +22,7 @@ import com.astracode.filesystem.WorkspaceStorage
 import kotlinx.coroutines.*
 
 @Composable
-internal fun SourceControl(storage: WorkspaceStorage, dirty: Boolean) {
+internal fun SourceControl(storage: WorkspaceStorage, dirty: Boolean,initialGitDiff:AstraLink.GitDiff?=null) {
     var page by remember { mutableStateOf("Git") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("Git", "GitHub", "SSH").forEach { name ->
@@ -30,7 +30,7 @@ internal fun SourceControl(storage: WorkspaceStorage, dirty: Boolean) {
         }
     }
     when (page) {
-        "Git" -> if (storage is FileManagementSystem) LocalGit(storage, dirty)
+        "Git" -> if (storage is FileManagementSystem) LocalGit(storage, dirty,initialGitDiff)
             else Note("Local Git needs a private project folder.")
         "GitHub" -> GitHubBrowser()
         "SSH" -> SshProfiles()
@@ -38,7 +38,7 @@ internal fun SourceControl(storage: WorkspaceStorage, dirty: Boolean) {
 }
 
 @Composable
-private fun LocalGit(storage: FileManagementSystem, dirty: Boolean) {
+private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDiff:AstraLink.GitDiff?=null) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("git_identity", Context.MODE_PRIVATE) }
     val git = remember(storage) { WorkspaceGit(storage.rootDirectory.toFile()) }
@@ -72,6 +72,14 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean) {
     if (message.isNotBlank()) Note(message)
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     val state = summary
+    var used by remember(storage,initialGitDiff){mutableStateOf(false)}
+    LaunchedEffect(state,busy,initialGitDiff){
+        val link=initialGitDiff?:return@LaunchedEffect
+        if(!busy&&!used&&state!=null){used=true
+            if(astraValidLink(link)&&link.path in (if(link.staged)state.staged else state.changed))review=withContext(Dispatchers.IO){git.diff(link.path,link.staged)}
+            else message="Selected Git change no longer exists"
+        }
+    }
     if (!busy && state == null) {
         Button({ refresh { git.initialize(); "Repository created" } }) { Text("Initialize Git") }
     }
@@ -103,7 +111,7 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean) {
                 ActionRow(path, "", {
                     if (!busy) scope.launch {
                         busy = true
-                        runCatching { withContext(Dispatchers.IO) { git.diff(path, staged) } }
+                        runCatching { withContext(Dispatchers.IO) { AstraLink.GitDiff(path,staged).let{link->require(astraValidLink(link));git.diff(link.path,link.staged)} } }
                             .onSuccess { review = it }.onFailure { message = it.message.orEmpty() }
                         busy = false
                     }

@@ -50,7 +50,7 @@ internal fun StudioWindow(title: String, subtitle: String, icon: ImageVector, cl
 
 @Composable
 internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Destination) -> Unit,
-    manage: () -> Unit, tools: () -> Unit, close: () -> Unit) {
+    manage: () -> Unit, tools: () -> Unit, close: () -> Unit,experience:(()->Unit)?=null) {
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Row(Modifier.fillMaxSize().background(Color.Black.copy(.28f)).testTag("editor-hamburger-drawer")) {
             Surface(Modifier.widthIn(max = 350.dp).fillMaxWidth(.82f).fillMaxHeight(), color = Color(0xFF0C0A1A),
@@ -100,6 +100,7 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                             line("Workspaces",Icons.Outlined.FolderCopy,action = manage)
                             line("Source control",Icons.Outlined.AccountTree,Destination.GIT)
                             line("Developer tools",Icons.Outlined.Handyman,action = tools)
+                            if(experience!=null)line("Astra experience",Icons.Outlined.Search,action=experience)
                             HorizontalDivider(Modifier.padding(vertical = 7.dp))
                             line("Settings",Icons.Outlined.Settings,Destination.SETTINGS)
                             line("Help & Docs",Icons.Outlined.HelpOutline,Destination.GUIDE)

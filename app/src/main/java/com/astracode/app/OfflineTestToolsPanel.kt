@@ -14,6 +14,7 @@ import kotlinx.coroutines.*
 internal fun Bench.offlineTestToolsPanel(access:ChatAccess){
     var discovered by remember{mutableStateOf<List<LocalTestTarget>>(emptyList())}
     var selected by remember{mutableStateOf<LocalTestTarget?>(null)}
+    var failedTest by remember{mutableStateOf<Pair<LocalTestTarget,String>?>(null)}
     var filter by remember{mutableStateOf("")}
     var coverage by remember{mutableStateOf<List<CoverageFile>>(emptyList())}
     var reportText by remember{mutableStateOf("")}
@@ -70,10 +71,18 @@ internal fun Bench.offlineTestToolsPanel(access:ChatAccess){
             require(ChatTool.TERMINAL in enabled())
             check(gate.review("Run selected local test?",target.path+"\n"+exact+"\nTest code executes locally and may modify files or interact with an authorized emulator.","Run"))
             require(readSources()==sources){"Saved sources changed during review"}
+            failedTest=null
             val result=command(exact,privateOutput=true)
+            if(!result.ok)failedTest=target to cleaned(result.text).take(1800)
             check(result.ok){"Test command failed; inspect local result."}
             "Selected command completed with successful exit: "+target.name+"\nFor exact test counts or coverage import the fresh local test report. Exit success alone does not prove every desired assertion ran.\n"+cleaned(result.text).take(1800)
         }
+    }
+    failedTest?.let{(target,output)->
+        Note("Actual selected test command failed: "+target.name)
+        SelectionContainer{Text(output)}
+        val link=AstraLink.Test(target.path)
+        TextButton({if(astraValidLink(link))access.jump?.invoke(link.path,link.line)},enabled=idle&&astraValidLink(link)&&access.jump!=null){Text("Open test source")}
     }
     SectionHeading("Coverage viewer")
     Note("Import a local LCOV or JaCoCo XML result. Shows measured reported executed/missed lines, not inferred coverage. Report freshness and source version are not independently certified.")

@@ -10,11 +10,11 @@ for package in com.astracode com.astracode.preview com.astracode.standalone; do
 done
 
 launch() {
-  local variant="$1" package="$2" start_log
+  local variant="$1" package="$2" apk="${3:-dist/AstraCode-$1.apk}" start_log
   start_log="$RUNNER_TEMP/start-$variant"
   echo "Installing $variant as $package"
   # Install the entire artifact before measuring launch, not just the initial APK pages.
-  adb install --no-incremental "dist/AstraCode-$variant.apk"
+  adb install --no-incremental "$apk"
   adb shell pm path "$package" | grep -q '^package:'
   if ! adb shell am start -W -n "$package/com.astracode.app.MainActivity" | tee "$start_log" ||
      ! grep -q '^Status: ok' "$start_log"; then
@@ -38,3 +38,9 @@ launch preview com.astracode.preview
 # Debug and release have the same ID but different certificates.
 adb uninstall com.astracode
 launch debug com.astracode
+# Test the exact owner-signed standard APK on the same disposable emulator after the debug check.
+if [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/main ]]; then
+  [[ -f owner-dist/AstraCode-release.apk ]]
+  adb uninstall com.astracode
+  launch owner-release com.astracode owner-dist/AstraCode-release.apk
+fi

@@ -89,7 +89,7 @@ internal fun applyAstraPortableExperience(bundle:AstraPortableExperience,context
         settings.save(x.workspace.copy(shareArchitectureMemory=settings.options.shareArchitectureMemory))
         settings.savePocketLowMode(x.lowMode)
         val botStore=BotExperienceStore(BotExperienceStore.preferences(context))
-        botStore.save(x.robot.copy(showNotices=botStore.read().showNotices))
+        botStore.save(x.robot.copy(showNotices=botStore.read().showNotices,swipeGestures=botStore.read().swipeGestures))
         x.editor?.let{EditorAppearancePrefs.save(context,it)}
         x.designs.forEach(designs::apply)
     }

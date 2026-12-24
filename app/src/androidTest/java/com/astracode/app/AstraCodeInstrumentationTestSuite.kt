@@ -79,6 +79,7 @@ import org.junit.runners.Suite
     OfflineServerReachabilityUiTest::class,
     ProjectTransferUiTest::class,
     HybridParallelQueueUiTest::class,
+    UniversalSearchAndroidTest::class,
     ProductionTaskUiTest::class,
     SandboxPluginEngineUiTest::class,
 )

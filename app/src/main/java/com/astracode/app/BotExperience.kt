@@ -5,8 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.view.SoundEffectConstants
+import androidx.compose.ui.geometry.Offset
+import kotlin.math.abs
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
@@ -40,7 +41,7 @@ internal data class BotExperiencePrefs(
     val randomIdle:Boolean=true, val followTheme:Boolean=false, val sound:Boolean=false,
     val haptic:Boolean=false, val adaptive:Boolean=true, val touchTracking:Boolean=true,
     val personality:BotPersonality=BotPersonality.Playful,
-    val showNotices:Boolean=true
+    val showNotices:Boolean=true, val swipeGestures:Boolean=true
 )
 
 internal class BotExperienceStore(private val prefs:SharedPreferences) {
@@ -51,14 +52,14 @@ internal class BotExperienceStore(private val prefs:SharedPreferences) {
         haptic=prefs.getBoolean("haptic",false), adaptive=prefs.getBoolean("adaptive",true),
         touchTracking=prefs.getBoolean("track",true),
         personality=BotPersonality.read(prefs.getString("personality",null)),
-        showNotices=prefs.getBoolean("notice-center",true)
+        showNotices=prefs.getBoolean("notice-center",true), swipeGestures=prefs.getBoolean("swipe",true)
     )
     fun save(x:BotExperiencePrefs) {
         prefs.edit().putBoolean("visible",x.visible).putBoolean("animate",x.animate)
             .putBoolean("sleep",x.sleep).putBoolean("random",x.randomIdle)
             .putBoolean("theme",x.followTheme).putBoolean("sound",x.sound)
             .putBoolean("haptic",x.haptic).putBoolean("adaptive",x.adaptive)
-            .putBoolean("track",x.touchTracking).putString("personality",x.personality.name).putBoolean("notice-center",x.showNotices).apply()
+            .putBoolean("track",x.touchTracking).putString("personality",x.personality.name).putBoolean("notice-center",x.showNotices).putBoolean("swipe",x.swipeGestures).apply()
     }
     companion object {
         fun preferences(context:Context):SharedPreferences =
@@ -122,22 +123,19 @@ internal fun botDeviceCondition(context:Context):BotDeviceCondition {
     return state
 }
 
-/** Sound and haptics are interaction-only and off by default. Never signal task success. */
+/** Only existing Android system interaction effects; no generated asset, network, or success cue. */
+internal fun botPlatformSound(settings:BotExperiencePrefs,doubleTap:Boolean):Int?=
+    if(!settings.visible||!settings.sound)null else if(doubleTap)SoundEffectConstants.NAVIGATION_DOWN else SoundEffectConstants.CLICK
+
 @Composable internal fun rememberBotInteractionFeedback(settings:BotExperiencePrefs):(Boolean)->Unit {
-    val view:View=LocalView.current
+    val view=LocalView.current
     val current by rememberUpdatedState(settings)
-    var tone by remember { mutableStateOf<ToneGenerator?>(null) }
-    DisposableEffect(Unit){onDispose{tone?.release()}}
-    LaunchedEffect(current.sound,current.visible) {
-        if(!current.sound || !current.visible) { tone?.release(); tone=null }
-    }
-    return remember(view) {
-        { doubleTap:Boolean ->
-            if(current.visible && current.haptic) view.performHapticFeedback(
-                if(doubleTap) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.VIRTUAL_KEY)
-            if(current.visible && current.sound) runCatching {
-                val generator=tone ?: ToneGenerator(AudioManager.STREAM_MUSIC,22).also{tone=it}
-                generator.startTone(if(doubleTap) ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_PROP_BEEP,90)
+    return remember(view){
+        { doubleTap:Boolean->
+            if(current.visible && current.haptic)view.performHapticFeedback(
+                if(doubleTap)HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.VIRTUAL_KEY)
+            botPlatformSound(current,doubleTap)?.let{effect->
+                if(view.isSoundEffectsEnabled)runCatching{view.playSoundEffect(effect)}
             }
             Unit
         }
@@ -163,7 +161,8 @@ internal fun botDeviceCondition(context:Context):BotDeviceCondition {
         option("Shuffle idle poses","bot-idle-shuffle",current.randomIdle){save(current.copy(randomIdle=it))}
         option("Use interface theme lighting","bot-theme-lighting",current.followTheme){save(current.copy(followTheme=it))}
         option("Follow touch with eyes","bot-eye-tracking",current.touchTracking){save(current.copy(touchTracking=it))}
-        option("Local robot interaction sounds","bot-local-sound",current.sound){save(current.copy(sound=it))}
+        option("Robot swipe reactions","bot-swipe-gestures",current.swipeGestures){save(current.copy(swipeGestures=it))}
+        option("Android interaction sounds (respects device sound settings)","bot-local-sound",current.sound){save(current.copy(sound=it))}
         option("Robot interaction haptics","bot-local-haptic",current.haptic){save(current.copy(haptic=it))}
         option("Robot local status & guides","bot-privacy-notices",current.showNotices){save(current.copy(showNotices=it))}
         option("Reduce animation on low battery, memory or heat","bot-adaptive-quality",current.adaptive){save(current.copy(adaptive=it))}
@@ -177,3 +176,27 @@ internal fun botDeviceCondition(context:Context):BotDeviceCondition {
     }
 }
 
+
+internal fun robotSwipePose(dx:Float,dy:Float,minDistance:Float,duration:Long):MascotPose? {
+    if(!dx.isFinite()||!dy.isFinite()||!minDistance.isFinite()||minDistance<=0||duration !in 40L..350L)return null
+    val x=abs(dx);val y=abs(dy)
+    return when{
+       x>=minDistance && x>y*1.4f -> if(dx>0)MascotPose.Wave else MascotPose.Curious
+       y>=minDistance && y>x*1.4f -> if(dy<0)MascotPose.Stretch else MascotPose.Sleepy
+       else->null
+    }
+}
+internal fun robotGazeVector(from:Offset?,to:Offset?):Offset?{
+    if(from==null||to==null)return null
+    val dx=to.x-from.x;val dy=to.y-from.y
+    if(!dx.isFinite()||!dy.isFinite())return null
+    val scale=maxOf(abs(dx),abs(dy))
+    if(scale<1f)return null
+    return Offset((dx/scale).coerceIn(-1f,1f),(dy/scale).coerceIn(-1f,1f))
+}
+internal val RobotGazeKey=androidx.compose.ui.semantics.SemanticsPropertyKey<String>("AstraBotGazeDirection")
+internal fun robotGazeDirection(v:Offset?):String=when{
+    v==null->"center"
+    abs(v.x)>abs(v.y)->if(v.x>0)"right" else "left"
+    else->if(v.y>0)"down" else "up"
+}

@@ -85,7 +85,7 @@ internal fun TerminalCompletionRow(terminal:EmbeddedTerminal,directory:String,co
 }
 
 @Composable
-internal fun TerminalBlocksPanel(book:TerminalRecordBook,busy:Boolean,openLink:((String,Int)->Unit)?){
+internal fun TerminalBlocksPanel(book:TerminalRecordBook,busy:Boolean,openLink:((String,Int)->Unit)?,openLocal:((String)->Unit)?=null){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var search by remember{mutableStateOf("")}
@@ -154,6 +154,7 @@ internal fun TerminalBlocksPanel(book:TerminalRecordBook,busy:Boolean,openLink:(
             if(block.recorded)Note("Recorded for optional output export")
             if(block.truncated)Note("Output truncated")
             SelectionContainer{Text(block.output,style=MaterialTheme.typography.bodySmall)}
+            if(openLocal!=null)astraTerminalLocalLinks(block.output).forEach{link->TextButton({openLocal(link.url)}){Text("Open local URL "+link.url)}}
             if(openLink!=null)safeTerminalLinks(block.output,block.relativeDirectory).forEach{link->
                 TextButton({openLink(link.path,link.line)}){Text("Open "+link.path+":"+link.line)}
             }

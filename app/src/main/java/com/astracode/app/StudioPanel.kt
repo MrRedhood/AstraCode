@@ -74,7 +74,7 @@ internal fun StudioPanel(
     assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
     target: CopyTarget?, onApplyCopy: (CopyChange) -> Boolean,
     diagnostics: List<BuildDiagnostic>, onProblem: (BuildDiagnostic) -> Unit,
-    onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onLocalBuild: (String) -> Unit, onDismiss: () -> Unit, openShell: () -> Unit,
+    onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onLocalBuild: (String) -> Unit, onDismiss: () -> Unit, openShell: () -> Unit,initialGitDiff:AstraLink.GitDiff?=null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -243,6 +243,7 @@ internal fun StudioPanel(
                             StudioPage.AGENTS -> {
                                 OutlinedButton({ page = StudioPage.AUTO },Modifier.fillMaxWidth()) { Text("Autonomous development") }
                                 Button(onOpenPlanner, Modifier.fillMaxWidth()) { Text("Plan a workspace change") }
+                                WorkspaceAgentDashboard(run)
                                 AgentPanel(workspaceId, preferences, shelf, access)
                                 WorkerSettings(preferences, assistant)
                                 AgentHistory(workspaceId)
@@ -261,7 +262,7 @@ internal fun StudioPanel(
                                     })
                                 }
                             }
-                            StudioPage.GIT -> SourceControl(storage, dirty)
+                            StudioPage.GIT -> SourceControl(storage, dirty, initialGitDiff)
                             else -> Unit
                         }
                     }

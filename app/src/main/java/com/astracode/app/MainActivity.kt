@@ -1559,6 +1559,11 @@ private fun FileManagementScreen(
     var pendingNavigation by remember(storage) { mutableStateOf<(() -> Unit)?>(null) }
     var showDiscardDialog by remember(storage) { mutableStateOf(false) }
     var statusMessage by remember(storage) { mutableStateOf<String?>(null) }
+    var showExperienceHub by remember(storage){mutableStateOf(false)}
+    var experienceInitialPage by remember(storage){mutableStateOf("Search")}
+    var astraSettingsCategory by remember(storage){mutableStateOf<String?>(null)}
+    var astraLocalPreview by remember(storage){mutableStateOf<String?>(null)}
+    var astraGitDiff by remember(storage){mutableStateOf<AstraLink.GitDiff?>(null)}
     var showWorkspaceManager by remember(storage) { mutableStateOf(false) }
     var showSavedDocuments by remember(storage) { mutableStateOf(false) }
     var recoveryOnly by remember(storage) { mutableStateOf(false) }
@@ -3885,7 +3890,9 @@ private fun FileManagementScreen(
         returnToChat = false
         studioPage = null
         showBuildPanel = false
-        pendingSourceJump = SourceJump(problem.path, problem.line, problem.column)
+        val link=AstraLink.Source(problem.path,problem.line,problem.column)
+        if(!astraValidLink(link)){notify("Unsupported source location");return}
+        pendingSourceJump = SourceJump(link.path,link.line,link.column)
     }
 
     LaunchedEffect(pendingSourceJump, storage) {
@@ -4373,7 +4380,7 @@ private fun FileManagementScreen(
         statusMessage = null
     }
 
-    val hasModalUi = homeOverlay != null || studioPage != null || showNewFileDialog || showNewFolderDialog || pendingDeletePath != null ||
+    val hasModalUi = showExperienceHub || astraLocalPreview!=null || homeOverlay != null || studioPage != null || showNewFileDialog || showNewFolderDialog || pendingDeletePath != null ||
         showWorkspaceTree || showEditorDrawer || showRecentFilesDialog || showGoToLineDialog ||
         contextMenuEntry != null || treeContextEntry != null || changePathEntry != null || operationEntry != null || syncEntry != null ||
         treeWorkspaceContextEntry != null || showCreateWorkspaceDialog || creatingProject || renameWorkspaceEntry != null ||
@@ -4578,6 +4585,8 @@ private fun FileManagementScreen(
     }
     fun navigate(target: Destination) {
         homeOverlay = null
+        if(target==Destination.SETTINGS)astraSettingsCategory=null
+        if(target==Destination.GIT)astraGitDiff=null
         when (target) {
             Destination.HOME, Destination.PROJECTS, Destination.SEARCH -> {
                 val screen = when (target) {
@@ -4603,6 +4612,38 @@ private fun FileManagementScreen(
             Destination.TERMINAL -> showTerminalPanel = true
             Destination.TREE -> showWorkspaceTree = true
             else -> homeOverlay = target
+        }
+    }
+    fun openAstraLink(link:AstraLink){
+        if(!astraValidLink(link)){notify("Unsupported navigation target");return}
+        if(link is AstraLink.CommandDraft && terminalBusy){notify("Finish the current terminal command first");return}
+        showExperienceHub=false
+        requestNavigation {
+            when(link){
+                is AstraLink.Source->{showAiChat=false;studioPage=null;showBuildPanel=false;pendingSourceJump=SourceJump(link.path,link.line,link.column)}
+                is AstraLink.Test->{studioPage=null;pendingSourceJump=SourceJump(link.path,link.line)}
+                is AstraLink.File->openWorkspaceEntry(link.path)
+                is AstraLink.Chat->{
+                    val expected=storage;val workspace=activeWorkspaceId
+                    scope.launch{
+                        val thread=withContext(Dispatchers.IO){aiConversationStore.getThread(link.id)}
+                        if(thread?.workspaceId==workspace&&expected===storage){
+                            aiPreferences.edit().putString("active_ai_thread_"+workspace,link.id).apply()
+                            chatDrafts.select(link.id);showAiChat=true
+                        }else notify("Conversation is unavailable in this workspace")
+                    }
+                }
+                is AstraLink.CommandDraft->{terminalCommand=link.command;terminalSource=null;interactiveTerminal=false;showTerminalPanel=true}
+                is AstraLink.Setting->{astraSettingsCategory=link.category;homeOverlay=Destination.SETTINGS}
+                is AstraLink.Documentation->{experienceInitialPage="Documentation";showExperienceHub=true}
+                is AstraLink.GitDiff->{astraGitDiff=link;studioPage=StudioPage.GIT}
+                is AstraLink.AgentTimeline->{if(link.workspaceHash==liveWorkspaceId(activeWorkspaceId))studioPage=StudioPage.AGENTS else showWorkspaceManager=true}
+                is AstraLink.LocalUrl->astraLocalPreview=astraLocalEndpoint(link.url)?.toASCIIString()
+                AstraLink.BuildOutput->{studioPage=null;showBuildPanel=true}
+                AstraLink.Terminal->showTerminalPanel=true
+                AstraLink.Development->studioPage=StudioPage.AUTO
+                AstraLink.WorkspaceManager->showWorkspaceManager=true
+            }
         }
     }
     val homeThread = aiPreferences.getString("active_ai_thread_" + activeWorkspaceId, null)
@@ -5195,7 +5236,7 @@ private fun FileManagementScreen(
 
         fun currentChatAccess() = ChatAccess(
             shelf = shelf,
-            jump = { path,line -> studioPage = null; showAiChat = false; activeMainScreen = Screen.Editor; pendingSourceJump = SourceJump(path,line) },
+            jump = { path,line -> openAstraLink(AstraLink.Source(path,line)) },
             checkpoint = development::saveAutomaticCheckpoint,
             pairedCheckpoints = if (storage is FileManagementSystem) development.pairedChatCheckpoints else null,
             agentLedger = development.agentLedger,
@@ -5307,8 +5348,10 @@ private fun FileManagementScreen(
                     showBuildPanel = true
                 },
                 openShell = { studioPage = null; interactiveTerminal = true; showTerminalPanel = true },
+                initialGitDiff=astraGitDiff,
                 onDismiss = {
                     studioPage = null
+                    astraGitDiff=null
                     if (returnToChat) showAiChat = true
                     returnToChat = false
                 },
@@ -5419,12 +5462,12 @@ private fun FileManagementScreen(
             Destination.MORE -> MainMenu(displayName, workspaceDisplayName, activeMainScreen, ::navigate,
                 { homeOverlay = null; showWorkspaceManager = true },
                 { homeOverlay = null; drawerSelectedSection = DrawerSection.Commands; showEditorDrawer = true },
-                { homeOverlay = null })
+                { homeOverlay = null },experience={homeOverlay=null;experienceInitialPage="Search";showExperienceHub=true})
             Destination.SETTINGS -> StudioSettings(displayName, { displayName = it; aiPreferences.edit().putString("display_name", it).apply() },
                 autoSave, { autoSave = it; aiPreferences.edit().putBoolean("editor_auto_save", it).apply() },
                 homeRoute, workspaceDisplayName, ::navigate, { homeOverlay = null; showWorkspaceManager = true },
                 { homeOverlay = null; recoveryOnly = true; showWorkspaceSafety = true }, { homeOverlay = null },
-                workspaceSettings = workspaceSettings, openDesigner = { showUiDesigner = true }, designStore = designStore)
+                workspaceSettings = workspaceSettings, openDesigner = { showUiDesigner = true }, designStore = designStore,initialCategory=astraSettingsCategory)
             Destination.MODELS -> ChatModels(homeRoute, aiPreferences, workspaceAiAssistant, false,
                 { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null; if (chosen.web != null) showAiChat = true }, { homeOverlay = null })
             Destination.SKILLS -> ProjectSkillPicker(shelf) { homeOverlay = null }
@@ -5443,6 +5486,18 @@ private fun FileManagementScreen(
             }
             else -> Unit
         }
+        if(showExperienceHub){
+            val activeRows=buildList {
+                if(buildBusy)add(GlobalLocalActivity("Local build","Running",AstraLink.BuildOutput))
+                if(terminalBusy)add(GlobalLocalActivity("Quick Run terminal","Running",AstraLink.Terminal))
+                embeddedTerminal.workspaceSessions.sessions.filter{it.terminal.session?.isRunning==true&&!it.terminal.ended}.forEach{add(GlobalLocalActivity(it.label,"PTY running",AstraLink.Terminal))}
+                if(development.active||development.pending||development.gate.pending!=null)add(GlobalLocalActivity("Development",development.status.take(120),AstraLink.Development))
+                if(aiBusy)add(GlobalLocalActivity("AI workspace operation","Running",AstraLink.AgentTimeline(liveWorkspaceId(activeWorkspaceId))))
+                if(bulkActionInProgress)add(GlobalLocalActivity("File operation","Running",AstraLink.WorkspaceManager))
+            }
+            AstraExperienceHub(storage,activeWorkspaceId,aiConversationStore,development.records,activeRows,!com.astracode.connectors.AstraOfflineNetwork.enabled,::openAstraLink,{showExperienceHub=false},experienceInitialPage)
+        }
+        astraLocalPreview?.let{url->AstraLocalEndpointPreview(url){astraLocalPreview=null}}
         if (showUiDesigner) AstraUiDesigner(designStore) { showUiDesigner = false }
         if (showEditorDrawer) {
             AstraEditorDrawer(
@@ -7146,7 +7201,7 @@ private fun FileManagementScreen(
                 terminalOutput, { terminalOutput = "";terminalBotReceipt=null;terminalBlocks.clear() }, terminalBusy, terminalSource != null,
                 ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
                 design = designStore[DesignScreen.Terminal], options = uiOptions,botReceipt=terminalBotReceipt,
-                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && isAiWorkspaceTextFile(path) && !isSigningMaterial(path) && runCatching{ WorkspaceSafety.validatePath(path)==path }.getOrDefault(false)){closeTerminal();pendingSourceJump=SourceJump(path,line)}}) }
+                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}}) }
         }
 
     }

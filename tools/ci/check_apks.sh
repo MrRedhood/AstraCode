@@ -39,7 +39,7 @@ grep -F "application-label:'AstraCode Preview'" "$RUNNER_TEMP/preview.txt"
 grep -F "application-label:'AstraCode Standalone'" "$RUNNER_TEMP/standalone.txt"
 {
   echo '### Android downloads'
-  echo 'Debug and preview can be installed directly. Sign the unsigned release offline using the owner keystore.'
+  echo 'Debug and preview can be installed directly. Main push additionally signs and verifies owner release artifacts with the existing private signing key.'
   echo 'Test copies of release and standalone stay on the runner.'
   echo '#### SHA-256'
   echo '```'

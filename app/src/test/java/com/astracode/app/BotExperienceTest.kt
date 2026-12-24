@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BotExperienceTest {
+    @Test fun platformSoundsRequireExplicitVisibleOptIn(){
+        val defaults=BotExperiencePrefs()
+        assertNull(botPlatformSound(defaults,false))
+        assertNull(botPlatformSound(defaults.copy(sound=true,visible=false),true))
+        assertEquals(android.view.SoundEffectConstants.CLICK,botPlatformSound(defaults.copy(sound=true),false))
+        assertEquals(android.view.SoundEffectConstants.NAVIGATION_DOWN,botPlatformSound(defaults.copy(sound=true),true))
+    }
     @Test fun noAnimationWhenUserOrSystemDisablesIt() {
         val normal=BotExperiencePrefs()
         assertTrue(botMotionAllowed(normal,BotDeviceCondition(),true))

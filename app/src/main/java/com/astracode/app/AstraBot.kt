@@ -156,6 +156,7 @@ internal fun AstraBot(
     idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
     accessory: RobotAccessory = RobotAccessory.None,
     taskProgress: RobotProgress? = null,
+    externalGaze: Offset?=null,
 ) {
     val experience=rememberBotExperience()
     if(!experience.visible)return
@@ -199,21 +200,42 @@ internal fun AstraBot(
             }
         }
     }
-    val chosen=pose ?: if(idle && face==Expression.Blink) {if(idlePose==MascotPose.Blink)idleEnvironmentPose(device)?:idlePose else idlePose} else mascotPoseFor(face)
+    var gesturePose by remember{mutableStateOf<MascotPose?>(null)}
+    var gestureStamp by remember{mutableIntStateOf(0)}
+    LaunchedEffect(gestureStamp){if(gesturePose!=null){kotlinx.coroutines.delay(1200);gesturePose=null}}
+    val activeGaze=if(experience.touchTracking)look ?: externalGaze else null
+    val chosen=pose ?: if(idle && face==Expression.Blink) {gesturePose ?: if(idlePose==MascotPose.Blink)idleEnvironmentPose(device)?:idlePose else idlePose} else mascotPoseFor(face)
     val renderFace=pose?.let(::mascotFaceForPose) ?: (if(chosen==MascotPose.Ready)Expression.Waving else face)
     val time=clock(active && motionEnabled,experience.personality.animationPeriod)
-    val trackedModifier=modifier.pointerInput(experience.touchTracking,idle) {
+    val trackedModifier=modifier.pointerInput(experience.touchTracking,experience.swipeGestures,idle) {
     awaitPointerEventScope {
         var wasPressed=false
-        while(true) {
+        var start:Offset?=null
+        var startTime=0L
+        var last:Offset?=null
+        val minimum=maxOf(12.dp.toPx(), minOf(size.width,size.height)*.27f)
+        while(true){
             val event=awaitPointerEvent(PointerEventPass.Initial)
             val touch=event.changes.firstOrNull{it.pressed}
             val pressed=touch!=null
-            if(idle && pressed!=wasPressed)touchEpoch++
+            if(pressed&&!wasPressed){start=touch?.position;last=start;startTime=touch?.uptimeMillis?:0L}
+            if(pressed)last=touch?.position
+            if(event.changes.count{it.pressed}>1)start=null
+            if(!pressed&&wasPressed){
+                val initial=start;val end=event.changes.firstOrNull()?.position ?:last
+                if(idle&&experience.swipeGestures&&initial!=null&&end!=null){
+                    val duration=(event.changes.firstOrNull()?.uptimeMillis?:startTime)-startTime
+                    robotSwipePose(end.x-initial.x,end.y-initial.y,minimum,duration)?.let{
+                        gesturePose=it;gestureStamp++
+                    }
+                }
+                start=null;last=null
+            }
+            if(idle&&pressed!=wasPressed)touchEpoch++
             wasPressed=pressed
             look=if(experience.touchTracking)touch?.let{
-                Offset((it.position.x/size.width.coerceAtLeast(1)*2-1).coerceIn(-1f,1f),
-                    (it.position.y/size.height.coerceAtLeast(1)*2-1).coerceIn(-1f,1f))
+               Offset((it.position.x/size.width.coerceAtLeast(1)*2-1).coerceIn(-1f,1f),
+                   (it.position.y/size.height.coerceAtLeast(1)*2-1).coerceIn(-1f,1f))
             }else null
         }
     }
@@ -221,6 +243,7 @@ internal fun AstraBot(
 
     Canvas(trackedModifier.semantics {
         this[RobotVisualPoseKey]=chosen.name
+        this[RobotGazeKey]=robotGazeDirection(activeGaze)
         if(announce) contentDescription="AstraBot, ${face.name}" + (if(chosen in setOf(MascotPose.Overheated,MascotPose.LowBattery,MascotPose.Offline))"; "+chosen.label else "") + (taskProgress?.let{"; ${it.completed} of ${it.total} proposals validated"} ?: "")
     }) {
         val f = time.value
@@ -338,13 +361,13 @@ internal fun AstraBot(
                         }
                     }
                     for (sign in listOf(-1,1)) {
-                        val x=50f+sign*14+dx+(if(experience.touchTracking)look?.x?.times(4f) ?:0f else 0f)
+                        val x=50f+sign*14+dx+(if(experience.touchTracking)activeGaze?.x?.times(4f) ?:0f else 0f)
                         val y=when(renderFace) {
                             Expression.Thinking -> 40f
                             Expression.Reading -> 47f
                             Expression.Confused -> 44f+sign*3
                             else -> 44f
-                        }+(if(experience.touchTracking)look?.y?.times(3f) ?:0f else 0f)
+                        }+(if(experience.touchTracking)activeGaze?.y?.times(3f) ?:0f else 0f)
                         val h=blink*(if (renderFace==Expression.Confused) 12f-sign*5 else 15f)
                         when (chosen) {
                             MascotPose.HeartEyes -> heart(x, y, 7f, rose)

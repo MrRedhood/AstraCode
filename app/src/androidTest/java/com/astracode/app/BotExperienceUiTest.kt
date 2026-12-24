@@ -108,4 +108,36 @@ class BotExperienceUiTest {
             bot.save(prior)
         }
     }
+    @Test fun localSwipeAndGazeReflectOnlyIdleAndRealTarget(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val bot=BotExperienceStore(BotExperienceStore.preferences(context));val prior=bot.read()
+        var face by mutableStateOf(Expression.Blink)
+        try{
+            bot.save(prior.copy(visible=true,animate=false,swipeGestures=true,touchTracking=true,sound=false,haptic=false))
+            compose.mainClock.autoAdvance=false
+            compose.setContent{
+                AstraCodeTheme{
+                    AstraBot(face,Modifier.size(96.dp).testTag("gesture-robot"),idle=true,
+                        idleSequence=emptyList(),externalGaze=androidx.compose.ui.geometry.Offset(-1f,0f))
+                }
+            }
+            compose.mainClock.advanceTimeBy(200)
+            val node=compose.onNodeWithTag("gesture-robot")
+            node.assert(SemanticsMatcher.expectValue(RobotGazeKey,"left"))
+            node.performTouchInput{swipeRight(durationMillis=150)}
+            compose.mainClock.advanceTimeBy(100)
+            node.assert(SemanticsMatcher.expectValue(RobotVisualPoseKey,MascotPose.Wave.name))
+            compose.runOnIdle{face=Expression.Building}
+            compose.mainClock.advanceTimeBy(100)
+            node.performTouchInput{swipeRight(durationMillis=150)}
+            compose.mainClock.advanceTimeBy(100)
+            node.assert(SemanticsMatcher.expectValue(RobotVisualPoseKey,mascotPoseFor(Expression.Building).name))
+            for(resource in listOf(R.raw.astrabot_tap,R.raw.astrabot_double_tap)){
+                val bytes=context.resources.openRawResource(resource).use{it.readBytes()}
+                assertEquals("RIFF",String(bytes.copyOfRange(0,4),Charsets.US_ASCII))
+                assertEquals("WAVE",String(bytes.copyOfRange(8,12),Charsets.US_ASCII))
+                assertTrue(bytes.size in 3000..5500)
+            }
+        }finally{compose.mainClock.autoAdvance=true;bot.save(prior)}
+    }
 }
