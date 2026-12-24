@@ -74,7 +74,7 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
     }
     SectionHeading("Android SDK 36 downloads & cache")
     Note("Acquire the two known Google SDK 36 archives with pinned SHA-256 verification. An explicit Android SDK license approval is required. Downloaded files stay in private cache; restoring them is separately reviewed. Host Linux native executables may not run on Android: compatible native tools/JDK are checked separately.")
-    LaunchedEffect(app){ToolTransfers.initialize(app)}
+    LaunchedEffect(context){ToolTransfers.initialize(context)}
     ManagedToolTransferPanel()
     var download by remember{mutableStateOf<PocketSdkComponent?>(null)}
     pocketSdkComponents.forEach{component->
@@ -90,7 +90,7 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
                 Note("Downloads only "+component.archiveName+" from dl.google.com. It may require substantial storage and bandwidth. Resume requires a matching strong HTTP validator and range; a changed resource restarts. A pinned checksum must match before the archive is available to restore.")
                 TextButton({ runCatching { context.openBrowser("https://developer.android.com/studio#downloads") } }){Text("Review Android SDK license")}
                 Note("Confirm only if you accept the applicable Android SDK license.")
-            }},confirmButton={TextButton({download=null;ToolTransfers.start(app,ToolTransferSpec.sdk(component))}){Text("Accept and download")}},
+            }},confirmButton={TextButton({download=null;ToolTransfers.start(context,ToolTransferSpec.sdk(component))}){Text("Accept and download")}},
             dismissButton={TextButton({download=null}){Text("Cancel")}})
     }
     task("Inspect cached SDK 36 components"){
