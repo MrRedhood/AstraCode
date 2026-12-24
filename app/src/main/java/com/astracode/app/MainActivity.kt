@@ -2510,7 +2510,7 @@ private fun FileManagementScreen(
                 val beforeSource=eligibleManualBuildSource(requestedStorage)
                 if(token.isCancelled)throw CancellationException("Build cancelled")
                 try{
-                    manualReceipt=withContext(Dispatchers.IO){journal.begin(tasks,beforeSource)}
+                    journal.beginRetaining(tasks,beforeSource){manualReceipt=it}
                     if(storage===requestedStorage)manualBuildHistoryRevision++
                 }catch(cancelled:CancellationException){throw cancelled}
                 catch(_:Exception){journalUnavailable=true}

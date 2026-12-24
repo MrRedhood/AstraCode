@@ -74,4 +74,23 @@ fun run() {
         assertTrue(runCatching{problemVerificationCommand(source,context-"gradle/wrapper/gradle-wrapper.properties")}.isFailure)
         assertTrue(runCatching{problemVerificationCommand("config.json",mapOf("config.json" to "{}"))}.isFailure)
     }
+    @Test fun actualSavedSourceInspectionRejectsBomMalformedAndOverLimitBytes(){
+        val root=java.nio.file.Files.createTempDirectory("bounded-problems")
+        try{
+            com.astracode.filesystem.FileManagementSystem(root).use{storage->
+                storage.writeBytes("good.json","{\"x\":1}".toByteArray())
+                storage.writeBytes("bom.json",byteArrayOf(0xef.toByte(),0xbb.toByte(),0xbf.toByte())+"{}".toByteArray())
+                storage.writeBytes("bad.json",byteArrayOf(0xff.toByte(),0x01))
+                storage.writeBytes("too-big.json",ByteArray(524289){' '.code.toByte()})
+                assertEquals("{\"x\":1}",currentProblemSource(storage,"good.json"))
+                assertNull(currentProblemSource(storage,"bom.json"))
+                assertNull(currentProblemSource(storage,"bad.json"))
+                assertNull(currentProblemSource(storage,"too-big.json"))
+                val result=kotlinx.coroutines.runBlocking{scanWorkspaceProblems(storage,"")}
+                assertEquals(listOf("good.json"),result.files.map{it.path})
+                assertEquals(3,result.skipped)
+                assertFalse(result.complete)
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
 }

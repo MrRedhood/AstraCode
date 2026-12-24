@@ -87,6 +87,11 @@ internal class ManualBuildJournal(private val records:ProjectRecords){
         try{records.save(SLOT,(listOf(receipt)+rows()).take(24).associate{it.id to it.encode()});receipt}
         catch(e:Exception){live-=receipt.id;throw e}
     }
+    /** Publish the durable receipt to its owner before the cancellable IO
+     * dispatcher returns, so cancellation cannot strand a live Running entry. */
+    suspend fun beginRetaining(tasks:List<String>,source:String?,retain:(ManualBuildReceipt)->Unit){
+        withContext(Dispatchers.IO){retain(begin(tasks,source))}
+    }
     fun finish(receipt:ManualBuildReceipt,phase:ManualBuildPhase,elapsed:Long,exit:Int?,diagnostics:Int,after:String?,artifacts:List<ManualArtifactEvidence>)=synchronized(lock){
         try{
             require(phase!=ManualBuildPhase.STARTED)

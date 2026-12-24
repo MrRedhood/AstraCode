@@ -242,7 +242,16 @@ class FileManagementSystem(
         return TextFileWriteResult(normalizedPath, bytes.size.toLong(), persistedText, replacedCount)
     }
 
-    override fun readBytes(relativePath: String): ByteArray {
+    override fun readBytes(relativePath: String): ByteArray = readBytesBounded(relativePath, options.maxFileBytes)
+
+    /**
+     * A narrower caller-owned byte limit, enforced against fresh file metadata
+     * before allocation and during reading. Keeps the same workspace path,
+     * no-follow and before/after fingerprint checks as ordinary binary reads.
+     */
+    fun readBytesBounded(relativePath: String, maxBytes: Long, checkActive: () -> Unit = {}): ByteArray {
+        require(maxBytes >= 0)
+        checkActive()
         ensureOpen()
         val path = normalizeRelative(relativePath)
         val target = resolve(path)
@@ -251,8 +260,9 @@ class FileManagementSystem(
         }
         checkContainedAndNoSymlinks(target)
 
-        val maximumArrayBytes = minOf(options.maxFileBytes, Int.MAX_VALUE.toLong())
+        val maximumArrayBytes = minOf(options.maxFileBytes, maxBytes, Int.MAX_VALUE.toLong())
         repeat(options.concurrentReadRetries + 1) { attempt ->
+            checkActive()
             val before = fingerprint(target)
             if (before.size > maximumArrayBytes) {
                 throw FileTooLargeException(path, before.size, maximumArrayBytes)
@@ -261,11 +271,12 @@ class FileManagementSystem(
             // ByteArray is Int-indexed, so reject sizes that cannot be represented.
             val expectedSize = before.size
             val bytes = ByteArray(expectedSize.toInt())
-            val window = ByteArray(options.defaultReadBufferSize)
+            val window = ByteArray(minOf(options.defaultReadBufferSize, maximumArrayBytes.coerceAtLeast(1L).toInt()))
             var bytesRead = 0L
             var exceededInitialSize = false
             Files.newInputStream(target, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
                 while (true) {
+                    checkActive()
                     val count = input.read(window)
                     if (count < 0) break
                     if (count == 0) continue
@@ -282,6 +293,7 @@ class FileManagementSystem(
                 }
             }
 
+            checkActive()
             val after = fingerprint(target)
             if (!exceededInitialSize && before == after && bytesRead == after.size) {
                 return bytes
@@ -488,6 +500,7 @@ class FileManagementSystem(
     private fun fingerprint(path: Path): Fingerprint {
         checkContainedAndNoSymlinks(path)
         val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if(!attrs.isRegularFile)throw IOException("Not a regular file")
         return Fingerprint(attrs.size(), attrs.lastModifiedTime(), attrs.fileKey()?.toString())
     }
 

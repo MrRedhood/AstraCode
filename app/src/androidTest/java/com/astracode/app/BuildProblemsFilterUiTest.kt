@@ -27,7 +27,7 @@ class BuildProblemsFilterUiTest {
         compose.onNodeWithTag("build-problems-filter-ERROR").performScrollTo().performClick()
         compose.onNodeWithTag("build-problems-search").performTextInput("Main")
         compose.onNodeWithTag("build-problems-count").assertTextContains("1 matching / 4 parsed")
-        compose.onNodeWithTag("build-filtered-problem-src/Main.kt:7:3",useUnmergedTree=true).performClick()
+        compose.onNodeWithTag("build-filtered-problem-src/Main.kt:7:3").assertHasClickAction().performClick()
         compose.runOnIdle{assertEquals("src/Main.kt:7:3",chosen)}
         assertFalse(copyableBuildProblemSummary(issues).contains("raw-source"))
     }

@@ -67,11 +67,8 @@ internal fun Bench.testEvidencePanel(access:ChatAccess){
         if(uri!=null&&!importBusy)scope.launch{
             importBusy=true;importMessage=""
             try{
-                val report=withContext(Dispatchers.IO){
-                    val bytes=requireNotNull(context.contentResolver.openInputStream(uri)).use{readTestEvidenceStream(it)}
-                    parseLocalTestReport(bytes)
-                }
-                accept(report,null);rerun=null;importMessage="Opened local JUnit XML from your document picker."
+                val report=readPickedTestReport(uri){requireNotNull(context.contentResolver.openInputStream(uri))}
+                accept(report,null);rerun=null;importMessage="Opened selected JUnit XML from your document picker."
             }catch(e:CancellationException){throw e}catch(e:Exception){importMessage=cleaned(e.message.orEmpty()).take(200).ifBlank{"Report could not be imported"}}
             finally{importBusy=false}
         }
@@ -103,6 +100,7 @@ internal fun Bench.testEvidencePanel(access:ChatAccess){
             accept(report,path);rerun=null
             "Parsed "+report.cases.size+" actual testcase entries. Digest "+report.digest.take(12)
         }
+        if(com.astracode.connectors.AstraOfflineNetwork.enabled)Note("AstraOffline: choose a built-in Android local document provider. Third-party or cloud documents are blocked.")
         button("Choose XML document",!importBusy){picker.launch(arrayOf("application/xml","text/xml","*/*"))}
         if(importBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(importMessage.isNotBlank())Note(importMessage)

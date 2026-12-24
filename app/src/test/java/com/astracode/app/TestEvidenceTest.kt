@@ -90,4 +90,16 @@ class TestEvidenceTest {
         assertFalse(serialized.contains("PrivateClass"));assertFalse(serialized.contains("private-suite"));assertFalse(serialized.contains("private failure message"))
         assertEquals(history,decodeTestEvidenceHistory(encoded))
     }
+    @Test fun actualProjectReportLoadsWithinBoundAndRejectsOversize(){
+        val root=java.nio.file.Files.createTempDirectory("bounded-test-report")
+        try{
+            com.astracode.filesystem.FileManagementSystem(root).use{storage->
+                val xml="<testsuite><testcase name='fixture'/></testsuite>"
+                storage.writeBytes("test-results/report.xml",xml.toByteArray())
+                assertEquals(1,loadLocalTestReport(storage,"test-results/report.xml").cases.size)
+                storage.writeBytes("test-results/report.xml",ByteArray(TEST_EVIDENCE_BYTES+1))
+                assertTrue(runCatching{loadLocalTestReport(storage,"test-results/report.xml")}.isFailure)
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
 }

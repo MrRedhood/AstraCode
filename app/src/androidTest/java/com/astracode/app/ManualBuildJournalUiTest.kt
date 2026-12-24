@@ -14,6 +14,7 @@ import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.coroutines.launch
 
 class ManualBuildJournalUiTest {
     @get:Rule val compose=createComposeRule()
@@ -40,4 +41,42 @@ class ManualBuildJournalUiTest {
             assertEquals(ManualBuildPhase.SUCCEEDED,fresh.read().single().phase)
         }finally{records.save("manual-gradle-receipts",emptyMap())}
     }
+
+    @Test fun cancellationAfterDurableBeginDoesNotStrandRunningReceipt()=kotlinx.coroutines.runBlocking{
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val records=ProjectRecords(context,UUID.randomUUID().toString())
+        val history=ManualBuildJournal(records)
+        val retained=java.util.concurrent.atomic.AtomicReference<ManualBuildReceipt?>()
+        val entered=kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release=java.util.concurrent.CountDownLatch(1)
+        val owner=launch{
+            try{
+                history.beginRetaining(listOf("assembleDebug"),null){receipt->
+                    retained.set(receipt)
+                    entered.complete(Unit)
+                    check(release.await(10,java.util.concurrent.TimeUnit.SECONDS))
+                }
+            }finally{
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable+kotlinx.coroutines.Dispatchers.IO){
+                    retained.get()?.let{receipt->history.finish(receipt,ManualBuildPhase.CANCELLED,0,null,0,null,emptyList())}
+                }
+            }
+        }
+        try{
+            kotlinx.coroutines.withTimeout(10_000){entered.await()}
+            owner.cancel()
+            release.countDown()
+            owner.join()
+            val row=history.read().single()
+            assertEquals(ManualBuildPhase.CANCELLED,row.phase)
+            history.remove(row.id)
+            assertTrue(history.read().isEmpty())
+        }finally{
+            release.countDown()
+            owner.cancel()
+            owner.join()
+            records.save("manual-gradle-receipts",emptyMap())
+        }
+    }
+
 }

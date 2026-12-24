@@ -25,6 +25,36 @@ class DesktopQualityUiTest{
     @get:Rule val compose=createComposeRule()
     private val context get()=ApplicationProvider.getApplicationContext<Context>()
 
+    @Test fun reportPickerEnforcesOfflineAuthorityAndReleasesOnlineLease(){
+        val network=com.astracode.connectors.AstraOfflineNetwork
+        val previous=network.enabled
+        val local=android.net.Uri.parse("content://com.android.externalstorage.documents/document/fixture.xml")
+        val unknown=android.net.Uri.parse("content://example.remote.files/document/fixture.xml")
+        val bytes="<testsuite><testcase name='fixture'/></testsuite>".toByteArray()
+        try{
+            network.setOffline(context,true)
+            kotlinx.coroutines.runBlocking{
+                var opened=false
+                val denied=runCatching{readPickedTestReport(unknown){opened=true;bytes.inputStream()}}.exceptionOrNull()
+                assertTrue(denied is com.astracode.connectors.AstraOfflineException);assertFalse(opened)
+                val parsed=readPickedTestReport(local){opened=true;bytes.inputStream()}
+                assertTrue(opened);assertEquals(1,parsed.cases.size)
+            }
+            network.setOffline(context,false)
+            val before=network.activeExternalCount
+            kotlinx.coroutines.runBlocking{
+                val parsed=readPickedTestReport(unknown){
+                    assertEquals(before+1,network.activeExternalCount)
+                    bytes.inputStream() // fixture only: no cloud/network provider contacted
+                }
+                assertEquals(1,parsed.cases.size)
+                assertEquals(before,network.activeExternalCount)
+                assertTrue(runCatching{readPickedTestReport(unknown){error("Fixture read failed")}}.isFailure)
+                assertEquals(before,network.activeExternalCount)
+            }
+        }finally{network.setOffline(context,previous)}
+    }
+
     @Test fun actualJUnitEvidenceSourceNavigationAndPrivateComparison(){
         val root=Files.createTempDirectory(context.cacheDir.toPath(),"junit-evidence").toFile()
         val prefs=context.getSharedPreferences("junit-evidence-fixture",Context.MODE_PRIVATE)

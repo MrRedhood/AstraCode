@@ -14,6 +14,11 @@ Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five Git
 
 ### Additional overnight desktop-class candidate workflows
 
+- Repair API26 regression: separate source navigation and suggested-check touch targets in Build Problems; virtualized filtered list retains exact source link and tests scroll to correct dialog target.
+- Harden manual build receipt cancellation: retain durable receipt before the cancellable IO return; actual cancellation fixture ensures no stranded running receipt.
+- Local quality evidence applies strict bounded no-follow source/report reads and fail-closed offline picker provider/lease checks. Existing source/report limits remain enforced during actual reads rather than after allocation.
+
+
 - Integration repair: Wave A APK builds exposed JVM method-size overflow in the already large FileManagementScreen compositor. Workspace-management, explorer context, file-operation, and build/safety dialogs are isolated as composable lambdas with the same ordering and callbacks; native refresh helper moved to common local scope. All five gates must pass again; no regression checks removed.
 
 

@@ -225,6 +225,48 @@ class FileManagementSystemTest {
     }
 
     @Test
+    fun `bounded bytes reject growth after metadata and preserve ordinary reads`() {
+        val workspace=temporaryDirectory.resolve("bounded-inspection")
+        FileManagementSystem(workspace).use{storage->
+            storage.writeBytes("report.xml",byteArrayOf(1,2,3,4))
+            assertContentEquals(byteArrayOf(1,2,3,4),storage.readBytesBounded("report.xml",4))
+            assertFailsWith<FileTooLargeException>{storage.readBytesBounded("report.xml",3)}
+            var checks=0
+            assertFailsWith<FileTooLargeException>{
+                storage.readBytesBounded("report.xml",4){
+                    // Third callback runs inside the opened stream after the original
+                    // size check/array allocation. A concurrent append must fail.
+                    if(++checks==3)Files.write(workspace.resolve("report.xml"),byteArrayOf(5),java.nio.file.StandardOpenOption.APPEND)
+                }
+            }
+            assertContentEquals(byteArrayOf(1,2,3,4,5),storage.readBytes("report.xml"))
+            assertFailsWith<java.util.concurrent.CancellationException>{
+                storage.readBytesBounded("report.xml",5){throw java.util.concurrent.CancellationException("Stopped")}
+            }
+            storage.writeBytes("empty.txt",byteArrayOf())
+            assertContentEquals(byteArrayOf(),storage.readBytesBounded("empty.txt",0))
+            assertFailsWith<IllegalArgumentException>{storage.readBytesBounded("empty.txt",-1)}
+        }
+    }
+
+    @Test
+    fun `bounded byte read never follows final or parent symlinks`() {
+        val workspace=temporaryDirectory.resolve("bounded-safe")
+        val outside=temporaryDirectory.resolve("outside-bounded")
+        Files.createDirectories(workspace);Files.createDirectories(outside)
+        val secret=Files.writeString(outside.resolve("secret.txt"),"fixture")
+        try{
+            Files.createSymbolicLink(workspace.resolve("escape.txt"),secret)
+            Files.createSymbolicLink(workspace.resolve("escape-dir"),outside)
+        }catch(_:UnsupportedOperationException){assumeTrue(false,"Symbolic links unavailable")}
+        catch(_:IOException){assumeTrue(false,"Symbolic link permission unavailable")}
+        FileManagementSystem(workspace).use{storage->
+            assertFailsWith<SecurityException>{storage.readBytesBounded("escape.txt",100)}
+            assertFailsWith<SecurityException>{storage.readBytesBounded("escape-dir/secret.txt",100)}
+        }
+    }
+
+    @Test
     fun `move respects the replaceExisting setting`() {
         FileManagementSystem(temporaryDirectory.resolve("workspace")).use { fileSystem ->
             fileSystem.writeText("source.txt", "source")

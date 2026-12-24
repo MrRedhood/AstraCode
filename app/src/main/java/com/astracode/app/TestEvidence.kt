@@ -1,5 +1,6 @@
 package com.astracode.app
 
+import android.net.Uri
 import com.astracode.app.storage.WorkspaceSafety
 import com.astracode.filesystem.FileManagementSystem
 import com.astracode.filesystem.WorkspaceStorage
@@ -164,6 +165,16 @@ internal suspend fun readTestEvidenceStream(input:InputStream):ByteArray{
     }
     return out.toByteArray()
 }
+/** The picker may return third-party cloud authorities. Keep its actual read
+ * under the shared offline gate; only known built-in local document providers
+ * can be read in AstraZero. The callback is injectable for local test fixtures. */
+internal suspend fun readPickedTestReport(uri:Uri,open:()->InputStream):LocalTestReport=
+    guardedDevelopmentArchiveRead(uri){
+        withContext(Dispatchers.IO){
+            val bytes=open().use{readTestEvidenceStream(it)}
+            parseLocalTestReport(bytes)
+        }
+    }
 internal fun testEvidenceFilePath(path:String):String{
     val safe=WorkspaceSafety.validatePath(path)
     require(safe.length<=500&&safe.endsWith(".xml",true)&&safe==cleaned(safe)&&
@@ -174,7 +185,7 @@ internal fun loadLocalTestReport(storage:WorkspaceStorage,path:String):LocalTest
     require(storage is FileManagementSystem){"Use a private project"}
     val file=testEvidenceFilePath(path)
     require((findWorkspaceEntry(storage,file)?.sizeBytes?:-1L) in 1L..TEST_EVIDENCE_BYTES.toLong()){"Report missing or too large"}
-    return parseLocalTestReport(storage.readBytes(file))
+    return parseLocalTestReport(storage.readBytesBounded(file,TEST_EVIDENCE_BYTES.toLong()))
 }
 
 internal data class TestSourceCandidate(val path:String,val reason:String,val reportedLine:Int?,val rank:Int)

@@ -1,6 +1,7 @@
 package com.astracode.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -125,7 +126,7 @@ private fun BuildProblemTriageDialog(issues:List<BuildDiagnostic>,close:()->Unit
                 }
                 Text("${matches.size} matching / ${issues.size} parsed",style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("build-problems-count"))
                 if(matches.isNotEmpty()){
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max=340.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max=340.dp).testTag("build-problems-results"),verticalArrangement=Arrangement.spacedBy(6.dp)){
                         items(matches){problem->ProblemRow(problem,open,tagPrefix="build-filtered-problem-")}
                     }
                     TextButton({
@@ -144,18 +145,25 @@ private fun ProblemRow(issue: BuildDiagnostic, onOpen: (BuildDiagnostic) -> Unit
     val advice = remember(issue.message) { diagnosticAdvice(issue.message) }
     var expanded by remember(issue) { mutableStateOf(false) }
     val location = issue.path + ":" + issue.line + (issue.column?.let { ":" + it } ?: "")
-    Surface(onClick = { onOpen(issue) }, shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth().testTag(tagPrefix + location),
+    Surface(shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(issue.severity.name.lowercase().replaceFirstChar { it.uppercase() } + " · " + location,
-                color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(issue.message, maxLines = if (expanded) 12 else 3, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium)
-            if (advice != null) {
-                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide suggested check" else "Suggested check") }
-                if (expanded) Text(advice, style = MaterialTheme.typography.bodySmall)
+        Column {
+            // Source navigation and the independent advice toggle are distinct hit
+            // targets. A tap in the diagnostic text never opens the advice button.
+            Column(Modifier.fillMaxWidth().clickable{onOpen(issue)}.testTag(tagPrefix+location)
+                .padding(horizontal=12.dp,vertical=10.dp)) {
+                Text(issue.severity.name.lowercase().replaceFirstChar{it.uppercase()}+" · "+location,
+                    color=if(error)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    style=MaterialTheme.typography.labelMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(issue.message,maxLines=if(expanded)12 else 3,overflow=TextOverflow.Ellipsis,
+                    style=MaterialTheme.typography.bodyMedium)
+            }
+            if(advice!=null){
+                TextButton(onClick={expanded=!expanded},modifier=Modifier.padding(horizontal=8.dp)){
+                    Text(if(expanded)"Hide suggested check" else "Suggested check")
+                }
+                if(expanded)Text(advice,modifier=Modifier.padding(horizontal=12.dp,vertical=8.dp),style=MaterialTheme.typography.bodySmall)
             }
         }
     }

@@ -22,6 +22,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.performSemanticsAction
@@ -469,7 +472,8 @@ class AiChatScreenUiTest {
         composeRule.onNodeWithText("Problem 4").assertIsDisplayed()
         composeRule.onAllNodesWithText("Problem 3").assertCountEquals(0)
         composeRule.onNodeWithText("View all").performClick()
-        composeRule.onNodeWithTag("build-problem-src/Main.kt:3:2").performClick()
+        composeRule.onNodeWithTag("build-problems-results").performScrollToNode(hasTestTag("build-filtered-problem-src/Main.kt:3:2"))
+        composeRule.onNodeWithTag("build-filtered-problem-src/Main.kt:3:2").assertHasClickAction().performClick()
         composeRule.runOnIdle { assertEquals(issues[2], selected) }
     }
 

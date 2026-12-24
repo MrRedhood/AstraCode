@@ -7,6 +7,9 @@ import com.astracode.connectors.ActivityKind
 import com.astracode.filesystem.FileManagementSystem
 import com.astracode.filesystem.WorkspaceStorage
 import kotlinx.coroutines.*
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 
 internal enum class WorkspaceProblemLevel(val title:String){ERROR("Error"),WARNING("Warning"),INFO("Info")}
 internal enum class WorkspaceProblemKind(val title:String){SYNTAX("Syntax"),STRUCTURE("Structure"),CONFIGURATION("Configuration"),TASK("TODO / FIXME"),IMPORTS("Imports"),COMPILER("Compiler"),LIMIT("Analysis limit")}
@@ -36,12 +39,17 @@ private fun maximumProblemChars(path:String):Int=when(path.substringAfterLast('.
     "json","xml"->131072
     else->LocalStructure.MAX_SOURCE
 }
-private fun readProblemSource(storage:WorkspaceStorage,path:String,declaredBytes:Long):String?{
-    if(!workspaceProblemPath(path)||declaredBytes !in 0L..524288L)return null
-    val snapshot=storage.readTextFresh(path)
-    if(snapshot.hadLeadingBom||snapshot.wasRepaired||snapshot.text.length>maximumProblemChars(path)||
-        snapshot.text!=cleaned(snapshot.text)||snapshot.sourceByteLength>524288)return null
-    return snapshot.text
+private fun readProblemSource(storage:WorkspaceStorage,path:String,declaredBytes:Long,checkActive:()->Unit={}):String?{
+    if(storage !is FileManagementSystem||!workspaceProblemPath(path)||declaredBytes !in 0L..524288L)return null
+    // The inventory is a hint: a concurrent writer may have enlarged or replaced
+    // the file. Enforce the source limit in the no-follow fresh byte reader itself.
+    val bytes=storage.readBytesBounded(path,524288L,checkActive)
+    val text=try{
+        Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
+    }catch(_:CharacterCodingException){return null}
+    if(text.startsWith('\uFEFF')||text.length>maximumProblemChars(path)||text!=cleaned(text))return null
+    return text
 }
 internal fun currentProblemSource(storage:WorkspaceStorage,path:String):String?{
     val entry=findWorkspaceEntry(storage,path)?:return null
@@ -128,18 +136,21 @@ internal suspend fun scanWorkspaceProblems(storage:WorkspaceStorage,prefix:Strin
     val candidates=inventory.values.filter{workspaceProblemPath(it.path)&&(scope.isBlank()||it.path==scope||it.path.startsWith("$scope/"))}.sortedBy{it.path}
     val cached=previous?.takeIf{it.prefix==scope}?.files?.associateBy{it.path}.orEmpty()
     val rows=mutableListOf<InspectedProblemFile>();var skipped=0;var capped=false;var reused=0;var refreshed=0;var bytes=0L;var findings=0
+    val scanContext=currentCoroutineContext()
     for(entry in candidates){
         currentCoroutineContext().ensureActive()
         if(entry.sizeBytes !in 0L..524288L){skipped++;continue}
         if(rows.size>=1200||bytes+entry.sizeBytes>16L*1024*1024||findings>=3000){capped=true;break}
-        val source=try{readProblemSource(storage,entry.path,entry.sizeBytes)}catch(e:CancellationException){throw e}catch(_:Exception){null}
+        val source=try{readProblemSource(storage,entry.path,entry.sizeBytes){scanContext.ensureActive()}}catch(e:CancellationException){throw e}catch(_:Exception){null}
         if(source==null){skipped++;continue}
-        val digest=contentId(source.toByteArray())
+        val observedBytes=source.toByteArray()
+        if(bytes+observedBytes.size>16L*1024*1024){capped=true;break}
+        val digest=contentId(observedBytes)
         val old=cached[entry.path]?.takeIf{it.digest==digest&&!it.limited}
         val observed=if(old!=null){reused++;old}else{
             refreshed++
             try{inspectWorkspaceSource(entry.path,source)}catch(e:CancellationException){throw e}catch(_:Exception){
-                InspectedProblemFile(entry.path,digest,source.toByteArray().size.toLong(),
+                InspectedProblemFile(entry.path,digest,observedBytes.size.toLong(),
                     listOf(WorkspaceProblem(entry.path,digest,null,null,WorkspaceProblemLevel.WARNING,WorkspaceProblemKind.LIMIT,"Local analyzer rejected this source; inspect manually.")),true)
             }
         }
