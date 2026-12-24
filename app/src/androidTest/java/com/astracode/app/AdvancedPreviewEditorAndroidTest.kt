@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.filesystem.FileManagementSystem
@@ -174,9 +175,12 @@ open class AdvancedPreviewEditorAndroidTest {
                 compose.onNodeWithTag("advanced-viewport-tablet").performScrollTo().performClick()
                 compose.waitUntil(10000){kotlin.math.abs(measuredWidth()-800)<=2}
                 compose.waitUntil(15000){compose.onAllNodesWithText("Loaded · index.html").fetchSemanticsNodes().isNotEmpty()}
-                compose.onNodeWithText("Enable local scripts").performScrollTo().performClick()
-                compose.onNodeWithText("Enable scripts",substring=false).performClick()
-                compose.waitUntil(20000){!run.active&&run.status.startsWith("Completed")}
+                compose.onNodeWithTag("advanced-preview-enable-scripts").performScrollTo().assertIsDisplayed().assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                compose.waitUntil(15000){compose.onAllNodesWithText("Enable trusted project JavaScript?",substring=false).fetchSemanticsNodes().size==1}
+                compose.onNodeWithText("Enable scripts",substring=false).assertIsDisplayed().performClick()
+                compose.waitUntil(20000){!run.active&&run.status=="Completed · Enable local scripts"}
+                compose.waitUntil(10000){compose.runOnIdle{webView.get()?.settings?.javaScriptEnabled==true}}
                 compose.waitUntil(15000){compose.onAllNodesWithText("Loaded · index.html").fetchSemanticsNodes().isNotEmpty()}
                 compose.onNodeWithText("Evaluate expression").performScrollTo().performClick()
                 compose.waitUntil(10000){compose.onAllNodesWithText("Verified local fixture",substring=true).fetchSemanticsNodes().isNotEmpty()}
@@ -193,14 +197,18 @@ open class AdvancedPreviewEditorAndroidTest {
                 compose.onNodeWithText("fixture-choice").assertExists()
                 compose.onNodeWithText("token",substring=false).assertDoesNotExist()
                 compose.onNodeWithText("sample-password",substring=false).assertDoesNotExist()
-                compose.onNodeWithText("Save reviewed test state").performScrollTo().performClick()
-                compose.onNodeWithText("Save test state",substring=false).performClick()
+                compose.onNodeWithText("Save reviewed test state").performScrollTo().assertIsDisplayed().assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                compose.waitUntil(15000){compose.onAllNodesWithText("Save local test state?",substring=false).fetchSemanticsNodes().size==1}
+                compose.onNodeWithText("Save test state",substring=false).assertIsDisplayed().performClick()
                 compose.waitUntil(15000){!run.active&&run.status=="Completed · Save reviewed test state"}
                 val saved=PreviewFormState.decode(run.records.read(advancedPreviewFormSlot))
                 assertNotNull(saved);assertEquals(2,saved!!.controls.size)
                 compose.runOnIdle{requireNotNull(webView.get()).evaluateJavascript("document.getElementById('fixture-check').checked=false;document.getElementById('fixture-choice').selectedIndex=0;",null)}
-                compose.onNodeWithText("Restore test state").performScrollTo().performClick()
-                compose.onNodeWithText("Restore controls",substring=false).performClick()
+                compose.onNodeWithText("Restore test state").performScrollTo().assertIsDisplayed().assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                compose.waitUntil(15000){compose.onAllNodesWithText("Restore local test state?",substring=false).fetchSemanticsNodes().size==1}
+                compose.onNodeWithText("Restore controls",substring=false).assertIsDisplayed().performClick()
                 compose.waitUntil(15000){!run.active&&run.status=="Completed · Restore test state"}
                 val verification=AtomicReference<String>()
                 compose.runOnIdle{requireNotNull(webView.get()).evaluateJavascript("document.getElementById('fixture-check').checked+':'+document.getElementById('fixture-choice').selectedIndex"){verification.set(it)}}

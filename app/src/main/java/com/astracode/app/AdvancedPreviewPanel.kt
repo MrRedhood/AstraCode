@@ -135,12 +135,12 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
     var scripts by remember(requestedRevision){mutableStateOf(false)}
     var reload by remember{mutableIntStateOf(0)}
     var change by remember{mutableIntStateOf(0)}
-    var ready by remember{mutableStateOf(false)}
+    var loadedGeneration by remember{mutableStateOf<Any?>(null)}
     var rendererFailed by remember(requestedRevision){mutableStateOf(false)}
     var readRevoked by remember(requestedRevision){mutableStateOf(false)}
     var mainDigest by remember{mutableStateOf<String?>(null)}
     var formProposal by remember{mutableStateOf<PreviewFormState?>(null)}
-    var fault by remember{mutableStateOf("")}
+    var failedGeneration by remember{mutableStateOf<Pair<Any,String>?>(null)}
     var logs by remember{mutableStateOf<List<String>>(emptyList())}
     var dom by remember{mutableStateOf<List<DomPreviewItem>>(emptyList())}
     var selected by remember{mutableIntStateOf(-1)}
@@ -150,6 +150,11 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
     var cssShown by remember{mutableStateOf<PreviewCssDraft?>(null)}
     val visibleDraft=css
     val appliedCss=cssShown
+    // Readiness belongs to the exact recreated WebView configuration, not a
+    // delayed effect from the preceding viewport or stylesheet.
+    val generation=remember(reload,scripts,requestedRevision,device,dark,cssShown){Any()}
+    val fault=if(rendererFailed)"Preview renderer stopped" else failedGeneration?.takeIf{it.first===generation}?.second.orEmpty()
+    val ready=loadedGeneration===generation&&view!=null&&!rendererFailed&&fault.isBlank()
     DisposableEffect(storage,entry){
         val subscription=storage.addChangeListener{scope.launch{change++}}
         onDispose{subscription.close()}
@@ -175,9 +180,9 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
         }
     }
     LaunchedEffect(visibleDraft){
-        delay(250);cssShown=visibleDraft;reload++
+        if(cssShown!=visibleDraft){delay(250);cssShown=visibleDraft;reload++}
     }
-    LaunchedEffect(reload,scripts,requestedRevision,device,dark){if(!rendererFailed){ready=false;fault="";dom=emptyList();selected=-1;formProposal=null}}
+    LaunchedEffect(generation){if(!rendererFailed){dom=emptyList();selected=-1;formProposal=null}}
     LaunchedEffect(storage,entry,requestedRevision){
         while(isActive){
             if(ChatTool.READ !in run.enabled()){readRevoked=true;scripts=false;break}
@@ -188,14 +193,24 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
         Note("The local browser has been closed. Re-enable project read and leave/reopen this preview explicitly.")
     };return}
     XStudioCard("Live web viewport","Actual local WebView · scripts off by default",Icons.Outlined.Language){
-        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            OutlinedButton({if(rendererFailed){rendererFailed=false;scripts=false;fault=""};reload++},enabled=idle){Icon(Icons.Outlined.Refresh,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Reload")}
-            if(!scripts)task("Enable local scripts",!rendererFailed&&ready){
+        OutlinedButton({if(rendererFailed){rendererFailed=false;scripts=false};reload++},modifier=Modifier.fillMaxWidth(),enabled=idle){
+            Icon(Icons.Outlined.Refresh,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Reload")
+        }
+        if(!scripts)OutlinedButton({
+            val reviewedView=view?:return@OutlinedButton
+            action("Enable local scripts"){
                 require(gate.review("Enable trusted project JavaScript?",
                     "Run this project's own scripts in a local preview. External resource requests and file/content access are blocked, not an Android firewall. Only enable code you trust.", "Enable scripts"))
+                check(view===reviewedView&&loadedGeneration===generation&&!rendererFailed&&!readRevoked&&ChatTool.READ in enabled()){
+                    "Preview changed while awaiting approval; review the current preview again."
+                }
                 scripts=true
                 "Trusted local scripts enabled for this preview session."
-            }else OutlinedButton({scripts=false},enabled=idle){Text("Disable scripts")}
+            }
+        },modifier=Modifier.fillMaxWidth().testTag("advanced-preview-enable-scripts"),enabled=idle&&!rendererFailed&&ready){
+            Text("Enable local scripts")
+        }else OutlinedButton({scripts=false},modifier=Modifier.fillMaxWidth().testTag("advanced-preview-disable-scripts"),enabled=idle){
+            Text("Disable scripts")
         }
         Text(if(ready)"Loaded · $entry" else if(fault.isNotBlank())fault else "Loading local preview",
             style=MaterialTheme.typography.labelLarge,color=if(fault.isNotBlank())MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -205,7 +220,7 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
             .border(1.dp,MaterialTheme.colorScheme.outlineVariant,RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),
             contentAlignment=Alignment.Center){
             val scale=minOf(maxWidth.value/device.width,maxHeight.value/device.height,1f).coerceAtLeast(.1f)
-            key(reload,scripts,requestedRevision,device,dark,cssShown){
+            key(generation){
                 Layout(content={
                     AndroidView(modifier=Modifier.testTag("advanced-preview-render"),factory={context->
                         IsolatedPreviewWebView(context).apply{
@@ -250,17 +265,17 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
                                         WebResourceResponse(mime,if(mime.startsWith("text/")||ext=="svg")"UTF-8" else null,200,"OK",
                                             mapOf("Content-Security-Policy" to advancedCsp,"Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),bytes.inputStream())
                                     }catch(_:Exception){
-                                        if(request.isForMainFrame)scope.launch{if(view===v){fault="Cannot load selected local page";ready=false}}
+                                        if(request.isForMainFrame)scope.launch{if(view===v){failedGeneration=generation to "Cannot load selected local page"}}
                                         blockedPreview()
                                     }
                                 }
-                                override fun onPageFinished(v:WebView,url:String){if(view===v&&fault.isBlank()&&!rendererFailed)ready=true}
+                                override fun onPageFinished(v:WebView,url:String){if(view===v&&failedGeneration?.first!==generation&&!rendererFailed)loadedGeneration=generation}
                                 override fun onReceivedError(v:WebView,request:WebResourceRequest,error:WebResourceError){
-                                    if(request.isForMainFrame&&view===v&&!rendererFailed){fault="Local preview load failed";ready=false}
+                                    if(request.isForMainFrame&&view===v&&!rendererFailed){failedGeneration=generation to "Local preview load failed"}
                                 }
                                 override fun onRenderProcessGone(v:WebView,detail:RenderProcessGoneDetail):Boolean{
                                     (v as? IsolatedPreviewWebView)?.lostRenderer()
-                                    if(view===v){rendererFailed=true;scripts=false;ready=false;mainDigest=null;formProposal=null;dom=emptyList();fault="Preview renderer stopped"}
+                                    if(view===v){rendererFailed=true;scripts=false;loadedGeneration=null;mainDigest=null;formProposal=null;dom=emptyList()}
                                     return true // Compose removes the failed view; onRelease destroys the instance exactly once.
                                 }
                             }
