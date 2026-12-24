@@ -72,7 +72,7 @@ internal object LocalStructure {
         return root.takeIf{at==tokens.size}
     }
     internal data class Declaration(val kind:String,val name:String,val index:Int,val body:Int?,val typeHint:String?)
-    internal data class Tree(val path:String,val source:String,val tokens:List<Token>,val nodes:List<Node>,val declarations:List<Declaration>,val valid:Boolean,val notice:String) {
+    internal data class Tree(val path:String,val source:String,val tokens:List<Token>,val nodes:List<Node>,val declarations:List<Declaration>,val valid:Boolean,val notice:String,val comments:List<Token> = emptyList()) {
         private val lineStarts=buildList { add(0);source.forEachIndexed{index,char->if(char=='\n')add(index+1)} }
         fun lineAt(offset:Int):Int {
             val found=lineStarts.binarySearch(offset.coerceIn(0,source.length))
@@ -205,7 +205,7 @@ internal object LocalStructure {
             }
             if(named)decl+=Declaration(t.text,name,i,body,typeHint)
         }
-        return Tree(path,source,significant,nodes,decl,valid,notice)
+        return Tree(path,source,significant,nodes,decl,valid,notice,tokens.filter{it.kind=="comment"})
     }
     fun estimatedComplexity(tree:Tree):List<Pair<Declaration,Int>> = tree.declarations.filter { it.kind in setOf("fun","function") && it.body!=null }.take(200).map { decl ->
         val region=tree.nodes[requireNotNull(decl.body)]

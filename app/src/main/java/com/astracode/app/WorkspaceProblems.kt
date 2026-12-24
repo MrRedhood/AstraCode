@@ -97,8 +97,7 @@ internal fun inspectWorkspaceSource(path:String,source:String):InspectedProblemF
             }else{
                 if(!tree.valid)add(WorkspaceProblemLevel.WARNING,WorkspaceProblemKind.STRUCTURE,tree.notice.ifBlank{"Structural delimiters may be unbalanced; use the compiler."})
                 val marker=Regex("""\b(?:TODO|FIXME|HACK|XXX)\b""")
-                for(token in tree.tokens){
-                    if(token.kind!="comment")continue
+                for(token in tree.comments){
                     for(hit in marker.findAll(token.text)){
                         if(results.size>=120){limited=true;break}
                         val position=token.start+hit.range.first

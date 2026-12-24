@@ -8,6 +8,10 @@ Aman's new scope extends the historical numbered roadmap to 400, with the origin
 
 Workstations now has independent endpoint routes for AstraTerminal Pro, AstraGit Pro, AstraNetwork, AstraToolchain, AstraPreview, AstraEditor X, AstraAssets, AstraArchitect, AstraDevice, AstraWorkspace, plus six shared systems. The Advanced filter shows those 16 systems without hiding existing categories. Every route uses actual controls, not decorative feature titles. UI refresh includes rounded configurable card surfaces, modern home dashboard, active project and genuine build/terminal evidence, accessible chat/model controls, settings cards, responsive editor space, explorer tree/cards, terminal follow control, and build output progress. Basic development remains local/offline after compatible toolchain setup. No bundled LLM, robotic companion, mandatory root or cloud; native external AI remains optional.
 
+### Verified 370 active numbered workflows — 2026-12-24
+
+Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five GitHub Actions workflows: Android CI 51639194063, Testing Systems 51639194109, API26 instrumentation 51639194092 (194 passed, one compatible-plugin prerequisite skip), API36 UI 51639194099 (193 passed), Android APKs 51639194015. Direct and standard owner-signed build jobs and device smoke passed. This is an interim verified checkpoint, not the final overnight delivery. Supported scopes, compatible runtimes and explicit authorization requirements remain in the detailed ledger; physical-device and live third-party service testing are distinct.
+
 ### Additional overnight desktop-class candidate workflows
 
 - **Manual Gradle run journal:** encrypted bounded local receipts with task names, actual elapsed/exit/outcome, diagnostic count, matching eligible saved-source before/after fingerprints and newly inspected artifact hashes. Interrupted runs are explicitly recovered without replay; compare prior matching tasks and prepare a reviewed rerun, no automatic execution or original raw logs.
