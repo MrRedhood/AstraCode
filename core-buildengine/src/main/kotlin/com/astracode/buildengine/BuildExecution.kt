@@ -90,6 +90,16 @@ class BuildCancellationToken {
     fun cancel(): Boolean = cancelled.compareAndSet(false, true)
 }
 
+// Manual Gradle runs are tied to the selected private checkout, never a linked
+// or special wrapper path. The host rechecks this immediately before launch.
+fun reviewedGradleWrapper(workspaceRoot:File):File?=runCatching{
+    val root=workspaceRoot.canonicalFile
+    val wrapper=File(root,"gradlew")
+    require(root.isDirectory&&wrapper.canonicalFile==wrapper.absoluteFile&&
+        Files.isRegularFile(wrapper.toPath(),LinkOption.NOFOLLOW_LINKS))
+    wrapper
+}.getOrNull()
+
 /**
  * Runs a command in an approved workspace directory. The workspace boundary is
  * a path validation boundary, not an OS sandbox: children run with the Android
@@ -103,6 +113,7 @@ class BuildProcessRunner {
     ): BuildExecutionResult {
         val startedAt = System.nanoTime()
         val output = BoundedBuildOutput(profile.maximumOutputCharacters)
+        val acceptingOutput=AtomicBoolean(true)
         var process: Process? = null
         var session: BuildProcessSession? = null
         var readers: List<Future<*>> = emptyList()
@@ -155,10 +166,10 @@ class BuildProcessRunner {
                 val secrets=collectSensitiveValues(profile)
                 readers=listOf(
                     readerPool.submit(Callable {
-                        copyOutput(activeProcess.inputStream,BuildOutputStream.STDOUT,output,BuildOutputRedactor(secrets),::emit)
+                        copyOutput(activeProcess.inputStream,BuildOutputStream.STDOUT,output,BuildOutputRedactor(secrets),acceptingOutput,::emit)
                     }),
                     readerPool.submit(Callable {
-                        copyOutput(activeProcess.errorStream,BuildOutputStream.STDERR,output,BuildOutputRedactor(secrets),::emit)
+                        copyOutput(activeProcess.errorStream,BuildOutputStream.STDERR,output,BuildOutputRedactor(secrets),acceptingOutput,::emit)
                     })
                 )
                 val verified=owned.awaitIdentity(activeProcess,cancellation)
@@ -203,7 +214,9 @@ class BuildProcessRunner {
                 runCatching{active.destroyForcibly()}
             }
             if(cancellation.isCancelled)cancelled=true
-            awaitReaders(readers)
+            val fullyDrained=awaitReaders(readers)
+            acceptingOutput.set(false)
+            if(!fullyDrained)output.markTruncated()
             readerPool.shutdownNow()
             active?.let{
                 runCatching{it.outputStream.close()}
@@ -211,6 +224,7 @@ class BuildProcessRunner {
                 runCatching{it.errorStream.close()}
             }
             owned?.close()
+            if(cancellation.isCancelled||Thread.currentThread().isInterrupted)cancelled=true
             if(interrupted)Thread.currentThread().interrupt()
         }
 
@@ -230,12 +244,13 @@ class BuildProcessRunner {
         source: BuildOutputStream,
         output: BoundedBuildOutput,
         redactor: BuildOutputRedactor,
+        acceptingOutput:AtomicBoolean,
         onEvent: (BuildExecutionEvent) -> Unit,
     ) {
         fun publish(chunk: String) {
-            if (chunk.isEmpty()) return
+            if(chunk.isEmpty()||!acceptingOutput.get())return
             output.append(chunk)
-            runCatching { onEvent(BuildExecutionEvent.Output(source, chunk)) }
+            if(acceptingOutput.get())runCatching { onEvent(BuildExecutionEvent.Output(source, chunk)) }
         }
         InputStreamReader(stream, StandardCharsets.UTF_8).buffered().use { reader: BufferedReader ->
             val buffer = CharArray(4_096)
@@ -309,10 +324,25 @@ class BuildProcessRunner {
         value.startsWith("-") && isSensitiveName(value)
 
 
-    private fun awaitReaders(readers: List<Future<*>>) {
-        readers.forEach { future ->
-            runCatching { future.get(READER_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+    /** One deadline for both streams. A reader that cannot finish (for example
+     * a deliberately separate process session holding a pipe) is incomplete
+     * output evidence, even when the actual foreground command returned exit 0. */
+    private fun awaitReaders(readers:List<Future<*>>):Boolean{
+        val deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(READER_JOIN_TIMEOUT_MS)
+        var complete=true
+        for(future in readers){
+            try{
+                if(future.isDone)future.get()
+                else{
+                    val remaining=deadline-System.nanoTime()
+                    if(remaining<=0L){complete=false;continue}
+                    future.get(remaining,TimeUnit.NANOSECONDS)
+                }
+            }catch(interrupted:InterruptedException){
+                Thread.currentThread().interrupt();complete=false
+            }catch(_:Exception){complete=false}
         }
+        return complete
     }
 
     private fun isWithin(root: File, child: File): Boolean {
@@ -369,6 +399,14 @@ private class BuildProcessSession : Closeable {
     fun configure(environment:MutableMap<String,String>){
         // Overwrite any caller-supplied values for these internal channels. The scripts unset
         // them before executing the user command and never pass control tokens via its stdin.
+        // The trusted system shell/setsid must never inherit caller loader or
+        // shell-init overrides before the process identity handshake. Preserve
+        // the exact original values only in the activated worker subshell.
+        for(key in WORKER_ONLY_ENV){
+            val saved="ASTRACODE_BUILD_SAVED_"+key
+            environment.remove(saved)
+            environment.remove(key)?.let{environment[saved]=it}
+        }
         environment["ASTRACODE_BUILD_OUTER_PID"]=outerReceipt.toString()
         environment["ASTRACODE_BUILD_LEADER_PID"]=leaderReceipt.toString()
         environment["ASTRACODE_BUILD_EXIT_STATUS"]=exitReceipt.toString()
@@ -493,6 +531,7 @@ private class BuildProcessSession : Closeable {
     }
 
     private companion object {
+        val WORKER_ONLY_ENV=listOf("BASH_ENV","ENV","LD_LIBRARY_PATH","LD_PRELOAD","LD_AUDIT","LD_DEBUG","LD_DEBUG_OUTPUT","GCONV_PATH","GLIBC_TUNABLES")
         fun utility(name:String):List<String>{
             val candidates=listOf(
                 listOf("/system/bin/"+name),listOf("/system/bin/toybox",name),
@@ -524,7 +563,27 @@ private class BuildProcessSession : Closeable {
             "IFS= read -r approval || exit 125",
             "[ \"\$approval\" = \"\$expected\" ] || exit 125",
             "unset approval expected pidfile",
-            "\"\$@\" </dev/null &",
+            "(",
+            "if [ \"\${ASTRACODE_BUILD_SAVED_BASH_ENV+x}\" = x ]; then export BASH_ENV=\"\$ASTRACODE_BUILD_SAVED_BASH_ENV\"; fi",
+            "unset ASTRACODE_BUILD_SAVED_BASH_ENV",
+            "if [ \"\${ASTRACODE_BUILD_SAVED_ENV+x}\" = x ]; then export ENV=\"\$ASTRACODE_BUILD_SAVED_ENV\"; fi",
+            "unset ASTRACODE_BUILD_SAVED_ENV",
+            "if [ \"\${ASTRACODE_BUILD_SAVED_LD_LIBRARY_PATH+x}\" = x ]; then export LD_LIBRARY_PATH=\"\$ASTRACODE_BUILD_SAVED_LD_LIBRARY_PATH\"; fi",
+            "unset ASTRACODE_BUILD_SAVED_LD_LIBRARY_PATH",
+            "if [ \"\${ASTRACODE_BUILD_SAVED_LD_PRELOAD+x}\" = x ]; then export LD_PRELOAD=\"\$ASTRACODE_BUILD_SAVED_LD_PRELOAD\"; fi",
+            "unset ASTRACODE_BUILD_SAVED_LD_PRELOAD",
+            "if [ \"\${ASTRACODE_BUILD_SAVED_LD_AUDIT+x}\" = x ]; then export LD_AUDIT=\"\$ASTRACODE_BUILD_SAVED_LD_AUDIT\"; fi",
+            "unset ASTRACODE_BUILD_SAVED_LD_AUDIT",
+            "if [ \"\${ASTRACODE_BUILD_SAVED_LD_DEBUG+x}\" = x ]; then export LD_DEBUG=\"\$ASTRACODE_BUILD_SAVED_LD_DEBUG\"; fi",
+            "unset ASTRACODE_BUILD_SAVED_LD_DEBUG",
+            "if [ \"\${ASTRACODE_BUILD_SAVED_LD_DEBUG_OUTPUT+x}\" = x ]; then export LD_DEBUG_OUTPUT=\"\$ASTRACODE_BUILD_SAVED_LD_DEBUG_OUTPUT\"; fi",
+            "unset ASTRACODE_BUILD_SAVED_LD_DEBUG_OUTPUT",
+            "if [ \"\${ASTRACODE_BUILD_SAVED_GCONV_PATH+x}\" = x ]; then export GCONV_PATH=\"\$ASTRACODE_BUILD_SAVED_GCONV_PATH\"; fi",
+            "unset ASTRACODE_BUILD_SAVED_GCONV_PATH",
+            "if [ \"\${ASTRACODE_BUILD_SAVED_GLIBC_TUNABLES+x}\" = x ]; then export GLIBC_TUNABLES=\"\$ASTRACODE_BUILD_SAVED_GLIBC_TUNABLES\"; fi",
+            "unset ASTRACODE_BUILD_SAVED_GLIBC_TUNABLES",
+            "exec \"\$@\"",
+            ") </dev/null &",
             "worker=\$!",
             "wait \"\$worker\"",
             "code=\$?",
@@ -627,6 +686,8 @@ class BoundedBuildOutput(private val maximumCharacters: Int) {
             }
         }
     }
+
+    internal fun markTruncated(){synchronized(lock){hasTruncated=true}}
 
     fun snapshot(): BoundedBuildOutputSnapshot = synchronized(lock) {
         BoundedBuildOutputSnapshot(content.toString(), hasTruncated)

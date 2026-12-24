@@ -149,6 +149,7 @@ import com.astracode.filesystem.FileEntry
 import com.astracode.filesystem.FileEntryType
 import com.astracode.filesystem.FileManagementSystem
 import com.astracode.filesystem.WorkspaceStorage
+import com.astracode.filesystem.WorkspaceTextConflictException
 import com.astracode.filesystem.WorkspaceStorageType
 import com.astracode.filesystem.Utf8RepairDecoder
 import com.astracode.editor.EditorBuffer
@@ -256,6 +257,9 @@ internal data class EditorTab(
     val savedText: String = "",
     val isLoading: Boolean = true,
     val imported: CopyChange? = null,
+    /** Exact raw bytes at the last successful load/save, not decoded text alone. */
+    val savedDiskSha256: String? = null,
+    val diskConflict: Boolean = false,
 )
 
 private data class AiWorkspaceRequestResult(
@@ -1541,6 +1545,7 @@ private fun FileManagementScreen(
     var autosaveRetryAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var autosaveInProgress by remember(storage) { mutableStateOf(false) }
     var savingEditorPath by remember(storage) { mutableStateOf<String?>(null) }
+    var workspaceSaveCount by remember(storage) { mutableIntStateOf(0) }
     var replacingOldestTab by remember(storage) { mutableStateOf(false) }
     var pendingEditorEviction by remember(storage) { mutableStateOf<Pair<String, String>?>(null) }
     var standaloneEditorText by remember { mutableStateOf("") }
@@ -1863,6 +1868,8 @@ private fun FileManagementScreen(
                                 savedText = change.content,
                                 isLoading = false,
                                 imported = null,
+                                savedDiskSha256 = contentId(change.content.toByteArray(Charsets.UTF_8)),
+                                diskConflict = false,
                             )
                             AiChangeOperation.CREATE -> tab
                         }
@@ -2433,9 +2440,9 @@ private fun FileManagementScreen(
             buildMessage = "Builds currently require a private file-backed workspace. Document Tree workspaces cannot be passed directly to Gradle yet."
             return
         }
-        val wrapper = File(workspace, "gradlew")
-        if (!wrapper.isFile) {
-            buildMessage = "This workspace does not contain a Gradle wrapper file named gradlew."
+        val wrapper = com.astracode.buildengine.reviewedGradleWrapper(workspace)
+        if (wrapper == null) {
+            buildMessage = "This workspace requires an ordinary local Gradle wrapper named gradlew; linked or special wrappers are not supported."
             return
         }
         val shell = listOf(File("/system/bin/sh"), File("/bin/sh"))
@@ -2555,6 +2562,7 @@ private fun FileManagementScreen(
                 }
                 val result=runCatchingCancellable {
                     withContext(Dispatchers.IO) {
+                        check(com.astracode.buildengine.reviewedGradleWrapper(workspace)==wrapper){"The selected Gradle wrapper is no longer an ordinary workspace file."}
                         BuildProcessRunner().run(profile,token){event->
                             when(event){
                                 is BuildExecutionEvent.Output->pendingOutput.updateAndGet{prior->(prior+event.text).takeLast(96*1024)}
@@ -2591,13 +2599,17 @@ private fun FileManagementScreen(
                         buildOutput=execution.output.takeLast(96*1024)
                         buildVerifiedAt=buildAchievementTimestamp(execution,android.os.SystemClock.elapsedRealtime())
                         buildDiagnostics=evidence.first;buildArtifacts=evidence.second
-                        buildMessage=when{
+                        buildMessage=(when{
                             execution.cancelled->"Build cancelled."
                             execution.timedOut->"Build timed out."
                             execution.failureMessage!=null->execution.failureMessage
                             execution.succeeded->"Build succeeded · "+execution.durationMillis+" ms · "+buildArtifacts.size+" new/changed artifact(s) inspected."+
                                 if(beforeSource!=null&&observedAfter!=null&&beforeSource!=observedAfter)" Eligible saved sources changed during the run; archives do not verify the current source." else ""
                             else->"Build failed with exit code "+execution.exitCode+" · "+buildDiagnostics.size+" compiler diagnostic(s)."
+                        })+when{
+                            execution.outputTruncated->" · bounded log incomplete/truncated"
+                            execution.output.length>96*1024->" · showing the latest log section"
+                            else->""
                         }
                     }
                 }.onFailure{error->if(storage===requestedStorage)buildMessage=error.message?:"The build could not be started."}
@@ -2659,18 +2671,11 @@ private fun FileManagementScreen(
             terminalOutput = (terminalOutput + "\nEnter a command first.\n").takeLast(96 * 1024)
             return
         }
-        val runner = terminalRunner.getOrElse { error ->
-            terminalOutput = (terminalOutput + "\nTerminal unavailable: " +
-                (error.message ?: "no supported shell was found") + "\n").takeLast(96 * 1024)
-            return
-        }
-
-        val source = terminalSource
-        terminalSource = null
         // A one-shot shell is used for each command. Handle cd in the app so that
         // the selected working directory remains stable between commands.
         val cdMatch = Regex("^cd(?:\\s+(.+))?$").matchEntire(command)
         if (cdMatch != null) {
+            terminalSource = null
             val rawTarget = cdMatch.groupValues.getOrNull(1).orEmpty().trim()
                 .removeSurrounding("\"")
                 .removeSurrounding("'")
@@ -2697,6 +2702,25 @@ private fun FileManagementScreen(
             return
         }
 
+        // Quick Run is an arbitrary shell command, not a provably read-only
+        // action. A dirty draft must never compete with its disk writes.
+        if(storage is FileManagementSystem && (development.pending||workspaceSaveCount>0||savingEditorPath!=null||autosaveInProgress||
+            editorTabs.any{it.isLoading||it.text!=it.savedText}||
+            (selectedDocument!=null&&standaloneEditorText!=standaloneSavedText)||
+            aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false))){
+            val blocked="Save open drafts, finish recovery and leave Plan mode before running a project command."
+            terminalOutput=(terminalOutput+"\n"+blocked+"\n").takeLast(96*1024)
+            notify(blocked)
+            return
+        }
+        val runner = terminalRunner.getOrElse { error ->
+            terminalOutput = (terminalOutput + "\nTerminal unavailable: " +
+                (error.message ?: "no supported shell was found") + "\n").takeLast(96 * 1024)
+            return
+        }
+
+        val source = terminalSource
+        terminalSource = null
         val requestedStorage = storage
         val workingDirectory = File(terminalWorkingDirectory)
         val recordThisTerminalBlock=terminalBlocks.recording
@@ -3319,15 +3343,25 @@ private fun FileManagementScreen(
         }
     }
 
+    fun workspaceSwitchBlocked(): Boolean = development.active || terminalBusy || gitMutationLease ||
+        bulkActionInProgress || buildBusy || aiBusy || changingWorkspacePath ||
+        workspaceSaveCount>0 || savingEditorPath!=null || autosaveInProgress
+
     fun requestWorkspaceSwitch(action: () -> Unit) {
-        if (development.active || terminalBusy || gitMutationLease) { notify("Finish the current project task before switching workspaces"); return }
+        if (workspaceSwitchBlocked()) { notify("Finish the current project task before switching workspaces"); return }
+        val guardedAction = {
+            // A save or managed task can start while the discard confirmation
+            // is open. Check again when the user actually chooses to switch.
+            if(workspaceSwitchBlocked())notify("Finish the current project task before switching workspaces")
+            else action()
+        }
         val hasUnsavedWorkspaceTab = editorTabs.any { it.text != it.savedText }
         val hasUnsavedStandaloneDocument = selectedDocument != null && editorText != savedText
         if (hasUnsavedWorkspaceTab || hasUnsavedStandaloneDocument) {
-            pendingNavigation = action
+            pendingNavigation = guardedAction
             showDiscardDialog = true
         } else {
-            action()
+            guardedAction()
         }
     }
 
@@ -3337,11 +3371,13 @@ private fun FileManagementScreen(
         movedTo: String? = null,
     ): List<WorkspaceSyncLink> {
         val currentLinks = syncLinks
+        val sourceWorkspace = activeWorkspaceId
+        val sourceStorage = storage
         return withContext(Dispatchers.IO) {
             propagateWorkspaceChange(
                 context = context,
-                activeWorkspaceId = activeWorkspaceId,
-                activeStorage = storage,
+                activeWorkspaceId = sourceWorkspace,
+                activeStorage = sourceStorage,
                 links = currentLinks,
                 changedPath = path,
                 deleted = deleted,
@@ -3354,6 +3390,8 @@ private fun FileManagementScreen(
         path: String,
         contentToSave: String,
     ): Result<EditorTabSaveOutcome> {
+        workspaceSaveCount++
+        try {
         val requestedStorage = storage
         val formatterWorkspace=activeWorkspaceId
         val localFormatter= requestedStorage is FileManagementSystem
@@ -3364,7 +3402,7 @@ private fun FileManagementScreen(
             try {
                 val tabBeforeSave = editorTabs.firstOrNull { it.path == path }
                     ?: return Result.failure(java.io.IOException("This editor tab is no longer open."))
-                if (tabBeforeSave.text == contentToSave && tabBeforeSave.savedText == contentToSave) {
+                if (tabBeforeSave.text == contentToSave && tabBeforeSave.savedText == contentToSave && !tabBeforeSave.diskConflict) {
                     return Result.success(
                         EditorTabSaveOutcome(path, replacedUnpairedSurrogateCount = 0),
                     )
@@ -3373,10 +3411,8 @@ private fun FileManagementScreen(
                 val imported = tabBeforeSave.imported
                 val result = withTimeoutOrNull(EDITOR_SAVE_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) {
-                        if (imported != null) {
-                            check(imported.original.path == path) { "The file moved. Reopen it before importing edits." }
-                            imported.original.checkDisk(requestedStorage)
-                        }
+                        val expected=tabBeforeSave.savedDiskSha256
+                            ?:throw WorkspaceTextConflictException(path,"has no exact loaded-byte baseline")
                         val persistedDraft = if(imported==null) {
                             val json=offlineJsonOnSave(path,contentToSave,formatEnabled)
                             if(localFormatter && json==contentToSave){
@@ -3384,7 +3420,20 @@ private fun FileManagementScreen(
                                 installedOfflineFormatOnSave(context,aiPreferences,formatterWorkspace,path,tabBeforeSave.savedText,contentToSave){operation.ensureActive()}
                             }else json
                         } else contentToSave
-                        requestedStorage.writeText(path, persistedDraft)
+                        // Coordinate ordinary saves with managed file transactions.
+                        // Both adapters compare the exact loaded raw digest near
+                        // publication (including BOM/repair bytes), never just
+                        // a cached decoded string or an old modification time.
+                        WorkspaceSafety.withPathLocks(requestedStorage,listOf(path)){
+                            if(imported!=null)try{
+                                check(imported.original.path==path)
+                                imported.original.checkDisk(requestedStorage)
+                            }catch(error:Exception){
+                                if(error is CancellationException)throw error
+                                throw WorkspaceTextConflictException(path,"changed since the imported draft was reviewed",error)
+                            }
+                            requestedStorage.writeTextIfUnchanged(path,persistedDraft,expected)
+                        }
                     }
                 } ?: return Result.failure(
                     java.io.IOException(
@@ -3412,6 +3461,8 @@ private fun FileManagementScreen(
                             text = if (tab.text == contentToSave) result.persistedText else tab.text,
                             savedText = result.persistedText,
                             imported = null,
+                            savedDiskSha256 = result.persistedSha256 ?: contentId(result.persistedText.toByteArray(Charsets.UTF_8)),
+                            diskConflict = false,
                         )
                     }
                 }
@@ -3438,7 +3489,17 @@ private fun FileManagementScreen(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            return Result.failure(error)
+            val conflict=when(error){
+                is WorkspaceTextConflictException->error
+                is InstalledFormatterStale->WorkspaceTextConflictException(path,"changed during local formatting",error)
+                is SecurityException->WorkspaceTextConflictException(path,"could not be safely verified",error)
+                else->null
+            }
+            if(conflict!=null&&storage===requestedStorage){
+                editorTabs=editorTabs.map{tab->if(tab.path==path)tab.copy(diskConflict=true)else tab}
+                autosaveRetryAt=autosaveRetryAt-path
+            }
+            return Result.failure(conflict?:error)
         }
 
         val syncResult = try {
@@ -3462,6 +3523,9 @@ private fun FileManagementScreen(
                 syncError = syncResult.exceptionOrNull()?.message,
             ),
         )
+        } finally {
+            workspaceSaveCount--
+        }
     }
 
     fun replaceOldestTabAndOpen(oldestPath: String, newPath: String) {
@@ -4352,7 +4416,7 @@ private fun FileManagementScreen(
         if (!tab.isLoading) return@LaunchedEffect
         try {
             val snapshot = withTimeoutOrNull(EDITOR_LOADING_TIMEOUT_MS) {
-                withContext(Dispatchers.IO) { storage.readText(path) }
+                withContext(Dispatchers.IO) { storage.readTextFresh(path) }
             } ?: throw java.io.IOException(
                 "Opening this file timed out after 15 seconds. Try opening it again.",
             )
@@ -4393,6 +4457,8 @@ private fun FileManagementScreen(
                         text = snapshot.text,
                         savedText = snapshot.text,
                         isLoading = false,
+                        savedDiskSha256 = snapshot.sourceSha256,
+                        diskConflict = false,
                     )
                 } else {
                     current
@@ -4473,10 +4539,11 @@ private fun FileManagementScreen(
         if (retainedFirstDirtyAt != firstDirtyAt) firstDirtyAt = retainedFirstDirtyAt
         if (retainedLastEditedAt != lastEditedAt) lastEditedAt = retainedLastEditedAt
         if (retainedRetryAt != autosaveRetryAt) autosaveRetryAt = retainedRetryAt
-        if (allDirtyTabs.isEmpty()) return@LaunchedEffect
+        val saveableDirtyTabs=allDirtyTabs.filterNot{it.diskConflict}
+        if(saveableDirtyTabs.isEmpty())return@LaunchedEffect
 
         val now = SystemClock.elapsedRealtime()
-        val nextSave = allDirtyTabs.map { tab ->
+        val nextSave = saveableDirtyTabs.map { tab ->
             val firstEdit = firstDirtyAt[tab.path] ?: now
             val lastEdit = lastEditedAt[tab.path] ?: firstEdit
             val normalDueAt = minOf(
@@ -4488,7 +4555,7 @@ private fun FileManagementScreen(
 
         delay((nextSave.second - now).coerceAtLeast(0L))
         val tabToSave = editorTabs.firstOrNull { it.path == nextSave.first }
-        if (tabToSave != null && !tabToSave.isLoading && tabToSave.text != tabToSave.savedText &&
+        if (tabToSave != null && !tabToSave.isLoading && !tabToSave.diskConflict && tabToSave.text != tabToSave.savedText &&
             !autosaveInProgress && !replacingOldestTab &&
             savingEditorPath == null && !showEditorTabDiscardDialog
         ) {
@@ -4506,15 +4573,21 @@ private fun FileManagementScreen(
                             }
                         }
                         .onFailure { error ->
-                            val retryNow = SystemClock.elapsedRealtime()
-                            firstDirtyAt = firstDirtyAt + (pathToSave to retryNow)
-                            lastEditedAt = lastEditedAt + (pathToSave to retryNow)
-                            autosaveRetryAt = autosaveRetryAt +
-                                (pathToSave to (retryNow + EDITOR_AUTOSAVE_MAX_WAIT_MS))
-                            notify(
-                                "Autosave failed for " + fileName(pathToSave) +
-                                    "; your draft remains open. " + (error.message ?: "Unknown save error."),
-                            )
+                            if(error is WorkspaceTextConflictException){
+                                // No timed retry can make a stale baseline safe.
+                                // Explicit Save may retry the exact check; keep the draft.
+                                notify("Autosave paused for "+fileName(pathToSave)+". "+error.message.orEmpty())
+                            }else{
+                                val retryNow = SystemClock.elapsedRealtime()
+                                firstDirtyAt = firstDirtyAt + (pathToSave to retryNow)
+                                lastEditedAt = lastEditedAt + (pathToSave to retryNow)
+                                autosaveRetryAt = autosaveRetryAt +
+                                    (pathToSave to (retryNow + EDITOR_AUTOSAVE_MAX_WAIT_MS))
+                                notify(
+                                    "Autosave failed for " + fileName(pathToSave) +
+                                        "; your draft remains open. " + (error.message ?: "Unknown save error."),
+                                )
+                            }
                         }
                 } finally {
                     autosaveInProgress = false
@@ -4856,6 +4929,8 @@ private fun FileManagementScreen(
     }
     val homeThread = aiPreferences.getString("active_ai_thread_" + activeWorkspaceId, null)
     val homeRoute = ChatRoute.read(aiPreferences, homeThread)
+    val homeDisplayBase=if(homeRoute.cli==null)aiPreferences.getString("base_url_"+homeRoute.provider.id,"").orEmpty()else ""
+    val homeModelLabel=rememberPassiveModelLabel(workspaceAiAssistant,homeRoute,homeDisplayBase)
     fun continueInChat(mode: String) {
         chatDrafts.select(homeThread)
         if (homeText.isNotBlank()) {
@@ -5026,6 +5101,12 @@ private fun FileManagementScreen(
                     } else if (selectedDocument == null && activeEditorTab?.isLoading == true) {
                         StandaloneDocumentLoadingPanel(fileName(openedFile.orEmpty()))
                     } else {
+                        if(selectedDocument==null&&activeEditorTab?.diskConflict==true){
+                            Surface(color=MaterialTheme.colorScheme.errorContainer,modifier=Modifier.fillMaxWidth().testTag("editor-save-conflict")){
+                                Text("Save paused: saved file changed or could not be verified. Your draft is kept. Copy it before closing/reopening to review the current file.",
+                                    Modifier.padding(8.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                        }
                         val panelDocumentId = selectedDocument?.id
                         val panelPath = selectedDocument?.name ?: openedFile.orEmpty()
                         val panelKey = panelDocumentId?.let { "document:$it" } ?: "workspace:$panelPath"
@@ -5159,7 +5240,7 @@ private fun FileManagementScreen(
                                 showCreateWorkspaceDialog = true
                             },
                             modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
-                            displayName = displayName, model = if (homeRoute.model.isBlank()) homeRoute.label else homeRoute.model,
+                            displayName = displayName, model = if (homeRoute.model.isBlank()) homeRoute.label else homeModelLabel,
                             prompt = homeText, onPrompt = { homeText = it.take(96_000) },
                             onAttach = { homeAttachment.launch(arrayOf("*/*")) },
                             onContinue = ::continueInChat,
@@ -5683,7 +5764,8 @@ private fun FileManagementScreen(
                 autoSave, { autoSave = it; aiPreferences.edit().putBoolean("editor_auto_save", it).apply() },
                 homeRoute, workspaceDisplayName, ::navigate, { homeOverlay = null; showWorkspaceManager = true },
                 { homeOverlay = null; recoveryOnly = true; showWorkspaceSafety = true }, { homeOverlay = null },
-                workspaceSettings = workspaceSettings, openDesigner = { showUiDesigner = true }, designStore = designStore,initialCategory=astraSettingsCategory)
+                workspaceSettings = workspaceSettings, openDesigner = { showUiDesigner = true }, designStore = designStore,initialCategory=astraSettingsCategory,
+                modelDisplayLabel=homeModelLabel)
             Destination.MODELS -> ChatModels(homeRoute, aiPreferences, workspaceAiAssistant, false,
                 { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null }, { homeOverlay = null })
             Destination.SKILLS -> ProjectSkillPicker(shelf) { homeOverlay = null }
@@ -6703,7 +6785,7 @@ private fun FileManagementScreen(
                                 TextButton(
                                     onClick = {
                                         syncEntry = null
-                                        requestNavigation(onAddWorkspace)
+                                        requestWorkspaceSwitch(onAddWorkspace)
                                     },
                                     modifier = Modifier.fillMaxWidth().testTag("sync-add-external-folder"),
                                 ) { Text("Add external folder") }

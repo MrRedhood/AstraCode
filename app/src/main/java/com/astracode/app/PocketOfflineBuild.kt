@@ -1,6 +1,10 @@
 package com.astracode.app
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import com.astracode.filesystem.FileManagementSystem
+import com.astracode.filesystem.WorkspaceStorage
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -9,6 +13,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -31,6 +36,38 @@ internal fun pocketSdkVersion(build:String):Int?{
     val matches=Regex("""(?m)^\s*compileSdk(?:Version)?\s*(?:=\s*|\s+)([0-9]{2,3})\s*(?://[^\n]*)?$""").findAll(build).map{it.groupValues[1].toInt()}.toList()
     return matches.distinct().singleOrNull()?.takeIf{it in 21..100}
 }
+/** npm prefers a root shrinkwrap over package-lock. Never validate the
+ * ordinary lock while a different (or unreadable) effective one is present. */
+internal fun pocketNodeLockName(sources:Map<String,String>)=
+    if("npm-shrinkwrap.json" in sources)"npm-shrinkwrap.json" else "package-lock.json"
+
+internal fun pocketValidateNodeInputs(sources:Map<String,String>){
+    val manifest=requireNotNull(sources["package.json"]){"A readable package.json is required."}
+    val lock=requireNotNull(sources[pocketNodeLockName(sources)]){"A readable effective npm lockfile is required."}
+    try{validatePocketNpmLock(lock,pocketNpmManifest(manifest))}
+    catch(cancelled:CancellationException){throw cancelled}
+    catch(_:Exception){
+        error("Pocket offline Node builds support public registry-only semver dependencies and an integrity-declared npm lock (v2/v3). File, Git, other URL, linked, workspace or unsupported locks cannot be resolved offline.")
+    }
+}
+
+/** Node CI inputs are read directly by exact names, not from a bounded project
+ * source search that could omit the higher-precedence shrinkwrap. */
+internal suspend fun pocketBuildInputs(target:PocketTarget,storage:WorkspaceStorage,root:File):Map<String,String>{
+    if(target!=PocketTarget.NODE)return projectSources(storage)
+    require(storage is FileManagementSystem){"Use a private project for local npm builds."}
+    val coroutine=kotlinx.coroutines.currentCoroutineContext()
+    fun read(path:String,limit:Long)=storage.readBytesBounded(path,limit){
+        coroutine.ensureActive()
+    }.decodeToString(throwOnInvalidSequence=true)
+    val shrinkwrap=File(root,"npm-shrinkwrap.json").toPath()
+    val effective=if(Files.exists(shrinkwrap,LinkOption.NOFOLLOW_LINKS))"npm-shrinkwrap.json" else {
+        require(Files.notExists(shrinkwrap,LinkOption.NOFOLLOW_LINKS)){"Cannot verify npm shrinkwrap absence."}
+        "package-lock.json"
+    }
+    return mapOf("package.json" to read("package.json",128L*1024),effective to read(effective,512L*1024))
+}
+
 internal fun pocketProjectRequirements(target:PocketTarget,sources:Map<String,String>):Pair<String,Int>{
     return when(target){
         PocketTarget.ANDROID ->{
@@ -40,7 +77,7 @@ internal fun pocketProjectRequirements(target:PocketTarget,sources:Map<String,St
             wrapper to sdk
         }
         PocketTarget.NODE ->{
-            require("package.json" in sources&&sources.keys.any{it in setOf("package-lock.json","npm-shrinkwrap.json")}){"A package manifest and npm lockfile are required."}
+            pocketValidateNodeInputs(sources)
             "" to 0
         }
         PocketTarget.PYTHON ->{require("server.py" in sources){"This offline starter build expects server.py."};"" to 0}
@@ -98,12 +135,19 @@ printf 'ASTRA_LOCAL_ANDROID_SDK:%s\n' '$sdk'
         PocketTarget.NODE -> """command -v node >/dev/null
 command -v npm >/dev/null
 test -f package.json
-test -f package-lock.json || test -f npm-shrinkwrap.json
+test ! -L package.json
+if [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ]; then
+    test -f npm-shrinkwrap.json
+    test ! -L npm-shrinkwrap.json
+else
+    test -f package-lock.json
+    test ! -L package-lock.json
+fi
 node --version
 npm --version
 """+if(checkOnly)"" else
             (if(lowMode)"export NODE_OPTIONS=--max-old-space-size="+allocation.heapMiB+"\n" else "")+
-            "npm ci --offline --ignore-scripts --no-audit --no-fund\nnpm run build\nnpm test\n"
+            "npm ci --offline --ignore-scripts --no-audit --no-fund --git=/dev/null\nnpm run build\nnpm test\n"
         PocketTarget.PYTHON -> """command -v python >/dev/null
 test -f server.py
 python --version
@@ -175,7 +219,7 @@ internal suspend fun DevelopmentRun.queuePocketBuild(target:PocketTarget,setting
     authorize(ChatTool.READ,"Fingerprint current private project for a queued local build.")
     val root=projectRoot()
     val fingerprint=withContext(Dispatchers.IO){artifactInputFingerprint(root)}
-    val requirements=withContext(Dispatchers.IO){pocketProjectRequirements(target,projectSources(storage))}
+    val requirements=withContext(Dispatchers.IO){pocketProjectRequirements(target,pocketBuildInputs(target,storage,root))}
     require(withContext(Dispatchers.IO){artifactInputFingerprint(root)}==fingerprint){"Project changed during requirements inspection."}
     val job=PocketBuildJob(UUID.randomUUID().toString().replace("-","").take(12),target,requirements.first,requirements.second,
         settings.filterKeys{it in pocketToolKeys},output,fingerprint.digest,low)
@@ -190,10 +234,17 @@ internal suspend fun DevelopmentRun.runPocketBuild(id:String,update:(List<Pocket
     val allocation=pocketBuildAllocation(pocketResourceSample(app),request.low)
     check(allocation.blocked==null){allocation.blocked.orEmpty()}
     require(withContext(Dispatchers.IO){artifactInputFingerprint(root).digest}==request.source){"Source changed; enqueue a fresh request."}
+    if(request.target==PocketTarget.NODE)withContext(Dispatchers.IO){
+        pocketValidateNodeInputs(pocketBuildInputs(request.target,storage,root))
+    }
     val script=pocketOfflineScript(request.target,request.version,request.sdk,request.settings,allocation,request.low)
     check(gate.review("Run reviewed local offline build?",request.target.label+" · "+request.source+"\n"+allocation.reason+" · "+allocation.workers+" workers\n"+
         script+"\nStandard tool offline switches are set. Project code/build hooks are trusted executable code; disconnect networking yourself for strict airplane-mode operation. No automatic retry. Output "+request.output,"Run locally"))
     require(withContext(Dispatchers.IO){artifactInputFingerprint(root).digest}==request.source){"Source changed during review."}
+    // Recheck legacy queued Node jobs and effective lock precedence after review.
+    if(request.target==PocketTarget.NODE)withContext(Dispatchers.IO){
+        pocketValidateNodeInputs(pocketBuildInputs(request.target,storage,root))
+    }
     val current=pocketBuildAllocation(pocketResourceSample(app),request.low)
     check(current.blocked==null&&current.workers>=allocation.workers&&(!request.low||current.heapMiB>=allocation.heapMiB)){"Resources changed; review a fresh run."}
     suspend fun save(phase:PocketBuildPhase,receipt:String){

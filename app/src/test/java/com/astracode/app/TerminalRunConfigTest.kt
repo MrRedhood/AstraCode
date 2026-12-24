@@ -32,6 +32,50 @@ class TerminalRunConfigTest {
         assertTrue(runCatching{validateTerminalRunConfig(config.copy(steps=List(6){config.steps[1].copy(timeoutSeconds=900)}))}.isFailure)
     }
 
+    @Test fun connectedPackageResolutionCannotBorrowOfflineFlagsOrOverrideThem(){
+        fun step(program:String,vararg args:String)=TerminalRunStep("Resolve",program,args.toList())
+        val supported=listOf(
+            step("npm","ci","--offline"),
+            step("npm","--offline","install","demo"),
+            step("pip","install","--no-index","demo"),
+            step("pip3.12","install","--no-index","demo"),
+            step("python3","-m","pip","install","demo","--no-index"),
+            step("gradle","--offline","assembleDebug")
+        )
+        val connected=listOf(
+            step("npm","install","--no-index"), // npm config get offline --no-index => false
+            step("pip","install","--offline","demo"),
+            step("pip3.12","install","--offline","demo"),
+            step("npm","install","--offline","--offline=false"),
+            step("npm","install","--offline","false"),
+            step("npm","install","--offline","--no-offline"),
+            step("npm","install","--offline","--off=false"),
+            step("npm","install","--offline","--no-of"),
+            step("npm","install","--OFFLINE"),
+            step("npm","install","--","--offline"),
+            step("npm","install","--offline=false","--no-index"),
+            step("npm","install","--offline","https://example.invalid/pkg.tgz"),
+            step("npm","install","--offline","github:example/demo"),
+            step("npm","install","--offline","example/demo"),
+            step("pip","install","--no-index","demo @ https://example.invalid/pkg.whl"),
+            step("pip","install","--no-index","git+ssh://git@example.invalid/demo"),
+            step("pip","install","--","--no-index"),
+            step("pnpm","install","--no-index"),
+            step("apt","install","--offline","demo"),
+            step("go","mod","tidy"),
+            step("go","mod","download","--offline"),
+            step("go","mod","vendor"),
+            step("gradle","assembleDebug","--","--offline"),
+            step("gradle","assembleDebug","--offline","--offline=false")
+        )
+        supported.forEach{assertFalse(it.toString(),terminalStepNeedsNetwork(it))}
+        connected.forEach{
+            assertTrue(it.toString(),terminalStepNeedsNetwork(it))
+            val profile=TerminalRunConfig(newTerminalRunId(),"Review",false,listOf(it))
+            assertTrue(runCatching{validateTerminalRunConfig(profile)}.isFailure)
+        }
+    }
+
     @Test fun actualRunUsesLiteralArgvStopsOnFailedStepAndStoresOnlyMetadata()=fixture{root, runner->
         File(root,"src").mkdir()
         File(root,"src/Main.kt").writeText("fun demo() = Unit\n")

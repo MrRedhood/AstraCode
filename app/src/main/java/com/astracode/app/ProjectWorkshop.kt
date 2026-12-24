@@ -130,7 +130,10 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
         button("Dismiss recovered drafts") { run.drafts = emptyMap() }
     }
     if (!editor) {
-        Note(run.route.label + " · " + run.route.modelLabel + " · " + run.permissions.level.label)
+        val displayedRoute=run.route
+        val displayedBase=if(displayedRoute.cli==null)run.prefs.getString("base_url_"+displayedRoute.provider.id,"").orEmpty()else ""
+        val displayedModel=rememberPassiveModelLabel(run.ai,displayedRoute,displayedBase)
+        Note(displayedRoute.label + " · " + displayedModel + " · " + run.permissions.level.label)
         field("What should the agents build?",run.goal) { run.goal = it }
         MissionPanel(run,owner,access)
         SectionHeading("Development settings")

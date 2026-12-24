@@ -254,6 +254,67 @@ class BuildExecutionTest {
         }finally{root.deleteRecursively()}
     }
 
+    @Test
+    fun loaderOverridesReachOnlyTheActualWorkerAfterTrustedSessionActivation(){
+        val root=java.nio.file.Files.createTempDirectory("astra-build-loader").toFile()
+        try{
+            assumeShellAvailable()
+            val missing=File(root,"synthetic-no-such-loader.so").absolutePath
+            val result=BuildProcessRunner().run(profile(root,listOf("/bin/sh","-c","printf 'worker'"),
+                environment=mapOf("LD_PRELOAD" to missing,"ASTRACODE_BUILD_ACTIVATE" to "caller-cannot-set-control")))
+            assertTrue(result.succeeded)
+            assertTrue(result.output.contains("worker"))
+            // GNU/Linux emits one missing-preload warning for the worker exec.
+            // Outer supervisor, setsid and trusted leader must emit none.
+            if(System.getProperty("os.name").contains("Linux",true))
+                assertEquals(1,result.output.lineSequence().count{it.contains("synthetic-no-such-loader.so")})
+        }finally{root.deleteRecursively()}
+    }
+
+    @Test
+    fun manualGradleWrapperMustBeAnOrdinaryPrivateWorkspaceFile(){
+        val root=java.nio.file.Files.createTempDirectory("astra-build-wrapper").toFile()
+        val outside=java.nio.file.Files.createTempFile("astra-outside-wrapper",".sh").toFile()
+        try{
+            assertEquals(null,reviewedGradleWrapper(root))
+            val wrapper=File(root,"gradlew")
+            wrapper.writeText("#!/bin/sh\n")
+            assertEquals(wrapper.canonicalFile,reviewedGradleWrapper(root))
+            wrapper.delete()
+            java.nio.file.Files.createSymbolicLink(wrapper.toPath(),outside.toPath())
+            assertEquals(null,reviewedGradleWrapper(root))
+            java.nio.file.Files.delete(wrapper.toPath())
+            val nested=File(root,"actual").apply{writeText("#!/bin/sh\n")}
+            java.nio.file.Files.createSymbolicLink(wrapper.toPath(),nested.toPath())
+            assertEquals(null,reviewedGradleWrapper(root))
+            java.nio.file.Files.delete(wrapper.toPath())
+            wrapper.mkdir()
+            assertEquals(null,reviewedGradleWrapper(root))
+        }finally{root.deleteRecursively();outside.delete()}
+    }
+
+    @Test
+    fun incompleteReaderDrainUsesOneDeadlineAndMarksOutputTruncated(){
+        val root=java.nio.file.Files.createTempDirectory("astra-build-output-cutoff").toFile()
+        try{
+            assumeShellAvailable()
+            org.junit.jupiter.api.Assumptions.assumeTrue(File("/usr/bin/setsid").canExecute())
+            // A deliberately separate, short-lived session is outside the
+            // verified ordinary process group. Do not signal it; demonstrate
+            // inherited-pipe cutoff and truthful incomplete output instead.
+            val result=BuildProcessRunner().run(profile(root,listOf("/bin/sh","-c",
+                "(/usr/bin/setsid /bin/sh -c 'printf started > escaped-started; sleep 6; printf late-output') & while [ ! -f escaped-started ]; do sleep 0.01; done; printf done; exit 0")))
+            assertEquals(0,result.exitCode)
+            assertTrue(result.succeeded)
+            assertTrue(result.output.contains("done"))
+            assertFalse(result.output.contains("late-output"))
+            assertTrue(result.outputTruncated,"Incomplete pipe capture must never claim a complete log")
+            assertTrue(File(root,"escaped-started").isFile)
+            assertTrue(result.durationMillis<5000,"Reader joins must share one bounded deadline")
+            Thread.sleep(3500) // the synthetic separate session expires on its own
+        }finally{root.deleteRecursively()}
+    }
+
     private fun profile(
         root: File,
         command: List<String>,

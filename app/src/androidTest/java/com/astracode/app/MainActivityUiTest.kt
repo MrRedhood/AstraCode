@@ -706,6 +706,109 @@ class MainActivityUiTest {
     }
 
     @Test
+    fun staleWorkspaceAutosaveKeepsDraftAndNewerSameTimestampDiskBytes(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=context.getSharedPreferences("astracode_ai_preferences",android.content.Context.MODE_PRIVATE)
+        val oldAuto=prefs.getBoolean("editor_auto_save",true)
+        val file=File(context.filesDir,"workspace/StaleEditor.kt")
+        file.parentFile!!.mkdirs();file.writeText("val x=1")
+        prefs.edit().putBoolean("editor_auto_save",true).commit()
+        try{
+            recreateToFiles()
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag("entry-StaleEditor.kt").assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithTag("entry-StaleEditor.kt").performClick()
+            composeRule.waitUntil(10_000){runCatching{assertEquals("val x=1",currentEditableEditorText())}.isSuccess}
+            val timestamp=Files.getLastModifiedTime(file.toPath())
+            // Direct disk edit bypasses the adapter cache/listeners. Same size
+            // and timestamp deliberately defeat metadata-only stale checks.
+            file.writeText("val x=2");Files.setLastModifiedTime(file.toPath(),timestamp)
+            composeRule.onNodeWithTag("file-editor-input").performTextReplacement("val x=3")
+            composeRule.waitUntil(15_000){runCatching{composeRule.onNodeWithTag("editor-save-conflict").assertIsDisplayed()}.isSuccess}
+            assertEquals("val x=2",file.readText())
+            assertEquals("val x=3",currentEditableEditorText())
+            // Explicit Save retries the exact check, not force overwrite.
+            composeRule.onNodeWithTag("save-file-button").performClick()
+            composeRule.waitUntil(15_000){composeRule.onAllNodesWithText("Could not save file: File 'StaleEditor.kt'",substring=true).fetchSemanticsNodes().isNotEmpty()}
+            assertEquals("val x=2",file.readText())
+            assertEquals("val x=3",currentEditableEditorText())
+            // If the user restores exactly the reviewed base, an explicit Save
+            // can succeed and clear the paused conflict normally.
+            file.writeText("val x=1")
+            composeRule.onNodeWithTag("save-file-button").performClick()
+            composeRule.waitUntil(10_000){file.readText()=="val x=3"}
+            composeRule.waitUntil(10_000){composeRule.onAllNodesWithTag("editor-save-conflict").fetchSemanticsNodes().isEmpty()}
+        }finally{prefs.edit().putBoolean("editor_auto_save",oldAuto).commit()}
+    }
+
+    @Test
+    fun dirtyWorkspaceQuickRunRefusesMutationButInAppCdRemainsAvailable(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=context.getSharedPreferences("astracode_ai_preferences",android.content.Context.MODE_PRIVATE)
+        val oldAuto=prefs.getBoolean("editor_auto_save",true)
+        val file=File(context.filesDir,"workspace/DirtyTerminal.kt")
+        file.parentFile!!.mkdirs();file.writeText("original")
+        prefs.edit().putBoolean("editor_auto_save",false).commit()
+        try{
+            recreateToFiles()
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag("entry-DirtyTerminal.kt").assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithTag("entry-DirtyTerminal.kt").performClick()
+            composeRule.waitUntil(10_000){runCatching{assertEquals("original",currentEditableEditorText())}.isSuccess}
+            composeRule.onNodeWithTag("file-editor-input").performTextReplacement("unsaved draft")
+            assertEquals("original",file.readText())
+            composeRule.onNodeWithTag("open-editor-drawer-button").performClick()
+            composeRule.onNodeWithContentDescription("Open terminal").performClick()
+            // The terminal drawer opens the interactive Termux tab by default.
+            // Select the actual Quick Run control before exercising its gate.
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithText("Quick Run").assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithText("Quick Run").performClick()
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag("terminal-command-input").assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithTag("terminal-command-input").performTextReplacement("printf changed > DirtyTerminal.kt")
+            composeRule.onNodeWithTag("terminal-run-command").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.waitUntil(10_000){composeRule.onAllNodesWithText("Save open drafts, finish recovery and leave Plan mode",substring=true).fetchSemanticsNodes().isNotEmpty()}
+            assertEquals("original",file.readText())
+            composeRule.onNodeWithTag("terminal-command-input").performTextReplacement("cd .")
+            composeRule.onNodeWithTag("terminal-run-command").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.waitUntil(10_000){composeRule.onAllNodesWithText("$ cd .",substring=true).fetchSemanticsNodes().isNotEmpty()}
+            assertEquals("original",file.readText())
+        }finally{prefs.edit().putBoolean("editor_auto_save",oldAuto).commit()}
+    }
+
+
+    @Test
+    fun syncFolderPickerReviewsEveryOpenWorkspaceDraftBeforeLaunching(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=context.getSharedPreferences("astracode_ai_preferences",android.content.Context.MODE_PRIVATE)
+        val oldAuto=prefs.getBoolean("editor_auto_save",true)
+        val workspace=File(context.filesDir,"workspace")
+        workspace.mkdirs()
+        val dirty=workspace.resolve("PickerDraft.txt")
+        val other=workspace.resolve("PickerTarget.txt")
+        dirty.writeText("original");other.writeText("target")
+        prefs.edit().putBoolean("editor_auto_save",false).commit()
+        try{
+            recreateToFiles()
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag("entry-PickerDraft.txt").assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithTag("entry-PickerDraft.txt").performClick()
+            composeRule.waitUntil(10_000){runCatching{assertEquals("original",currentEditableEditorText())}.isSuccess}
+            composeRule.onNodeWithTag("file-editor-input").performTextReplacement("unsaved draft")
+            composeRule.onNodeWithTag("editor-back").performClick()
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithContentDescription("Inspect PickerTarget.txt").assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithContentDescription("Inspect PickerTarget.txt").performClick()
+            composeRule.onNodeWithText("Sync").performScrollTo().performClick()
+            composeRule.onNodeWithTag("sync-add-external-folder").assertIsDisplayed().performClick()
+            // The dirty file is a separate open editor tab, not the selected
+            // inspector target. No DocumentsProvider access is needed:
+            // the review must appear before launching the picker.
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithText("Discard unsaved changes?").assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithText("Keep editing").performClick()
+            assertEquals("original",dirty.readText())
+            assertEquals("target",other.readText())
+            composeRule.onNodeWithTag("entry-PickerDraft.txt").performClick()
+            composeRule.waitUntil(10_000){runCatching{assertEquals("unsaved draft",currentEditableEditorText())}.isSuccess}
+        }finally{prefs.edit().putBoolean("editor_auto_save",oldAuto).commit()}
+    }
+
+    @Test
     fun extensionlessNewFilesBecomeTxtAndInspectorShowsReadableFormat() {
         composeRule.onNodeWithTag("workspace-create-menu-button").performClick()
         composeRule.onNodeWithTag("new-file-button").performClick()

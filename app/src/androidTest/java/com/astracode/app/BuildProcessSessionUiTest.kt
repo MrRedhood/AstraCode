@@ -31,6 +31,21 @@ class BuildProcessSessionUiTest {
         }finally{root.deleteRecursively()}
     }
 
+    @Test fun androidBuildWorkerReceivesLoaderPathWithoutSupervisorControlVariables(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.canonicalFile.toPath(),"build-worker-environment").toFile()
+        try{
+            val workerLib=File(root,"worker-libs").apply{mkdir()}.absolutePath
+            val result=BuildProcessRunner().run(BuildExecutionProfile("Android worker environment fixture",
+                BuildTaskKind.TEST,root,root,listOf("/system/bin/sh","-c",
+                    "printf '%s|%s' \"\$LD_LIBRARY_PATH\" \"\${ASTRACODE_BUILD_ACTIVATE-unset}\""),
+                environment=mapOf("LD_LIBRARY_PATH" to workerLib,"ASTRACODE_BUILD_ACTIVATE" to "caller-control-not-accepted"),
+                timeoutMillis=5000))
+            assertTrue(result.failureMessage.orEmpty(),result.succeeded)
+            assertTrue(result.output.contains(workerLib+"|unset"))
+        }finally{root.deleteRecursively()}
+    }
+
     @Test fun androidBuildArchiveUsesActualZipProofAndCleansTemporaryCopy(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val root=Files.createTempDirectory(context.cacheDir.canonicalFile.toPath(),"build-zip-proof").toFile()

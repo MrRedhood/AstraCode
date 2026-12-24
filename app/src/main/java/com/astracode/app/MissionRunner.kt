@@ -108,6 +108,12 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
     var activatingAuthorId:String?=null
     try {
         val authorProof=prepareDurableMissionAuthors(prior)
+        val olderTokens=budget.estimatedTokens
+        val olderCalls=calls
+        val olderCommands=budget.commands
+        prepareMissionUsage(prior,authorProof.id)
+        if(prior!=null&&(calls!=olderCalls||budget.commands!=olderCommands||budget.estimatedTokens!=olderTokens))
+            event("Restored reserved mission attempts and local text estimate from the durable budget journal; uncertain output was conservatively counted. Not provider billing.")
         missionAuthorRoutes.clear()
         missionAuthorRoutes+=authorProof.routes
         if(spec.consensusReview) require(eligibleConsensusReviewers(missionAuthorRoutes).size==2) {
@@ -121,7 +127,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
             }
         } else null
         val initial = (prior ?: MissionState(spec,request,identity,build = build,tests = tests))
-            .copy(authorProvenanceId=authorProof.id,authorRoutes=authorProof.routes)
+            .copy(authorProvenanceId=authorProof.id,authorRoutes=authorProof.routes,usageJournalRequired=true)
         val agentConfig=AgentBudgetConfig.from(benchSettings)
         if(agentConfig!=null){
             require(route.cli==null){"Per-agent budget controller requires a supported API route."}
@@ -140,7 +146,10 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         saveMission(initial.copy(running = true),if (resume) "Resumed · " + initial.phase.title else "Mission started · " + spec.target.title)
         if(prior==null){
             previousMission?.authorProvenanceId?.takeIf{it.isNotBlank()&&it!=authorProof.id}?.let{oldId->
-                withContext(Dispatchers.IO){runCatching{records.save(missionAuthorProvenanceSlot(oldId),emptyMap())}}
+                withContext(Dispatchers.IO){
+                    runCatching{records.save(missionAuthorProvenanceSlot(oldId),emptyMap())}
+                    runCatching{records.save(missionUsageSlot(oldId),emptyMap())}
+                }
             }
         }
         if(spec.allowFailover) {
@@ -184,8 +193,8 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
             val resumeAfterRestart = error is CancellationException && error !is TimeoutCancellationException && !explicitStop
             saveMission(state.copy(running = resumeAfterRestart),
                 if (error is CancellationException) "Paused · " + state.phase.title else "Blocked · " + error.message.orEmpty().take(400))
-        }else if(prior!=null&&prior.spec.consensusReview&&error !is CancellationException){
-            // A missing/legacy provenance record must not trigger an automatic
+        }else if(prior!=null&&error !is CancellationException){
+            // Missing/legacy usage or provenance must not trigger an automatic
             // restart loop or overwrite the older checkpoint's author evidence.
             withContext(NonCancellable){
                 missionAuthorRoutes.clear();missionAuthorRoutes+=prior.authorRoutes
@@ -203,6 +212,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         missionAuthorRoutes.clear()
         clearMissionFallback()
         clearAgentBudget()
+        clearMissionUsage()
         agentLedger.finishMission()
     }
 }

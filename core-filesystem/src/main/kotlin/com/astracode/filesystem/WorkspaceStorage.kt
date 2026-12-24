@@ -24,6 +24,19 @@ interface WorkspaceStorage : AutoCloseable {
     fun readTextFresh(relativePath: String): TextFileSnapshot = readText(relativePath)
     fun writeText(relativePath: String, text: String): TextFileWriteResult
 
+    /** Replace existing text only if its exact bytes still match the loaded
+     * baseline. Concrete private/SAF adapters recheck near actual publication;
+     * a custom adapter without a raw-byte receipt must fail closed. */
+    fun writeTextIfUnchanged(relativePath:String,text:String,expectedSourceSha256:String):TextFileWriteResult{
+        require(expectedSourceSha256.matches(Regex("[a-f0-9]{64}")))
+        val current=try{readTextFresh(relativePath)}catch(error:Exception){
+            if(error is InterruptedException||error is java.util.concurrent.CancellationException)throw error
+            throw WorkspaceTextConflictException(relativePath,"could not be verified before saving",error)
+        }
+        if(current.sourceSha256!=expectedSourceSha256)throw WorkspaceTextConflictException(relativePath)
+        return writeText(relativePath,text)
+    }
+
     /** Read the exact bytes of a regular file without text decoding. */
     fun readBytes(relativePath: String): ByteArray {
         throw UnsupportedOperationException("Binary reads are not supported by this storage adapter.")

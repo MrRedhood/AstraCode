@@ -51,7 +51,9 @@ class MissionTest {
     }
 
     @Test fun automaticRestartRequiresOptInAndNeverReplaysCommands() {
-        val s = MissionState(MissionSpec(resume = true),"goal","identity")
+        val legacy = MissionState(MissionSpec(resume = true),"goal","identity")
+        assertFalse(legacy.copy(phase=MissionPhase.PLAN).canResumeAutomatically)
+        val s = legacy.copy(authorProvenanceId="a".repeat(32),usageJournalRequired=true)
         assertEquals(listOf(MissionPhase.PLAN,MissionPhase.IMPLEMENT),
             MissionPhase.entries.filter { s.copy(phase = it).canResumeAutomatically })
         assertFalse(s.copy(phase = MissionPhase.PLAN,running = false).canResumeAutomatically)

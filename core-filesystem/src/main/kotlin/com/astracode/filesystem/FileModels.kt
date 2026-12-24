@@ -26,6 +26,8 @@ data class TextFileSnapshot(
     val repairedSpans: List<RepairedSpan>,
     /** True when the diagnostic span list reached its configured safety limit. */
     val repairedSpansTruncated: Boolean = false,
+    /** SHA-256 of the exact bytes decoded, including any leading BOM or malformed UTF-8. */
+    val sourceSha256: String? = null,
 ) {
     val wasRepaired: Boolean get() = repairedSpans.isNotEmpty() || repairedSpansTruncated
 }
@@ -36,6 +38,8 @@ data class TextFileWriteResult(
     /** Exact text represented by the saved UTF-8 bytes. */
     val persistedText: String,
     val replacedUnpairedSurrogateCount: Int,
+    /** SHA-256 of the exact canonical UTF-8 bytes published by the adapter. */
+    val persistedSha256: String? = null,
 )
 
 enum class FileChangeType { CREATED, MODIFIED, DELETED, MOVED, DIRECTORY_CREATED }
@@ -82,3 +86,8 @@ class ConcurrentFileModificationException(path: String) :
 
 class AtomicFileOperationNotSupportedException(path: String, cause: Throwable) :
     IllegalStateException("Atomic file operation is not supported for '$path'; existing data was not intentionally replaced", cause)
+
+/** The file no longer matches the editor's exact raw-byte baseline. A caller
+ * must preserve the dirty draft and wait for explicit review/reopen, not retry blindly. */
+class WorkspaceTextConflictException(path:String,detail:String="changed since it was opened",cause:Throwable?=null):
+    java.io.IOException("File '$path' $detail. Your draft remains open; copy it before closing or reopening.",cause)

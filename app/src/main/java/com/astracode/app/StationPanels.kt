@@ -125,6 +125,7 @@ internal fun StudioSettings(
     recover: () -> Unit, close: () -> Unit,
     workspaceSettings: AstraWorkspaceSettings? = null, openDesigner: () -> Unit = {},
     designStore:AstraDesignStore?=null, initialCategory:String?=null,
+    modelDisplayLabel:String=if(route.model.isBlank())route.modelLabel else "Review model ID",
 ) {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty() }
@@ -181,7 +182,7 @@ internal fun StudioSettings(
                                     Switch(autoSave,setAutoSave,Modifier.testTag("settings-auto-save"))
                                 }
                             }
-                            1 -> ActionRow(route.label,route.modelLabel,{ open(Destination.MODELS) })
+                            1 -> ActionRow(route.label,modelDisplayLabel,{ open(Destination.MODELS) })
                             2 -> ActionRow("Manage team","Agents and sign-in",{ open(Destination.AGENTS) })
                             3 -> {
                                 ActionRow("Extensions","Snippets and code-server",{ open(Destination.EXTENSIONS) })

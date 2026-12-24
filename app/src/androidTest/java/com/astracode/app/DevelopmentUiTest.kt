@@ -225,6 +225,57 @@ class DevelopmentUiTest {
         }finally{prefs.edit().clear().commit();root.deleteRecursively()}
     }
 
+    @Test fun durableGlobalMissionBudgetRestoresReservationsBeforeCheckpointAndRejectsRollback()=runBlocking{
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"mission-usage-proof").toFile()
+        val workspace=UUID.randomUUID().toString()
+        val prefs=context.getSharedPreferences("usage-proof-"+workspace,Context.MODE_PRIVATE)
+        val id="a".repeat(32)
+        val other="b".repeat(32)
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+                fun session()=DevelopmentRun(context,workspace,storage,prefs,ExtensionShelf(context,workspace),Mutex())
+                val first=session();first.load()
+                val saved=MissionState(MissionSpec(GoalTarget.CUSTOM,resume=true),"goal","identity",
+                    phase=MissionPhase.IMPLEMENT,authorProvenanceId=id,usageJournalRequired=true)
+                first.prepareMissionUsage(null,id)
+                first.mission=saved
+                first.records.save("mission",saved.snapshot())
+                val done=first.reserveMissionModelBudget("abcd",8,24)
+                first.settleMissionModelBudget(done,"12345678")
+                val pending=first.reserveMissionModelBudget("界",7,24)
+                first.reserveMissionCommandBudget()
+                assertEquals(2,pending)
+                assertEquals(4L,first.budget.estimatedTokens)
+                // The old mission checkpoint still has zero calls: process loss
+                // during the second request must not recover those allowances.
+                assertEquals(0,MissionState.restore(first.records.read("mission"))!!.calls)
+                val second=session();second.load()
+                second.prepareMissionUsage(second.mission,id)
+                assertEquals(2,second.calls);assertEquals(1,second.budget.commands)
+                assertEquals(11L,second.budget.estimatedTokens)
+                val ticket=second.reserveMissionModelBudget("abcd",7,24)
+                second.settleMissionModelBudget(ticket,"x")
+                assertEquals(3,second.calls);assertEquals(13L,second.budget.estimatedTokens)
+                val slot=missionUsageSlot(id)
+                val receipt=MissionUsageJournal.decode(second.records.read(slot))
+                assertEquals(13L,receipt.tokens);assertTrue(receipt.pending.isEmpty())
+                second.records.save(slot,MissionUsageJournal(id).encode())
+                assertTrue(runCatching{second.reserveMissionCommandBudget()}.isFailure)
+                second.records.save(slot,receipt.encode())
+                val third=session();third.load()
+                third.prepareMissionUsage(third.mission,id)
+                assertEquals(13L,third.budget.estimatedTokens)
+                third.prepareMissionUsage(null,other)
+                third.mission=saved.copy(authorProvenanceId=other)
+                assertEquals(0,third.calls);assertEquals(0,third.budget.commands);assertEquals(0L,third.budget.estimatedTokens)
+                assertEquals(receipt,MissionUsageJournal.decode(third.records.read(slot)))
+                third.records.save(missionUsageSlot(other),emptyMap())
+                assertTrue(runCatching{third.prepareMissionUsage(third.mission,other)}.isFailure)
+                third.records.save(slot,emptyMap());third.records.save("mission",emptyMap())
+            }
+        }finally{prefs.edit().clear().commit();root.deleteRecursively()}
+    }
+
     @Test fun reviewSnapshotDoesNotMistakeIneligibleExistingSourceForDeletion()=runBlocking{
         val root=Files.createTempDirectory(context.cacheDir.toPath(),"review-eligibility").toFile()
         try{
@@ -312,6 +363,10 @@ class DevelopmentUiTest {
                     assertEquals(1,plans);assertEquals(1,reviewerCalls)
                     assertEquals(listOf(run.build,run.tests),commands)
                     val saved=requireNotNull(run.mission)
+                    assertEquals(2,saved.commands)
+                    val usageRecord=MissionUsageJournal.decode(run.records.read(missionUsageSlot(saved.authorProvenanceId)))
+                    assertEquals(2,usageRecord.commands)
+                    assertEquals(0,usageRecord.calls) // fake model replies never dispatch an API request
                     assertEquals(listOf("C1","C3"),saved.reviewChecklist!!.criteria.map{it.id})
                     assertEquals(if(malformed)ConsensusVerdict.INVALID else ConsensusVerdict.ACCEPTED,saved.singleChecklistReview!!.verdict)
                     assertEquals(mode=="drift",saved.reviewChecklistInvalidated)
@@ -323,6 +378,7 @@ class DevelopmentUiTest {
                     assertEquals(saved.reviewChecklistInvalidated,restored.mission!!.reviewChecklistInvalidated)
                     assertEquals(valid,missionCompletionVerified(restored.mission!!))
                     restored.records.save(missionAuthorProvenanceSlot(saved.authorProvenanceId),emptyMap())
+                    restored.records.save(missionUsageSlot(saved.authorProvenanceId),emptyMap())
                     restored.records.save("mission",emptyMap())
                 }
             }finally{prefs.edit().clear().commit();root.deleteRecursively()}

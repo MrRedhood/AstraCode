@@ -28,6 +28,85 @@ class FileManagementSystemTest {
         }
     }
 
+    @Test
+    fun conditionalTextSaveRejectsSameSizeAndTimestampEditAndMissingFileWithoutPublication(){
+        FileManagementSystem(temporaryDirectory).use{storage->
+            storage.writeText("Target.kt","val x=1")
+            val target=temporaryDirectory.resolve("Target.kt")
+            val timestamp=Files.getLastModifiedTime(target)
+            val baseline=storage.readTextFresh("Target.kt")
+            val expected=checkNotNull(baseline.sourceSha256)
+            Files.write(target,"val x=2".toByteArray())
+            Files.setLastModifiedTime(target,timestamp)
+            assertFailsWith<WorkspaceTextConflictException>{storage.writeTextIfUnchanged("Target.kt","val x=3",expected)}
+            assertEquals("val x=2",Files.readString(target))
+            assertEquals(listOf("Target.kt"),storage.listDirectory().map{it.path})
+            Files.delete(target)
+            assertFailsWith<WorkspaceTextConflictException>{storage.writeTextIfUnchanged("Target.kt","val x=4",expected)}
+            assertFalse(Files.exists(target))
+            assertTrue(storage.listDirectory().isEmpty())
+        }
+    }
+
+    @Test
+    fun conditionalTextSaveDetectsRawBomAndRepairDriftButRetainsExistingCanonicalSave(){
+        FileManagementSystem(temporaryDirectory).use{storage->
+            val target=temporaryDirectory.resolve("Raw.txt")
+            val normal="same".toByteArray()
+            val bom=byteArrayOf(0xef.toByte(),0xbb.toByte(),0xbf.toByte())
+            Files.write(target,normal)
+            val clean=storage.readTextFresh("Raw.txt")
+            Files.write(target,bom+normal)
+            val withBom=storage.readTextFresh("Raw.txt")
+            assertEquals(clean.text,withBom.text)
+            assertTrue(withBom.hadLeadingBom)
+            assertFailsWith<WorkspaceTextConflictException>{
+                storage.writeTextIfUnchanged("Raw.txt","draft",checkNotNull(clean.sourceSha256))
+            }
+            assertContentEquals(bom+normal,Files.readAllBytes(target))
+            // An unchanged originally reviewed BOM may still be saved as canonical UTF-8.
+            val canonical=storage.writeTextIfUnchanged("Raw.txt","draft",checkNotNull(withBom.sourceSha256))
+            assertContentEquals("draft".toByteArray(),Files.readAllBytes(target))
+            assertEquals(canonical.persistedSha256,storage.readTextFresh("Raw.txt").sourceSha256)
+
+            Files.write(target,byteArrayOf(0xff.toByte()))
+            val repaired=storage.readTextFresh("Raw.txt")
+            assertTrue(repaired.wasRepaired)
+            Files.write(target,byteArrayOf(0xfe.toByte()))
+            assertEquals(repaired.text,storage.readTextFresh("Raw.txt").text)
+            assertFailsWith<WorkspaceTextConflictException>{
+                storage.writeTextIfUnchanged("Raw.txt","reviewed edit",checkNotNull(repaired.sourceSha256))
+            }
+            assertContentEquals(byteArrayOf(0xfe.toByte()),Files.readAllBytes(target))
+            val fresh=storage.readTextFresh("Raw.txt")
+            storage.writeTextIfUnchanged("Raw.txt","canonical repair",checkNotNull(fresh.sourceSha256))
+            assertContentEquals("canonical repair".toByteArray(),Files.readAllBytes(target))
+        }
+    }
+
+    @Test
+    fun conditionalTextSaveRefusesRedirectedTargetAndAllowsSuccessiveExactSaves(){
+        val root=temporaryDirectory.resolve("project")
+        Files.createDirectories(root)
+        val outside=temporaryDirectory.resolve("outside.txt")
+        Files.write(outside,"outside".toByteArray())
+        FileManagementSystem(root).use{storage->
+            storage.writeText("Target.txt","first")
+            val initial=checkNotNull(storage.readTextFresh("Target.txt").sourceSha256)
+            val next=storage.writeTextIfUnchanged("Target.txt","second",initial)
+            val final=storage.writeTextIfUnchanged("Target.txt","third",checkNotNull(next.persistedSha256))
+            assertEquals(final.persistedSha256,storage.readTextFresh("Target.txt").sourceSha256)
+            Files.delete(root.resolve("Target.txt"))
+            val linked=runCatching{Files.createSymbolicLink(root.resolve("Target.txt"),outside)}.isSuccess
+            assumeTrue(linked)
+            assertFailsWith<WorkspaceTextConflictException>{
+                storage.writeTextIfUnchanged("Target.txt","not outside",checkNotNull(final.persistedSha256))
+            }
+            assertEquals("outside",Files.readString(outside))
+            assertTrue(Files.isSymbolicLink(root.resolve("Target.txt")))
+        }
+    }
+
     @TempDir
     lateinit var temporaryDirectory: Path
 

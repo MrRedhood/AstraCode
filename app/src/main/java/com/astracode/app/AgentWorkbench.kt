@@ -130,10 +130,20 @@ internal suspend fun DevelopmentRun.executeFlow(steps:List<FlowNode>,retainStrat
     },permissions,{ status=it },
         recordPolicy = { event("Tool policy · " + it.operationLabel + " · " + it.detail) })
     if (steps.any { it.review }) {
-        require(route.cli==null && ChatTool.DELEGATE in enabled()) { "Choose an API model and enable delegation" }
+        val reviewRoute=route
+        require(reviewRoute.cli==null && ChatTool.DELEGATE in enabled()) { "Choose an API model and enable delegation" }
         authorize(ChatTool.READ,"Read agent results for review")
-        check(gate.review("Send workflow results to "+route.label+"?",
-            "Selected steps will send tool output and prerequisite results with selected skills to "+route.modelLabel+". Model charges may apply.","Run and review"))
+        val reviewBase=prefs.getString("base_url_"+reviewRoute.provider.id,"").orEmpty()
+        val displayEpoch=ai.modelSafetyDisplayEpoch()
+        val safeLabel=!displayEpoch.changing&&withContext(Dispatchers.IO){
+            ai.providerModelIdIsSafe(reviewRoute.provider,reviewRoute.model,reviewBase)
+        }
+        require(safeLabel&&ai.modelSafetyDisplayEpoch()==displayEpoch&&route==reviewRoute&&
+            prefs.getString("base_url_"+reviewRoute.provider.id,"").orEmpty()==reviewBase){
+            "Review the exact model ID and its configured endpoint before requesting workflow review."
+        }
+        check(gate.review("Send workflow results to "+reviewRoute.label+"?",
+            "Selected steps will send tool output and prerequisite results with selected skills to "+reviewRoute.modelLabel+". Model charges may apply.","Run and review"))
     }
     val done = mutableSetOf<Int>()
     val verifiedOutput=BooleanArray(steps.size)

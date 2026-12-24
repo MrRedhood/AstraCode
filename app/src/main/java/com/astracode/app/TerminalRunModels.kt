@@ -59,21 +59,60 @@ private val terminalPackageTools=setOf("npm","pnpm","yarn","pip","pip3","pkg","a
 private val wrapperInvocation=Regex("""(?:^|[\s/'"&;|()])gradlew(?:$|[\s'"&;|()])""")
 private val shellPrograms=setOf("sh","bash","dash","zsh","fish","ksh")
 private val connectedActions=setOf("add","install","ci","update","upgrade","publish","download","fetch","pull","push","clone","ls-remote","submodule")
+private val packageRegistryActions=setOf("exec","x","dlx","view","info","search","outdated","audit","pack","wheel")
+private val terminalRemoteUrl=Regex("""(?i)(?:https?|ssh|ftp|git)://|(?:^|[\s=@])(?:github:|gitlab:|bitbucket:|git\+)|(?:^|[\s=])[^/\s:@]+@[^/\s:@]+:[^\s]+""")
+private val npmRemoteShorthand=Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#[^\s]*)?""")
+
+/** Only the exact, non-negated, unambiguous option for that executable counts.
+ * A flag belonging to another package manager, or an option after "--", does
+ * not establish offline intent. Fail closed on repeated/assigned/negated flags. */
+private fun terminalHasOfflineFlag(arguments:List<String>,flag:String):Boolean{
+    val options=arguments.takeWhile{it!="--"}
+    val matching=options.filter{
+        val name=it.substringBefore('=').lowercase()
+        val opposite=if(flag.startsWith("--no-"))"--"+flag.removePrefix("--no-")
+            else "--no-"+flag.removePrefix("--")
+        // npm accepts abbreviated options, including --off=false and
+        // --no-of. Reject any possibly ambiguous prefix rather than
+        // allowing a later option to silently restore network access.
+        name.length>2&&name.startsWith("--")&&(flag.startsWith(name)||opposite.startsWith(name))
+    }
+    if(matching!=listOf(flag))return false
+    val index=options.indexOf(flag)
+    // Boolean options in some CLIs consume a separate true/false value.
+    val next=options.getOrNull(index+1)?.lowercase()?:return true
+    return next !in setOf("false","0","no","off","true","1","yes","on")
+}
 /** Conservative classification of direct network-intent commands. Local project scripts
  * can still access network if written to do so: this is not an OS sandbox. */
 internal fun terminalStepNeedsNetwork(step:TerminalRunStep):Boolean{
     val tool=step.executable.lowercase()
     val args=step.arguments.map{it.lowercase()}
     if(tool in terminalNetworkTools)return true
-    if(args.any{Regex("""(?i)(?:https?|ssh|ftp|git)://""").containsMatchIn(it)})return true
+    if(args.any{terminalRemoteUrl.containsMatchIn(it)})return true
     if(tool=="git"&&args.any{it in connectedActions})return true
-    val packageTool=tool in terminalPackageTools||(tool.startsWith("python")&&args.contains("pip"))
-    if(packageTool&&args.any{it in connectedActions}&&args.none{it=="--offline"||it=="--no-index"})return true
+    val pip=tool.matches(Regex("pip(?:[23](?:[.][0-9]+)?)?"))||
+        tool.startsWith("python")&&args.zipWithNext().any{(option,module)->option=="-m"&&module=="pip"}
+    val packageTool=tool in terminalPackageTools||pip
+    if(packageTool&&args.any{it in connectedActions||it in packageRegistryActions}){
+        // npm's --offline and pip's --no-index are not interchangeable.
+        // Other managers must use their reviewed connected profile until a
+        // corresponding verified local-only operation is implemented.
+        val offline=when{
+            tool=="npm"->terminalHasOfflineFlag(step.arguments,"--offline")&&
+                args.none{npmRemoteShorthand.matches(it)}&&
+                args.none{it in setOf("exec","x","dlx","view","info","search","outdated","audit","publish")}
+            pip->terminalHasOfflineFlag(step.arguments,"--no-index")&&
+                args.none{it in setOf("publish","search","outdated")}
+            else->false
+        }
+        if(!offline)return true
+    }
     // A wrapper can download its distribution before Gradle receives --offline.
     // Installed Gradle itself may use a prepared local distribution/cache.
     if(tool=="gradlew"||tool in shellPrograms&&args.any{wrapperInvocation.containsMatchIn(it)})return true
-    if(tool=="go"&&"get" in args)return true
-    return tool=="gradle"&&"--offline" !in args
+    if(tool=="go"&&("get" in args||"mod" in args&&args.any{it in setOf("tidy","download","vendor","graph","why","verify")}))return true
+    return tool=="gradle"&&!terminalHasOfflineFlag(step.arguments,"--offline")
 }
 internal fun terminalRunCommand(step:TerminalRunStep):String{
     require(step.executable.matches(Regex("[A-Za-z][A-Za-z0-9_.+-]{0,63}"))&&

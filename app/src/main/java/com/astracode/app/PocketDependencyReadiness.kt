@@ -57,7 +57,7 @@ test "${d}(wc -c < "${d}report")" -le 1048576
 grep '^ASTRA_DEPENDENCY_ARTIFACTS_OK:' "${d}report"
 """
         PocketTarget.NODE->pocketNpmIsolation(stage)+
-            "npm ci --offline --ignore-scripts --no-audit --no-fund "+pocketNpmConfigFlags(stage)+"\n"+
+            "npm ci --offline --ignore-scripts --no-audit --no-fund --git=/dev/null "+pocketNpmConfigFlags(stage)+"\n"+
             "printf 'ASTRA_NODE_LOCK_DEPENDENCIES_OK\\n'\n"
         PocketTarget.PYTHON->"""python -m pip check
 python -I - <<'PY'
@@ -107,7 +107,7 @@ internal suspend fun DevelopmentRun.pocketDependencyReadiness(target:PocketTarge
     require(ChatTool.TERMINAL in enabled()&&!dirty()&&!pending)
     val root=projectRoot()
     val baseline=withContext(Dispatchers.IO){artifactInputFingerprint(root)}
-    val sources=withContext(Dispatchers.IO){projectSources(storage)}
+    val sources=withContext(Dispatchers.IO){pocketBuildInputs(target,storage,root)}
     val req=pocketProjectRequirements(target,sources)
     require(withContext(Dispatchers.IO){artifactInputFingerprint(root)}==baseline)
     val allocation=pocketBuildAllocation(pocketResourceSample(app),low)
@@ -125,10 +125,10 @@ internal suspend fun DevelopmentRun.pocketDependencyReadiness(target:PocketTarge
         }else ""
         if(target==PocketTarget.NODE)withContext(Dispatchers.IO){
             val manifest=requireNotNull(sources["package.json"])
-            val lock=requireNotNull(sources["package-lock.json"]){"This readiness probe supports package-lock.json, not npm-shrinkwrap."}
-            require(!storage.exists("npm-shrinkwrap.json"))
-            validatePocketNpmLock(lock,pocketNpmManifest(manifest))
-            File(stage,"package.json").writeText(manifest);File(stage,"package-lock.json").writeText(lock)
+            val lockName=pocketNodeLockName(sources)
+            val lock=requireNotNull(sources[lockName])
+            pocketValidateNodeInputs(sources)
+            File(stage,"package.json").writeText(manifest);File(stage,lockName).writeText(lock)
         }
         val script=pocketDependencyProbeScript(target,req.first,req.second,settings,stage,allocation)
         check(gate.review("Check installed tools and local dependency coverage?",script+

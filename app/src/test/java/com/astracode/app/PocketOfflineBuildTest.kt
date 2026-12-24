@@ -6,6 +6,8 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import com.astracode.filesystem.FileManagementSystem
+import kotlinx.coroutines.runBlocking
 
 class PocketOfflineBuildTest {
     private val allocation=PocketBuildAllocation(2,512,null,"test")
@@ -17,6 +19,43 @@ class PocketOfflineBuildTest {
         assertNull(pocketSdkVersion("compileSdk = versions.sdk"))
         assertTrue(runCatching{pocketProjectRequirements(PocketTarget.NODE,mapOf("package.json" to "{}"))}.isFailure)
     }
+    @Test fun nodeRequirementsRejectGitAndUseTheEffectiveRootLock(){
+        val manifest="""{"name":"demo","version":"1.0.0","dependencies":{"dep":"1.2.3"}}"""
+        val good="""{"name":"demo","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"demo","version":"1.0.0","dependencies":{"dep":"1.2.3"}},"node_modules/dep":{"version":"1.2.3","resolved":"https://registry.npmjs.org/dep/-/dep-1.2.3.tgz","integrity":"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}"""
+        val remote=good.replace("https://registry.npmjs.org/dep/-/dep-1.2.3.tgz","git+https://example.invalid/dep.git")
+        val ordinary=mapOf("package.json" to manifest,"package-lock.json" to good)
+        assertEquals("" to 0,pocketProjectRequirements(PocketTarget.NODE,ordinary))
+        assertTrue(runCatching{pocketProjectRequirements(PocketTarget.NODE,ordinary+("npm-shrinkwrap.json" to remote))}.isFailure)
+        assertTrue(runCatching{pocketProjectRequirements(PocketTarget.NODE,ordinary+("package-lock.json" to remote))}.isFailure)
+        assertTrue(runCatching{pocketProjectRequirements(PocketTarget.NODE,ordinary+("package.json" to manifest.replace("1.2.3","git+https://example.invalid/dep.git")))}.isFailure)
+        assertEquals("" to 0,pocketProjectRequirements(PocketTarget.NODE,
+            ordinary+mapOf("package-lock.json" to remote,"npm-shrinkwrap.json" to good)))
+
+        // The exact private-file entrypoint may not silently omit an unreadable,
+        // invalid, oversized or symlinked shrinkwrap which shadows a good lock.
+        val root=Files.createTempDirectory("pocket-node-lock-guard").toFile().canonicalFile
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+                fun requirements()=runBlocking{pocketProjectRequirements(PocketTarget.NODE,pocketBuildInputs(PocketTarget.NODE,storage,root))}
+                File(root,"package.json").writeText(manifest)
+                File(root,"package-lock.json").writeText(good)
+                assertEquals("" to 0,requirements())
+                val shrink=File(root,"npm-shrinkwrap.json")
+                shrink.writeText(remote)
+                assertTrue(runCatching{requirements()}.isFailure)
+                shrink.writeBytes(byteArrayOf(0xff.toByte()))
+                assertTrue(runCatching{requirements()}.isFailure)
+                shrink.writeBytes(ByteArray(512*1024+1))
+                assertTrue(runCatching{requirements()}.isFailure)
+                shrink.delete()
+                Files.createSymbolicLink(shrink.toPath(),File(root,"package-lock.json").toPath())
+                try{assertTrue(runCatching{requirements()}.isFailure)}
+                finally{Files.deleteIfExists(shrink.toPath())}
+                shrink.writeText(good)
+                assertEquals("" to 0,requirements())
+            }
+        }finally{root.deleteRecursively()}
+    }
     @Test fun generatedCommandsAvoidDownloadingWrapperAndRespectLimits(){
         val script=pocketOfflineScript(PocketTarget.ANDROID,"8.14.3",36,emptyMap(),allocation,true)
         assertTrue(script.contains("--offline --no-daemon --build-cache --max-workers=2"))
@@ -26,6 +65,7 @@ class PocketOfflineBuildTest {
         val node=pocketOfflineScript(PocketTarget.NODE,"",0,emptyMap(),allocation,true)
         assertTrue(node.contains("npm ci --offline --ignore-scripts --no-audit"))
         assertTrue(node.contains("NODE_OPTIONS=--max-old-space-size=512"))
+        assertTrue(node.contains("--git=/dev/null"))
         val cmake=pocketOfflineScript(PocketTarget.CMAKE,"",0,emptyMap(),allocation,false)
         assertTrue(cmake.contains("-DFETCHCONTENT_FULLY_DISCONNECTED=ON"))
         assertTrue(cmake.contains("--parallel 2"))
@@ -86,6 +126,9 @@ class PocketOfflineBuildTest {
             files.keys().forEach{path->
                 require(path.matches(Regex("[A-Za-z0-9_.-]+"))&&path !in setOf(".",".."))
                 File(root,path).writeText(files.getString(path))
+            }
+            FileManagementSystem(root.toPath()).use{storage->
+                assertEquals("" to 0,runBlocking{pocketProjectRequirements(PocketTarget.NODE,pocketBuildInputs(PocketTarget.NODE,storage,root))})
             }
             val script=pocketOfflineScript(PocketTarget.NODE,"",0,emptyMap(),allocation,false)
             val result=runScript(root,script)

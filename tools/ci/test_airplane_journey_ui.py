@@ -3,7 +3,10 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from airplane_journey_ui import app_fault_recorded, classify, classify_file
+if __package__:
+    from .airplane_journey_ui import app_fault_recorded, classify, classify_file
+else:
+    from airplane_journey_ui import app_fault_recorded, classify, classify_file
 
 # Exact relevant attributes and bounds of the unrelated system dialog observed
 # by the APK journey. The test changes one attribute at a time to prove refusal.

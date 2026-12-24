@@ -91,12 +91,14 @@ internal data class MissionState(
     val singleChecklistReview:MissionConsensusEvidence? = null,
     val reviewChecklistInvalidated:Boolean = false,
     val reviewChecklistConfirmed:Boolean = false,
+    val usageJournalRequired:Boolean = false,
 ) {
     init {
         validateMissionBusReceipts(handoffReceipts,assignmentGraph,validatedWorkers)
         require(authorProvenanceId.isEmpty()||validMissionAuthorProvenanceId(authorProvenanceId))
+        require(!usageJournalRequired||validMissionAuthorProvenanceId(authorProvenanceId))
     }
-    val canResumeAutomatically get() = running && spec.resume && (!spec.consensusReview||authorProvenanceId.isNotBlank()) && phase in setOf(
+    val canResumeAutomatically get() = running && spec.resume && usageJournalRequired && authorProvenanceId.isNotBlank() && phase in setOf(
         MissionPhase.PLAN, MissionPhase.IMPLEMENT)
     fun snapshot(): Map<String,String> = mapOf(
         "target" to spec.target.name,"setup" to spec.setup.toString(),"auto" to spec.resume.toString(),
@@ -114,6 +116,7 @@ internal data class MissionState(
         "requirements" to encodeMissionRequirements(requirements),"reasoningTier" to reasoningTier?.name.orEmpty(),
         "authorRoutes" to authorRoutes.sorted().joinToString(","),"authorProvenanceId" to authorProvenanceId,"reviewChecklist" to reviewChecklist?.encode().orEmpty(),"singleChecklistReview" to encodeConsensusEvidence(listOfNotNull(singleChecklistReview)),
         "reviewChecklistInvalidated" to reviewChecklistInvalidated.toString(),"reviewChecklistConfirmed" to reviewChecklistConfirmed.toString(),
+        "usageJournalRequired" to usageJournalRequired.toString(),
         "consensusReviews" to encodeConsensusEvidence(consensusReviews),"failovers" to failovers.toString(),"handoffReceipts" to encodeMissionBusReceipts(handoffReceipts)) +
         (if(spec.visualBaselineSha.isNotBlank())mapOf("visualBaseline" to spec.visualBaselineSha,"visualTolerance" to spec.visualChannelTolerance.toString(),"visualAllowed" to spec.visualChangedBps.toString())else emptyMap())+
         (checks.visual?.let{mapOf("checkVisual" to it.encode())} ?:emptyMap())
@@ -143,7 +146,7 @@ internal data class MissionState(
                     require(routes.size<=24 && routes.all { it.matches(Regex("[a-f0-9]{64}")) })
                 },decodeConsensusEvidence(map["consensusReviews"]),map["failovers"]?.toInt()?.also { require(it in 0..MAX_MISSION_FALLBACKS) } ?:0,decodeMissionBusReceipts(map["handoffReceipts"]),map["authorProvenanceId"].orEmpty(),
                 map["reviewChecklist"]?.takeIf(String::isNotBlank)?.let{MissionReviewChecklist.decode(it)},
-                decodeConsensusEvidence(map["singleChecklistReview"]).also{require(it.size<=1)}.singleOrNull(),map["reviewChecklistInvalidated"]=="true",map["reviewChecklistConfirmed"]=="true")
+                decodeConsensusEvidence(map["singleChecklistReview"]).also{require(it.size<=1)}.singleOrNull(),map["reviewChecklistInvalidated"]=="true",map["reviewChecklistConfirmed"]=="true",map["usageJournalRequired"]=="true")
         }
     }
 }

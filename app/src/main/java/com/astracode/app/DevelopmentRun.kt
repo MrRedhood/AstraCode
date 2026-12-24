@@ -161,6 +161,62 @@ internal class DevelopmentRun(
     var explicitStop = false
     var calls by mutableIntStateOf(0)
     var activeReasoningPlan by mutableStateOf<ReasoningAllowance?>(null)
+    private val missionUsageLock=Mutex()
+    private var missionUsage:MissionUsageJournal?=null
+    private fun useMissionUsage(next:MissionUsageJournal){
+        missionUsage=next
+        calls=next.calls
+        budget=TaskBudget(next.commands,next.tokens)
+    }
+    internal suspend fun prepareMissionUsage(prior:MissionState?,id:String)=missionUsageLock.withLock{
+        val slot=missionUsageSlot(id)
+        val next=withContext(Dispatchers.IO){
+            if(prior==null){
+                check(records.read(slot).isEmpty()){"A mission budget journal already exists for this ID."}
+                MissionUsageJournal(id)
+            }else restoreMissionUsage(prior,records.read(slot))
+        }
+        check(next.id==id){"Mission budget journal identity changed."}
+        withContext(NonCancellable){
+            withContext(Dispatchers.IO){records.save(slot,next.encode())}
+            useMissionUsage(next)
+        }
+    }
+    internal fun clearMissionUsage(){missionUsage=null}
+    private suspend fun changeMissionUsage(transform:(MissionUsageJournal)->MissionUsageJournal):MissionUsageJournal=missionUsageLock.withLock{
+        val current=checkNotNull(missionUsage){"Mission budget journal is not active."}
+        val state=checkNotNull(mission)
+        check(current.covers(state)&&calls==current.calls&&budget.commands==current.commands&&budget.estimatedTokens==current.tokens){
+            "Mission budget counters changed or are incomplete. No additional operation was reserved."
+        }
+        val slot=missionUsageSlot(current.id)
+        val durable=withContext(Dispatchers.IO){MissionUsageJournal.decode(records.read(slot))}
+        check(durable==current){"Mission budget journal changed or rolled back. No additional operation was reserved."}
+        val next=transform(current)
+        withContext(NonCancellable){
+            withContext(Dispatchers.IO){records.save(slot,next.encode())}
+            useMissionUsage(next)
+        }
+        next
+    }
+    internal suspend fun reserveMissionModelBudget(prompt:String,output:Int,hardCallLimit:Int,strictOutput:Boolean=false):Int =
+        changeMissionUsage{current->
+            val allowance=fitReasoningAllowance(current.calls+1,prompt,
+                current.provisionalTokens+output.toLong())
+            current.reserveRequest(missionTextEstimate(prompt),output,minOf(allowance?.requestLimit?:24,hardCallLimit),
+                allowance?.tokenLimit?:tokenLimit,strictOutput)
+        }.calls
+    internal suspend fun settleMissionModelBudget(ticket:Int,returned:String?){
+        changeMissionUsage{it.settleRequest(ticket,returned?.let(::missionTextEstimate))}
+        if(returned==null)event("Unconfirmed model output retained as a bounded local budget estimate; not provider billing.")
+    }
+    internal suspend fun reserveMissionCommandBudget(){
+        changeMissionUsage{it.reserveCommand(commandLimit)}
+    }
+    private fun checkSettledMissionTextBudget(){
+        val allowance=fitReasoningAllowance(calls,"")
+        check(budget.estimatedTokens<=(allowance?.tokenLimit?:tokenLimit)){"Estimated text token budget exhausted"}
+    }
     private var missionRouteCatalog=emptyList<MissionRouteCandidate>()
     private suspend fun prepareMissionRouting(workers:List<AiWorker>) {
         require(route.cli==null) { "Choose an API model for verified capability routing." }
@@ -274,14 +330,14 @@ internal class DevelopmentRun(
         val allowance=fitReasoningAllowance(calls+1,prompt)
         check(calls+1<=(allowance?.requestLimit ?:24)) { "Reviewer request budget exhausted." }
         reserveAgentRequest("reviewer:"+reviewerRouteKey(worker.provider.id,worker.model).take(32),worker.provider,worker.model,worker.baseUrl,prompt,12000)
-        calls++
-        budget.account(prompt,allowance?.tokenLimit ?:tokenLimit)
+        val ticket=reserveMissionModelBudget(prompt,12000,24)
         val label=cleaned(worker.provider.displayName+" / "+worker.model+" · independent mission reviewer").take(240)
         val recorded=try { developmentUsage.record(label,developmentTokenEstimate(prompt),false);true }
             catch(cancelled:CancellationException){throw cancelled}
             catch(_:Exception){event("Reviewer usage estimate unavailable");false}
         var reported:AiTokenUsage?=null
         var returned:String?=null
+        var initialRejection=false
         val result=try {
             require(worker in eligibleConsensusReviewers(readDurableMissionAuthors())){"Author provenance or reviewer configuration changed before dispatch."}
             cancellableProviderRequest(ai::cancelActiveRequests) {
@@ -290,13 +346,16 @@ internal class DevelopmentRun(
                     if(event is AiStreamEvent.Usage)reported=event.usage
                 }
             }.also { returned=it }
+        } catch(error:AiProviderRequestException){
+            initialRejection=error.initialHttpFailure&&error.statusCode?.let{it in 400..599}==true
+            throw error
         } finally {
-            if(recorded)withContext(NonCancellable) {
-                runCatching { developmentUsage.outcome(label,returned?.let(::developmentTokenEstimate)?:0L,returned!=null,reported) }
+            withContext(NonCancellable){
+                settleMissionModelBudget(ticket,returned?:if(initialRejection)"" else null)
+                if(recorded)runCatching { developmentUsage.outcome(label,returned?.let(::developmentTokenEstimate)?:0L,returned!=null,reported) }
             }
         }
-        val replyAllowance=fitReasoningAllowance(calls,result)
-        budget.account(result,replyAllowance?.tokenLimit ?:tokenLimit)
+        checkSettledMissionTextBudget()
         return cleaned(result)
     }
 
@@ -574,10 +633,15 @@ internal class DevelopmentRun(
                 if(activeAgentBudget?.config?.estimatedCostMicros?.let{it>0}==true)require(requestModel.cli==null && media.isEmpty()){"Cost-limited missions require priced text API requests."}
                 reserveAgentRequest(agent,requestModel.provider,requestModel.model,requestBase,message,need?.outputLimit ?:12000)
             }
-            calls++
-            budget.account(message,allowance?.tokenLimit ?: tokenLimit)
-            if(missionRunning)reserveDurableMissionAuthor(reviewerRouteKey(requestModel.id,requestModel.model))
             if (requestModel.cli != null) require(media.isEmpty()) { "Choose an image-capable API model" }
+            val missionTicket=if(missionRunning){
+                reserveDurableMissionAuthor(reviewerRouteKey(requestModel.id,requestModel.model))
+                reserveMissionModelBudget(message,need?.outputLimit?:12000,hardCallLimit,need!=null)
+            }else{
+                calls++
+                budget.account(message,allowance?.tokenLimit ?: tokenLimit)
+                null
+            }
             val usageLabel = cleaned((requestModel.label + " / " + requestModel.model + " · " + (requestWorker?.role ?: "Selected route")).replace('\n',' ')).take(240)
             suspend fun usage(estimate: Long,reply: Boolean): Boolean {
                 return try { developmentUsage.record(usageLabel,estimate,reply); true }
@@ -587,6 +651,7 @@ internal class DevelopmentRun(
             val recordedAttempt = usage(developmentTokenEstimate(message),false)
             var metered: AiTokenUsage? = null
             var returned: String? = null
+            var initialRejection=false
             val reconnecting=switched&&!alternateDispatched
             if(reconnecting){alternateDispatched=true;reconnectingRequests++}
             val reply = try {
@@ -603,6 +668,7 @@ internal class DevelopmentRun(
                 returned=result
                 result
             } catch(error:AiProviderRequestException) {
+                initialRejection=error.initialHttpFailure&&error.statusCode?.let{it in 400..599}==true
                 if(!switched && missionRunning && mission?.spec?.allowFailover==true && requestModel.cli==null && media.isEmpty() && calls<hardCallLimit && eligibleFailoverFailure(error)) {
                     // A separate, explicitly authorized provider, never another account or route of the failing provider.
                     val fallback=reserveMissionFallback(requestModel.id,need)
@@ -615,14 +681,17 @@ internal class DevelopmentRun(
                 throw error
             } finally {
                 if(reconnecting)reconnectingRequests=(reconnectingRequests-1).coerceAtLeast(0)
+                if(missionTicket!=null)withContext(NonCancellable){settleMissionModelBudget(missionTicket,returned?:if(initialRejection)"" else null)}
                 if(recordedAttempt) withContext(NonCancellable) {
                     try {
                         developmentUsage.outcome(usageLabel,returned?.let(::developmentTokenEstimate)?:0L,returned!=null,metered)
                     } catch(_: Exception) { event("Development usage outcome was not recorded.") }
                 }
             }
-            val replyAllowance=fitReasoningAllowance(calls,reply)
-            budget.account(reply,replyAllowance?.tokenLimit ?: tokenLimit)
+            if(missionTicket!=null)checkSettledMissionTextBudget()else{
+                val replyAllowance=fitReasoningAllowance(calls,reply)
+                budget.account(reply,replyAllowance?.tokenLimit ?: tokenLimit)
+            }
             val result = cleaned(reply)
             if (!missionRunning || !result.contains("\"skill\"")) return result
             val id = runCatching { jsonReply(result).takeIf { it.length() == 1 }?.getString("skill") }.getOrNull() ?: return result
@@ -724,7 +793,7 @@ internal class DevelopmentRun(
         val access = requireNotNull(latest).invoke()
         require(access.privateProject) { "Use a private project for project commands" }
         check(!dirty()) { "Save your drafts before running commands" }
-        budget.command(commandLimit)
+        if(missionRunning)reserveMissionCommandBudget()else budget.command(commandLimit)
         val isManagedAdb=Regex("""(?m)(?:^|[;\n&|]\s*)adb(?:\s|$)""").containsMatchIn(script)
         val executionScript=if(isManagedAdb&&!script.contains("export ADB_SERVER_SOCKET=tcp:127.0.0.1:5037"))managedAdbLocalScript(script) else script
         // Acquire only at actual command dispatch, after ToolSession permission/review.

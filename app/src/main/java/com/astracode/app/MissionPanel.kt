@@ -89,9 +89,11 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                     } }
                 }
                 if (pending && !run.active) {
-                    Note("Resume uses the saved goal, target, tool settings and remaining call budget. Review interrupted commands first.")
+                    Note(if(state.usageJournalRequired)
+                        "Resume uses the saved goal, target, tool settings and durable remaining request and command budgets. Unknown interrupted output is counted conservatively; not provider billing. Review interrupted commands first."
+                    else "This older interrupted mission lacks a durable request budget journal. Review current files, discard its queue, and start a fresh mission; files already written remain.")
                     Row {
-                        Button({ run.launch(owner,"Mission") { startMission(true) } },enabled = idle,
+                        Button({ run.launch(owner,"Mission") { startMission(true) } },enabled = idle&&state.usageJournalRequired,
                             modifier = Modifier.testTag("mission-resume")) { Text("Resume") }
                         TextButton({ forget = true },enabled = idle) { Text("Discard session") }
                     }
@@ -104,7 +106,14 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         confirmButton = { TextButton({
             forget = false
             run.launch(owner,"Clear mission") {
-                withContext(Dispatchers.IO) { records.save("mission",emptyMap()) }
+                val savedId=mission?.authorProvenanceId.orEmpty()
+                withContext(Dispatchers.IO) {
+                    records.save("mission",emptyMap())
+                    if(validMissionAuthorProvenanceId(savedId)){
+                        runCatching{records.save(missionUsageSlot(savedId),emptyMap())}
+                        runCatching{records.save(missionAuthorProvenanceSlot(savedId),emptyMap())}
+                    }
+                }
                 mission = null
             }
         }) { Text("Discard") } },dismissButton = { TextButton({ forget = false }) { Text("Keep") } })

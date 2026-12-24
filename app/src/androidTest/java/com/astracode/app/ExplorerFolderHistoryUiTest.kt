@@ -2,7 +2,6 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.compose.runtime.*
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -175,6 +174,7 @@ class ExplorerFolderHistoryUiTest {
         val first=FileManagementSystem(firstRoot.toPath());val second=FileManagementSystem(secondRoot.toPath())
         val pauseRead=AtomicBoolean(false)
         val entered=CountDownLatch(1);val resume=CountDownLatch(1);val completed=CountDownLatch(1)
+        val verifiedDirectory=AtomicBoolean(false)
         // A real storage adapter with a deliberately stalled directory listing. All
         // file data and existence checks still come from the real selected directory.
         val stalled=object:WorkspaceStorage by first{
@@ -183,7 +183,9 @@ class ExplorerFolderHistoryUiTest {
                     entered.countDown()
                     try{
                         check(resume.await(15,TimeUnit.SECONDS))
-                        return first.listDirectory(relativePath)
+                        val rows=first.listDirectory(relativePath)
+                        verifiedDirectory.set(rows.any{it.path=="docs"&&it.type==FileEntryType.DIRECTORY})
+                        return rows
                     }finally{completed.countDown()}
                 }
                 return first.listDirectory(relativePath)
@@ -227,12 +229,20 @@ class ExplorerFolderHistoryUiTest {
             }}}
             compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-history-back") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
             pauseRead.set(true)
-            compose.onNodeWithTag("explorer-history-back").assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
-            assertTrue("Previous-folder verification must enter the stalled storage",entered.await(5,TimeUnit.SECONDS))
+            compose.onNodeWithTag("explorer-history-back").assertIsDisplayed().assertIsEnabled().performClick()
+            // Compose v2 coroutines must be allowed to progress into real IO; a
+            // blocking latch await here can starve its test scheduler before launch.
+            compose.waitUntil(5_000){entered.count==0L}
+            assertEquals(0,navigations.get())
             compose.runOnIdle{active=1}
-            compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-history-back") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+            compose.waitUntil(15_000){
+                compose.onAllNodesWithText("Second · 2 saved",substring=true).fetchSemanticsNodes().isNotEmpty()&&
+                    compose.onAllNodes(hasTestTag("explorer-history-back") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(1L,resume.count) // the first project is still waiting for the same verification
             resume.countDown()
-            assertTrue(completed.await(5,TimeUnit.SECONDS))
+            compose.waitUntil(5_000){completed.count==0L}
+            assertTrue("The released verification read the real previous folder",verifiedDirectory.get())
             compose.waitForIdle()
             compose.runOnIdle{
                 assertEquals(0,navigations.get())

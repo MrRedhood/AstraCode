@@ -19,6 +19,7 @@ class PocketReadinessTest{
             assertFalse(gradle.contains("sh gradlew"))
             val node=pocketDependencyProbeScript(PocketTarget.NODE,"",0,emptyMap(),stage,allocation)
             assertTrue(node.contains("npm ci --offline --ignore-scripts"))
+            assertTrue(node.contains("--git=/dev/null"))
             assertTrue(node.contains(shellQuote(stage.absolutePath)))
             val python=pocketDependencyProbeScript(PocketTarget.PYTHON,"",0,emptyMap(),stage,allocation)
             assertTrue(python.contains("importlib.metadata"))

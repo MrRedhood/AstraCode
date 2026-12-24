@@ -17,9 +17,11 @@ import com.astracode.filesystem.TextFileWriteResult
 import com.astracode.filesystem.Utf8RepairDecoder
 import com.astracode.filesystem.WorkspaceStorage
 import com.astracode.filesystem.WorkspaceStorageType
+import com.astracode.filesystem.WorkspaceTextConflictException
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.time.Instant
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -119,6 +121,7 @@ class SafWorkspaceStorage(
         }
 
         val decoder = Utf8RepairDecoder(maxRepairSpans = options.maxRepairSpans)
+        val digest=MessageDigest.getInstance("SHA-256")
         val text = StringBuilder(minOf(reportedSize, 64L * 1024L).toInt())
         val window = ByteArray(options.defaultReadBufferSize)
         var bytesRead = 0L
@@ -133,6 +136,7 @@ class SafWorkspaceStorage(
                 if (bytesRead > options.maxFileBytes) {
                     throw FileTooLargeException(path, bytesRead, options.maxFileBytes)
                 }
+                digest.update(window,0,count)
                 text.append(decoder.decode(window, 0, count))
             }
             text.append(decoder.decode(ByteArray(0), endOfInput = true))
@@ -146,16 +150,36 @@ class SafWorkspaceStorage(
             hadLeadingBom = decoder.hadLeadingBom,
             repairedSpans = decoder.repairedSpans,
             repairedSpansTruncated = decoder.repairedSpansTruncated,
+            sourceSha256=digest.digest().hexDigest(),
         )
     }
 
-    override fun writeText(relativePath: String, text: String): TextFileWriteResult {
+    override fun writeText(relativePath: String, text: String): TextFileWriteResult =
+        writeTextInternal(relativePath,text,null)
+
+    override fun writeTextIfUnchanged(relativePath:String,text:String,expectedSourceSha256:String):TextFileWriteResult{
+        require(expectedSourceSha256.matches(Regex("[a-f0-9]{64}")))
+        return try{writeTextInternal(relativePath,text,expectedSourceSha256)}
+        catch(conflict:WorkspaceTextConflictException){throw conflict}
+        catch(error:SecurityException){throw WorkspaceTextConflictException(relativePath,"is no longer accessible through its document provider",error)}
+    }
+
+    private fun ByteArray.hexDigest()=joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
+
+    private fun writeTextInternal(relativePath: String, text: String, expectedSourceSha256:String?): TextFileWriteResult {
         ensureOpen()
         val requestedParts = segments(relativePath)
         if (requestedParts.isEmpty()) throw IllegalArgumentException("A file name is required.")
-        val parent = resolveParent(requestedParts, createParents = true)
+        val parent = try{resolveParent(requestedParts, createParents = expectedSourceSha256==null)}
+            catch(error:Exception){
+                if(error is InterruptedException||error is java.util.concurrent.CancellationException)throw error
+                if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(relativePath,"could not be located before saving",error)
+                throw error
+            }
         val requestedName = requestedParts.last()
         val exactExisting = parent.findFile(requestedName)
+        if(expectedSourceSha256!=null&&(exactExisting==null||!exactExisting.isFile||exactExisting.isVirtual))
+            throw WorkspaceTextConflictException(relativePath,"was removed or is no longer a regular document")
         val normalizedName = normalizeNewTextFileName(requestedName)
         val normalizedExisting = if (exactExisting == null && normalizedName != requestedName) {
             parent.findFile(normalizedName)
@@ -176,10 +200,10 @@ class SafWorkspaceStorage(
         if (existing != null && !existing.canWrite()) {
             throw SecurityException("The storage provider does not allow writing '$path'.")
         }
-        val actualName = writeDocumentSafely(parent, name, mimeTypeFor(name), existing, bytes)
+        val actualName = writeDocumentSafely(parent, name, mimeTypeFor(name), existing, bytes,expectedSourceSha256)
         val actualPath = (requestedParts.dropLast(1) + actualName).joinToString("/")
         publish(FileChangeEvent(if (existing != null) FileChangeType.MODIFIED else FileChangeType.CREATED, actualPath))
-        return TextFileWriteResult(actualPath, bytes.size.toLong(), persistedText, replacedCount)
+        return TextFileWriteResult(actualPath, bytes.size.toLong(), persistedText, replacedCount,MessageDigest.getInstance("SHA-256").digest(bytes).hexDigest())
     }
 
     override fun readBytes(relativePath: String): ByteArray {
@@ -242,10 +266,12 @@ class SafWorkspaceStorage(
         mimeType: String,
         original: DocumentFile?,
         bytes: ByteArray,
+        expectedSourceSha256:String?=null,
     ): String {
         if (original != null) {
-            return updateExistingDocumentSafely(parent, name, mimeType, original, bytes)
+            return updateExistingDocumentSafely(parent, name, mimeType, original, bytes,expectedSourceSha256)
         }
+        if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(name,"was removed before publication")
 
         val temporarySuffix = fileExtensionSuffix(name)
             ?: fileExtensionForMimeType(mimeType)?.let { ".$it" }
@@ -274,10 +300,13 @@ class SafWorkspaceStorage(
         mimeType: String,
         original: DocumentFile,
         bytes: ByteArray,
+        expectedSourceSha256:String?=null,
     ): String {
         val current = parent.findFile(name)
-            ?: throw IOException("The file disappeared while it was being saved: $name")
+            ?: if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(name,"disappeared before saving")
+                else throw IOException("The file disappeared while it was being saved: $name")
         if (current.uri != original.uri) {
+            if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(name,"changed before saving")
             throw IOException("The file changed outside AstraCode while it was being saved. Reopen it before saving again.")
         }
         if (!current.canWrite()) {
@@ -287,7 +316,14 @@ class SafWorkspaceStorage(
         val originalUri = current.uri
         val originalSize = current.length().coerceAtLeast(0L)
         val modifiedAt = current.lastModified()
-        val previousBytes = readDocumentBytes(originalUri, name)
+        val previousBytes = try{readDocumentBytes(originalUri, name)}
+            catch(error:Exception){
+                if(error is InterruptedException||error is java.util.concurrent.CancellationException)throw error
+                if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(name,"could not be verified before saving",error)
+                throw error
+            }
+        if(expectedSourceSha256!=null&&MessageDigest.getInstance("SHA-256").digest(previousBytes).hexDigest()!=expectedSourceSha256)
+            throw WorkspaceTextConflictException(name)
         val backupSuffix = fileExtensionSuffix(name)
             ?: fileExtensionForMimeType(mimeType)?.let { ".$it" }
             ?: ".bak"
@@ -312,6 +348,7 @@ class SafWorkspaceStorage(
             live
         } catch (changed: Exception) {
             // Do not enter the rollback path below: no write has been attempted.
+            if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(name,"changed during the final save check; a verified earlier copy remains at '$backupName'",changed)
             throw IOException("The document was not overwritten. Reopen it before saving again. " +
                 "A verified copy of the earlier version remains at '$backupName'.",changed)
         }

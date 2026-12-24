@@ -15,6 +15,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
+import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -149,6 +150,7 @@ class FileManagementSystem(
             }
 
             val decoder = Utf8RepairDecoder(maxRepairSpans = options.maxRepairSpans)
+            val digest=MessageDigest.getInstance("SHA-256")
             val text = StringBuilder(minOf(before.size, 64L * 1024L).toInt())
             val window = ByteArray(readBufferSize)
             var bytesRead = 0L
@@ -161,6 +163,7 @@ class FileManagementSystem(
                     if (bytesRead > options.maxFileBytes) {
                         throw FileTooLargeException(path, bytesRead, options.maxFileBytes)
                     }
+                    digest.update(window,0,count)
                     text.append(decoder.decode(window, 0, count))
                 }
                 text.append(decoder.decode(ByteArray(0), endOfInput = true))
@@ -176,6 +179,7 @@ class FileManagementSystem(
                     hadLeadingBom = decoder.hadLeadingBom,
                     repairedSpans = decoder.repairedSpans,
                     repairedSpansTruncated = decoder.repairedSpansTruncated,
+                    sourceSha256=digest.digest().hexDigest(),
                 )
                 textCache.put(path, CachedText(after, snapshot))
                 return snapshot
@@ -192,12 +196,57 @@ class FileManagementSystem(
      * Save canonical UTF-8 text via temp-file + ATOMIC_MOVE. Unpaired Unicode
      * surrogates from callers are normalized to U+FFFD before encoding.
      */
-    override fun writeText(relativePath: String, text: String): TextFileWriteResult {
+    override fun writeText(relativePath: String, text: String): TextFileWriteResult =
+        writeTextInternal(relativePath,text,null)
+
+    override fun writeTextIfUnchanged(relativePath:String,text:String,expectedSourceSha256:String):TextFileWriteResult{
+        require(expectedSourceSha256.matches(Regex("[a-f0-9]{64}")))
+        return try{writeTextInternal(relativePath,text,expectedSourceSha256)}
+        catch(conflict:WorkspaceTextConflictException){throw conflict}
+        catch(error:SecurityException){throw WorkspaceTextConflictException(relativePath,"is no longer a safely accessible workspace file",error)}
+    }
+
+    private fun ByteArray.hexDigest()=joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
+
+    /** Stream the current raw bytes without text repair or cache lookup. This
+     * is called after staging the replacement and immediately before publish. */
+    private fun requireCurrentTextDigest(target:Path,path:String,expected:String){
+        val actual=try{
+            checkContainedAndNoSymlinks(target)
+            if(!Files.isRegularFile(target,LinkOption.NOFOLLOW_LINKS))
+                throw WorkspaceTextConflictException(path,"was removed or is no longer a regular file")
+            val before=fingerprint(target)
+            if(before.size>options.maxFileBytes)throw WorkspaceTextConflictException(path,"grew beyond the safe comparison limit")
+            val digest=MessageDigest.getInstance("SHA-256")
+            val window=ByteArray(options.defaultReadBufferSize);var count=0L
+            Files.newInputStream(target,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS).use{input->
+                while(true){
+                    if(Thread.currentThread().isInterrupted)throw InterruptedException("Conditional save interrupted")
+                    val n=input.read(window)
+                    if(n<0)break
+                    if(n==0)continue
+                    count+=n
+                    if(count>options.maxFileBytes)throw WorkspaceTextConflictException(path,"grew beyond the safe comparison limit")
+                    digest.update(window,0,n)
+                }
+            }
+            val after=fingerprint(target)
+            if(before!=after||count!=after.size)throw WorkspaceTextConflictException(path,"changed during the final save check")
+            digest.digest().hexDigest()
+        }catch(conflict:WorkspaceTextConflictException){throw conflict}
+        catch(interrupted:InterruptedException){throw interrupted}
+        catch(error:Exception){throw WorkspaceTextConflictException(path,"could not be verified before saving",error)}
+        if(actual!=expected)throw WorkspaceTextConflictException(path)
+    }
+
+    private fun writeTextInternal(relativePath: String, text: String, expectedSourceSha256:String?): TextFileWriteResult {
         ensureOpen()
         val normalizedPath = normalizeRelative(relativePath)
         val target = resolve(normalizedPath)
         require(target != root) { "A file path is required, not the workspace root" }
         checkContainedAndNoSymlinks(target)
+        if(expectedSourceSha256!=null&&!Files.isRegularFile(target,LinkOption.NOFOLLOW_LINKS))
+            throw WorkspaceTextConflictException(normalizedPath,"was removed or is no longer a regular file")
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) &&
             !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
         ) {
@@ -210,8 +259,10 @@ class FileManagementSystem(
             throw FileTooLargeException(normalizedPath, bytes.size.toLong(), options.maxFileBytes)
         }
 
-        createSafeParents(target.parent)
+        if(expectedSourceSha256==null)createSafeParents(target.parent)
         checkContainedAndNoSymlinks(target)
+        if(expectedSourceSha256!=null&&!Files.isRegularFile(target,LinkOption.NOFOLLOW_LINKS))
+            throw WorkspaceTextConflictException(normalizedPath,"was removed or changed before staging")
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) &&
             !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
         ) {
@@ -227,6 +278,7 @@ class FileManagementSystem(
                 channel.force(true)
             }
             checkContainedAndNoSymlinks(target)
+            if(expectedSourceSha256!=null)requireCurrentTextDigest(target,normalizedPath,expectedSourceSha256)
             try {
                 Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (unsupported: AtomicMoveNotSupportedException) {
@@ -239,7 +291,8 @@ class FileManagementSystem(
         checkContainedAndNoSymlinks(target)
         textCache.remove(normalizedPath)
         publish(FileChangeEvent(if (existed) FileChangeType.MODIFIED else FileChangeType.CREATED, normalizedPath))
-        return TextFileWriteResult(normalizedPath, bytes.size.toLong(), persistedText, replacedCount)
+        return TextFileWriteResult(normalizedPath, bytes.size.toLong(), persistedText, replacedCount,
+            MessageDigest.getInstance("SHA-256").digest(bytes).hexDigest())
     }
 
     override fun readBytes(relativePath: String): ByteArray = readBytesBounded(relativePath, options.maxFileBytes)

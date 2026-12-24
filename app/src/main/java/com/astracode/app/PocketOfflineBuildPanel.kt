@@ -25,7 +25,7 @@ internal fun Bench.pocketOfflineBuildPanel(settings:Map<String,String>){
     OutlinedButton({opened=!opened},enabled=idle){Text(if(opened)"Hide offline build queue" else "Pocket offline build engine & scheduler")}
     if(!opened)return
     LaunchedEffect(run,opened){runCatching{run.pocketQueue()}.onSuccess{items=it;loaded=true}.onFailure{loaded=false;report="Offline build queue unreadable. No task started."}}
-    Note("Runs supported trusted Android Gradle, Node npm, Python server or CMake projects using local toolchains only. Gradle runs the pinned already available distribution directly (never the downloading wrapper), npm cache-only with install scripts disabled, Python installed environment and CMake disconnected dependencies. Arbitrary project code can still open sockets: turn off device networking for strict airplane mode. Preflight confirms basic tooling, not all dependency resolution. A build/test exit is recorded only after actual execution.")
+    Note("Runs supported trusted Android Gradle, Node npm, Python server or CMake projects using local toolchains only. Gradle runs the pinned already available distribution directly (never the downloading wrapper), npm public-registry cache-only with effective lock validation and Git/install scripts disabled, Python installed environment and CMake disconnected dependencies. Arbitrary project code can still open sockets: turn off device networking for strict airplane mode. Preflight confirms basic tooling, not all dependency resolution. A build/test exit is recorded only after actual execution.")
     choices(PocketTarget.entries.map{it.label},selected.label){label->
         val next=PocketTarget.entries.single{it.label==label}
         target=next.name;destination=next.output
@@ -34,7 +34,7 @@ internal fun Bench.pocketOfflineBuildPanel(settings:Map<String,String>){
     Note(if(low)"Low-memory profile enabled." else "Adaptive resource profile enabled.")
     task("Check offline readiness"){
         authorize(ChatTool.READ,"Inspect saved toolchain requirements and lock/manifest paths in this workspace.")
-        val req=withContext(Dispatchers.IO){pocketProjectRequirements(selected,projectSources(storage))}
+        val req=withContext(Dispatchers.IO){pocketProjectRequirements(selected,pocketBuildInputs(selected,storage,projectRoot()))}
         val allocation=pocketBuildAllocation(pocketResourceSample(app),low)
         check(allocation.blocked==null){allocation.blocked.orEmpty()}
         val script=pocketOfflineScript(selected,req.first,req.second,settings.filterKeys{it in pocketToolKeys},allocation,low,true)
