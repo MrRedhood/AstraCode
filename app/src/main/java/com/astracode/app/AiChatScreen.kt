@@ -642,24 +642,21 @@ internal fun AiChatScreen(
         if(followReplies&&renderedCount>1&&!renderedWelcome)listState.requestScrollToItem(renderedCount-1)
     }
 
-    suspend fun sendCurrentMessage() {
-        val attached = drafts.attachments[drafts.current].orEmpty()
-        val raw = draft.trim().ifBlank { if (attached.isEmpty()) "" else "Describe the attached files." }
-        if (raw.isBlank() || isSending || opening) return
-        val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
+    // Handle local commands before preparing provider context. Separate suspend state machine.
+    suspend fun consumeLocalChatCommand(raw:String,attached:List<ChatFile>,commandName:String):Boolean {
         if (raw.startsWith("/")) {
             when (commandName) {
                 "/mission", "/auto" -> {
-                    if (planning) { chatError = "Leave Plan mode to open autonomous development."; return }
+                    if (planning) { chatError = "Leave Plan mode to open autonomous development."; return true }
                     val missionRoute=route
                     val missionThread=currentThread?.id
                     if(chatRouteEndpointReviewRequired(preferences,missionThread,missionRoute)){
-                        chatError="Review this custom provider and exact model before starting development.";showModelSheet=true;return
+                        chatError="Review this custom provider and exact model before starting development.";showModelSheet=true;return true
                     }
                     if(missionRoute.cli==null&&missionRoute.provider.customEndpoint&&!runCatching{
                             assistant.hasApiKeyForEndpoint(missionRoute.provider,preferences.getString("base_url_"+missionRoute.provider.id,"").orEmpty())
                         }.getOrDefault(false)){
-                        chatError="Review the API key binding for this custom endpoint before starting development.";showKeyDialog=true;return
+                        chatError="Review the API key binding for this custom endpoint before starting development.";showKeyDialog=true;return true
                     }
                     val start = access?.develop
                     if (start == null || attached.isNotEmpty()) chatError = "Open a project and remove attachments to start development."
@@ -672,52 +669,61 @@ internal fun AiChatScreen(
                                     if(missionRoute.cli==null)preferences.getString("base_url_"+missionRoute.provider.id,"").orEmpty()else "")
                             }
                         }finally{isSending=false;activityStatus=""}
-                        if(!safe){routeDisplaySafe=false;chatError="Selected model ID is not safe to send. Review the exact model.";showModelSheet=true;return}
+                        if(!safe){routeDisplaySafe=false;chatError="Selected model ID is not safe to send. Review the exact model.";showModelSheet=true;return true}
                         if(latestComparisonWorkspace!=missionWorkspace||threadGeneration!=missionGeneration||currentThread?.id!=missionThread||
                             route!=missionRoute||draft!=missionDraft||drafts.attachments[drafts.current].orEmpty().isNotEmpty()){
-                            chatError="Conversation or model changed. Review before starting development.";return
+                            chatError="Conversation or model changed. Review before starting development.";return true
                         }
                         if(!persistReviewedChatMissionRoute(preferences,missionThread,missionRoute)){
                             chatError="Review this custom provider and exact model before starting development.";showModelSheet=true
                         }else { start(raw.substringAfter(' ', "")); updateDraft("") }
                     }
-                    return
+                    return true
                 }
                 "/help" -> {
                     updateDraft("")
                     chatError = "Commands: /help, /mission, /auto, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
-                    return
+                    return true
                 }
                 "/new" -> {
                     updateDraft("")
                     createNewConversation()
                     chatError = "Started a new conversation."
-                    return
+                    return true
                 }
                 "/models", "/model" -> {
                     updateDraft("")
                     showModelSheet = true
-                    return
+                    return true
                 }
                 "/provider" -> {
                     updateDraft("")
                     showKeyDialog = true
-                    return
+                    return true
                 }
                 "/history" -> {
                     updateDraft("")
                     historySearch = ""
                     refreshHistory("")
                     scope.launch { drawerState.open() }
-                    return
+                    return true
                 }
                 "/settings" -> {
                     updateDraft("")
                     showPermissions = true
-                    return
+                    return true
                 }
             }
         }
+        return false
+    }
+
+    suspend fun sendCurrentMessage() {
+        val attached = drafts.attachments[drafts.current].orEmpty()
+        val raw = draft.trim().ifBlank { if (attached.isEmpty()) "" else "Describe the attached files." }
+        if (raw.isBlank() || isSending || opening) return
+        val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
+        if(consumeLocalChatCommand(raw,attached,commandName))return
         val requestPrompt = if (raw.startsWith("/")) {
             val expanded = expandChatSlashCommand(raw)
             if (expanded == null) {
@@ -859,7 +865,9 @@ internal fun AiChatScreen(
         val comparedUsage=mutableListOf<AiAgentUsage>()
         val startedAt = System.currentTimeMillis()
 
-        try {
+        // Only preparation owns attachment reads and local memory assembly. An early
+        // abort returns null to the original try/finally, retaining exact cleanup order.
+        suspend fun prepareChatTurn():PreparedChatTurn? {
             assistant.beginOperation()
             val limited = if (team.isEmpty()) local != null else team.any { it.route.cli != null }
             val cap = excerptLimit(attached, limited)
@@ -894,10 +902,10 @@ internal fun AiChatScreen(
                 updateDraft(raw)
                 chatError="A custom provider destination or API key binding changed during preparation. Review it before sending."
                 if(team.isEmpty()||synthesize)showModelSheet=true else showTeam=true
-                return
+                return null
             }
             val unsafePreparedModel=unsafeModelTarget()
-            if(unsafePreparedModel!=null){updateDraft(raw);showUnsafeModel(unsafePreparedModel);return}
+            if(unsafePreparedModel!=null){updateDraft(raw);showUnsafeModel(unsafePreparedModel);return null}
             excerpts.clear()
             excerpts.trimToSize()
             val thread = currentThread ?: withContext(Dispatchers.IO) {
@@ -975,12 +983,12 @@ internal fun AiChatScreen(
                     chatRouteEndpointReviewRequired(preferences,thread.id,selected)||!customCredentialStillMatches(selected,baseUrl))||team.any{!customEndpointStillMatches(it.route,it.baseUrl)||!customCredentialStillMatches(it.route,it.baseUrl)}){
                 updateDraft(raw);chatError="A custom provider destination or API key binding changed. Review it before sending."
                 if(team.isEmpty()||synthesize)showModelSheet=true else showTeam=true
-                return
+                return null
             }
             val providerCacheEnabled=!literalOnly && withContext(Dispatchers.IO){runCatching{ProjectRecords(context,workspaceId).read("workbench")["providerCacheShare"]=="on"}.getOrDefault(false)}
             val historyContext = contextLayers.wireText()
             val unsafeStoredModel=unsafeModelTarget()
-            if(unsafeStoredModel!=null){updateDraft(raw);showUnsafeModel(unsafeStoredModel);return}
+            if(unsafeStoredModel!=null){updateDraft(raw);showUnsafeModel(unsafeStoredModel);return null}
             val userMessage = retry ?: withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
                     threadId = thread.id,
@@ -994,6 +1002,21 @@ internal fun AiChatScreen(
             if (retry == null) messages = messages + userMessage
 
             recordingThread = thread.id
+            return PreparedChatTurn(thread,cache,contextLayers,continuation,contextReferences,providerCacheEnabled,question,requiredQuestion,historyContext)
+        }
+
+        // Provider/streaming, outcome accounting and verified message commit are
+        // separate from the preparation state machine; all outer recovery state is shared.
+        suspend fun dispatchPreparedChatTurn(turn:PreparedChatTurn) {
+            val thread=turn.thread
+            val cache=turn.cache
+            val contextLayers=turn.contextLayers
+            val continuation=turn.continuation
+            val contextReferences=turn.contextReferences
+            val providerCacheEnabled=turn.providerCacheEnabled
+            val question=turn.question
+            val requiredQuestion=turn.requiredQuestion
+            val historyContext=turn.historyContext
             val trace = ActivityRecorder()
             fun recordLive(event: MessageActivity) {
                 if (completed.size >= 100) {
@@ -1215,6 +1238,11 @@ internal fun AiChatScreen(
             activityStatus = "Response complete"
             currentThread = withContext(Dispatchers.IO) { conversationStore.getThread(thread.id) } ?: thread
             refreshHistory()
+        }
+
+        try {
+            val turn=prepareChatTurn() ?: return
+            dispatchPreparedChatTurn(turn)
         } catch (cancelled: AiRequestCancelledException) {
             updateDraft(raw)
             typing.reset(); streamedText = ""
@@ -2180,6 +2208,19 @@ private data class ChatComparisonReceipt(
     val threadId: String,
     val replyId: Long,
     val replies: List<ComparedReply>,
+)
+
+/** Prepared local send snapshot; data only, never stores API credentials. */
+private data class PreparedChatTurn(
+    val thread:AiConversationThread,
+    val cache:ThreadMemory,
+    val contextLayers:ChatContextLayers,
+    val continuation:String,
+    val contextReferences:List<String>,
+    val providerCacheEnabled:Boolean,
+    val question:String,
+    val requiredQuestion:String,
+    val historyContext:String,
 )
 
 private data class ChatContextReceipt(
