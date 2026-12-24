@@ -84,7 +84,7 @@ internal suspend fun DevelopmentRun.pocketDependencyReadiness(target:PocketTarge
     val allocation=pocketBuildAllocation(pocketResourceSample(app),low)
     check(allocation.blocked==null){allocation.blocked.orEmpty()}
     val stage=withContext(Dispatchers.IO){Files.createTempDirectory(app.cacheDir.canonicalFile.toPath(),"astra-readiness-").toFile()}
-    try{
+    return try{
         if(target==PocketTarget.NODE)withContext(Dispatchers.IO){
             val manifest=requireNotNull(sources["package.json"])
             val lock=requireNotNull(sources["package-lock.json"]){"This readiness probe supports package-lock.json, not npm-shrinkwrap."}
