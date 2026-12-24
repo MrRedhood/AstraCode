@@ -71,6 +71,21 @@ internal fun EditorWelcomeScreen(
                 }
                 AstraMark(Modifier.size(46.dp).onGloballyPositioned { markPosition(it.boundsInRoot()) })
             }
+            projects.firstOrNull { it.isActive }?.let { project ->
+                Row(Modifier.fillMaxWidth().padding(top=12.dp).glass(radius=12)
+                    .clickable { onSelectProject(project) }.testTag("home-active-workspace")
+                    .heightIn(min=48.dp).padding(horizontal=12.dp,vertical=8.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.FolderOpen,null,tint=MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f).padding(horizontal=10.dp)) {
+                        Text("Active workspace",style=MaterialTheme.typography.labelSmall,
+                            color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(project.name,style=MaterialTheme.typography.bodyMedium,maxLines=1,
+                            overflow=TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.Outlined.ChevronRight,"Open active workspace")
+                }
+            }
             Spacer(Modifier.height(16.dp))
             BlueprintLabel("MODEL AND TOOLS",Modifier.padding(bottom = 6.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

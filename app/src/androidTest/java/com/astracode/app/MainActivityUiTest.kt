@@ -827,7 +827,8 @@ class MainActivityUiTest {
         val project = File(context.filesDir, "named-workspaces/" + preferences.getString("active_workspace_id", null))
         assertTrue("Expected starter stylesheet", File(project, "style.css").isFile)
         assertTrue("Expected starter page", File(project, "index.html").isFile)
-        composeRule.onNodeWithText("Site").assertIsDisplayed()
+        composeRule.onNodeWithTag("home-active-workspace").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("home-active-workspace").assertTextContains("Site", substring = false)
         composeRule.onNodeWithTag("bottom-nav-files").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("App-managed workspace").assertIsDisplayed()
         composeRule.waitUntil(10_000) {
@@ -858,7 +859,14 @@ class MainActivityUiTest {
         composeRule.onNodeWithText("Debug APK").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Back to workspace").performClick()
         composeRule.onNodeWithTag("open-editor-drawer-button").performClick()
+        composeRule.onNodeWithTag("menu-developer-tools").performScrollTo().performClick()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("drawer-Tools").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("drawer-Tools").performClick()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("Extensions & skills").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText("Extensions & skills").performScrollTo().performClick()
         composeRule.onNodeWithTag("import-extension").assertIsDisplayed()
         composeRule.onNodeWithText("Kotlin essentials").assertIsDisplayed()

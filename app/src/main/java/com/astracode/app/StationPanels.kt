@@ -78,7 +78,7 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                             @Composable fun line(label: String, icon: ImageVector, dest: Destination? = null, action: (() -> Unit)? = null) {
                                 val active = (dest == Destination.HOME && current == Screen.Editor) || (dest == Destination.PROJECTS && current == Screen.Files)
                                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (active) Modifier.glass(true,radius = 10) else Modifier)
-                                    .testTag(if (action == tools) "drawer-Tools" else "menu-" + label)
+                                    .testTag(if (action == tools) "menu-developer-tools" else "menu-" + label)
                                     .clickable { if (dest != null) go(dest) else action?.invoke() }
                                     .padding(horizontal = 12.dp,vertical = 9.dp),verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.width(3.dp).height(22.dp).background(if(active)MaterialTheme.colorScheme.primary else Color.Transparent))
