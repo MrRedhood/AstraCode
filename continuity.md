@@ -39,6 +39,9 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 - Compiler integration repair: imported coroutine launch for asynchronous exact team selection; existing scope guards and tests retained.
 
 
+- **Offline TextMate grammar bundles:** import and validate a single grammar or atomic bounded array (up to six 32 KiB grammars), exact scope and scoped repository includes retain their declaring language context, dependency-only grammar supports embedded syntax. Missing/ambiguous/non-consuming cyclic references fail before replacing saved bundle; bounded match attempts, depth/spans, conservative repeated-regex fallback. Real offline persisted highlighting and compatibility fallback are supported, not arbitrary Oniguruma syntax or universal language/dialect guarantee. Eight isolated Kotlin/JVM grammar fixtures passed, Android importer/ICU fixtures awaiting integrated CI.
+
+
 - API36 Explorer review reliability: actual copy plan must be enabled and complete before review, dedicated same-window frozen review with full-width Confirm/Cancel and cleared IME focus. Tests retain denied-lease no writes/no journal and real successful copy, exact source/receipt and lease release. API26 A3 confirmed 213 passed/1 compatibility skip; all five rerun on this combined revision.
 
 

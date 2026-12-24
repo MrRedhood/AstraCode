@@ -72,6 +72,7 @@ import org.junit.runners.Suite
     EditorWorkspaceLayoutUiTest::class,
     LocalSyntaxGrammarPersistenceTest::class,
     LocalTextMatePersistenceTest::class,
+    TextMateBundleWorkbenchUiTest::class,
     OfflineIntelligenceWorkbenchUiTest::class,
     GitCommitGraphUiTest::class,
     VoiceMissionDraftUiTest::class,

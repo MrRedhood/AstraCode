@@ -3,20 +3,23 @@ package com.astracode.app
 import android.content.Context
 import androidx.compose.ui.text.SpanStyle
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 import java.util.regex.Pattern
 
 /**
  * Bounded data-only TextMate JSON grammar subset (Java regex dialect).
- * Supports local repository includes, ordered match and begin/end rules with
+ * Supports local and explicitly imported scope/repository includes, ordered match and begin/end rules with
  * nested patterns, consuming recursive includes and named capture scopes. Unsupported Oniguruma constructs are refused.
  */
 internal object LocalTextMateGrammars {
     const val GRAMMAR_LIMIT=32768
+    const val BUNDLE_LIMIT=6*GRAMMAR_LIMIT+4096
     private const val PREF="astracode_textmate_v1"
     private const val MAX_RULES=96
     private const val MAX_SPANS=2500
     private const val ACCESS_LIMIT=350000
+    private const val MAX_MATCH_ATTEMPTS=24000
     sealed interface Entry
     data class Reference(val key:String):Entry
     data class Group(val entries:List<Entry>):Entry
@@ -25,23 +28,31 @@ internal object LocalTextMateGrammars {
                     val beginCaptures:Map<Int,String> = emptyMap(),val endCaptures:Map<Int,String> = emptyMap()):Entry
     data class Grammar(val scope:String,val name:String,val extensions:List<String>,val rules:List<Entry>,
                        val repository:Map<String,Entry>,val raw:String)
-    // Expand only non-consuming indirections. A terminal begin/end rule stops the
-    // expansion; recursive child contexts can be entered only after consuming text.
-    private fun flatten(entries:List<Entry>,repository:Map<String,Entry>):List<Rule>{
-        val output=mutableListOf<Rule>()
+    // Entries retain their declaring grammar: a local #include inside an imported
+    // external grammar must resolve against that grammar, not the host.
+    private data class OwnedRule(val owner:Grammar,val rule:Rule)
+    private data class IncludeKey(val scope:String,val repositoryKey:String?)
+    private fun flatten(entries:List<Entry>,owner:Grammar,available:Map<String,Grammar>):List<OwnedRule>{
+        val output=mutableListOf<OwnedRule>()
         var expanded=0
-        fun visit(entry:Entry,chain:Set<String>,depth:Int){
+        fun visit(entry:Entry,declaring:Grammar,chain:Set<IncludeKey>,depth:Int){
             require(depth<=8 && ++expanded<=MAX_RULES*4){"Grammar include expansion limit exceeded"}
             when(entry){
-                is Rule->{require(output.size<MAX_RULES);output+=entry}
-                is Group->entry.entries.forEach{visit(it,chain,depth+1)}
+                is Rule->{require(output.size<MAX_RULES);output+=OwnedRule(declaring,entry)}
+                is Group->entry.entries.forEach{visit(it,declaring,chain,depth+1)}
                 is Reference->{
-                    require(entry.key !in chain){"Non-consuming recursive include"}
-                    visit(repository[entry.key]?:error("Missing repository include"),chain+entry.key,depth+1)
+                    val target=if(entry.key.startsWith("#"))declaring else
+                        available[entry.key.substringBefore('#')]?:error("Missing imported scope include")
+                    val repositoryKey=if('#' in entry.key)entry.key.substringAfter('#') else null
+                    val key=IncludeKey(target.scope,repositoryKey)
+                    require(key !in chain){"Non-consuming recursive include"}
+                    val contents=if(repositoryKey==null)target.rules else
+                        listOf(target.repository[repositoryKey]?:error("Missing repository include"))
+                    contents.forEach{visit(it,target,chain+key,depth+1)}
                 }
             }
         }
-        entries.forEach{visit(it,emptySet(),0)}
+        entries.forEach{visit(it,owner,emptySet(),0)}
         return output
     }
     @Volatile private var state:List<Grammar> = emptyList()
@@ -57,7 +68,10 @@ internal object LocalTextMateGrammars {
         if(!isEnd)require(!compiled.matcher("").find()){"A match or begin pattern must consume text"}
         return compiled
     }
-    fun parse(raw:String, selectedFileTypes:List<String> = emptyList()):Grammar{
+    fun parse(raw:String, selectedFileTypes:List<String> = emptyList()):Grammar =
+        checked(listOf(parseEntryDocument(raw,selectedFileTypes,false))).single()
+
+    private fun parseEntryDocument(raw:String,selectedFileTypes:List<String>,allowDependency:Boolean):Grammar{
         require(raw.toByteArray(Charsets.UTF_8).size<=GRAMMAR_LIMIT)
         val obj=ContractJson(raw,GRAMMAR_LIMIT).parse() as? Map<*,*>?:error("Expected a TextMate grammar object")
         val allowed=setOf("scopeName","name","fileTypes","patterns","repository","uuid","comment","information_for_contributors")
@@ -68,8 +82,8 @@ internal object LocalTextMateGrammars {
         require(label.length in 1..80 && label.none{it.isISOControl()})
         val names=if(obj.containsKey("fileTypes"))obj["fileTypes"] as? List<*>?:error("Invalid fileTypes")
             else selectedFileTypes
-        require(names.isNotEmpty()){"Choose file extensions for a grammar without fileTypes"}
-        require(names.size in 1..12)
+        require(names.isNotEmpty() || (allowDependency && obj.containsKey("fileTypes"))){"Choose file extensions or set explicit empty fileTypes for a bundle dependency"}
+        require(names.size<=12)
         val extensions=names.map{
             val value=(it as? String?:error("Invalid file type")).lowercase(Locale.ROOT)
             require(extension.matches(value));value
@@ -101,10 +115,14 @@ internal object LocalTextMateGrammars {
             if(rule.containsKey("include")){
                 require(rule.keys.all{it in setOf("include","comment")})
                 val include=rule["include"] as? String?:error("Invalid include")
-                require(include.startsWith("#")){"Only local repository includes are supported"}
-                val key=include.drop(1)
-                require(repo.containsKey(key)){"Missing repository include"}
-                return Reference(key)
+                if(include.startsWith("#")){
+                    require(repo.containsKey(include.drop(1))){"Missing repository include"}
+                }else{
+                    val external=include.substringBefore('#')
+                    val key=include.substringAfter('#',"")
+                    require(scopeName.matches(external) && ('#' !in include || scopeName.matches(key))){"Unsupported scope include"}
+                }
+                return Reference(include)
             }
             if(!rule.containsKey("match")&&!rule.containsKey("begin")){
                 require(rule.keys.all{it in setOf("patterns","comment")})
@@ -144,14 +162,6 @@ internal object LocalTextMateGrammars {
         require(patterns.isNotEmpty())
         val repository=repo.entries.associate{(key,value)->(key as String) to parseEntry(value,0)}
         val rules=patterns.map{parseEntry(it,0)}
-        val validated=mutableSetOf<Int>()
-        fun validate(entries:List<Entry>){
-            flatten(entries,repository).forEach{rule->
-                if(validated.add(rule.id)&&rule.children.isNotEmpty())validate(rule.children)
-            }
-        }
-        validate(rules);repository.values.forEach{validate(listOf(it))}
-        require(flatten(rules,repository).isNotEmpty())
         // Persist an explicit local file association even when upstream grammar
         // gets its extension from an external extension manifest.
         val stored=if(obj.containsKey("fileTypes"))raw else
@@ -164,27 +174,60 @@ internal object LocalTextMateGrammars {
         return state.asSequence().flatMap{g->g.extensions.asSequence().map{g to it}}
             .filter{(_,ext)->file==ext||file.endsWith(".$ext")}.maxByOrNull{(_,ext)->ext.length}?.first
     }
-    fun descriptions():List<String> = state.map{it.name+" · "+it.scope+" · "+it.extensions.joinToString()}
+    fun descriptions():List<String> = state.map{it.name+" · "+it.scope+" · "+(it.extensions.joinToString().ifBlank{"Embedded grammar only"})}
     fun current():List<Grammar> = state
     private fun checked(items:List<Grammar>):List<Grammar>{
         require(items.size<=6)
         require(items.map{it.scope}.distinct().size==items.size)
         require(items.flatMap{it.extensions}.let{it.distinct().size==it.size}){"A file type may belong to only one imported TextMate grammar"}
-        return items
+        val available=items.associateBy{it.scope}
+        val validated=mutableSetOf<Pair<String,Int>>()
+        val pending=java.util.ArrayDeque<Pair<Grammar,List<Entry>>>()
+        items.forEach{owner->
+            pending.add(owner to owner.rules)
+            owner.repository.values.forEach{pending.add(owner to listOf(it))}
+        }
+        while(pending.isNotEmpty()){
+            val (owner,entries)=pending.removeFirst()
+            val rules=flatten(entries,owner,available)
+            require(rules.isNotEmpty())
+            rules.forEach{(declaring,rule)->
+                if(validated.add(declaring.scope to rule.id)&&rule.children.isNotEmpty())pending.add(declaring to rule.children)
+            }
+        }
+        return items.toList()
     }
-    fun load(context:Context){
+    @Synchronized fun load(context:Context){
         val raw=context.getSharedPreferences(PREF,Context.MODE_PRIVATE).getString("items","[]")?:"[]"
         state=runCatching{
             val saved=ContractJson(raw,512*1024).parse() as? List<*>?:error("Invalid grammar store")
-            checked(saved.map{parse(it as? String?:error("Invalid grammar"))})
+            checked(saved.map{parseEntryDocument(it as? String?:error("Invalid grammar"),emptyList(),true)})
         }.getOrElse{emptyList()}
     }
-    fun save(context:Context,raw:String,selectedFileTypes:List<String> = emptyList()){
-        val grammar=parse(raw,selectedFileTypes)
-        val next=checked(state.filterNot{it.scope==grammar.scope}+grammar)
+    // A bundle is a JSON array of ordinary grammar objects. Parse all members
+    // before replacing anything; rejected graph edits leave old rules intact.
+    private fun documents(raw:String,selectedFileTypes:List<String>):List<Grammar>{
+        if(!raw.trimStart().startsWith("["))return listOf(parseEntryDocument(raw,selectedFileTypes,false))
+        require(selectedFileTypes.isEmpty()){"Bundle members declare fileTypes individually"}
+        require(raw.toByteArray(Charsets.UTF_8).size<=BUNDLE_LIMIT){"Grammar bundle exceeds size limit"}
+        val items=ContractJson(raw,BUNDLE_LIMIT).parse() as? List<*>?:error("Expected grammar array")
+        require(items.size in 1..6){"Choose one to six grammar objects"}
+        return items.map{item->
+            val fields=item as? Map<*,*>?:error("Expected grammar object in bundle")
+            // ContractJson already enforces strict JSON, depth and duplicate keys.
+            // Re-encode maps to store each member with its own byte limit.
+            parseEntryDocument(JSONObject(fields).toString(),emptyList(),true)
+        }
+    }
+    fun parseBundle(raw:String):List<Grammar> = checked(documents(raw,emptyList()))
+    @Synchronized fun save(context:Context,raw:String,selectedFileTypes:List<String> = emptyList()){
+        val incoming=documents(raw,selectedFileTypes)
+        val scopes=incoming.map{it.scope}
+        require(scopes.distinct().size==scopes.size){"Duplicate scope in grammar bundle"}
+        val next=checked(state.filterNot{it.scope in scopes}+incoming)
         persist(context,next)
     }
-    fun reset(context:Context)=persist(context,emptyList())
+    @Synchronized fun reset(context:Context)=persist(context,emptyList())
     private fun persist(context:Context,items:List<Grammar>){
         check(context.getSharedPreferences(PREF,Context.MODE_PRIVATE).edit()
             .putString("items",JSONArray(items.map{it.raw}).toString()).commit()){"Could not persist TextMate grammar"}
@@ -219,21 +262,63 @@ internal object LocalTextMateGrammars {
         scope.startsWith("punctuation") ->SyntaxPalette.Annotation
         else->SyntaxPalette.Markup
     })
+    // Android's native regex implementation may copy the CharSequence into a
+    // String. Guard alone therefore is not a portable ReDoS defense. Decline
+    // nested or alternated repeated groups before matching (even on JVM).
+    private fun riskyRepeatedGroup(expression:String):Boolean{
+        val groups=mutableListOf<Boolean>()
+        var inClass=false
+        var previousGroupRisk=false
+        var previousGroup=false
+        var i=0
+        while(i<expression.length){
+            val c=expression[i++]
+            if(c=='\\'){i++;previousGroup=false;continue}
+            if(inClass){if(c==']')inClass=false;continue}
+            if(c=='['){inClass=true;previousGroup=false;continue}
+            when(c){
+                '('->{groups.add(false);previousGroup=false
+                    if(expression.startsWith("?:",i))i+=2
+                }
+                ')'->{previousGroupRisk=groups.removeLastOrNull()?:return true;previousGroup=true
+                    if(previousGroupRisk&&groups.isNotEmpty())groups[groups.lastIndex]=true
+                }
+                '*','+','{'->{
+                    if(previousGroup&&previousGroupRisk)return true
+                    if(groups.isNotEmpty())groups[groups.lastIndex]=true
+                    if(c=='{'){val end=expression.indexOf('}',i);if(end>=i)i=end+1}
+                    previousGroup=false
+                }
+                '?','|'->{if(groups.isNotEmpty())groups[groups.lastIndex]=true;previousGroup=false}
+                else->previousGroup=false
+            }
+        }
+        return false
+    }
+
     private data class Captured(val group:Int,val start:Int,val end:Int,val scope:String)
     private data class Located(val start:Int,val end:Int,val captures:List<Captured>)
-    private data class Hit(val rule:Rule,val found:Located)
+    private data class Hit(val owned:OwnedRule,val found:Located)
     /** Null means budget/unsupported match failure; the caller uses normal lexer fallback. */
     fun render(grammar:Grammar,text:String):List<SyntaxHighlightSpan>?{
         if(text.length>160000)return null
         return try{
+            val snapshot=state
+            // A stale editor grammar cannot combine with a newer registry.
+            val available=if(snapshot.any{it===grammar})snapshot.associateBy{it.scope} else mapOf(grammar.scope to grammar)
             val guarded=Guard(text)
             val output=mutableListOf<SyntaxHighlightSpan>()
+            val hazardCache=mutableMapOf<Pattern,Boolean>()
+            val flattened=java.util.IdentityHashMap<List<Entry>,List<OwnedRule>>()
+            var attempts=0
             fun emit(start:Int,end:Int,scope:String?){
                 if(scope==null||end<=start)return
                 require(output.size<MAX_SPANS){"Too many TextMate spans"}
                 output+=SyntaxHighlightSpan(start,end,style(scope))
             }
             fun locate(pattern:Pattern,from:Int,to:Int,captures:Map<Int,String>):Located?{
+                require(++attempts<=MAX_MATCH_ATTEMPTS){"Grammar matching limit exceeded"}
+                require(!hazardCache.getOrPut(pattern){riskyRepeatedGroup(pattern.pattern())}){"Potentially expensive repeated group"}
                 val matcher=pattern.matcher(guarded).region(from,to).useAnchoringBounds(false)
                 if(!matcher.find())return null
                 val start=matcher.start();val end=matcher.end()
@@ -251,17 +336,17 @@ internal object LocalTextMateGrammars {
                 }
             }
             var steps=0
-            fun scan(entries:List<Entry>,from:Int,to:Int,outer:String?,stop:Rule?,depth:Int):Int{
+            fun scan(owner:Grammar,entries:List<Entry>,from:Int,to:Int,outer:String?,stop:Rule?,depth:Int):Int{
                 require(depth<=8){"Recursive grammar depth exceeded"}
-                val rules=flatten(entries,grammar.repository)
+                val rules=flattened[entries]?:flatten(entries,owner,available).also{flattened[entries]=it}
                 var at=from
                 while(at<to){
                     require(++steps<=MAX_SPANS*4){"Grammar evaluation step limit exceeded"}
                     val closing=stop?.let{rule->rule.end?.let{locate(it,at,to,rule.endCaptures)}}
                     var hit:Hit?=null
-                    for(rule in rules){
-                        val result=locate(rule.begin,at,to,rule.beginCaptures)?:continue
-                        if(hit==null||result.start<hit.found.start)hit=Hit(rule,result)
+                    for(owned in rules){
+                        val result=locate(owned.rule.begin,at,to,owned.rule.beginCaptures)?:continue
+                        if(hit==null||result.start<hit.found.start)hit=Hit(owned,result)
                         if(hit?.found?.start==at)break
                     }
                     val selected=hit
@@ -274,13 +359,13 @@ internal object LocalTextMateGrammars {
                     val found=selected.found
                     require(found.end>found.start){"Zero-width rule is unsupported"}
                     emit(at,found.start,outer)
-                    val rule=selected.rule
+                    val rule=selected.owned.rule
                     emitMatched(found,rule.scope)
-                    at=if(rule.end==null)found.end else scan(rule.children,found.end,to,rule.contentScope?:rule.scope,rule,depth+1)
+                    at=if(rule.end==null)found.end else scan(selected.owned.owner,rule.children,found.end,to,rule.contentScope?:rule.scope,rule,depth+1)
                 }
                 return at
             }
-            scan(grammar.rules,0,text.length,null,null,0)
+            scan(grammar,grammar.rules,0,text.length,null,null,0)
             output
         }catch(error:Exception){null}catch(error:StackOverflowError){null}
     }
