@@ -92,6 +92,8 @@ class TerminalCommandRunner(
         command: String,
         workingDirectory: File = workspaceRoot,
         timeoutMillis: Long = 60_000L,
+        // Opt-in, bounded stdout lines for structured machine status. Called on the capture thread.
+        onOutputLine: ((String) -> Unit)? = null,
     ): TerminalCommandResult {
         require(command.isNotBlank()) { "Enter a command first" }
         require(command.length <= 8_192) { "The command is too long" }
@@ -158,7 +160,7 @@ class TerminalCommandRunner(
             Thread(runnable, "astracode-terminal-output").apply { isDaemon = true }
         }
         val outputBudget = OutputBudget(maxOutputCharacters)
-        val stdoutFuture = readers.submit(Callable { capture(process.inputStream, outputBudget) })
+        val stdoutFuture = readers.submit(Callable { capture(process.inputStream, outputBudget, onOutputLine) })
         val stderrFuture = readers.submit(Callable { capture(process.errorStream, outputBudget) })
 
         var sessionId: Long? = null
@@ -339,7 +341,15 @@ class TerminalCommandRunner(
         return path == root || path.startsWith(root + File.separator)
     }
 
-    private fun capture(input: InputStream, budget: OutputBudget): CapturedOutput {
+    private fun capture(input: InputStream, budget: OutputBudget, onLine: ((String) -> Unit)? = null): CapturedOutput {
+        // Keep streaming independent of the retained-output cap. Never buffer a huge line.
+        val line = StringBuilder(256)
+        var oversized = false
+        fun emit() {
+            if (!oversized && line.isNotEmpty()) runCatching { onLine?.invoke(line.toString()) }
+            line.setLength(0)
+            oversized = false
+        }
         val output = StringBuilder(minOf(maxOutputCharacters, 8_192))
         var truncated = false
         InputStreamReader(input, StandardCharsets.UTF_8).use { reader ->
@@ -348,11 +358,22 @@ class TerminalCommandRunner(
                 val count = reader.read(buffer)
                 if (count < 0) break
                 if (count == 0) continue
+                if (onLine != null) for (i in 0 until count) {
+                    val ch = buffer[i]
+                    if (ch == '\r' || ch == '\n') emit()
+                    else if (!oversized) {
+                        if (line.length < 4096) line.append(ch) else {
+                            oversized = true
+                            line.setLength(0)
+                        }
+                    }
+                }
                 val accepted = budget.take(count)
                 if (accepted > 0) output.append(buffer, 0, accepted)
                 if (accepted < count) truncated = true
             }
         }
+        if (onLine != null) emit()
         return CapturedOutput(output.toString(), truncated)
     }
 

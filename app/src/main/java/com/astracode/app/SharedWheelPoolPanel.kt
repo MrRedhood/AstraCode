@@ -10,6 +10,7 @@ internal fun Bench.sharedWheelPoolPanel(stagePython:(String)->Unit){
     var identity by remember(run.workspace){mutableStateOf<WheelPoolIdentity?>(null)}
     var receipt by remember(run.workspace){mutableStateOf<WheelPoolReceipt?>(null)}
     var environmentPath by remember(run.workspace){mutableStateOf("")}
+    var fetching by remember(run.workspace){mutableStateOf(false)}
     OutlinedButton({open=!open},enabled=idle){Text(if(open)"Close shared Python dependencies" else "Shared verified dependency pool")}
     if(!open)return
     Note("Reuse immutable verified Python wheels across private projects only when exact hashed requirements.txt and local Python implementation/version/ABI/platform match. Supports fully pinned public wheel requirements with SHA-256 hashes for every package/dependency; no source builds or private registry credentials. Download online once, then install from verified shared local pool offline into a new project-specific venv. Requires compatible installed Python/pip/venv; no sharing arbitrary unverified dependencies.")
@@ -24,6 +25,10 @@ internal fun Bench.sharedWheelPoolPanel(stagePython:(String)->Unit){
         receipt=withContext(Dispatchers.IO){ProjectRecords(app,"astracode-shared-wheel-pool").read("receipts")[observed.key]?.let{WheelPoolReceipt.decode(it)}}
         if(receipt==null)"No shared pool for this exact lock/runtime ("+names.size+" pinned names)." else "Matching private shared pool receipt found."
     }
+    if(fetching&&run.active){
+        OpaqueToolProgress("Downloading Python dependency wheels","The pinned wheel acquisition script does not expose a single trustworthy total. Cancel the acquisition; retry requires reviewing the exact lock again.")
+        TextButton(run::cancel){Text("Cancel wheel download")}
+    }
     identity?.let{exact->
         Note("Lock SHA "+exact.lock.take(16)+" · runtime "+exact.runtime.take(16)+" · shared key "+exact.key.take(16))
         if(receipt==null)task("Review download reusable dependency wheels"){
@@ -34,7 +39,8 @@ internal fun Bench.sharedWheelPoolPanel(stagePython:(String)->Unit){
             require(prior.size<20){"Shared local pool already records 20 compatible sets."}
             check(gate.review("Download verified public Python dependency wheels?",
                 "Exact lock SHA "+exact.lock+"\nCompatibility SHA "+exact.runtime+". Download pinned wheel dependency closure from public PyPI; every dependency needs listed exact hashes. Private pool may consume up to 1 GiB. No project files or environment changed.","Download wheels"))
-            val result=commandOnline(wheelPoolDownload(exact),privateOutput=true)
+            fetching=true
+            val result=try{commandOnline(wheelPoolDownload(exact),privateOutput=true)}finally{fetching=false}
             check(result.ok){"Wheel download failed, source wheels required, hashes missing or pool limit exceeded."}
             val saved=wheelPoolReceipt(result.text,exact,System.currentTimeMillis())
             withContext(Dispatchers.IO){global.save("receipts",prior+(exact.key to saved.encode()))}

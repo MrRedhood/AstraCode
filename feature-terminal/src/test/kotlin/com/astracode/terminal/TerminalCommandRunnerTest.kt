@@ -153,4 +153,26 @@ class TerminalCommandRunnerTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun structuredStatusArrivesBeforeCompletionAndSurvivesRetainedOutputCap() {
+        val root=Files.createTempDirectory("astracode-terminal-status").toFile()
+        try{
+            val first=java.util.concurrent.CountDownLatch(1)
+            val lines=java.util.Collections.synchronizedList(mutableListOf<String>())
+            val response=AtomicReference<TerminalCommandResult?>()
+            val worker=Thread{
+                response.set(TerminalCommandRunner(root,maxOutputCharacters=12,shellOverride="/bin/sh").execute(
+                    "printf 'dlstatus:1:25:Downloading\\n'; sleep 1; yes x | tr -d '\\n' | head -c 5000; printf '\\ndlstatus:2:99:Downloading\\n'",
+                    onOutputLine={line->lines.add(line);if(line.startsWith("dlstatus:1:"))first.countDown()}))
+            }
+            worker.start()
+            assertTrue(first.await(3,java.util.concurrent.TimeUnit.SECONDS),"Progress must arrive while process is running")
+            assertTrue(worker.isAlive)
+            worker.join(5000)
+            assertTrue(!worker.isAlive)
+            assertTrue(response.get()!!.outputTruncated)
+            assertEquals(listOf("dlstatus:1:25:Downloading","dlstatus:2:99:Downloading"),lines.toList())
+        }finally{root.deleteRecursively()}
+    }
 }

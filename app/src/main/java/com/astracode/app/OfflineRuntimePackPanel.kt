@@ -11,15 +11,21 @@ internal fun Bench.offlinePackPanel(){
     var chosen by remember(run.workspace){mutableStateOf<Set<String>>(emptySet())}
     var pack by remember(run.workspace){mutableStateOf<OfflineRuntimePack?>(null)}
     var savedPacks by remember(run.workspace){mutableStateOf<List<OfflineRuntimePack>>(emptyList())}
+    var fetching by remember(run.workspace){mutableStateOf(false)}
     OutlinedButton({open=!open},enabled=idle){Text(if(open)"Close offline packs" else "Offline development packs")}
     if(!open)return
     Note("Download exact missing supported package groups and all newly required dependencies while online, into a private APT environment pack. Offline installation is supported only on the unchanged package-manager baseline (architecture and installed package state); no upgrades, removals, repository refresh or download during installation. This is not a full Android SDK/Gradle artifact mirror. Choose toolchain packages that are not installed. Requires an authorized compatible local APT runtime and enough storage.")
     PhoneRuntime.packages.filter{group->group.packages.split(' ').all{it in offlinePackageNames()}}.forEach{group->
         val names=group.packages.split(' ').toSet()
-        Row{
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
             Checkbox(names.all{it in chosen},{checked->if(!checked)chosen=chosen-names else if((chosen+names).size<=12)chosen=chosen+names},enabled=idle)
+            ToolIcon(group.label)
             Text(group.label+" · "+group.packages)
         }
+    }
+    if(fetching&&run.active){
+        OpaqueToolProgress("Downloading offline pack","APT exact-package pack staging does not expose an aggregate total. Cancel discards the active request; retry requires another exact-plan review.")
+        TextButton(run::cancel){Text("Cancel pack download")}
     }
     task("Review and download offline pack",chosen.isNotEmpty()){
         val wanted=chosen
@@ -35,7 +41,8 @@ internal fun Bench.offlinePackPanel(){
             "Writes private APT runtime pack "+id+" to ~/.astracode-offline-packs. Downloads verified repository packages and exact dependencies; may consume substantial storage. No packages installed. Baseline "+baseline+"\n"+plan.toSortedMap().entries.joinToString("\n"){it.key+"="+it.value},"Download pack"))
         val again=command(offlineProbe(wanted),privateOutput=true)
         check(again.ok && offlineBaseline(again.text)==baseline && parseOfflinePlan(wanted,again.text)==plan){"Package baseline or plan changed; download stopped."}
-        val downloaded=commandOnline(offlineDownload(id,baseline,plan),privateOutput=true)
+        fetching=true
+        val downloaded=try{commandOnline(offlineDownload(id,baseline,plan),privateOutput=true)}finally{fetching=false}
         check(downloaded.ok){"Download or package identity verification failed."}
         val exact=OfflineRuntimePack(id,baseline,offlineManifest(downloaded.text),plan)
         withContext(Dispatchers.IO){records.save("offline-runtime-packs",prior+(id to exact.encode()))}

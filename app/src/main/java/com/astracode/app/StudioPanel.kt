@@ -103,6 +103,7 @@ internal fun StudioPanel(
     var job by remember { mutableStateOf<Job?>(null) }
     var pending by remember { mutableStateOf<PhoneBuild?>(null) }
     var installing by remember { mutableStateOf<PackageGroup?>(null) }
+    var externalInstall by remember { mutableStateOf<PackageGroup?>(null) }
     var packages by remember { mutableStateOf<Set<String>?>(null) }
     var status by remember { mutableStateOf("") }
     var logs by remember { mutableStateOf("") }
@@ -251,12 +252,17 @@ internal fun StudioPanel(
                                         }
                                     }) { Text("Check installed packages") }
                                     SectionHeading("Packages")
+                                    externalInstall?.let{OpaqueToolProgress("Installing "+it.label)}
                                     Note("Uses your configured package repositories. Android SDK and Flutter need compatible ARM64 packages. For code-server, install the Termux User Repository first.")
                                     PhoneRuntime.packages.forEach { group ->
                                         val present = packages?.containsAll(group.packages.split(' ')) == true
-                                        ActionRow(group.label, group.packages, { installing = group }) {
-                                            if (present) Icon(Icons.Filled.Check, "Installed " + group.label, tint = MaterialTheme.colorScheme.primary)
-                                            else Icon(Icons.Filled.Download, "Install " + group.label)
+                                        Row(Modifier.fillMaxWidth().glass(radius=8).padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                            ToolIcon(group.label)
+                                            Column(Modifier.weight(1f)){ Text(group.label,fontWeight=FontWeight.Medium);Note(group.packages) }
+                                            IconButton({installing=group},enabled=job==null){
+                                                if(present)Icon(Icons.Filled.Check,"Installed "+group.label,tint=MaterialTheme.colorScheme.primary)
+                                                else Icon(Icons.Filled.Download,"Install "+group.label)
+                                            }
                                         }
                                     }
                                     ActionRow("Android & Flutter setup", "TermuxVoid package guide", {
@@ -302,6 +308,7 @@ internal fun StudioPanel(
             confirmButton = { TextButton({
                 installing = null
                 packages = null
+                externalInstall = group
                 job = scope.launch {
                     status = "Installing " + group.label
                     logs = ""
@@ -309,7 +316,7 @@ internal fun StudioPanel(
                         logs = PhoneRuntime.install(context, group)
                         status = group.label + " ready"
                     } catch (e: Exception) { status = e.message ?: "Installation failed" }
-                    finally { job = null }
+                    finally { externalInstall=null;job = null }
                 }
             }) { Text("Install") } },
             dismissButton = { TextButton({ installing = null }) { Text("Cancel") } })
@@ -507,9 +514,11 @@ private fun BundledTools() {
     OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text("Find a command") })
     if (message.isNotEmpty()) Note(message)
+    pending?.let { OpaqueToolProgress("Changing "+it,"Using tools already in the signed APK. No download; this local operation cannot be paused.") }
     for (name in catalog.filter { it.contains(search, ignoreCase = true) }) {
         val installed = name in selected
-        Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            ToolIcon(name)
             Text(name,Modifier.weight(1f),fontFamily = FontFamily.Monospace)
             if (name == "bash" || name == "sh") Text("Required")
             else TextButton({
@@ -534,66 +543,45 @@ private fun BundledTools() {
     }
 }
 
-// Keep an approved package transaction alive when the user returns to chat.
-private object PackageInstall {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    var running by mutableStateOf<String?>(null)
-        private set
-    var message by mutableStateOf("")
-        private set
-
-    fun valid(name: String) = name.matches(Regex("[a-z0-9][a-z0-9+.-]{0,65}"))
-    fun start(shell: TermuxShell, name: String) {
-        if (!shell.developer || running != null || !valid(name)) return
-        running = name
-        message = ""
-        scope.launch {
-            try {
-                val checkJava = if (name in setOf("openjdk-17","openjdk-21"))
-                    " && \"\$PREFIX/lib/jvm/java-${name.substringAfter('-')}-openjdk/bin/javac\" -version" else ""
-                val result = runInterruptible(Dispatchers.IO) {
-                    com.astracode.connectors.AstraOfflineNetwork.beginExternal().use{
-                        shell.runner(shell.tmp).execute(
-                            "pkg install -y $name && dpkg -s $name | grep -qx 'Status: install ok installed' && dpkg-query -W $name$checkJava",
-                            timeoutMillis = 900_000L)
-                    }
-                }
-                message = when {
-                    result.timedOut -> "Install timed out. Check pkg list-installed in Terminal."
-                    result.succeeded -> "Installed $name\n" + result.standardOutput.trim().lines().takeLast(if (checkJava.isEmpty()) 1 else 2).joinToString("\n")
-                    else -> "Could not verify $name\n" + (result.standardOutput + "\n" + result.standardError).trim().takeLast(1200)
-                }
-            } catch (e: Exception) {
-                message = e.message ?: "Could not install $name"
-            } finally { running = null }
-        }
-    }
-}
-
 @Composable
-private fun DeveloperPackages(shell: TermuxShell) {
-    var name by remember { mutableStateOf("openjdk-17") }
-    var confirm by remember { mutableStateOf<String?>(null) }
+private fun DeveloperPackages(shell:TermuxShell){
+    val context=LocalContext.current
+    var name by remember{mutableStateOf("openjdk-17")}
+    var confirm by remember{mutableStateOf<ToolTransferSpec?>(null)}
+    LaunchedEffect(context){ToolTransfers.initialize(context)}
     SectionHeading("Install packages")
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (pkg in listOf("openjdk-17","openjdk-21","git","python","make","nodejs-lts","gradle")) {
-            FilterChip(selected = name == pkg, onClick = { name = pkg }, label = { Text(pkg) })
+    ManagedToolTransferPanel()
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        for(pkg in listOf("openjdk-17","openjdk-21","git","python","make","nodejs-lts","gradle")){
+            FilterChip(selected=name==pkg,onClick={name=pkg},label={Text(pkg)})
         }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(name, { name = it.trim().take(67) }, Modifier.weight(1f), singleLine = true,
-            label = { Text("Package name") })
-        Button({ confirm = name }, enabled = PackageInstall.running == null && PackageInstall.valid(name)) { Text("Install") }
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        ToolIcon(name)
+        OutlinedTextField(name,{name=it.trim().take(66)},Modifier.weight(1f),singleLine=true,label={Text("Package name")})
+        Button({confirm=ToolTransferSpec.apt(listOf(name))},
+            enabled=shell.developer&&ToolTransfers.canStart()&&ToolTransferSpec.validPackage(name)){Text("Install")}
     }
-    PackageInstall.running?.let {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
-        Note("Installing $it… You can return to chat. Keep AstraCode open.")
+    Note("Acquire from the configured authenticated APT repository before installing. Pause and cancel are available during the download stage only. Returning to Chat does not automatically cancel the download.")
+    SectionHeading("Toolchains")
+    for(group in PhoneRuntime.packages){
+        Row(Modifier.fillMaxWidth().glass(radius=8).padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            ToolIcon(group.label)
+            Column(Modifier.weight(1f)){Text(group.label,fontWeight=FontWeight.Medium);Note(group.packages)}
+            IconButton({confirm=ToolTransferSpec.apt(group.packages.split(' '))},enabled=shell.developer&&ToolTransfers.canStart()){
+                Icon(Icons.Filled.Download,"Download "+group.label)
+            }
+        }
     }
-    if (PackageInstall.message.isNotBlank()) SelectionContainer { Note(PackageInstall.message) }
-    confirm?.let { pkg ->
-        AlertDialog(onDismissRequest = { confirm = null }, title = { Text("Install $pkg?") },
-            text = { Text("Download $pkg and its dependencies from the signed Termux repository. Installation scripts run with AstraCode’s access to your files. Large packages can use hundreds of MB.") },
-            confirmButton = { TextButton({ confirm = null; PackageInstall.start(shell,pkg) }) { Text("Install") } },
-            dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } })
+    ToolArtworkCredits()
+    confirm?.let{spec->
+        AlertDialog(onDismissRequest={confirm=null},title={Text("Install "+spec.label+"?")},
+            text={Column{
+                Note("Download "+spec.packages.joinToString(", ")+" and its dependencies from the configured signed Termux repository. Installer scripts run with AstraCode's access to your files. Large packages can use hundreds of MB.")
+                if("tur-repo" in spec.packages)Note("This adds the community Termux User Repository as a package source.")
+                Note("First acquire verified archives; then install without downloading more packages. You may pause or cancel the acquisition. Installation cannot be paused safely.")
+            }},
+            confirmButton={TextButton({confirm=null;ToolTransfers.start(context,spec)}){Text("Install")}},
+            dismissButton={TextButton({confirm=null}){Text("Cancel")}})
     }
 }

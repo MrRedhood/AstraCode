@@ -1,0 +1,24 @@
+# Tool icon assets
+
+These small PNG files identify installed tools, not AstraCode itself. They are bundled once for offline presentation, never fetched at runtime. Original shape/palette retained; SVG sources rasterized and originals resized to fit 144 pixels. PyPI packages and tools without a compatible source mark use local native symbols. No affiliation or endorsement is implied.
+
+- tool_logo_python.png: Python Software Foundation: nominative reference to Python; https://www.python.org/community/logos/ and https://www.python.org/psf/trademarks-faq/ . Python logo not recolored or changed except size.
+  Source: https://s3.dualstack.us-east-2.amazonaws.com/pythondotorg-assets/media/community/logos/python-logo-only.png
+  Source SHA-256: 4008a934b415c152bfa513be3e9b05de4212ae41549a27f2c6c8d41b3a24a4da
+- tool_logo_git.png: Git Logo by Jason Long, CC Attribution 3.0: https://git-scm.com/community/logos ; https://creativecommons.org/licenses/by/3.0/ . Git and Git logo are trademarks of Software Freedom Conservancy.
+  Source: https://git-scm.com/images/logos/downloads/Git-Icon-1788C.png
+  Source SHA-256: 3585b2ebe81259786804764bdf0777d34c1f40264f9826f8835ffd1063be4959
+- tool_logo_android.png: Android robot reproduced or modified from work created and shared by Google and used according to terms described in Creative Commons 3.0 Attribution License: https://developer.android.com/distribute/marketing-tools/brand-guidelines ; https://creativecommons.org/licenses/by/3.0/ .
+  Source: https://developer.android.com/static/images/brand/android-head_flat.png
+  Source SHA-256: f60aacb42b7594e60acd716f65a54a90a7faf45c90b7de920f32df624aaad035
+- tool_logo_node.png: Node.js project official JS logo green, reference to the Node.js tool: https://nodejs.org/en/about/branding/ ; https://nodejs.org/static/documents/foundation-visual-guidelines.pdf .
+  Source: https://nodejs.org/static/logos/jsIconGreen.svg
+  Source SHA-256: 3c88b1a2261132b11d242fe8831525be051450e1149c965d5a5f1ded63e9b50d
+- tool_logo_go.png: Go project official blue Go logo, reference to the Go language: https://go.dev/brand and https://go.dev/blog/go-brand .
+  Source: https://go.dev/images/go-logo-blue.svg
+  Source SHA-256: c89d8c4a31dd4f6487e69bc3bdb6585a52466a393f6e8d863bfc1a0189bc213c
+- tool_logo_rust.png: Rust Foundation and Rust Project: original official SVG rasterized/resized, Rust artwork Creative Commons Attribution per https://rust-lang.org/policies/media-guide/ ; license: https://creativecommons.org/licenses/by/4.0/ . No endorsement.
+  Source: https://raw.githubusercontent.com/rust-lang/www.rust-lang.org/master/static/images/rust-logo-blk.svg
+  Source SHA-256: 6d6e0fd29e2015bec5ca9bdbdc11ede1e84fb792c560599b58e564346825a229
+
+APT status protocol: https://github.com/Debian/apt/blob/main/doc/progress-reporting.md ; https://manpages.debian.org/bookworm/apt/apt-get.8 . Native APT authentication and partial-cache resume continue to apply; no fabricated bytes or progress.

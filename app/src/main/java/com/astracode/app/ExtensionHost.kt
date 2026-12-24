@@ -69,7 +69,7 @@ internal fun ExtensionHost(
             }
         }
     }
-    if (installing) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (installing) OpaqueToolProgress("Working with Termux extension service")
     if (message.isNotBlank()) Note(message)
     confirmation?.let { id ->
         val action = if (remove) "Uninstall" else "Install"

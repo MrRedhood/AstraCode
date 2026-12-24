@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -14,6 +15,7 @@ import java.nio.file.Files
 
 @Composable
 internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:(String)->Unit,stageSdk:(String)->Unit){
+    val context=androidx.compose.ui.platform.LocalContext.current
     var opened by remember{mutableStateOf(false)}
     var archive by remember(run.workspace){mutableStateOf<Uri?>(null)}
     var version by remember{mutableStateOf("")}
@@ -22,7 +24,7 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){archive=it}
     OutlinedButton({opened=!opened},enabled=idle){Text(if(opened)"Hide local compiler & SDK manager" else "Local compiler & SDK manager")}
     if(!opened)return
-    Note("Inspect supported installed compilers and cached tools locally. The existing Offline development packs and Shared verified dependency pool manage APT and Python package closure. This manager adds verified local Gradle distribution ZIP import, wrapper-cache reuse and pinned Android SDK cache restore. No download begins here.")
+    Note("Inspect supported installed compilers and cached tools locally. The existing Offline development packs and Shared verified dependency pool manage APT and Python package closure. This manager adds verified local Gradle distribution ZIP import, wrapper-cache reuse and reviewed pinned Android SDK downloads/cache restore.")
     task("Probe installed compiler versions"){
         val script=envScript(settings.filterKeys{it in pocketToolKeys})+pocketToolchainProbe()
         check(gate.review("Review local compiler probes",script+"\nInstalled executables only, no package installation or update. Output is evidence of the probe, not project compatibility.","Probe"))
@@ -70,8 +72,27 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
             "Local archive verified and installed; selected as Gradle profile draft. Exact local version and actual build still need a readiness check."
         }finally{withContext(Dispatchers.IO){staged.delete()}}
     }
-    SectionHeading("Cached Android SDK components")
-    Note("Restores only the known pinned SDK 36 archives originally acquired through AstraCode's SDK setup. No Google download or license bypass. Accept the applicable SDK license before installation. Host Linux native executables may not run on Android: compatible native tools/JDK are still checked separately.")
+    SectionHeading("Android SDK 36 downloads & cache")
+    Note("Acquire the two known Google SDK 36 archives with pinned SHA-256 verification. An explicit Android SDK license approval is required. Downloaded files stay in private cache; restoring them is separately reviewed. Host Linux native executables may not run on Android: compatible native tools/JDK are checked separately.")
+    LaunchedEffect(app){ToolTransfers.initialize(app)}
+    ManagedToolTransferPanel()
+    var download by remember{mutableStateOf<PocketSdkComponent?>(null)}
+    pocketSdkComponents.forEach{component->
+        Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            ToolIcon("Android SDK")
+            Column(Modifier.weight(1f)){ Text(component.destination); Note("Google repository · SHA-256 pinned") }
+            TextButton({download=component},enabled=idle&&ToolTransfers.canStart()){Text("Download")}
+        }
+    }
+    download?.let{component->
+        AlertDialog(onDismissRequest={download=null},title={Text("Download "+component.destination+"?")},
+            text={Column{
+                Note("Downloads only "+component.archiveName+" from dl.google.com. It may require substantial storage and bandwidth. Resume requires a matching strong HTTP validator and range; a changed resource restarts. A pinned checksum must match before the archive is available to restore.")
+                TextButton({ runCatching { context.openBrowser("https://developer.android.com/studio#downloads") } }){Text("Review Android SDK license")}
+                Note("Confirm only if you accept the applicable Android SDK license.")
+            }},confirmButton={TextButton({download=null;ToolTransfers.start(app,ToolTransferSpec.sdk(component))}){Text("Accept and download")}},
+            dismissButton={TextButton({download=null}){Text("Cancel")}})
+    }
     task("Inspect cached SDK 36 components"){
         val home=withContext(Dispatchers.IO){pocketPrivateDirectory(app.filesDir.canonicalFile,"terminal/home",true)}
         withContext(Dispatchers.IO){
