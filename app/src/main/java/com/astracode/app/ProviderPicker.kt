@@ -82,12 +82,12 @@ internal fun ColumnScope.ProviderPicker(
 
 @Composable
 private fun ProviderRow(id: String, label: String, detail: String, selected: Boolean, savedKey: Boolean, onPick: () -> Unit) {
-    Surface(onClick = onPick, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).glass(selected).testTag("provider-option-" + id),
+    Surface(onClick = onPick, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(selected,radius=18).testTag("provider-option-" + id),
         shape = MaterialTheme.shapes.medium,
         color = androidx.compose.ui.graphics.Color.Transparent) {
         Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(38.dp).glass(active=selected,radius=8),contentAlignment = Alignment.Center) {
+            Box(Modifier.size(44.dp).glass(active=selected,radius=14),contentAlignment = Alignment.Center) {
                 Text(label.take(1).uppercase(),style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary)
             }
@@ -96,7 +96,7 @@ private fun ProviderRow(id: String, label: String, detail: String, selected: Boo
                 if (detail.isNotEmpty()) Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (savedKey) Icon(Icons.Filled.Key, "Key saved", Modifier.size(18.dp), tint=MaterialTheme.colorScheme.secondary)
+            if (savedKey) Column(horizontalAlignment=Alignment.CenterHorizontally){Icon(Icons.Filled.Key, "Key saved", Modifier.size(18.dp), tint=MaterialTheme.colorScheme.secondary);Text("Saved",style=MaterialTheme.typography.labelSmall)}
             if (selected) Icon(Icons.Filled.Check, "Current provider", tint = MaterialTheme.colorScheme.primary)
         }
     }

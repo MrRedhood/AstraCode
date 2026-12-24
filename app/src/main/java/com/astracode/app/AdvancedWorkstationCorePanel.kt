@@ -120,6 +120,13 @@ internal fun Bench.advancedBlocksPage(){
     var repetitions by remember{mutableStateOf("2")}
     var path by remember(run.workspace){mutableStateOf("astra_blocks.py")}
     var result by remember{mutableStateOf<String?>(null)}
+    var loaded by remember(run.workspace){mutableStateOf(false)}
+    LaunchedEffect(run.workspace){
+        runCatching{withContext(Dispatchers.IO){run.records.read("advanced-blocks")["draft"]}}.onSuccess{raw->
+            if(raw!=null)runCatching{decodeVisualBlocks(raw)}.onSuccess{nodes=it}.onFailure{report="Saved blocks are invalid; nothing executed."}
+            loaded=true
+        }.onFailure{report="Local block draft unavailable; nothing executed."}
+    }
     val valid=runCatching{evaluateVisualBlocks(nodes)}.isSuccess
     SectionHeading("Visual programming")
     Note("Connect deterministic local text, condition and bounded repeat blocks. Preview is actual local execution; generated Python is editable source. The reviewed executable workflow editor below provides file, build, test and shell nodes.")
@@ -135,12 +142,22 @@ internal fun Bench.advancedBlocksPage(){
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text("${i+1}",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.titleLarge);Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)){Text(n.kind.label);Note(if(n.kind==VisualBlockKind.REPEAT)"Repeat ${n.repeat}" else n.text.take(90))}
-                TextButton({nodes=nodes.toMutableList().also{it.removeAt(i)};result=null},enabled=idle&&nodes.size>1){Text("Remove")}
+                IconButton({nodes=nodes.toMutableList().also{items->val node=items.removeAt(i);items.add(i-1,node)};result=null},enabled=idle&&i>0){Icon(Icons.Outlined.KeyboardArrowUp,"Move block up")}
+                IconButton({nodes=nodes.toMutableList().also{items->val node=items.removeAt(i);items.add(i+1,node)};result=null},enabled=idle&&i<nodes.lastIndex){Icon(Icons.Outlined.KeyboardArrowDown,"Move block down")}
+                IconButton({nodes=nodes.toMutableList().also{it.removeAt(i)};result=null},enabled=idle&&nodes.size>1){Icon(Icons.Outlined.Delete,"Remove block")}
             }
         }
         if(i<nodes.lastIndex)Icon(Icons.Outlined.ArrowDownward,null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.padding(start=24.dp))
     }
-    button("Run local blocks",valid){result=evaluateVisualBlocks(nodes)}
+    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        button("Run local blocks",valid&&loaded){result=evaluateVisualBlocks(nodes)}
+        task("Save blocks",valid&&loaded){
+            val encoded=encodeVisualBlocks(nodes)
+            check(cleaned(encoded)==encoded){"Remove credential-like text before saving a block draft."}
+            withContext(Dispatchers.IO){records.save("advanced-blocks",mapOf("draft" to encoded))}
+            "Saved editable local block draft."
+        }
+    }
     result?.let{SelectionContainer{Text(it,Modifier.fillMaxWidth().glass(radius=10).padding(12.dp).testTag("blocks-result"),fontFamily=FontFamily.Monospace)}}
     OutlinedTextField(path,{path=it.take(160)},label={Text("New Python file")},modifier=Modifier.fillMaxWidth(),enabled=idle)
     task("Review and save generated source",valid&&path.endsWith(".py")){
@@ -159,13 +176,14 @@ internal fun Bench.advancedBlocksPage(){
 internal fun Bench.advancedBenchmarkPage(){
     var measured by remember(run.workspace){mutableStateOf<WorkstationBenchmark?>(null)}
     var sample by remember(run.workspace){mutableStateOf<PocketResourceSample?>(null)}
+    var initialSample by remember(run.workspace){mutableStateOf<PocketResourceSample?>(null)}
     var operations by remember(run.workspace){mutableStateOf<List<AstraOperation>>(emptyList())}
     task("Run short local benchmark"){
         val before=withContext(Dispatchers.IO){pocketResourceSample(app)}
         val allocation=pocketBuildAllocation(before,pocketLowMemoryEnabled(prefs,workspace))
         check(allocation.blocked==null){allocation.blocked.orEmpty()}
         val result=withContext(Dispatchers.IO){runWorkstationBenchmark(app.cacheDir,before.appPssKiB.toLong(),{pocketResourceSample(app).appPssKiB.toLong()})}
-        measured=result;sample=withContext(Dispatchers.IO){pocketResourceSample(app)}
+        initialSample=before;measured=result;sample=withContext(Dispatchers.IO){pocketResourceSample(app)}
         operations=operationLedger.read()
         "Measured private app cache I/O and SHA-256. Temporary probe removed."
     }
@@ -179,12 +197,14 @@ internal fun Bench.advancedBenchmarkPage(){
                 LinearProgressIndicator(progress={(value/max).toFloat()},modifier=Modifier.fillMaxWidth().height(8.dp))
             }
             Note("App PSS before / after: ${m.before/1024} / ${m.after/1024} MiB. These are samples, not isolated allocations.")
-            sample?.let{s->val policy=pocketBuildAllocation(s,pocketLowMemoryEnabled(run.prefs,run.workspace));Note("Measured battery ${s.battery?:"unknown"} · thermal ${s.thermal?:"unknown"} · recommended workers ${policy.workers}.")}
+            sample?.let{s->val policy=pocketBuildAllocation(s,pocketLowMemoryEnabled(run.prefs,run.workspace));Note("Battery before/after: ${initialSample?.battery?:"unknown"} / ${s.battery?:"unknown"}% · thermal ${initialSample?.thermal?:"unknown"} / ${s.thermal?:"unknown"} · recommended workers ${policy.workers}. Short sample; not battery energy attribution.")}
             Note("Run times from actual activity are available below; task duration is not a compiler-only benchmark.")
             operations.filter{it.elapsed!=null}.take(8).forEach{row->Note(row.label+" · "+row.phase.name+" · "+row.elapsed+" ms")}
         }
     }
     pocketResourcePanel()
+    SectionHeading("Measure actual local build tasks")
+    pocketOfflineBuildPanel(cfg)
 }
 
 @Composable

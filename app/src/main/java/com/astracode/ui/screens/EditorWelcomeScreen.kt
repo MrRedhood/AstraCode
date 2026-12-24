@@ -36,7 +36,7 @@ internal enum class Destination { HOME, CHAT, BROWSER, PLANNER, AGENTS, PROJECTS
 /** Session-local evidence only; a last artifact does not prove that current sources still build. */
 internal enum class HomeOperationState(val label: String) {
     Idle("Idle"), Working("In progress"), ArtifactReady("Last artifact available"),
-    SessionOpen("Session open"), ResultAvailable("Last output available")
+    SessionOpen("Session open"), ResultAvailable("Last result available")
 }
 
 private data class HomeTile(val title: String, val subtitle: String, val icon: ImageVector, val target: Destination)
@@ -169,16 +169,16 @@ private fun HomeDraftingMotif(modifier: Modifier) {
         val w = size.width
         val h = size.height
         fun p(x:Float,y:Float)=Offset(w*x,h*y)
-        fun trace(vararg vertices: Offset) {
+        fun trace(vertices: List<Offset>) {
             val path = Path().apply {
                 moveTo(vertices[0].x,vertices[0].y)
                 vertices.drop(1).forEach { lineTo(it.x,it.y) }
             }
             drawPath(path,colors.secondary.copy(alpha=.22f),style=androidx.compose.ui.graphics.drawscope.Stroke(width=1.dp.toPx()))
         }
-        trace(p(.07f,.15f),p(.70f,.15f),p(.88f,.31f),p(.88f,.80f))
-        trace(p(.18f,.03f),p(.18f,.35f),p(.40f,.56f),p(.76f,.56f))
-        trace(p(.08f,.80f),p(.41f,.80f),p(.52f,.91f),p(.82f,.91f),p(.95f,.77f))
+        trace(listOf(p(.07f,.15f),p(.70f,.15f),p(.88f,.31f),p(.88f,.80f)))
+        trace(listOf(p(.18f,.03f),p(.18f,.35f),p(.40f,.56f),p(.76f,.56f)))
+        trace(listOf(p(.08f,.80f),p(.41f,.80f),p(.52f,.91f),p(.82f,.91f),p(.95f,.77f)))
         listOf(p(.07f,.15f),p(.18f,.35f),p(.88f,.80f),p(.76f,.56f),p(.08f,.80f)).forEach {
             drawCircle(colors.primary.copy(alpha=.35f),radius=2.dp.toPx(),center=it)
         }

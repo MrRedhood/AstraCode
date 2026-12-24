@@ -72,7 +72,9 @@ internal fun EditorFrame(
         val reference = referenceOptions.firstOrNull { it.path == referencePath }
         val showMinimap = !suppressMinimap && reference == null && (wide || (compactMinimap && maxWidth >= 320.dp))
         val dockHeight = (maxHeight * (layout.dockPercent/100f)).coerceIn(132.dp,360.dp)
-        val treeWidth = (maxWidth * (layout.treePercent/100f)).coerceIn(140.dp,360.dp)
+        // Keep the editor usable when the tablet tree and comparison pane coexist.
+        val availableTree=(maxWidth-250.dp-130.dp-(if(reference!=null)referenceWidth else 0.dp)).coerceIn(140.dp,360.dp)
+        val treeWidth = (maxWidth * (layout.treePercent/100f)).coerceIn(140.dp,availableTree)
         Row(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (wide) WorkspaceRail(true) {

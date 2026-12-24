@@ -89,3 +89,19 @@ internal fun visualBlocksPython(blocks:List<VisualBlock>):String {
         appendLine("print(value)")
     }
 }
+
+internal fun encodeVisualBlocks(blocks:List<VisualBlock>):String {
+    evaluateVisualBlocks(blocks)
+    return org.json.JSONArray(blocks.map{b->org.json.JSONObject().put("kind",b.kind.name).put("text",b.text).put("repeat",b.repeat)}).toString().also{require(it.length<=16000)}
+}
+internal fun decodeVisualBlocks(raw:String):List<VisualBlock>{
+    require(raw.length<=16000)
+    val parsed=ContractJson(raw,16000).parse() as? List<*>?:error("Expected local block list")
+    val blocks=parsed.map{item->
+        val row=item as? Map<*,*>?:error("Invalid block")
+        require(row.keys==setOf("kind","text","repeat"))
+        VisualBlock(VisualBlockKind.valueOf(row["kind"] as? String?:error("Invalid kind")),row["text"] as? String?:error("Invalid text"),(row["repeat"] as? java.math.BigDecimal)?.intValueExact()?:error("Invalid repeat"))
+    }
+    evaluateVisualBlocks(blocks)
+    return blocks
+}

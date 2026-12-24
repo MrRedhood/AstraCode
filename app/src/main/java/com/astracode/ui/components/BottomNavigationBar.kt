@@ -1,6 +1,9 @@
 package com.astracode.ui.components
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -34,7 +37,7 @@ internal fun AstraCodeBottomNav(
     val shape=RoundedCornerShape(24.dp)
     val shell=if(experience.customColors)Modifier.clip(shape).background(scheme.surface).border(1.dp,scheme.outline,shape)
         else Modifier.glass(radius=24)
-    Row(modifier.padding(horizontal = 8.dp, vertical = 5.dp).then(shell).padding(4.dp),
+    Row(modifier.padding(horizontal = 8.dp, vertical = 5.dp).then(shell).padding(4.dp).selectableGroup(),
         verticalAlignment = Alignment.CenterVertically) {
         val tabs = listOf(
             Triple("Home",Icons.Outlined.Home,Destination.HOME),
@@ -64,7 +67,7 @@ internal fun AstraCodeBottomNav(
             }
             val glyph=if(experience.navigationIcons==ExperienceNavigationIcons.FILLED)filled else icon
             Column(Modifier.weight(1f).heightIn(min=54.dp).then(selectedStyle)
-                .clickable { navigate(target) }.testTag("bottom-nav-" + tag),
+                .selectable(selected=active,role=Role.Tab,onClick={navigate(target)}).testTag("bottom-nav-" + tag),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Box(Modifier.width(18.dp).height(2.dp).background(if(active)scheme.primary else Color.Transparent))
                 Spacer(Modifier.height(3.dp))

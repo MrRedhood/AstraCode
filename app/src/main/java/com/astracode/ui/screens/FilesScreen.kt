@@ -392,13 +392,13 @@ internal fun FilesScreen(
                         }
                         Text(note,Modifier.padding(start=(36+branch.depth.coerceAtMost(6)*10).dp)
                             .clickable(enabled=folder?.failed==true) { folders = folders - item.path }
-                            .padding(10.dp),color=Lilac,style=MaterialTheme.typography.bodySmall)
+                            .padding(10.dp),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
             Text(storageLabel,Modifier.fillMaxWidth().padding(9.dp),style = MaterialTheme.typography.labelSmall,
-                color = Lilac,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                color = MaterialTheme.colorScheme.onSurfaceVariant,maxLines = 1,overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -486,7 +486,7 @@ private fun AtelierFileRow(
                     Icon(
                         imageVector = icon,
                         contentDescription = item.kind,
-                        tint = entryColor(item.name,item.isDirectory),
+                        tint = if (com.astracode.app.LocalAstraExperience.current.customColors) MaterialTheme.colorScheme.secondary else entryColor(item.name,item.isDirectory),
                         modifier = Modifier.size(20.dp).testTag("entry-icon-${item.name}"),
                     )
                 }

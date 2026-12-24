@@ -40,11 +40,11 @@ internal fun ChatBar(
     onDesignShortcut:((String)->Unit)?=null,
 ) {
     var more by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal=6.dp,vertical=5.dp).heightIn(min = 68.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp).glass(radius=22).padding(horizontal=5.dp,vertical=4.dp).heightIn(min = 74.dp),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(history, enabled = enabled) { Icon(Icons.Outlined.Menu, "History") }
-        Column(Modifier.weight(1f).glass(radius=8).padding(horizontal=8.dp,vertical=3.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min=31.dp).testTag("chat-active-model").clickable(enabled = enabled, onClick = models)
+        Column(Modifier.weight(1f).glass(radius=14).padding(horizontal=8.dp,vertical=2.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("chat-active-model").clickable(enabled = enabled, onClick = models)
                 .padding(vertical = 2.dp),verticalAlignment = Alignment.CenterVertically) {
                 AstraMotionContent(model,Modifier.weight(1f,false),label="Selected model") { name ->
                     Text(name,fontSize = 15.sp, lineHeight = 20.sp,
@@ -52,9 +52,9 @@ internal fun ChatBar(
                 }
                 Icon(Icons.Outlined.ExpandMore, "Models", Modifier.size(18.dp))
             }
-            Row(Modifier.fillMaxWidth().heightIn(min=29.dp).testTag("chat-active-provider").clickable(enabled = enabled, onClick = providers)
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("chat-active-provider").clickable(enabled = enabled, onClick = providers)
                 .padding(vertical = 2.dp),verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(3.dp).height(13.dp).background(MaterialTheme.colorScheme.secondary))
+                Box(Modifier.size(7.dp).background(MaterialTheme.colorScheme.secondary,CircleShape))
                 Text(provider,Modifier.weight(1f,false).padding(start=6.dp),color = MaterialTheme.colorScheme.secondary,fontSize = 12.sp,lineHeight = 16.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.Outlined.ExpandMore,"Switch provider",Modifier.size(14.dp),tint = MaterialTheme.colorScheme.secondary)
@@ -90,7 +90,7 @@ internal fun ChatBar(
 private fun Foldout(title: String, icon: ImageVector, tag: String, caption: String = "", initial: Boolean = true,
     body: @Composable () -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(initial) }
-    Column(Modifier.fillMaxWidth().chatPane(8)) {
+    Column(Modifier.fillMaxWidth().chatPane(14)) {
         Row(Modifier.fillMaxWidth().testTag(tag).clickable { expanded = !expanded }
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).heightIn(min=44.dp)
             .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -133,7 +133,7 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(item.detail, fontSize = 13.sp)
-                        Text(item.kind.label, color = Lilac, fontSize = 11.sp)
+                        Text(item.kind.label, color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
                     }
                     if (available && openFile != null) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
                 }

@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astracode.ui.theme.*
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun AgentWindow(onDismissRequest: () -> Unit, title: @Composable () -> Unit,
@@ -190,27 +192,40 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
 
 @Composable
 internal fun ConsoleText(output: String, modifier: Modifier = Modifier) {
-    val scroll = rememberScrollState()
+    val scroll=rememberScrollState()
     val scheme=MaterialTheme.colorScheme
-    val text = remember(output,scheme.primary,scheme.secondary,scheme.error,scheme.onSurface) {
-        buildAnnotatedString {
-            output.lineSequence().forEach { line ->
-                val tint = when {
-                    line.startsWith("$ ") -> scheme.primary
-                    line.startsWith("[exit 0 ") -> scheme.secondary
-                    line.startsWith("[exit ") || line.startsWith("Terminal error") || line.startsWith("[command timed") ->
-                        scheme.error
-                    else -> scheme.onSurface
+    var following by remember { mutableStateOf(true) }
+    val annotated by produceState(AnnotatedString(""),output,scheme.primary,scheme.secondary,scheme.error,scheme.onSurface) {
+        value=withContext(Dispatchers.Default){
+            buildAnnotatedString {
+                output.takeLast(96*1024).lineSequence().forEach { line ->
+                    val tint=when{
+                        line.startsWith("$ ")->scheme.primary
+                        line.startsWith("[exit 0 ")->scheme.secondary
+                        line.startsWith("[exit ")||line.startsWith("Terminal error")||line.startsWith("[command timed")->scheme.error
+                        else->scheme.onSurface
+                    }
+                    withStyle(SpanStyle(color=tint)){append(line);append("\n")}
                 }
-                withStyle(SpanStyle(color = tint)) { append(line); append("\n") }
             }
         }
     }
-    LaunchedEffect(output) { scroll.scrollTo(scroll.maxValue) }
-    Box(modifier.verticalScroll(scroll)) {
-        SelectionContainer {
-            Text(text,Modifier.fillMaxWidth().testTag("terminal-output"),fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,lineHeight = 19.sp)
+    LaunchedEffect(annotated,following){
+        if(following){withFrameNanos{};scroll.scrollTo(scroll.maxValue)}
+    }
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+            Text("Console output",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
+            TextButton({following=!following},modifier=Modifier.heightIn(min=40.dp).testTag("console-follow-toggle")){
+                Icon(if(following)Icons.Outlined.PauseCircle else Icons.Outlined.PlayCircle,null,Modifier.size(17.dp))
+                Spacer(Modifier.width(4.dp));Text(if(following)"Pause follow" else "Follow")
+            }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)) {
+            SelectionContainer {
+                Text(if(output.isEmpty())AnnotatedString("")else annotated,Modifier.fillMaxWidth().testTag("terminal-output"),fontFamily=FontFamily.Monospace,
+                    fontSize=13.sp,lineHeight=19.sp)
+            }
         }
     }
 }

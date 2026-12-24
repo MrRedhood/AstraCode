@@ -76,7 +76,7 @@ class BlueprintHomeUiTest {
             assertEquals("TERMINAL",action)
             terminal=HomeOperationState.ResultAvailable
         }
-        compose.onNodeWithTag("home-terminal-status").assertTextContains("Last output available")
+        compose.onNodeWithTag("home-terminal-status").assertTextContains("Last result available")
         compose.onNodeWithTag("home-git").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("GIT",action) }
         compose.onNodeWithText("src/index.js").performScrollTo().performClick()

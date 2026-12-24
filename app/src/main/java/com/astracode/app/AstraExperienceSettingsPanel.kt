@@ -120,7 +120,7 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
     SectionHeading("Feature control center")
     Note("Select optional module access in Studio and Workbench. Turning off a panel never deletes its data, cancels an operation, disables core recovery/security or replaces the app's actual permission system.")
     ExperienceModule.entries.forEach{module->
-        Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().padding(vertical=4.dp).glass(radius=14).heightIn(min=56.dp).padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(10.dp)){
             Icon(when(module){
                 ExperienceModule.VISUAL->Icons.Outlined.Palette

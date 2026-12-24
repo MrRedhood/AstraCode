@@ -136,11 +136,11 @@ internal fun ChatModels(
                     }
                     IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close model selector") }
                 }
-                Surface({ keyboard?.hide(); providers = true }, Modifier.fillMaxWidth().glass().testTag("ai-provider-$id"),
+                Surface({ keyboard?.hide(); providers = true }, Modifier.fillMaxWidth().glass(radius=18).testTag("ai-provider-$id"),
                     shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.size(38.dp).glass(radius=8),contentAlignment=Alignment.Center) {
+                        Box(Modifier.size(44.dp).glass(radius=14),contentAlignment=Alignment.Center) {
                             Icon(if(local!=null)Icons.Filled.Terminal else Icons.Filled.Hub,null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(20.dp))
                         }
                         Column(Modifier.weight(1f)) {
@@ -208,7 +208,7 @@ internal fun ChatModels(
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (provider in setOf(AiProvider.OPENAI,AiProvider.GOOGLE_GEMINI)) {
                                 var summaries by remember(provider) { mutableStateOf(assistant.summariesEnabled(provider)) }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.fillMaxWidth().glass(radius=14).padding(12.dp),verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text("Reasoning summaries",style = MaterialTheme.typography.titleSmall)
                                         Note("Requires a compatible model and account.")
@@ -276,6 +276,7 @@ internal fun ChatModels(
                                 item.modelId.takeIf { it != item.displayName },
                                 item.contextWindowTokens?.let { if (it >= 1000) "${it / 1000}k context" else "$it tokens" },
                                 "Tools".takeIf { item.supportsToolCalling == AiCapabilitySupport.SUPPORTED },
+                                "Streaming".takeIf { item.supportsStreaming == AiCapabilitySupport.SUPPORTED },
                             ).joinToString(" · ")
                             ActionRow(item.displayName.ifBlank { item.modelId }, details,
                                 { onSelect(ChatRoute(provider, item.modelId)) }) {

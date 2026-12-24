@@ -1266,7 +1266,7 @@ internal fun AiChatScreen(
                     )
                 }
                 if (renderedStream) {
-                    item(key = "streaming-response") { TypedBody(typing) }
+                    item(key = "streaming-response") { Column(Modifier.fillMaxWidth().padding(horizontal=8.dp).chatPane(18).padding(12.dp)){TypedBody(typing)} }
                 }
                 if (renderedTimeline) {
                     val actions = liveActions.toList().filterNot { it.kind == ActivityKind.SUMMARY }
@@ -1292,7 +1292,7 @@ internal fun AiChatScreen(
                 }
                 val preparingOnly=!streaming && !compare && gate.pending==null &&
                     status in setOf("Preparing request…","Preparing response…","Thinking…")
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp).testTag("streaming-status"),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).chatPane(14).padding(horizontal=12.dp,vertical=7.dp).testTag("streaming-status"),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if(preparingOnly && allowDecorativeMotion){
                         Box(Modifier.weight(1f),contentAlignment=Alignment.CenterStart){
@@ -1978,7 +1978,7 @@ private fun ChatMessageItem(
         Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Top) {
             Box(Modifier.weight(1f, false).padding(start = 46.dp, end = 6.dp)) {
                 Text(message.content, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, lineHeight = 21.sp,
-                    modifier = Modifier.chatPane(12, true).combinedClickable(onClick = {}, onLongClick = { menuExpanded = true })
+                    modifier = Modifier.chatPane(20, true).combinedClickable(onClick = {}, onLongClick = { menuExpanded = true })
                         .padding(horizontal = 12.dp, vertical = 8.dp))
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) }, onClick = { menuExpanded = false; onEdit() })
@@ -1992,21 +1992,22 @@ private fun ChatMessageItem(
 
         }
     } else {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp).chatPane(18).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(32.dp).glass(radius=10),contentAlignment=Alignment.Center){Icon(Icons.Outlined.Forum,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.secondary)}
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text("Assistant", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 message.durationMillis?.let {
                     if (!ChatProtocol.hasRequest(message.content) && message.activity.none { action -> !action.succeeded })
-                        Icon(Icons.Filled.Check, "Completed", Modifier.size(14.dp), tint = Mint)
+                        Icon(Icons.Filled.Check, "Completed", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
                     else Text("Review", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
                     Text(String.format(Locale.getDefault(), "%.1fs",it / 1000.0),fontSize = 11.sp)
                 }
                 Box {
-                    IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "Message options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
@@ -2143,10 +2144,10 @@ private fun ChatComposer(
     onStop: () -> Unit,
     sending: Boolean,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).chatPane(12).padding(9.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).chatPane(22).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            IconButton(onAttach,Modifier.size(44.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh,MaterialTheme.shapes.small),enabled = enabled) {
+            IconButton(onAttach,Modifier.size(48.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh,MaterialTheme.shapes.small),enabled = enabled) {
                 Icon(Icons.Filled.Add, "Attach text or dictate",Modifier.size(22.dp))
             }
             Row(Modifier.weight(1f).padding(start = 4.dp),verticalAlignment = Alignment.CenterVertically) {
@@ -2156,7 +2157,7 @@ private fun ChatComposer(
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),maxLines = 4)
                 }
-                IconButton(onVoice,Modifier.size(44.dp),enabled = enabled) { Icon(Icons.Filled.Mic,"Dictate message",Modifier.size(19.dp)) }
+                IconButton(onVoice,Modifier.size(48.dp),enabled = enabled) { Icon(Icons.Filled.Mic,"Dictate message",Modifier.size(19.dp)) }
             }
             IconButton(if (sending) onStop else onSend,Modifier.size(48.dp).background(Nova,MaterialTheme.shapes.small),
                 enabled = sending || enabled && (value.isNotBlank() || hasFiles)) {
@@ -2166,7 +2167,7 @@ private fun ChatComposer(
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             @Composable fun chip(label: String, icon: ImageVector, action: () -> Unit) {
-                Row(Modifier.clickable(enabled = enabled,onClick = action).heightIn(min = 44.dp).glass(radius=6)
+                Row(Modifier.clickable(enabled = enabled,onClick = action).heightIn(min = 44.dp).glass(radius=12)
                     .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(icon,null,Modifier.size(15.dp),tint = if (label == "Tools" && toolsEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(label,Modifier.padding(start = 4.dp),fontSize = 12.sp, lineHeight = 16.sp)

@@ -53,6 +53,10 @@ internal enum class WorkbenchFeature(
     VAULT("vault","AstraVault","Protected workspaces, credentials, revisions and recovery.","Snapshots",AstraSystem.CORE,Icons.Outlined.Lock,"Local protection"),
     AUTOMATION("automation","AstraAutomation","Local workflow graphs, triggers, tests, repairs and Pocket CI.","Automation",AstraSystem.CORE,Icons.Outlined.AccountTree,"Reviewed local workflows"),
     OPERATING("operating","AstraCore · Activity","Real operation receipts, permission scopes and recovery links.","Operating",AstraSystem.CORE,Icons.Outlined.Dashboard,"Actual audit receipts"),
+    PREVIEW_PRO("preview-pro","AstraPreview","Live local web, responsive and Android resource previews.","Project",AstraSystem.CANVAS,Icons.Outlined.Visibility,"Local source previews"),
+    EDITOR_X("editor-x","AstraEditor X","Binary and Unicode tools, JSON and source diff, reviewed conflict recovery.","Project",AstraSystem.CORE,Icons.Outlined.Edit,"Specialized editor"),
+    ASSETS("assets","AstraAssets","Create and inspect local vectors, icons, images, fonts and color systems.","Project",AstraSystem.CANVAS,Icons.Outlined.Palette,"Offline asset studio"),
+    ARCHITECT("architect","AstraArchitect","Visual source, module and navigation graphs, architecture rules and debt evidence.","Project",AstraSystem.MIND,Icons.Outlined.AccountTree,"Architecture studio"),
     KERNEL("kernel","AstraKernel","See audited execution, scope states and recovery.","Operating",AstraSystem.CORE,Icons.Outlined.Memory,"Execution and journal"),
     SANDBOX("sandbox","AstraSandbox","Configure project-specific compatible local environments and resource controls.","Builds",AstraSystem.RUNTIME,Icons.Outlined.Lock,"Project boundary"),
     DOCTOR("doctor","AstraDoctor","Run local infrastructure checks and review supported recovery.","Maintenance",AstraSystem.SHIELD,Icons.Outlined.HealthAndSafety,"Actual diagnostics"),
@@ -63,7 +67,9 @@ internal enum class WorkbenchFeature(
     fun visible(settings:AstraExperiencePrefs):Boolean =
         experienceWorkbenchAllowed(category,settings) &&
             (studio==null || experienceStudioAllowed(studio,settings)) &&
-            (this!=BRIDGE || experienceSystemAllowed(AstraSystem.BRIDGE,settings))
+            (this!=BRIDGE || experienceSystemAllowed(AstraSystem.BRIDGE,settings)) &&
+            (this!=PREVIEW_PRO || experienceStudioAllowed(StudioPage.PREVIEW,settings)) &&
+            (this!=ASSETS || experienceStudioAllowed(StudioPage.VISUAL,settings))
     fun matches(query:String):Boolean= listOf(title,purpose,category,scopeHint,id).any{it.contains(query.trim(),ignoreCase=true)}
 }
 

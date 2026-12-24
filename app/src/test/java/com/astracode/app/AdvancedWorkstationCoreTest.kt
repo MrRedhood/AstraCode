@@ -9,6 +9,8 @@ class AdvancedWorkstationCoreTest {
     @Test fun blocksUseBoundedConditionAndRepeatAndEscapeLiteralSource() {
         val blocks=listOf(VisualBlock(VisualBlockKind.IF_EMPTY,"A"),VisualBlock(VisualBlockKind.APPEND,"\"\n😀"),VisualBlock(VisualBlockKind.REPEAT,repeat=2))
         assertEquals("A\"\n😀A\"\n😀",evaluateVisualBlocks(blocks))
+        assertEquals(blocks,decodeVisualBlocks(encodeVisualBlocks(blocks)))
+        assertFalse(runCatching{decodeVisualBlocks("[{\"kind\":\"TEXT\",\"text\":\"A\",\"repeat\":1,\"other\":true}]")}.isSuccess)
         val code=visualBlocksPython(blocks)
         assertTrue(code.contains("if not value:"))
         assertTrue(code.contains("value *= 2"))

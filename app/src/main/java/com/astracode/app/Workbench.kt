@@ -174,6 +174,10 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             WorkbenchFeature.VAULT->b.vaultPage(experience,open)
             WorkbenchFeature.AUTOMATION->b.offlineAutomationPanel()
             WorkbenchFeature.OPERATING->{b.operatingLayerPage(::showLegacy);b.unlimitedWorkflowPage()}
+            WorkbenchFeature.PREVIEW_PRO->b.advancedPreviewPanel(access.privateProject)
+            WorkbenchFeature.EDITOR_X->b.advancedEditorXPanel(access.privateProject)
+            WorkbenchFeature.ASSETS->b.advancedAssetsPanel(access)
+            WorkbenchFeature.ARCHITECT->b.advancedArchitectPanel(access)
             WorkbenchFeature.KERNEL->b.kernelPage(::showLegacy)
             WorkbenchFeature.SANDBOX->b.sandboxPage()
             WorkbenchFeature.DOCTOR->b.doctorPage()

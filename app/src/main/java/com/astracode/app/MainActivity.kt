@@ -2456,71 +2456,77 @@ private fun FileManagementScreen(
         val token = BuildCancellationToken()
         buildCancellation = token
 
+        val ledger=development.operationLedger
         scope.launch {
-            val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) {
-                    BuildProcessRunner().run(profile, token) { event ->
-                        when (event) {
-                            is BuildExecutionEvent.Output -> {
-                                scope.launch(Dispatchers.Main.immediate) {
-                                    if (storage === requestedStorage) {
-                                        buildOutput = (buildOutput + event.text).takeLast(96 * 1024)
-                                    }
-                                }
+            val receipt=ledger.begin(AstraSystem.LAB,"TASK","Manual Gradle build")
+            var phase=AstraOperationPhase.INTERRUPTED
+            val lease=runCatching{com.astracode.connectors.AstraOfflineNetwork.beginExternal()}.getOrNull()
+            if(lease==null){
+                phase=AstraOperationPhase.BLOCKED
+                buildMessage="AstraOffline blocks the downloading Gradle wrapper. Use Pocket offline builds."
+                ledger.finish(receipt,phase)
+                buildBusy=false;buildCancellation=null
+                return@launch
+            }
+            val pendingOutput=java.util.concurrent.atomic.AtomicReference("")
+            val pendingStatus=java.util.concurrent.atomic.AtomicReference<String?>(null)
+            fun flush(){
+                val delta=pendingOutput.getAndSet("")
+                val status=pendingStatus.getAndSet(null)
+                if(storage===requestedStorage){
+                    if(delta.isNotEmpty())buildOutput=(buildOutput+delta).takeLast(96*1024)
+                    status?.let{buildMessage=it}
+                }
+            }
+            val pump=launch{
+                while(true){delay(80);flush()}
+            }
+            try {
+                val result=runCatchingCancellable {
+                    withContext(Dispatchers.IO) {
+                        BuildProcessRunner().run(profile,token){event->
+                            when(event){
+                                is BuildExecutionEvent.Output->pendingOutput.updateAndGet{prior->(prior+event.text).takeLast(96*1024)}
+                                is BuildExecutionEvent.Started->pendingStatus.set("Running Gradle tasks…")
+                                is BuildExecutionEvent.Failed->pendingStatus.set(event.message)
+                                is BuildExecutionEvent.TimedOut->pendingStatus.set("Build timed out after "+event.timeoutMillis/60_000L+" minute(s).")
+                                BuildExecutionEvent.Cancelled->pendingStatus.set("Build cancelled.")
+                                is BuildExecutionEvent.Finished->Unit
                             }
-                            is BuildExecutionEvent.Started -> {
-                                scope.launch(Dispatchers.Main.immediate) {
-                                    buildMessage = "Running Gradle tasks…"
-                                }
-                            }
-                            is BuildExecutionEvent.Failed -> {
-                                scope.launch(Dispatchers.Main.immediate) {
-                                    buildMessage = event.message
-                                }
-                            }
-                            is BuildExecutionEvent.TimedOut -> {
-                                scope.launch(Dispatchers.Main.immediate) {
-                                    buildMessage = "Build timed out after " +
-                                        (event.timeoutMillis / 60_000L) + " minute(s)."
-                                }
-                            }
-                            BuildExecutionEvent.Cancelled -> {
-                                scope.launch(Dispatchers.Main.immediate) {
-                                    buildMessage = "Build cancelled."
-                                }
-                            }
-                            is BuildExecutionEvent.Finished -> Unit
                         }
                     }
                 }
-            }
-            if (storage === requestedStorage) {
-                result.onSuccess { execution ->
-                    buildVerifiedAt = buildAchievementTimestamp(execution,android.os.SystemClock.elapsedRealtime())
-                    buildDiagnostics = BuildDiagnosticParser().parse(execution.output, workspace)
-                    val outputDirectories = listOf(
-                        File(workspace, "app/build/outputs"),
-                        File(workspace, "build/outputs"),
-                        File(workspace, "app/build/libs"),
-                    )
-                    buildArtifacts = outputDirectories.flatMap { directory ->
-                        BuildArtifactScanner().scan(directory)
-                    }.distinctBy { it.file.absolutePath }
-                    buildMessage = when {
-                        execution.cancelled -> "Build cancelled."
-                        execution.timedOut -> "Build timed out."
-                        execution.failureMessage != null -> execution.failureMessage
-                        execution.succeeded -> "Build succeeded · " + execution.durationMillis + " ms · " +
-                            buildArtifacts.size + " artifact(s) found."
-                        else -> "Build failed with exit code " + execution.exitCode +
-                            " · " + buildDiagnostics.size + " compiler diagnostic(s)."
+                pump.cancel();flush()
+                phase=result.fold(
+                    onSuccess={execution->when{execution.cancelled->AstraOperationPhase.INTERRUPTED;execution.succeeded->AstraOperationPhase.COMPLETED;else->AstraOperationPhase.FAILED}},
+                    onFailure={AstraOperationPhase.FAILED})
+                result.onSuccess{execution->
+                    val evidence=withContext(Dispatchers.IO){
+                        val diagnostics=BuildDiagnosticParser().parse(execution.output,workspace)
+                        val dirs=listOf(File(workspace,"app/build/outputs"),File(workspace,"build/outputs"),File(workspace,"app/build/libs"))
+                        val artifacts=dirs.flatMap{BuildArtifactScanner().scan(it)}.distinctBy{it.file.absolutePath}
+                        diagnostics to artifacts
                     }
-                }.onFailure { error ->
-                    buildMessage = error.message ?: "The build could not be started."
-                }
+                    if(storage===requestedStorage){
+                        buildOutput=execution.output.takeLast(96*1024)
+                        buildVerifiedAt=buildAchievementTimestamp(execution,android.os.SystemClock.elapsedRealtime())
+                        buildDiagnostics=evidence.first;buildArtifacts=evidence.second
+                        buildMessage=when{
+                            execution.cancelled->"Build cancelled."
+                            execution.timedOut->"Build timed out."
+                            execution.failureMessage!=null->execution.failureMessage
+                            execution.succeeded->"Build succeeded · "+execution.durationMillis+" ms · "+buildArtifacts.size+" artifact(s) found."
+                            else->"Build failed with exit code "+execution.exitCode+" · "+buildDiagnostics.size+" compiler diagnostic(s)."
+                        }
+                    }
+                }.onFailure{error->if(storage===requestedStorage)buildMessage=error.message?:"The build could not be started."}
+            } catch(cancelled:CancellationException){phase=AstraOperationPhase.INTERRUPTED;throw cancelled}
+            catch(error:Exception){phase=AstraOperationPhase.FAILED;if(storage===requestedStorage)buildMessage=error.message?:"Build evidence could not be inspected."}
+            finally{
+                pump.cancel();lease.close()
+                ledger.finish(receipt,phase)
+                if(storage===requestedStorage){buildCancellation=null;buildBusy=false}
             }
-            buildCancellation = null
-            buildBusy = false
         }
     }
 
@@ -2571,8 +2577,12 @@ private fun FileManagementScreen(
         val requestedStorage = storage
         val workingDirectory = File(terminalWorkingDirectory)
         val recordThisTerminalBlock=terminalBlocks.recording
+        val ledger=development.operationLedger
         terminalBusy = true
         scope.launch {
+            val receipt=ledger.begin(AstraSystem.CORE,"TASK","Manual one-shot shell command")
+            var phase=AstraOperationPhase.INTERRUPTED
+            try{
             val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     runner.execute(command, workingDirectory, timeoutMillis = 900_000L).also { result ->
@@ -2589,6 +2599,7 @@ private fun FileManagementScreen(
                     }
                 }
             }
+            phase=result.fold(onSuccess={if(!it.timedOut&&it.exitCode==0)AstraOperationPhase.COMPLETED else AstraOperationPhase.FAILED},onFailure={AstraOperationPhase.FAILED})
             if (storage === requestedStorage) {
                 runCatching { result.getOrNull()?.let { terminalBlocks.add(localCommandBlock(it,recordThisTerminalBlock,terminalWorkspaceRoot)) } }
                 val output = result.fold(
@@ -2615,7 +2626,10 @@ private fun FileManagementScreen(
                     },
                 )
                 terminalOutput = (terminalOutput + output).takeLast(96 * 1024)
-                terminalBusy = false
+            }
+            } finally {
+                ledger.finish(receipt,phase)
+                if(storage===requestedStorage)terminalBusy=false
             }
         }
     }
