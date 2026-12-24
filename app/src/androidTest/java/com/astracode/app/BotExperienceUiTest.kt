@@ -88,6 +88,7 @@ class BotExperienceUiTest {
         val bot=BotExperienceStore(botPrefs);val prior=bot.read()
         try{
             bot.save(prior.copy(visible=true,animate=false,sleep=true,touchTracking=false))
+            val expectedWake=idleEnvironmentPose(botDeviceCondition(context))?:MascotPose.Blink
             compose.mainClock.autoAdvance=false
             compose.setContent{
                 AstraCodeTheme{
@@ -101,7 +102,7 @@ class BotExperienceUiTest {
             compose.onNodeWithTag("idle-sleep-robot").performTouchInput{click()}
             compose.mainClock.advanceTimeBy(100)
             compose.onNodeWithTag("idle-sleep-robot")
-                .assert(SemanticsMatcher.expectValue(RobotVisualPoseKey,MascotPose.Blink.name))
+                .assert(SemanticsMatcher.expectValue(RobotVisualPoseKey,expectedWake.name))
         }finally{
             compose.mainClock.autoAdvance=true
             bot.save(prior)

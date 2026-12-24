@@ -116,7 +116,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             "Services" -> b.servicesPage()
             "Quality" -> b.qualityPage()
             "Maintenance" -> b.engineering(access)
-            "Snapshots" -> { b.vaultHistoryPanel(); b.revisions() }
+            "Snapshots" -> { b.credentialVaultPanel(); b.protectedTextWorkspacePanel(); b.protectedLeasePanel(); b.vaultHistoryPanel(); b.revisions() }
             "Operating" -> { b.operatingLayerPage{page=it};b.unlimitedWorkflowPage() }
         }
     }

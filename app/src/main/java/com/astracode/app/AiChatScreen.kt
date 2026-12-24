@@ -1572,6 +1572,20 @@ internal fun AiChatScreen(
                         BotSuggestion.OpenProjectTasks -> showWorkspaceTasks = true
                     }
                 }
+                val botSettings=rememberBotExperience()
+                if(botSettings.showNotices){
+                    Text(botContextTip(UserBotActivity.Chat),style=MaterialTheme.typography.bodySmall)
+                    BotTutorialPanel{step->
+                        showBotActions=false
+                        when(step){
+                            BotTutorialStep.Permissions->showPermissions=true
+                            BotTutorialStep.Tasks->showWorkspaceTasks=true
+                            BotTutorialStep.Checkpoint->showArchitectureMemory=true
+                            BotTutorialStep.Designer->showDesigner=true
+                            BotTutorialStep.Studio->showMascotStudio=true
+                        }
+                    }
+                }
                 Note("Voice conversation uses your Android recognizer for an editable draft; the installed offline voice reads new completed replies aloud only while visible. Dictation provider may use internet; Send remains explicit.")
                 TextButton(onClick = {
                     showBotActions = false

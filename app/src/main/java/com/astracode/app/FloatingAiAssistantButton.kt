@@ -47,12 +47,17 @@ internal fun FloatingAiAssistantButton(
     idleSequence: List<IdlePoseBeat> = defaultIdlePoseSequence,
     accentColor: Color = RobotAccent.Mint.color,
     accessory: RobotAccessory = RobotAccessory.None,
+    noticeRows:List<BotNoticeRow> = emptyList(),
+    onOpenNotice:(BotNoticeRow)->Unit={},
+    actualPose:MascotPose?=null,
     onOpenChat: (TransformOrigin) -> Unit,
 ) {
     val experience=rememberBotExperience()
     val feedback=rememberBotInteractionFeedback(experience)
     var tapPose by remember{mutableStateOf<MascotPose?>(null)}
     var tapStamp by remember{mutableIntStateOf(0)}
+    var showLocalNotice by remember{mutableStateOf(false)}
+    LaunchedEffect(experience.visible,experience.showNotices){if(!experience.visible||!experience.showNotices)showLocalNotice=false}
     LaunchedEffect(tapStamp){if(tapPose!=null){kotlinx.coroutines.delay(1100);tapPose=null}}
     BoxWithConstraints(modifier = modifier) {
         val recentActivity = rememberUserBotActivity(activity, activityStamp)
@@ -133,7 +138,7 @@ internal fun FloatingAiAssistantButton(
                             pivotFractionY = ((y + buttonSize.value / 2f) / height).coerceIn(0f, 1f),
                         ),
                     )
-                }, onDoubleClick = if(experience.visible) ({feedback(true);tapPose=MascotPose.TapWake;tapStamp++}) else null)
+                }, onDoubleClick = if(experience.visible) ({feedback(true);tapPose=MascotPose.TapWake;tapStamp++;if(experience.showNotices)showLocalNotice=true}) else null)
                 .semantics {
                     contentDescription = "Open AstraCode AI assistant"
                     customActions = listOf(
@@ -144,7 +149,7 @@ internal fun FloatingAiAssistantButton(
                             savedX = defaultX; savedY = defaultY; moved = false
                             true
                         },
-                    )
+                    ) + (if(experience.visible && experience.showNotices)listOf(CustomAccessibilityAction("Show local robot status"){showLocalNotice=true;true}) else emptyList())
                 }
                 .testTag("ai-floating-button"),
             contentAlignment = Alignment.Center,
@@ -161,10 +166,11 @@ internal fun FloatingAiAssistantButton(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if(experience.visible)AstraBot(face, Modifier.size(42.dp), announce = false, idle = idleGestures, idleSequence = idleSequence,
                         accentColor = accentColor,accessory = accessory,
-                        pose=tapPose.takeIf{activeAi==null && recentActivity==UserBotActivity.Idle})
+                        pose=actualPose?:tapPose.takeIf{activeAi==null && recentActivity==UserBotActivity.Idle})
                     else Text("AI")
                 }
             }
+            BotLocalNoticeMenu(showLocalNotice && experience.visible && experience.showNotices,{showLocalNotice=false},activity,noticeRows,onOpenNotice)
         }
     }
 }

@@ -52,6 +52,11 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                 Text(state.request.take(300),maxLines = 4)
                 LinearProgressIndicator(progress = { state.phase.ordinal.toFloat()/MissionPhase.DONE.ordinal },modifier = Modifier.fillMaxWidth())
                 Note("Pass ${state.pass+1} · ${state.calls} model calls · ${state.commands} commands · ≈${state.tokens} text tokens")
+                val stagePose=missionStagePose(state,run.missionRunning)
+                if(stagePose!=null)Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                    AstraBot(mascotFaceForPose(stagePose),Modifier.size(36.dp),pose=stagePose,active=true,accentColor=mascotOptions.mascotAccent.color,accessory=mascotOptions.mascotAccessory)
+                    Text("Current stage: "+state.phase.title)
+                }
                 MissionAssignmentGraphPanel(state,run.missionRunning,mascotOptions)
                 if (verified) run.missionVerifiedAt?.let { at ->
                     VerifiedAstraBotBadge("Mission checks completed",at,mascotOptions)

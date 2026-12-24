@@ -83,7 +83,8 @@ internal fun applyAstraPortableExperience(bundle:AstraPortableExperience,context
         AstraExperienceStore.save(context,x.experience)
         settings.save(x.workspace.copy(shareArchitectureMemory=settings.options.shareArchitectureMemory))
         settings.savePocketLowMode(x.lowMode)
-        BotExperienceStore(BotExperienceStore.preferences(context)).save(x.robot)
+        val botStore=BotExperienceStore(BotExperienceStore.preferences(context))
+        botStore.save(x.robot.copy(showNotices=botStore.read().showNotices))
         x.designs.forEach(designs::apply)
     }
     try{applyExact(bundle)}catch(error:Exception){

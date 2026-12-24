@@ -7,6 +7,8 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
@@ -37,7 +39,8 @@ internal data class BotExperiencePrefs(
     val visible:Boolean=true, val animate:Boolean=true, val sleep:Boolean=true,
     val randomIdle:Boolean=true, val followTheme:Boolean=false, val sound:Boolean=false,
     val haptic:Boolean=false, val adaptive:Boolean=true, val touchTracking:Boolean=true,
-    val personality:BotPersonality=BotPersonality.Playful
+    val personality:BotPersonality=BotPersonality.Playful,
+    val showNotices:Boolean=true
 )
 
 internal class BotExperienceStore(private val prefs:SharedPreferences) {
@@ -47,14 +50,15 @@ internal class BotExperienceStore(private val prefs:SharedPreferences) {
         followTheme=prefs.getBoolean("theme",false), sound=prefs.getBoolean("sound",false),
         haptic=prefs.getBoolean("haptic",false), adaptive=prefs.getBoolean("adaptive",true),
         touchTracking=prefs.getBoolean("track",true),
-        personality=BotPersonality.read(prefs.getString("personality",null))
+        personality=BotPersonality.read(prefs.getString("personality",null)),
+        showNotices=prefs.getBoolean("notice-center",true)
     )
     fun save(x:BotExperiencePrefs) {
         prefs.edit().putBoolean("visible",x.visible).putBoolean("animate",x.animate)
             .putBoolean("sleep",x.sleep).putBoolean("random",x.randomIdle)
             .putBoolean("theme",x.followTheme).putBoolean("sound",x.sound)
             .putBoolean("haptic",x.haptic).putBoolean("adaptive",x.adaptive)
-            .putBoolean("track",x.touchTracking).putString("personality",x.personality.name).apply()
+            .putBoolean("track",x.touchTracking).putString("personality",x.personality.name).putBoolean("notice-center",x.showNotices).apply()
     }
     companion object {
         fun preferences(context:Context):SharedPreferences =
@@ -81,13 +85,13 @@ internal data class RobotProgress(val completed:Int,val total:Int) {
     val fraction:Float get()=completed.toFloat()/total
 }
 internal data class BotDeviceCondition(val lowRam:Boolean=false, val saver:Boolean=false,
-    val lowBattery:Boolean=false, val severeThermal:Boolean=false)
+    val lowBattery:Boolean=false, val severeThermal:Boolean=false, val offline:Boolean=false)
 internal fun botMotionAllowed(settings:BotExperiencePrefs, device:BotDeviceCondition, systemMotion:Boolean):Boolean =
     settings.visible && settings.animate && systemMotion &&
         settings.personality!=BotPersonality.Minimal &&
         (!settings.adaptive || !(device.lowRam || device.saver || device.lowBattery || device.severeThermal))
 
-private fun botDeviceCondition(context:Context):BotDeviceCondition {
+internal fun botDeviceCondition(context:Context):BotDeviceCondition {
     val am=context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
     val memory=ActivityManager.MemoryInfo()
     am?.getMemoryInfo(memory)
@@ -99,8 +103,12 @@ private fun botDeviceCondition(context:Context):BotDeviceCondition {
         (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED,0) ?: 0)==0
     val severe=Build.VERSION.SDK_INT>=29 && pm!=null &&
         pm.currentThermalStatus>=PowerManager.THERMAL_STATUS_SEVERE
+    val cm=context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    val offline=runCatching{
+        if(cm==null)false else cm.activeNetwork?.let{network->cm.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)!=true} ?:true
+    }.getOrDefault(false)
     return BotDeviceCondition(am?.isLowRamDevice==true || memory.lowMemory,
-        pm?.isPowerSaveMode==true,lowBattery,severe)
+        pm?.isPowerSaveMode==true,lowBattery,severe,offline)
 }
 @Composable internal fun rememberBotDeviceCondition(enabled:Boolean):BotDeviceCondition {
     val context=LocalContext.current.applicationContext
@@ -157,6 +165,7 @@ private fun botDeviceCondition(context:Context):BotDeviceCondition {
         option("Follow touch with eyes","bot-eye-tracking",current.touchTracking){save(current.copy(touchTracking=it))}
         option("Local robot interaction sounds","bot-local-sound",current.sound){save(current.copy(sound=it))}
         option("Robot interaction haptics","bot-local-haptic",current.haptic){save(current.copy(haptic=it))}
+        option("Robot local status & guides","bot-privacy-notices",current.showNotices){save(current.copy(showNotices=it))}
         option("Reduce animation on low battery, memory or heat","bot-adaptive-quality",current.adaptive){save(current.copy(adaptive=it))}
         Text("Personality",style=MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) {

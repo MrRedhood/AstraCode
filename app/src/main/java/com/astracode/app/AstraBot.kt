@@ -126,7 +126,7 @@ internal enum class RobotAccent(val label: String, val color: Color) {
 private val ice = Color(0xFF7FFFE6)
 private val violet = Color(0xFFA391FF)
 internal enum class RobotAccessory(val label: String) {
-    None("No accessory"), Headphones("Headphones"), Bow("Tiny bow"), Glasses("Round glasses");
+    None("No accessory"), Headphones("Headphones"), Bow("Tiny bow"), Glasses("Round glasses"), Antenna("Star antenna"), Helmet("Mini helmet");
 
     companion object {
         fun read(name: String?) = entries.firstOrNull { it.name == name } ?: None
@@ -159,7 +159,7 @@ internal fun AstraBot(
 ) {
     val experience=rememberBotExperience()
     if(!experience.visible)return
-    val device=rememberBotDeviceCondition(active && experience.adaptive)
+    val device=rememberBotDeviceCondition(active && (experience.adaptive || idle))
     val motionEnabled=botMotionAllowed(experience,device,ValueAnimator.areAnimatorsEnabled()&&LocalAstraMotionAllowed.current)
     var idlePose by remember{mutableStateOf(MascotPose.Blink)}
     var touchEpoch by remember{mutableIntStateOf(0)}
@@ -199,8 +199,8 @@ internal fun AstraBot(
             }
         }
     }
-    val chosen=pose ?: if(idle && face==Expression.Blink) idlePose else mascotPoseFor(face)
-    val renderFace=pose?.let(::mascotFaceForPose) ?: face
+    val chosen=pose ?: if(idle && face==Expression.Blink) {if(idlePose==MascotPose.Blink)idleEnvironmentPose(device)?:idlePose else idlePose} else mascotPoseFor(face)
+    val renderFace=pose?.let(::mascotFaceForPose) ?: (if(chosen==MascotPose.Ready)Expression.Waving else face)
     val time=clock(active && motionEnabled,experience.personality.animationPeriod)
     val trackedModifier=modifier.pointerInput(experience.touchTracking,idle) {
     awaitPointerEventScope {
@@ -221,7 +221,7 @@ internal fun AstraBot(
 
     Canvas(trackedModifier.semantics {
         this[RobotVisualPoseKey]=chosen.name
-        if(announce) contentDescription="AstraBot, ${face.name}" + (taskProgress?.let{"; ${it.completed} of ${it.total} proposals validated"} ?: "")
+        if(announce) contentDescription="AstraBot, ${face.name}" + (if(chosen in setOf(MascotPose.Overheated,MascotPose.LowBattery,MascotPose.Offline))"; "+chosen.label else "") + (taskProgress?.let{"; ${it.completed} of ${it.total} proposals validated"} ?: "")
     }) {
         val f = time.value
         val a = f * 2f * PI.toFloat()
@@ -250,7 +250,7 @@ internal fun AstraBot(
         }
         val accent = when (renderFace) {
             Expression.Idea, Expression.Waiting -> Color(0xFFFFD677)
-            Expression.Confused -> Color(0xFFFF9CAC)
+            Expression.Confused -> Color(0xFFFF7979)
             Expression.Skill -> Color(0xFFE4ABFF)
             else -> themeAccent
         }
@@ -309,6 +309,8 @@ internal fun AstraBot(
                     pill(20f,32f,60f,30f,14f,night)
                     when (accessory) {
                         RobotAccessory.None, RobotAccessory.Glasses -> Unit
+                        RobotAccessory.Antenna -> {star(50f,10f,8f,themeAccent);ring(50f,12f,11f,violet,2f)}
+                        RobotAccessory.Helmet -> {drawArc(violet,180f,180f,false,point(6f,13f),Size(88f,62f),style=Stroke(5f));pill(16f,24f,68f,5f,2f,themeAccent)}
                         RobotAccessory.Headphones -> {
                             drawArc(violet,190f,160f,false,point(10f,5f),Size(80f,57f),style = Stroke(4f,cap = StrokeCap.Round))
                             pill(4f,35f,8f,22f,4f,accentColor)
@@ -441,6 +443,8 @@ internal fun AstraBot(
                         drawCircle(ice.copy(alpha=.40f),3f,point(76f,20f-4f*beat))
                         drawCircle(ice.copy(alpha=.62f),5f,point(84f,14f-4f*beat))
                         if (chosen == MascotPose.Dream) ring(91f,7f,5f,ice.copy(alpha=.70f))
+                        stroke(72f,9f,78f,9f,1.5f);stroke(78f,9f,72f,14f,1.5f);stroke(72f,14f,78f,14f,1.5f)
+                        stroke(84f,2f,92f,2f,1.5f);stroke(92f,2f,84f,8f,1.5f);stroke(84f,8f,92f,8f,1.5f)
                     }
                     MascotPose.Recharge -> {
                         pill(68f,79f,25f,9f,2f,screen)
@@ -481,6 +485,52 @@ internal fun AstraBot(
                             stroke(79f+5f*cos(angle),77f+5f*sin(angle),79f+8f*cos(angle),77f+8f*sin(angle),2f)
                         }
                     }
+                    MascotPose.Repairing -> {
+                        ring(79f,72f,5f,accent,3f)
+                        stroke(76f,76f,67f,87f,5f)
+                        stroke(80f,67f,85f,64f,2.5f)
+                    }
+                    MascotPose.Testing -> {
+                        pill(70f,64f,24f,23f,4f,screen)
+                        for(row in 0..2){
+                           ring(76f,70f+row*6f,2f,accent,1f)
+                           stroke(80f,70f+row*6f,90f,70f+row*6f,1.7f)
+                        }
+                    }
+                    MascotPose.Warning, MascotPose.Overheated, MascotPose.LowBattery -> {
+                        val amber=Color(0xFFFFBE66)
+                        when(chosen){
+                            MascotPose.Overheated -> {
+                                ring(80f,78f,10f,amber,2f)
+                                for(i in 0..3){val angle=i*PI.toFloat()/2+a;stroke(80f,78f,80f+8f*cos(angle),78f+8f*sin(angle),3f,amber)}
+                            }
+                            MascotPose.LowBattery -> {
+                                pill(67f,75f,25f,11f,2f,screen)
+                                pill(92f,78f,3f,5f,1f,amber)
+                                pill(70f,78f,4f,5f,1f,amber)
+                            }
+                            else -> {
+                                val warning=Path().apply{moveTo(81f,65f);lineTo(94f,88f);lineTo(68f,88f);close()}
+                                drawPath(warning,amber,style=Stroke(2f))
+                                stroke(81f,72f,81f,81f,2f,amber);drawCircle(amber,1.5f,point(81f,84f))
+                            }
+                        }
+                    }
+                    MascotPose.Offline -> {
+                        stroke(73f,8f,90f,25f,3f,Color(0xFF9BA9BC));ring(82f,17f,8f,Color(0xFF9BA9BC),2f)
+                    }
+                    MascotPose.Reconnecting -> drawArc(accent,360f*f,230f,false,point(73f,7f),Size(18f,18f),style=Stroke(2f))
+                    MascotPose.Saving -> {
+                        pill(71f,67f,22f,20f,4f,screen)
+                        pill(76f,69f,12f,5f,1f,accent)
+                        pill(76f,79f,12f,6f,1f,accent.copy(alpha=.65f))
+                    }
+                    MascotPose.Reviewing -> {
+                        pill(68f,64f,20f,23f,3f,screen)
+                        repeat(3){stroke(72f,69f+it*4,84f,69f+it*4,1.5f,accent)}
+                        ring(86f,78f,6f,accent,2f);stroke(90f,83f,95f,88f,2f)
+                    }
+                    MascotPose.Ready -> star(84f,21f,5f+2f*beat,accent)
                     MascotPose.Proud, MascotPose.TapWake -> star(84f,21f,5f+2f*beat,accent)
                     MascotPose.Spin -> ring(50f,66f,40f,accent.copy(alpha=.32f))
                     else -> Unit

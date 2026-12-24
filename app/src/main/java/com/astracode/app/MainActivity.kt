@@ -467,7 +467,7 @@ class MainActivity : ComponentActivity() {
                         activeWorkspaceId = bookmark.id
                         preferences.edit().putString(ACTIVE_WORKSPACE_KEY, bookmark.id).apply()
                         previous.close()
-                        workspaceNotice = "Opened workspace " + bookmark.name
+                        workspaceNotice = if(runCatching{ProjectRecords(this@MainActivity,bookmark.id).read(protectedLeaseBacklink).isNotEmpty()}.getOrDefault(false))"Opened PLAINTEXT vault working copy. Return to protected origin and relock after saving and stopping commands." else "Opened workspace " + bookmark.name
                     }
                     .onFailure { error ->
                         workspaceNotice = "Could not open workspace " + bookmark.name + ": " +
@@ -577,6 +577,74 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseResult{
+                require(request.origin==activeWorkspaceId){"Return to the protected origin workspace first."}
+                require(storage is FileManagementSystem){"Private workspace required."}
+                // Only explicit requests from the origin's reviewed UI reach
+                // this callback. Never close a different active workspace.
+                return protectedLeaseMutex.withLock {
+                    val parent=withContext(Dispatchers.IO){
+                        File(filesDir,"named-workspaces").canonicalFile.apply{require(mkdirs()||isDirectory)}
+                    }
+                    val records=ProjectRecords(this@MainActivity,request.origin)
+                    fun publish(bookmark:ManagedWorkspaceBookmark){
+                        if(managedWorkspaceFolders.none{it.id==bookmark.id}){
+                            val updated=managedWorkspaceFolders+bookmark
+                            check(preferences.edit().putString(NAMED_WORKSPACES_KEY,encodeManagedWorkspaceBookmarks(updated)).commit())
+                            managedWorkspaceFolders=updated
+                        }
+                    }
+                    when(request.action){
+                        ProtectedLeaseAction.UNLOCK->{
+                            val name=request.name.trim()
+                            require(name.length in 1..80&&cleaned(name)==name&&name.none(Char::isISOControl))
+                            require((listOf(workspaceNameOverrides[PRIVATE_WORKSPACE_ID]?:"Private workspace")+managedWorkspaceFolders.map{it.name}+savedWorkspaceFolders.map{it.name}).none{it.equals(name,true)})
+                            val lease=withContext(Dispatchers.IO){beginProtectedLease(this@MainActivity,request.origin,parent,name,request.minutes)}
+                            // Inert new workspace: AI tool access is disabled by
+                            // default, never inherit origin approvals or provider context.
+                            getSharedPreferences("astracode_ai_preferences",MODE_PRIVATE).edit()
+                                .putStringSet("chat-tools-"+lease.targetId,emptySet())
+                                .putBoolean("chat-plan-"+lease.targetId,true).commit().also{check(it)}
+                            publish(ManagedWorkspaceBookmark(lease.targetId,lease.name))
+                            withContext(Dispatchers.IO){markProtectedLeaseOpen(this@MainActivity,request.origin,lease)}
+                            ProtectedLeaseResult("Plaintext working copy available in Files: "+lease.name+". Open it, edit/build locally, save or export generated outputs, stop terminal activity, then return to origin and relock. Expiry is a reminder only; no automatic data deletion.",lease=lease.copy(phase="OPEN"))
+                        }
+                        ProtectedLeaseAction.REVIEW->withContext(Dispatchers.IO){reviewProtectedLease(this@MainActivity,request.origin,parent)}
+                        ProtectedLeaseAction.LOCK->{
+                            val lease=withContext(Dispatchers.IO){
+                                val sealed=sealProtectedLease(this@MainActivity,request.origin,parent,request.reviewedDigest)
+                                cleanupSealedLease(this@MainActivity,request.origin,parent,sealed)
+                                sealed
+                            }
+                            val updated=managedWorkspaceFolders.filterNot{it.id==lease.targetId}
+                            check(preferences.edit().putString(NAMED_WORKSPACES_KEY,encodeManagedWorkspaceBookmarks(updated)).commit())
+                            managedWorkspaceFolders=updated
+                            withContext(Dispatchers.IO){finishProtectedLease(this@MainActivity,request.origin,parent,lease)}
+                            ProtectedLeaseResult("Working copy verified into encrypted vault, plaintext copy removed, and bookmark unregistered. Android filesystem deletion is not guaranteed secure physical erasure.")
+                        }
+                        ProtectedLeaseAction.RECOVER->{
+                            var lease=withContext(Dispatchers.IO){protectedLeaseRead(records)}?:error("No pending protected working copy")
+                            if(lease.phase=="SEALED"){
+                                val sealed=lease
+                                lease=withContext(Dispatchers.IO){recoverCleanupProtectedLease(this@MainActivity,request.origin,parent,sealed)}
+                            }
+                            require(lease.phase=="RESERVED"){"Review and relock the existing working copy instead"}
+                            val complete=withContext(Dispatchers.IO){recoverReservedProtectedLease(this@MainActivity,request.origin,parent,lease)}
+                            val root=withContext(Dispatchers.IO){leaseRoot(parent,lease)}
+                            require(root.isDirectory){"Reserved directory unavailable; encrypted original is preserved."}
+                            getSharedPreferences("astracode_ai_preferences",MODE_PRIVATE).edit()
+                                .putStringSet("chat-tools-"+lease.targetId,emptySet())
+                                .putBoolean("chat-plan-"+lease.targetId,true).commit().also{check(it)}
+                            publish(ManagedWorkspaceBookmark(lease.targetId,lease.name))
+                            if(complete)withContext(Dispatchers.IO){markProtectedLeaseOpen(this@MainActivity,request.origin,lease)}
+                            if(complete)ProtectedLeaseResult("Recovered complete working copy; missing originals restored without overwriting existing files.",lease=lease.copy(phase="OPEN"))
+                            else ProtectedLeaseResult("Published recovery bookmark for partial or changed working data. Originals preserved; relock is blocked until files match the initial encrypted copy. Export changed data before manually resolving.",lease=lease)
+                        }
+                    }
+                }
+            }
+
+
             fun renameWorkspaceEntry(entry: WorkspaceTreeWorkspace, rawName: String): Boolean {
                 val name = rawName.trim()
                 if (name.isBlank()) {
@@ -668,6 +736,10 @@ class MainActivity : ComponentActivity() {
             }
 
             fun deleteWorkspaceEntry(entry: WorkspaceTreeWorkspace) {
+                if(entry.kind!=WorkspaceTreeWorkspaceKind.EXTERNAL && isProtectedLeaseWorkspace(this@MainActivity,entry.id)){
+                    workspaceNotice="Relock or recover the encrypted workspace before deleting its working copy or origin. No data removed."
+                    return
+                }
                 when (entry.kind) {
                     WorkspaceTreeWorkspaceKind.PRIVATE -> {
                         val appFiles = filesDir.canonicalFile
@@ -836,6 +908,7 @@ class MainActivity : ComponentActivity() {
                         onSelectManagedWorkspace = { bookmark -> activateManagedWorkspace(bookmark) },
                         onCreateManagedWorkspace = ::createManagedWorkspaceFromName,
                         onCreateTimeMachineAlternative = ::createTimeMachineAlternative,
+                        onProtectedLeaseAction = ::protectedLeaseAction,
                         onRenameWorkspaceEntry = { entry, name -> renameWorkspaceEntry(entry, name) },
                         onDeleteWorkspaceEntry = { entry -> deleteWorkspaceEntry(entry) },
                     )
@@ -1167,6 +1240,7 @@ private fun FileManagementScreen(
     onSelectManagedWorkspace: (ManagedWorkspaceBookmark) -> Unit,
     onCreateManagedWorkspace: suspend (String, ProjectStarter, Boolean, Boolean, CloneSource?) -> Boolean,
     onCreateTimeMachineAlternative: suspend (TimeMachineRestoreRequest) -> String,
+    onProtectedLeaseAction: suspend (ProtectedLeaseRequest) -> ProtectedLeaseResult,
     onRenameWorkspaceEntry: (WorkspaceTreeWorkspace, String) -> Boolean,
     onDeleteWorkspaceEntry: (WorkspaceTreeWorkspace) -> Unit,
 ) {
@@ -1426,6 +1500,7 @@ private fun FileManagementScreen(
     var buildMessage by remember(storage) { mutableStateOf<String?>(null) }
     var buildBusy by remember(storage) { mutableStateOf(false) }
     var buildVerifiedAt by remember(storage) { mutableStateOf<Long?>(null) }
+    var botBuildResult by remember(storage){mutableStateOf<BotBuildNotice?>(null)}
     var buildCancellation by remember(storage) { mutableStateOf<BuildCancellationToken?>(null) }
     var buildDiagnostics by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildDiagnostic>()) }
     var buildArtifacts by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildArtifact>()) }
@@ -2282,6 +2357,7 @@ private fun FileManagementScreen(
 
     fun executeBuildTasks() {
         if (buildBusy) return
+        botBuildResult=null
         if(com.astracode.connectors.AstraOfflineNetwork.enabled){
             buildMessage="AstraOffline: use Workbench → Builds → Pocket offline build engine. It never invokes the downloading Gradle wrapper."
             studioPage=StudioPage.WORKBENCH
@@ -2408,6 +2484,7 @@ private fun FileManagementScreen(
                 result.onSuccess { execution ->
                     buildVerifiedAt = buildAchievementTimestamp(execution,android.os.SystemClock.elapsedRealtime())
                     buildDiagnostics = BuildDiagnosticParser().parse(execution.output, workspace)
+                    botBuildResult=botBuildNotice(execution,buildDiagnostics.size,android.os.SystemClock.elapsedRealtime())
                     val outputDirectories = listOf(
                         File(workspace, "app/build/outputs"),
                         File(workspace, "build/outputs"),
@@ -2426,6 +2503,7 @@ private fun FileManagementScreen(
                             " · " + buildDiagnostics.size + " compiler diagnostic(s)."
                     }
                 }.onFailure { error ->
+                    botBuildResult=BotBuildNotice(BotBuildState.StartError,0,android.os.SystemClock.elapsedRealtime())
                     buildMessage = error.message ?: "The build could not be started."
                 }
             }
@@ -5139,6 +5217,7 @@ private fun FileManagementScreen(
         SideEffect {
             development.latest = ::currentChatAccess
             development.restoreTimeMachine = onCreateTimeMachineAlternative
+            development.protectedLeaseAction = onProtectedLeaseAction
             development.dirty = { editorTabs.any { !it.isLoading && it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy }
             development.refresh = ::refreshChatFiles
             development.caret = { editorCaretTextIndex }
@@ -5230,8 +5309,8 @@ private fun FileManagementScreen(
                 modifier = Modifier.fillMaxSize(),
                 activity = when {
                     activeMainScreen == Screen.Search -> UserBotActivity.Search
-                    activeMainScreen == Screen.Files -> UserBotActivity.Browse
                     openedFile != null || selectedDocument != null -> UserBotActivity.Edit
+                    activeMainScreen == Screen.Files -> UserBotActivity.Browse
                     else -> UserBotActivity.Idle
                 },
                 activityStamp = listOf(currentDirectory, expandedFolders, openedFile, editorCaretTextIndex, botEditorActivity),
@@ -5240,6 +5319,14 @@ private fun FileManagementScreen(
                 accentColor = uiOptions.mascotAccent.color,
                 accessory = uiOptions.mascotAccessory,
                 activeAi = workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy,if(development.gate.pending!=null)Expression.Waiting else development.operationSystem?.pose),
+                actualPose=when{development.gate.pending!=null->MascotPose.Reviewing;!buildBusy&&!terminalBusy&&development.job==null&&!aiBusy&&savingEditorPath!=null->MascotPose.Saving;else->null},
+                noticeRows=botNoticeRows(botBuildResult,buildBusy,terminalBotReceipt,terminalBusy,development.gate.pending!=null,buildDiagnostics),
+                onOpenNotice={notice->when(notice.target){
+                    BotNoticeTarget.Build->{showBuildPanel=true}
+                    BotNoticeTarget.Terminal->navigate(Destination.TERMINAL)
+                    BotNoticeTarget.Diagnostic->notice.diagnostic?.let(::openBuildProblem)
+                    BotNoticeTarget.Approval->Unit
+                }},
                 onOpenChat = { origin ->
                     aiChatTransformOrigin = origin
                     aiMessage = null

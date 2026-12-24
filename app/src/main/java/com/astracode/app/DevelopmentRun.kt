@@ -304,6 +304,7 @@ internal class DevelopmentRun(
     var lowPower by mutableStateOf(true)
     var latest: (() -> ChatAccess)? = null
     var restoreTimeMachine: (suspend (TimeMachineRestoreRequest)->String)? = null
+    var protectedLeaseAction: (suspend (ProtectedLeaseRequest)->ProtectedLeaseResult)? = null
     var dirty: () -> Boolean = { false }
     var refresh: (Map<String,ActivityKind>) -> Unit = {}
     var rename: (suspend (String) -> List<Revision>)? = null

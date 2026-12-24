@@ -18,12 +18,14 @@ internal enum class MascotPose(val label: String) {
     Browse("Browse project files"), Edit("Edit a file"), Search("Search"), Think("Thinking"),
     Idea("Solution found"), Terminal("Terminal"), Team("Agent work"), Build("Building"),
     Debug("Debugging"), Error("Error"), Success("Verified success"), TapWake("Tap wake"),
+    Repairing("Repairing"), Testing("Testing"), Warning("Warning"), Overheated("Device hot"),
+    Offline("No validated internet"), Reconnecting("Reconnecting"), LowBattery("Low battery"), Saving("Saving"), Reviewing("Reviewing"), Ready("Ready"),
 }
 
 internal val mascotIdlePoses = listOf(
     MascotPose.LookAround, MascotPose.Float, MascotPose.Yawn, MascotPose.Sleepy,
     MascotPose.Sleep, MascotPose.Dream, MascotPose.Recharge, MascotPose.Stretch,
-    MascotPose.Peek, MascotPose.Wave,
+    MascotPose.Peek, MascotPose.Wave, MascotPose.Ready,
 )
 
 internal fun mascotPoseFor(expression: Expression): MascotPose = when (expression) {
@@ -62,7 +64,11 @@ internal fun mascotFaceForPose(pose: MascotPose): Expression = when (pose) {
     MascotPose.Build -> Expression.Building
     MascotPose.Worried -> Expression.Waiting
     MascotPose.Hologram -> Expression.Skill
-    MascotPose.Wave, MascotPose.TapWake -> Expression.Waving
+    MascotPose.Wave, MascotPose.TapWake, MascotPose.Ready -> Expression.Waving
+    MascotPose.Repairing, MascotPose.Testing, MascotPose.Saving -> Expression.Coding
+    MascotPose.Reviewing -> Expression.Reading
+    MascotPose.Warning, MascotPose.Overheated, MascotPose.LowBattery -> Expression.Waiting
+    MascotPose.Offline, MascotPose.Reconnecting -> Expression.Blink
     else -> Expression.Blink
 }
 
@@ -73,3 +79,23 @@ internal fun hasVerifiedMascotOutcome(actions: List<MessageActivity>): Boolean =
     ) }
 
 internal val RobotVisualPoseKey=androidx.compose.ui.semantics.SemanticsPropertyKey<String>("AstraBotVisualPose")
+
+internal fun missionStagePose(state:MissionState,live:Boolean):MascotPose?{
+    if(!live || !state.running)return null
+    return when(state.phase){
+        MissionPhase.PREPARE->MascotPose.Search
+        MissionPhase.PLAN->MascotPose.Think
+        MissionPhase.IMPLEMENT->if(state.pass>0 && state.failure.isNotBlank())MascotPose.Repairing else MascotPose.Team
+        MissionPhase.APPLY->MascotPose.Saving
+        MissionPhase.BUILD->MascotPose.Build
+        MissionPhase.TEST->MascotPose.Testing
+        MissionPhase.DEVICE,MissionPhase.REVIEW->MascotPose.Reviewing
+        MissionPhase.DONE->null
+    }
+}
+internal fun idleEnvironmentPose(device:BotDeviceCondition):MascotPose?=when{
+    device.severeThermal->MascotPose.Overheated
+    device.lowBattery->MascotPose.LowBattery
+    device.offline->MascotPose.Offline
+    else->null
+}
