@@ -50,7 +50,7 @@ internal fun Bench.editorAppearancePanel(){
 }
 
 @Composable
-internal fun WithEditorSelectionTint(appearance:LocalEditorAppearance, content:@Composable()->Unit) {
+internal fun WithEditorSelectionTint(appearance:LocalEditorAppearance, content: @Composable () -> Unit) {
     val current=androidx.compose.foundation.text.selection.LocalTextSelectionColors.current
     val color=appearance.tint(current.handleColor,appearance.selection)
     val chosen=if(appearance.selection=="Theme")current else
