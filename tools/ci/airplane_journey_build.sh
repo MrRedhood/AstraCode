@@ -55,7 +55,7 @@ mkdir "$TEMP/empty-cache"
 if sudo unshare --net bash "$TEMP/isolated.sh" "$user" "$HOME" "$PATH" "$JAVA_HOME" "$sdk" "$TEMP/empty-cache" "$GRADLE" "$TEMP/missing" > "$TEMP/missing.log" 2>&1; then
   echo "Unexpected success without dependency cache"; exit 1
 fi
-grep -Ei 'offline mode|not available for offline|No cached version|could not resolve' "$TEMP/missing.log"
+grep -Ei 'offline mode|not available for offline|No cached version|could not resolve|Plugin .* was not found' "$TEMP/missing.log"
 test ! -e "$TEMP/missing/app/build/outputs/apk/release/app-release-unsigned.apk"
 unsigned="$TEMP/offline/app/build/outputs/apk/release/app-release-unsigned.apk"
 test -f "$unsigned"

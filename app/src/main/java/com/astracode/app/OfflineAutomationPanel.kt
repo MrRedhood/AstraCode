@@ -11,7 +11,7 @@ import kotlinx.coroutines.*
 @Composable
 internal fun Bench.offlineAutomationPanel(){
     var name by remember(run.workspace){mutableStateOf("Local verification")}
-    var nodes by remember(run.workspace){mutableStateOf(listOf(OfflineNode(OfflineAction.CHECK),OfflineNode(OfflineAction.GRADLE_TEST,after=setOf(1)),OfflineNode(OfflineAction.GRADLE_APK,after=setOf(2))))}
+    var nodes by remember(run.workspace){mutableStateOf(listOf(OfflineNode(OfflineAction.GIT_CHECKPOINT),OfflineNode(OfflineAction.CHECK,after=setOf(1)),OfflineNode(OfflineAction.GRADLE_TEST,after=setOf(2)),OfflineNode(OfflineAction.GRADLE_APK,after=setOf(3))))}
     var kind by remember(run.workspace){mutableStateOf(OfflineAction.CHECK)}
     var argument by remember(run.workspace){mutableStateOf("")}
     var saved by remember(run.workspace){mutableStateOf<Map<String,String>>(emptyMap())}
@@ -87,7 +87,7 @@ internal fun Bench.offlineAutomationPanel(){
     if(!loaded)return
     OutlinedTextField(name,{name=it.take(60)},label={Text("Workflow name")},singleLine=true,enabled=idle)
     choices(OfflineAction.entries.map{it.label},kind.label){label->kind=OfflineAction.entries.first{it.label==label};argument=""}
-    if(kind in setOf(OfflineAction.FORMAT_JSON,OfflineAction.SCRIPT))
+    if(kind in setOf(OfflineAction.FORMAT_JSON,OfflineAction.REPAIR_JSON,OfflineAction.SCRIPT))
         OutlinedTextField(argument,{argument=it.take(1024)},label={Text(if(kind==OfflineAction.SCRIPT)"Exact trusted shell script" else "JSON file path")},enabled=idle,modifier=Modifier.fillMaxWidth())
     button("Add dependent step",nodes.size<12&&runCatching{OfflineRecipe("Draft",listOf(OfflineNode(kind,argument))).validate()}.isSuccess){
         nodes=nodes+OfflineNode(kind,argument,if(nodes.isEmpty())emptySet() else setOf(nodes.size));argument=""

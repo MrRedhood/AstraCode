@@ -6,7 +6,7 @@ import org.json.JSONObject
 import kotlinx.coroutines.*
 
 internal enum class OfflineAction(val label:String) {
-    CHECK("Scan merge markers"), FORMAT_JSON("Format JSON"), GRADLE_TEST("Gradle unit tests (offline)"),
+    GIT_CHECKPOINT("Verify clean local Git checkpoint"), CHECK("Scan merge markers"), FORMAT_JSON("Format JSON"), REPAIR_JSON("Repair recognized JSON trailing comma"), GRADLE_TEST("Gradle unit tests (offline)"),
     GRADLE_APK("Gradle debug APK (offline)"), PYTHON_TEST("Python unit tests"), NODE_TEST("Node tests"),
     SCRIPT("Reviewed local shell script")
 }
@@ -17,7 +17,7 @@ internal data class OfflineRecipe(val name:String,val nodes:List<OfflineNode>) {
         nodes.forEachIndexed{index,node->
             require(node.after.all{it in 1..index})
             when(node.action){
-                OfflineAction.FORMAT_JSON->{WorkspaceSafety.validatePath(node.argument);require(node.argument.endsWith(".json",true)&&isAiWorkspaceTextFile(node.argument))}
+                OfflineAction.FORMAT_JSON,OfflineAction.REPAIR_JSON->{WorkspaceSafety.validatePath(node.argument);require(node.argument.endsWith(".json",true)&&isAiWorkspaceTextFile(node.argument))}
                 OfflineAction.SCRIPT->require(node.argument.isNotBlank()&&node.argument.length<=1024&&'\u0000' !in node.argument&&cleaned(node.argument)==node.argument)
                 else->require(node.argument.isEmpty())
             }
@@ -142,16 +142,20 @@ internal suspend fun DevelopmentRun.executeOfflineRecipe(recipe:OfflineRecipe):S
     val requiresGradle=recipe.nodes.any{it.action in setOf(OfflineAction.GRADLE_TEST,OfflineAction.GRADLE_APK)}
     val gradleVersion=if(requiresGradle)requireNotNull(pocketGradleVersion(before["gradle/wrapper/gradle-wrapper.properties"].orEmpty())){"Pin an exact supported Gradle wrapper version before running cached-only local workflow."}else null
     val planned=sourceFingerprint(before)
+    val checkedInputs=withContext(Dispatchers.IO){artifactInputFingerprint(projectRoot()).digest}
     check(gate.review("Run reviewed local workflow?",offlineRecipeSummary(recipe)+
         "\n\nSource: "+planned.take(16)+"\nNo model/API call. Gradle/npm use offline flags; installed wrappers, plugins, tests and shell scripts are trusted code and may still use the device network. Enable airplane mode for a hard offline test; no downloads are initiated by AstraCode.","Run locally"))
     check(sourceFingerprint(readSources())==planned && !dirty()){"Source changed during review"}
     val states=linkedMapOf<Int,String>()
     val slot="offline-flow-last"
     val digest=contentId(recipe.encode().toByteArray(Charsets.UTF_8))
+    var checkpointHead=""
+    var verifiedSource=""
+    val completedActions=mutableListOf<OfflineAction>()
     suspend fun persist(phase:String){
         withContext(NonCancellable+Dispatchers.IO){
             records.save(slot,mapOf("name" to recipe.name,"digest" to digest,"phase" to phase,
-                "source" to planned,"time" to System.currentTimeMillis().toString())+
+                "source" to planned,"verifiedSource" to verifiedSource,"head" to checkpointHead,"actions" to completedActions.joinToString(","){it.name},"time" to System.currentTimeMillis().toString())+
                 states.mapKeys{"node-"+it.key})
         }
     }
@@ -163,18 +167,25 @@ internal suspend fun DevelopmentRun.executeOfflineRecipe(recipe:OfflineRecipe):S
             if(offlineBlocked(node,states)){states[id]="BLOCKED";persist("RUNNING");return@forEachIndexed}
             states[id]="RUNNING";persist("RUNNING")
             when(node.action){
+                OfflineAction.GIT_CHECKPOINT->{
+                    require(ChatTool.TERMINAL in enabled())
+                    check(gate.review("Inspect clean local Git checkpoint?","Read exact HEAD and local status only. No commit, stage, fetch or push.","Inspect"))
+                    val result=command("test -z \"$(git status --porcelain --untracked-files=normal)\" && git rev-parse HEAD",privateOutput=true)
+                    checkpointHead=result.text.lineSequence().map(String::trim).singleOrNull{it.matches(Regex("[a-f0-9]{40}|[a-f0-9]{64}"))}.orEmpty()
+                    states[id]=if(result.ok&&checkpointHead.isNotBlank())"PASS" else "FAIL"
+                }
                 OfflineAction.CHECK->{
                     val found=offlineMergeMarkers(readSources())
                     states[id]=if(found.isEmpty())"PASS" else "FAIL"
                     if(found.isNotEmpty())event("Local merge markers · "+found.take(10).joinToString())
                 }
-                OfflineAction.FORMAT_JSON->{
+                OfflineAction.FORMAT_JSON,OfflineAction.REPAIR_JSON->{
                     check(!prefs.getBoolean("chat-plan-$workspace",false)){"Leave Plan mode before formatting"}
                     val current=withContext(Dispatchers.IO){projectText(storage,node.argument)}?:error("JSON file not found")
-                    val formatted=withContext(Dispatchers.Default){formatOfflineJson(current)}
+                    val formatted=withContext(Dispatchers.Default){if(node.action==OfflineAction.FORMAT_JSON)formatOfflineJson(current) else repairOfflineJsonTrailingComma(current)?:error("No supported trailing-comma repair for this saved JSON") }
                     if(current!=formatted){
                         val revision=Revision(node.argument,current,formatted)
-                        check(gate.review("Apply deterministic JSON formatting?",offlineJsonReviewText(revision,"Format only insignificant JSON whitespace; token spellings and strict parsed value are preserved."),"Format"))
+                        check(gate.review("Apply reviewed deterministic JSON change?",offlineJsonReviewText(revision,if(node.action==OfflineAction.FORMAT_JSON)"Only insignificant JSON whitespace changes." else "Remove recognized trailing commas and verify strict JSON."),"Apply"))
                         checkpoint()
                         applyBatch(listOf(revision),true)
                     }
@@ -212,11 +223,28 @@ internal suspend fun DevelopmentRun.executeOfflineRecipe(recipe:OfflineRecipe):S
                     }else "FAIL"
                 }
             }
+            if(states[id]=="PASS")completedActions+=node.action
             persist("RUNNING")
         }
-        persist(if(states.values.all{it=="PASS"})"COMPLETED" else "FAILED")
+        if(states.values.all{it=="PASS"}){
+            val finalInputs=withContext(Dispatchers.IO){artifactInputFingerprint(projectRoot()).digest}
+            if(checkpointHead.isNotBlank()&&finalInputs==checkedInputs){
+                val identity=command("test -z \"$(git status --porcelain --untracked-files=normal)\" && git rev-parse HEAD",privateOutput=true)
+                if(identity.ok&&checkpointHead in identity.text.lineSequence().map(String::trim))verifiedSource=finalInputs
+            }
+            persist("COMPLETED")
+        }else persist("FAILED")
     }catch(e:CancellationException){persist("INTERRUPTED");throw e}
     catch(e:Exception){persist("FAILED");throw e}
     return recipe.name+"\n"+recipe.nodes.mapIndexed{i,n->(i+1).toString()+" "+n.action.label+" · "+states[i+1]}.joinToString("\n")+
-        "\nNo production publication. Signing is separate in Release signing."
+        "\nNo production publication. Use Release signing → Require matching verified local workflow to prepare the checked release after committing any reviewed formatting/repair."
+}
+
+internal fun verifiedOfflineReleaseWorkflow(receipt:Map<String,String>,head:String,source:String):Boolean{
+    val actions=receipt["actions"].orEmpty().split(',')
+    val key=listOf("GIT_CHECKPOINT","CHECK","GRADLE_TEST","GRADLE_APK")
+    val positions=key.map{actions.indexOf(it)}
+    return receipt["phase"]=="COMPLETED"&&receipt["head"]==head&&receipt["verifiedSource"]==source&&
+        head.matches(Regex("[a-f0-9]{40}|[a-f0-9]{64}"))&&source.matches(Regex("[a-f0-9]{64}"))&&
+        positions.all{it>=0}&&positions.zipWithNext().all{it.first<it.second}
 }

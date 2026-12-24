@@ -50,7 +50,23 @@ class PortableCapsuleAndroidTest{
                 run.load()
                 val wrapped=makeCapsuleFixture(context,sourceId,storage,sourceRecords,recipe,password)
                 try{
-                    val imported=openPortableCapsule(wrapped,password)
+                    // Real encrypted project source plus a synthetic multi-chunk
+                    // cache packet; decode both from one authenticated envelope.
+                    val cache=File(parent,"cache-fixture").apply{mkdir()}
+                    val deb=File(cache,"fixture_1_arm64.deb").apply{writeBytes(ByteArray(150_001){(it%251).toByte()})}
+                    val index=File(cache,"manifest.sha256").apply{writeText(runtimePacketDigest(deb).sha+"  ./"+deb.name+"\n")}
+                    val pack=OfflineRuntimePack("a".repeat(32),"b".repeat(64),runtimePacketDigest(index).sha,mapOf("fixture" to "1"))
+                    val files=listOf(index,deb)
+                    val manifest=RuntimePacketManifest(RuntimePacketKind.APT,"aarch64",pack.encode(),files.map{runtimePacketDigest(it)})
+                    val packet=File(parent,"runtime-encrypted").apply{outputStream().use{writeRuntimePacket(it,manifest,files,password)}}
+                    val single=File(parent,"complete.astra").apply{outputStream().use{writeCombinedCapsule(it,wrapped,listOf(packet),password)}}
+                    val stage=File(parent,"combined-stage").apply{mkdir()}
+                    val decoded=single.inputStream().use{readCombinedCapsule(it,stage,password)}
+                    val payload=File(parent,"cache-payload").apply{mkdir()}
+                    assertEquals(manifest,decoded.packets.single().inputStream().use{readRuntimePacket(it,password,payload)})
+                    assertArrayEquals(deb.readBytes(),File(payload,deb.name).readBytes())
+                    assertTrue(receiverRecords.read("offline-runtime-packs").isEmpty())
+                    val imported=try{openPortableCapsule(decoded.source,password)}finally{decoded.source.fill(0)}
                     try{
                         val snapshot=registerPortableCapsule(context,importId,receiverRecords,imported)
                         storage.writeText("Main.kt","fun value() = 2")

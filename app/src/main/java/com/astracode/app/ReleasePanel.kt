@@ -220,8 +220,10 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
         }
         if(root!=null && access.privateProject){
             var offlineRelease by remember(run.workspace){mutableStateOf(true)}
+            var requireWorkflow by remember(run.workspace){mutableStateOf(false)}
             SectionHeading("Autonomous release assistant / AstraPocket CI")
             Row{Checkbox(offlineRelease,{offlineRelease=it},enabled=idle);Text("Use cached local Gradle only (offline)")}
+            if(offlineRelease)Row{Checkbox(requireWorkflow,{requireWorkflow=it},enabled=idle);Text("Require matching verified local workflow (AstraPocket CI)")}
             if(offlineRelease)Note("Requires exact installed wrapper-version Gradle and cached dependencies. Invokes the existing Gradle distribution directly, not gradlew bootstrap. Project scripts themselves are trusted code; enable airplane mode for a hard offline build.")
             Note("Prepare a local release handoff from one clean committed project: reviewed release notes, actual release build, fresh passing release unit tests and lint, unchanged checked input digest, compatible loaded signing key and verified artifact. Export artifact, notes and checksum receipt together; no publishing or automatic installation.")
             TextButton({
@@ -237,6 +239,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                 Button({
                     val selectedModule=module;val selectedVariant=variant;val exactNotes=releaseNotes
                     val cachedOnly=offlineRelease
+                    val requireReceipt=cachedOnly&&requireWorkflow
                     val expected=requireNotNull(cert).copyOf();val certificateId=contentId(expected)
                     val key=requireNotNull(store)
                     val pass=password
@@ -256,6 +259,9 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                         check(identity.ok){"Clean committed source required."}
                         val commit=identity.text.lines().map{it.trim()}.filter{it.matches(Regex("[a-f0-9]{40}|[a-f0-9]{64}"))}.singleOrNull() ?:error("Missing exact Git HEAD.")
                         val source=withContext(Dispatchers.IO){artifactInputFingerprint(root)}
+                        if(requireReceipt)require(verifiedOfflineReleaseWorkflow(withContext(Dispatchers.IO){records.read("offline-flow-last")},commit,source.digest)){
+                            "Run the local Git checkpoint → static check → Gradle test → debug build workflow against this exact committed source. Commit any approved repair/format changes, then rerun."
+                        }
                         check(gate.review("Build, test and sign local release?",
                             "Clean HEAD "+commit+" · checked source "+source.digest+"\nCertificate SHA-256 "+certificateId+"\nBuild: "+commands.first+"\nTests and lint: "+commands.second+"\nRelease notes:\n"+exactNotes+
                                 "\nUses loaded key privately; password never passed to Gradle. No store upload or installation.","Prepare local release"))

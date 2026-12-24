@@ -121,6 +121,8 @@ internal class DevelopmentRun(
     val operationLedger=AstraOperationLedger(records)
     var operationSystem by mutableStateOf<AstraSystem?>(null)
         private set
+    var reconnectingRequests by mutableIntStateOf(0)
+        private set
     val developmentUsage = DevelopmentUsageLedger(records)
     val agentLedger = WorkspaceAgentLedger(workspace) { latest?.invoke()?.directory.orEmpty() }
     val interventions = InterventionLedger(records,"Development")
@@ -481,6 +483,7 @@ internal class DevelopmentRun(
         var message = input
         val loadedIds = mutableSetOf<String>()
         var switched=false
+        var alternateDispatched=false
         while (true) {
             checkResources()
             val need=if(strictRouting)missionRoutingNeed(prompt,message) else null
@@ -530,6 +533,8 @@ internal class DevelopmentRun(
             val recordedAttempt = usage(developmentTokenEstimate(message),false)
             var metered: AiTokenUsage? = null
             var returned: String? = null
+            val reconnecting=switched&&!alternateDispatched
+            if(reconnecting){alternateDispatched=true;reconnectingRequests++}
             val reply = try {
                 val result = if (requestModel.cli != null) {
                     require(media.isEmpty()) { "Choose an image-capable API model" }
@@ -553,6 +558,7 @@ internal class DevelopmentRun(
                 }
                 throw error
             } finally {
+                if(reconnecting)reconnectingRequests=(reconnectingRequests-1).coerceAtLeast(0)
                 if(recordedAttempt) withContext(NonCancellable) {
                     try {
                         developmentUsage.outcome(usageLabel,returned?.let(::developmentTokenEstimate)?:0L,returned!=null,metered)

@@ -5425,11 +5425,11 @@ private fun FileManagementScreen(
                 accentColor = uiOptions.mascotAccent.color,
                 accessory = uiOptions.mascotAccessory,
                 activeAi = workspaceMascotActivity(buildBusy,terminalBusy,development.job != null,aiBusy,if(development.gate.pending!=null)Expression.Waiting else development.operationSystem?.pose),
-                actualPose=when{development.gate.pending!=null->MascotPose.Reviewing;!buildBusy&&!terminalBusy&&development.job==null&&!aiBusy&&savingEditorPath!=null->MascotPose.Saving;else->null},
+                actualPose=when{development.gate.pending!=null->MascotPose.Reviewing;!buildBusy&&!terminalBusy&&development.reconnectingRequests>0->MascotPose.Reconnecting;!buildBusy&&!terminalBusy&&development.job==null&&!aiBusy&&savingEditorPath!=null->MascotPose.Saving;else->null},
                 noticeRows=botNoticeRows(botBuildResult,buildBusy,terminalBotReceipt,terminalBusy,development.gate.pending!=null,buildDiagnostics),
                 onOpenNotice={notice->when(notice.target){
-                    BotNoticeTarget.Build->{showBuildPanel=true}
-                    BotNoticeTarget.Terminal->navigate(Destination.TERMINAL)
+                    BotNoticeTarget.Build->openAstraLink(AstraLink.BuildOutput)
+                    BotNoticeTarget.Terminal->openAstraLink(AstraLink.Terminal)
                     BotNoticeTarget.Diagnostic->notice.diagnostic?.let(::openBuildProblem)
                     BotNoticeTarget.Approval->Unit
                 }},
