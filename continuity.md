@@ -18,6 +18,9 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 
 ### Additional overnight desktop-class candidate workflows
 
+- Android smoke runner reliability: E2 actual all 4 app variants and fresh edited offline starter installed/launched, but unrelated verified Pixel Launcher system ANR overlay obscured the edited label. Classify exact Android title/buttons, require a second fresh identical confirmation, allow only one real launcher dismiss/relaunch, check app/starter ANR/crash event log before/after and require actual edited label/live process/airplane/wifi proof. Never dismiss an app error or skip evidence. Six classifier and nine mock-ADB journey regressions passed; exact Android smoke rerun required.
+
+
 - **Mobile multi-document grammar import:** select 1–6 distinct individual local grammar JSON files, exact offline document-provider authority/lease, strict bounded raw/aggregate UTF-8 and all-or-nothing read. Missing fileTypes require explicit suffix association or embedded-only selection. Assemble a bounded visible bundle preview without installing; explicit existing Validate/Install performs the same safe graph/regex checks and atomic persistence. Single-file/paste retained; no remote fetch. Exact 12/12 scoped JVM engine/assembly fixtures pass, native Android loader/panel persistence and actual highlight fixtures await CI.
 
 
