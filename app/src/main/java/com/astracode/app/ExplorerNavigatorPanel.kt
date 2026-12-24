@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -411,11 +412,15 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
     job:Job?,setJob:(Job?)->Unit,onStatus:(String)->Unit,modifier:Modifier){
     val context=LocalContext.current
     val focus=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
     val latest by rememberUpdatedState(access)
+    val latestRequests by rememberUpdatedState(requests)
     val scope=rememberCoroutineScope()
     var manualSource by remember{mutableStateOf("")}
     var commonTarget by remember{mutableStateOf(access.currentDirectory)}
-    var proposal by remember(access.workspaceId){mutableStateOf<ExplorerCopyPlan?>(null)}
+    // A review belongs to these exact paths and this exact storage. Do not
+    // invalidate it with a later asynchronous effect after preview succeeds.
+    var proposal by remember(access.workspaceId,access.storage,requests){mutableStateOf<ExplorerCopyPlan?>(null)}
     var journal by remember(access.workspaceId){mutableStateOf<ExplorerCopyJournal?>(null)}
     var observed by remember(access.workspaceId){mutableStateOf(emptyList<ExplorerCopyObserved>())}
     var loaded by remember(access.workspaceId){mutableStateOf(false)}
@@ -432,12 +437,13 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
             loaded=true
         }catch(cancel:CancellationException){throw cancel}catch(error:Exception){failed="Recovery could not be read: "+safeExplorerLabel(error.message.orEmpty(),160);loaded=false}
     }
-    LaunchedEffect(requests){proposal=null}
     fun guard(paths:List<String>){ProjectAiRuleMemory(context,access.workspaceId).read().checkMutation(paths)}
     fun requestReview(action:CopyReviewAction){
         if(!canRun||!latest.canMutate())return
         if(action==CopyReviewAction.START&&proposal==null||action!=CopyReviewAction.START&&journal==null)return
+        if(action==CopyReviewAction.START&&proposal?.items?.associate{it.source to it.destination}!=latestRequests)return
         focus.clearFocus(force=true)
+        keyboard?.hide()
         confirmation=CopyReviewConfirmation(action,proposal,journal)
     }
     fun executeCopy(review:CopyReviewConfirmation){
@@ -445,6 +451,9 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
         val action=review.action
         val before=review.receipt
         val plan=review.plan
+        if(action==CopyReviewAction.START&&plan?.items?.associate{it.source to it.destination}!=latestRequests){
+            confirmation=null;onStatus("Copy paths changed; prepare a fresh exact review.");return
+        }
         confirmation=null
         lateinit var running:Job
         running=scope.launch(start=CoroutineStart.LAZY){
@@ -585,14 +594,22 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
                 }}
                 Button({
                     focus.clearFocus(force=true)
+                    keyboard?.hide()
+                    val requested=LinkedHashMap(requests)
+                    val requestedStorage=access.storage
+                    val requestedWorkspace=access.workspaceId
                     lateinit var preview:Job
                     preview=scope.launch(start=CoroutineStart.LAZY){
                         try{
                             proposal=null
                             val reviewed=runInterruptible(Dispatchers.IO){
-                                prepareExplorerCopies(access.storage,requests.map{(source,dest)->ExplorerCopyRequest(source,dest)},::guard)
+                                prepareExplorerCopies(requestedStorage,requested.map{(source,dest)->ExplorerCopyRequest(source,dest)},::guard)
                             }
-                            proposal=reviewed;onStatus("Exact source digest and absent destinations reviewed; no files changed.")
+                            if(latest.storage!==requestedStorage||latest.workspaceId!=requestedWorkspace||latestRequests!=requested){
+                                onStatus("Copy paths changed; prepare a fresh exact review.")
+                            }else{
+                                proposal=reviewed;onStatus("Exact source digest and absent destinations reviewed; no files changed.")
+                            }
                         }catch(cancel:CancellationException){throw cancel}catch(error:Exception){onStatus(safeExplorerLabel(error.message.orEmpty(),220).ifBlank{"Copy preview unavailable."})}
                         finally{setJob(null)}
                     }

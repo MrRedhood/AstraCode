@@ -2,6 +2,7 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -232,23 +233,30 @@ class ExplorerNavigatorEntryUiTest{
             FileManagementSystem(root.toPath()).use{storage->
                 storage.writeText(path,"class MainActivity")
                 val access=ExplorerNavigatorAccess(storage,records,id,"",path,emptyList(),{true},{revealed=it},{_,_->},{_,_->})
+                var mounted by mutableStateOf(true)
                 compose.setContent{AstraCodeTheme{
-                    ExplorerNavigatorDialog(access,ExplorerGitSnapshot.unavailable("No repository"),true,{},
+                    if(mounted)ExplorerNavigatorDialog(access,ExplorerGitSnapshot.unavailable("No repository"),true,{},
                         onOpen={opened=it},onReveal={revealed=it},onFavoritesChanged={pinUpdates++},onDismiss={})
                 }}
-                compose.onNodeWithTag("explorer-quick-open-query").performTextInput("MainAct")
-                compose.waitUntil(15_000){compose.onAllNodesWithTag("explorer-quick-open-"+path).fetchSemanticsNodes().isNotEmpty()}
-                compose.onNodeWithTag("explorer-quick-open-"+path).performClick()
-                compose.runOnIdle{assertEquals(path,opened)}
-                compose.onNodeWithTag("explorer-reveal-"+path).performClick()
-                compose.waitUntil(15_000){revealed==path}
-                compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-pin-"+path) and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
-                compose.onNodeWithTag("explorer-pin-"+path).performClick()
-                compose.waitUntil(15_000){readExplorerFavorites(records).any{it.path==path}}
-                compose.waitUntil(15_000){pinUpdates>0}
-                compose.onNodeWithTag("explorer-navigator-tab-1").performScrollTo().performClick()
-                compose.onNodeWithText("MainActivity.kt",substring=false).assertExists()
-                assertEquals(path,readExplorerFavorites(ProjectRecords(context,id)).single().path)
+                try{
+                    compose.onNodeWithTag("explorer-quick-open-query").performTextInput("MainAct")
+                    compose.waitUntil(15_000){compose.onAllNodesWithTag("explorer-quick-open-"+path).fetchSemanticsNodes().isNotEmpty()}
+                    compose.onNodeWithTag("explorer-quick-open-"+path).performClick()
+                    compose.runOnIdle{assertEquals(path,opened)}
+                    compose.onNodeWithTag("explorer-reveal-"+path).performClick()
+                    compose.waitUntil(15_000){revealed==path}
+                    compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-pin-"+path) and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+                    compose.onNodeWithTag("explorer-pin-"+path).performClick()
+                    compose.waitUntil(15_000){readExplorerFavorites(records).any{it.path==path}}
+                    compose.waitUntil(15_000){pinUpdates>0}
+                    compose.onNodeWithTag("explorer-navigator-tab-1").performScrollTo().performClick()
+                    compose.onNodeWithText("MainActivity.kt",substring=false).assertExists()
+                    assertEquals(path,readExplorerFavorites(ProjectRecords(context,id)).single().path)
+                }finally{
+                    // Dispose effects and Dialog before closing the real storage.
+                    compose.runOnUiThread{mounted=false}
+                    compose.waitForIdle()
+                }
             }
         }finally{records.save(explorerFavoriteSlot,emptyMap());root.deleteRecursively()}
     }
@@ -264,36 +272,59 @@ class ExplorerNavigatorEntryUiTest{
                 val access=ExplorerNavigatorAccess(storage,records,id,"",null,emptyList(),{true},{},{_,_->},{_,_->},
                     tryBeginMutation={attempts++;if(grant&&!leased){leased=true;true}else false},
                     finishMutation={leased=false;releases++})
+                var mounted by mutableStateOf(true)
                 compose.setContent{AstraCodeTheme{
-                    ExplorerNavigatorDialog(access,ExplorerGitSnapshot.unavailable("No repository"),true,{},{},{},{},{})
+                    if(mounted)ExplorerNavigatorDialog(access,ExplorerGitSnapshot.unavailable("No repository"),true,{},{},{},{},{})
                 }}
-                compose.onNodeWithTag("explorer-navigator-tab-4").performScrollTo().performClick()
-                compose.onNodeWithTag("explorer-copy-source").performScrollTo().performTextInput("sample.txt")
-                compose.onNodeWithTag("explorer-copy-add").performScrollTo().performClick()
-                compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-preview") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
-                compose.onNodeWithTag("explorer-copy-preview").performScrollTo().performClick()
-                fun openReview(){
+                try{
+                    compose.onNodeWithTag("explorer-navigator-tab-4").performScrollTo().performClick()
+                    compose.onNodeWithTag("explorer-copy-source").performScrollTo().performTextInput("sample.txt")
+                    compose.onNodeWithTag("explorer-copy-add").performScrollTo().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+                    val destination=compose.onNodeWithTag("explorer-copy-destination-sample.txt")
+                    compose.waitUntil(15_000){runCatching{destination.assertTextContains("copy-sample.txt")}.isSuccess}
+                    compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-preview") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+                    // The source text field can still own the IME on API 36.
+                    // Invoke the real enabled accessibility action rather than
+                    // delivering a tap to moving coordinates during IME resize.
+                    compose.onNodeWithTag("explorer-copy-preview").performScrollTo().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+                    val digest=java.security.MessageDigest.getInstance("SHA-256").digest("offline fixture".toByteArray())
+                        .joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
+                    val exactReview="sample.txt\n→ copy-sample.txt\nSHA-256 "+digest
+                    compose.waitUntil(15_000){
+                        compose.onAllNodesWithText("Exact source digest and absent destinations reviewed; no files changed.",substring=false).fetchSemanticsNodes().isNotEmpty()&&
+                            compose.onAllNodesWithText(exactReview,substring=false).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    fun openReview(){
+                        compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-apply") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+                        compose.onNodeWithTag("explorer-copy-apply").performScrollTo().assertIsEnabled().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+                        compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-confirm") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+                        compose.onNodeWithTag("explorer-copy-confirmation").assertExists()
+                        compose.onNodeWithText(exactReview,substring=false).assertExists()
+                        compose.onNodeWithTag("explorer-copy-confirm").assertIsDisplayed().assertIsEnabled()
+                    }
+                    openReview()
+                    assertNull(readExplorerCopyJournal(records));assertFalse(storage.exists("copy-sample.txt"))
+                    compose.onNodeWithTag("explorer-copy-confirm").performSemanticsAction(SemanticsActions.OnClick)
+                    compose.waitUntil(15_000){attempts==1}
                     compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-apply") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
-                    compose.onNodeWithTag("explorer-copy-apply").performScrollTo().assertIsEnabled().assertIsDisplayed().performClick()
-                    compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-confirm") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
-                    compose.onNodeWithTag("explorer-copy-confirmation").assertExists()
-                    compose.onNodeWithTag("explorer-copy-confirm").assertIsDisplayed().assertIsEnabled()
+                    assertNull(readExplorerCopyJournal(records));assertFalse(storage.exists("copy-sample.txt"));assertEquals(0,releases)
+                    compose.runOnIdle{grant=true}
+                    openReview()
+                    compose.onNodeWithTag("explorer-copy-confirm").performSemanticsAction(SemanticsActions.OnClick)
+                    compose.waitUntil(20_000){readExplorerCopyJournal(records)?.phases==listOf(ExplorerCopyPhase.PUBLISHED)}
+                    val persisted=requireNotNull(readExplorerCopyJournal(ProjectRecords(context,id))).plan.items.single()
+                    assertEquals("sample.txt",persisted.source)
+                    assertEquals("copy-sample.txt",persisted.destination)
+                    assertEquals(digest,persisted.digest)
+                    assertEquals("offline fixture",storage.readText("sample.txt").text)
+                    assertEquals("offline fixture",storage.readText("copy-sample.txt").text)
+                    assertTrue(storage.exists("sample.txt"))
+                    compose.waitUntil(15_000){releases==1}
+                    compose.runOnIdle{assertFalse(leased);assertEquals(2,attempts)}
+                }finally{
+                    compose.runOnUiThread{mounted=false}
+                    compose.waitForIdle()
                 }
-                openReview()
-                assertNull(readExplorerCopyJournal(records));assertFalse(storage.exists("copy-sample.txt"))
-                compose.onNodeWithTag("explorer-copy-confirm").performClick()
-                compose.waitUntil(15_000){attempts==1}
-                compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-apply") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
-                assertNull(readExplorerCopyJournal(records));assertFalse(storage.exists("copy-sample.txt"));assertEquals(0,releases)
-                compose.runOnIdle{grant=true}
-                openReview()
-                compose.onNodeWithTag("explorer-copy-confirm").performClick()
-                compose.waitUntil(20_000){readExplorerCopyJournal(records)?.phases==listOf(ExplorerCopyPhase.PUBLISHED)}
-                assertEquals("offline fixture",storage.readText("sample.txt").text)
-                assertEquals("offline fixture",storage.readText("copy-sample.txt").text)
-                assertTrue(storage.exists("sample.txt"))
-                compose.waitUntil(15_000){releases==1}
-                compose.runOnIdle{assertFalse(leased);assertEquals(2,attempts)}
             }
         }finally{records.save(EXPLORER_COPY_SLOT,emptyMap());root.deleteRecursively()}
     }

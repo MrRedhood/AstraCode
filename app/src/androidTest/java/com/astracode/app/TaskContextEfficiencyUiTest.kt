@@ -1,6 +1,9 @@
 package com.astracode.app
 
 import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +18,62 @@ import java.util.concurrent.atomic.AtomicInteger
 class TaskContextEfficiencyUiTest{
     @get:Rule val compose=createComposeRule()
     private data class Captured(val history:String,val prompt:String,val literal:Boolean)
+    private val visible=mutableStateOf(true)
+    private var mounted=false
+
+    private fun mountChat(workspace:String,assistant:WorkspaceAiAssistant,store:AiConversationStore,prefs:SharedPreferences,
+                          source:ChatReplySource,access:ChatAccess){
+        mounted=true
+        // A retained assistant is the production lifetime. Creating an SDK/
+        // credential instance inside recomposition cancels the previous one.
+        compose.setContent{AstraCodeTheme{if(visible.value){
+            AiChatScreen(workspace,assistant=assistant,conversationStore=store,preferences=prefs,replySource=source,access=access)
+        }}}
+    }
+
+    private fun awaitComposer(){
+        compose.waitUntil(10_000){
+            runCatching{
+                compose.onNodeWithTag("ai-chat-composer").assertIsDisplayed().assertIsEnabled()
+                compose.onNodeWithContentDescription("Send message").assertIsDisplayed()
+            }.isSuccess
+        }
+    }
+
+    private fun sendDraft(text:String){
+        awaitComposer()
+        compose.onNodeWithTag("ai-chat-composer").assertIsDisplayed().assertIsEnabled().performTextInput(text)
+        compose.onNodeWithTag("ai-chat-composer").assertTextContains(text)
+        compose.onNodeWithContentDescription("Send message").assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun closeModelSelector(){
+        compose.onNodeWithContentDescription("Close model selector").assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(5_000){compose.onAllNodesWithContentDescription("Close model selector").fetchSemanticsNodes().isEmpty()}
+        awaitComposer()
+    }
+
+    private fun disposeChat(){
+        if(!mounted)return
+        try{
+            if(compose.onAllNodesWithContentDescription("Close model selector").fetchSemanticsNodes().isNotEmpty())
+                closeModelSelector()
+            // A failed assertion may interrupt a request. Use the real Stop
+            // action first rather than ripping a live scope out of composition.
+            if(compose.onAllNodesWithContentDescription("Stop response").fetchSemanticsNodes().isNotEmpty()){
+                compose.onNodeWithContentDescription("Stop response").assertIsDisplayed().assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                compose.waitUntil(5_000){compose.onAllNodesWithContentDescription("Stop response").fetchSemanticsNodes().isEmpty()}
+            }
+        }finally{
+            compose.runOnIdle{visible.value=false}
+            compose.waitForIdle()
+            compose.onNodeWithTag("ai-chat-composer").assertDoesNotExist()
+            mounted=false
+        }
+    }
     @Test fun realChatLiteralThenToolContinuationKeepsOnlyAuthorizedContextAndSharedRules(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val workspace="task-context-"+java.util.UUID.randomUUID()
@@ -45,20 +104,19 @@ class TaskContextEfficiencyUiTest{
                 onEvent(AiStreamEvent.TextDelta(reply));return reply
             }
         }
+        val assistant=WorkspaceAiAssistant(context)
         try{
-            compose.setContent{AstraCodeTheme{AiChatScreen(workspace,assistant=WorkspaceAiAssistant(context),
-                conversationStore=store,preferences=prefs,replySource=source,
-                access=ChatAccess("Invoice.kt","project",{call->require(call.tool==ChatTool.READ); "class InvoiceService"},{}))}}
+            mountChat(workspace,assistant,store,prefs,source,
+                ChatAccess("Invoice.kt","project",{call->require(call.tool==ChatTool.READ); "class InvoiceService"},{}))
             compose.waitUntil(10000){compose.onAllNodesWithText("We are maintaining the invoice project.").fetchSemanticsNodes().isNotEmpty()}
-            compose.onNodeWithTag("ai-chat-composer").performTextInput("Hi")
-            compose.onNodeWithContentDescription("Send message").performClick()
+            sendDraft("Hi")
             compose.waitUntil(15000){store.loadMessages(current.id).any{it.content=="Hi fixture."}}
-            compose.waitUntil(10000){compose.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().isNotEmpty()}
+            awaitComposer()
             assertEquals(Captured("","Hi",true),captured.single())
             val task="Review invoice source without altering anything"
-            compose.onNodeWithTag("ai-chat-composer").performTextInput(task)
-            compose.onNodeWithContentDescription("Send message").performClick()
+            sendDraft(task)
             compose.waitUntil(15000){store.loadMessages(current.id).any{it.content=="Reviewed invoice source."}}
+            awaitComposer()
             assertEquals(3,captured.size)
             captured.drop(1).forEach{
                 assertFalse(it.literal)
@@ -69,6 +127,7 @@ class TaskContextEfficiencyUiTest{
             }
             assertTrue(captured.last().prompt.contains("class InvoiceService"))
         }finally{
+            disposeChat()
             store.listThreads(workspace).forEach{store.deleteThread(it.id)}
             store.listThreads(other).forEach{store.deleteThread(it.id)}
             ruleMemory.save(ProjectAiRules());unrelatedRule.save(ProjectAiRules())
@@ -108,15 +167,15 @@ class TaskContextEfficiencyUiTest{
                 onEvent(AiStreamEvent.TextDelta(reply));return reply
             }
         }
+        val assistant=WorkspaceAiAssistant(context)
         try{
-            compose.setContent{AstraCodeTheme{AiChatScreen(workspace,assistant=WorkspaceAiAssistant(context),
-                conversationStore=store,preferences=prefs,replySource=source,
-                access=ChatAccess("Fixture.kt","project",{call->require(call.tool==ChatTool.READ);reads.incrementAndGet();raw},{}))}}
+            mountChat(workspace,assistant,store,prefs,source,
+                ChatAccess("Fixture.kt","project",{call->require(call.tool==ChatTool.READ);reads.incrementAndGet();raw},{}))
             compose.waitUntil(10000){compose.onAllNodesWithText("Existing exact-result conversation").fetchSemanticsNodes().isNotEmpty()}
             val task="Review the existing source without changing it"
-            compose.onNodeWithTag("ai-chat-composer").performTextInput(task)
-            compose.onNodeWithContentDescription("Send message").performClick()
+            sendDraft(task)
             compose.waitUntil(15000){store.loadMessages(thread.id).any{it.content=="Reviewed retained source."}}
+            awaitComposer()
             assertEquals(1,reads.get());assertEquals(3,captured.size)
             assertFalse(captured[1].prompt.contains(marker))
             assertTrue(captured[1].prompt.contains("#step1@0"))
@@ -126,6 +185,7 @@ class TaskContextEfficiencyUiTest{
             assertTrue(captured[2].prompt.contains(task))
             assertFalse(store.loadMessages(thread.id).any{it.content.contains(marker)})
         }finally{
+            disposeChat()
             store.listThreads(workspace).forEach{store.deleteThread(it.id)}
             rules.save(ProjectAiRules());store.close();prefs.edit().clear().commit()
         }
@@ -160,22 +220,24 @@ class TaskContextEfficiencyUiTest{
                 providerTouches.incrementAndGet();error("Stale endpoint must not receive a request")
             }
         }
+        val assistant=WorkspaceAiAssistant(context)
         try{
-            compose.setContent{AstraCodeTheme{AiChatScreen(workspace,assistant=WorkspaceAiAssistant(context),
-                conversationStore=store,preferences=prefs,replySource=source,
-                access=ChatAccess(null,"project",{error("No tool authorized")},{}))}}
+            val restored=ChatRoute.read(prefs,thread.id)
+            assertEquals(!credentialOnly,chatRouteEndpointReviewRequired(prefs,thread.id,restored))
+            if(credentialOnly)assertFalse(assistant.hasApiKeyForEndpoint(provider,base))
+            mountChat(workspace,assistant,store,prefs,source,ChatAccess(null,"project",{error("No tool authorized")},{}))
             compose.waitUntil(10000){compose.onAllNodesWithText("Private existing chat marker").fetchSemanticsNodes().isNotEmpty()}
             val task="Private draft not yet approved for changed provider"
-            compose.onNodeWithTag("ai-chat-composer").performTextInput(task)
-            compose.onNodeWithContentDescription("Send message").performClick()
+            sendDraft(task)
             compose.waitUntil(10000){compose.onAllNodesWithContentDescription("Close model selector").fetchSemanticsNodes().isNotEmpty()}
             assertEquals(0,providerTouches.get())
             assertEquals(1,store.loadMessages(thread.id).size)
             assertEquals("Private existing chat marker",store.loadMessages(thread.id).single().content)
-            compose.onNodeWithContentDescription("Close model selector").performClick()
+            closeModelSelector()
             compose.onNodeWithTag("ai-chat-composer").assertTextContains(task)
             assertNull(store.loadMessages(thread.id).firstOrNull{it.content==task})
         }finally{
+            disposeChat()
             store.listThreads(workspace).forEach{store.deleteThread(it.id)}
             store.close();prefs.edit().clear().commit()
         }
@@ -204,22 +266,21 @@ class TaskContextEfficiencyUiTest{
             // Simulate an earlier invalid saved route, not a newly approved model selection.
             prefs.edit().putString("active_ai_thread_"+workspace,thread.id).putString("chat_route","openai")
                 .putString("model_openai",key).putString("chat_route_"+thread.id,"openai").putString("chat_model_"+thread.id,key).commit()
-            compose.setContent{AstraCodeTheme{AiChatScreen(workspace,assistant=assistant,conversationStore=store,preferences=prefs,replySource=source,
-                access=ChatAccess(null,"project",{error("No tool authorized")},{}))}}
+            mountChat(workspace,assistant,store,prefs,source,ChatAccess(null,"project",{error("No tool authorized")},{}))
             compose.waitUntil(10000){compose.onAllNodesWithText("Existing message marker").fetchSemanticsNodes().isNotEmpty()}
             val draft="Fixture message not sent"
-            compose.onNodeWithTag("ai-chat-composer").performTextInput(draft)
-            compose.onNodeWithContentDescription("Send message").performClick()
+            sendDraft(draft)
             compose.waitUntil(10000){compose.onAllNodesWithContentDescription("Close model selector").fetchSemanticsNodes().isNotEmpty()}
             assertEquals(0,providerTouches.get())
             assertEquals(1,store.loadMessages(thread.id).size)
             assertEquals("Existing message marker",store.loadMessages(thread.id).single().content)
             assertFalse(store.loadMessages(thread.id).any{it.modelId==key})
             compose.onAllNodesWithText(key,substring=true).assertCountEquals(0)
-            compose.onNodeWithContentDescription("Close model selector").performClick()
+            closeModelSelector()
             compose.onNodeWithTag("ai-chat-composer").assertTextContains(draft)
             assertEquals(0,AstraOfflineNetwork.activeExternalCount)
         }finally{
+            disposeChat()
             assistant.removeApiKey(AiProvider.OPENAI);AstraOfflineNetwork.setOffline(context,false)
             store.listThreads(workspace).forEach{store.deleteThread(it.id)}
             store.close();prefs.edit().clear().commit()
