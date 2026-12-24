@@ -5,7 +5,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class RequirementResult { PASSED, FAILED, UNVERIFIED, REVIEW_ONLY }
-internal data class MissionRequirementEvidence(val criterion: String, val result: RequirementResult, val detail: String)
+internal data class MissionRequirementEvidence(val criterion: String, val result: RequirementResult, val detail: String,
+    val criterionId:String?=null){
+    init{require(criterionId==null||criterionId.matches(Regex("R[1-9][0-9]?:[a-f0-9]{64}")))}
+}
+private fun missionCriterionLines(criteria:String)=criteria.lines().map(String::trim).filter(String::isNotEmpty)
+private fun missionCriterionIdentity(index:Int,line:String)=
+    "R"+(index+1)+":"+contentId(cleaned(line).toByteArray(Charsets.UTF_8))
 
 internal fun evaluateMissionRequirements(
     criteria: String,
@@ -13,12 +19,13 @@ internal fun evaluateMissionRequirements(
     checks: MissionCheckEvidence,
     spec: MissionSpec
 ): List<MissionRequirementEvidence> {
-    val lines = criteria.lines().map(String::trim).filter(String::isNotEmpty)
+    val lines = missionCriterionLines(criteria)
     if (lines.size > 40) return listOf(MissionRequirementEvidence("Acceptance criteria",RequirementResult.FAILED,
         "Use no more than 40 lines; no criteria were silently dropped."))
-    return lines.map { line ->
+    return lines.mapIndexed { index,line ->
         fun evidence(result: RequirementResult, detail: String) =
-            MissionRequirementEvidence(cleaned(line).take(300),result,detail)
+            MissionRequirementEvidence(cleaned(line).take(300),result,detail,
+                if(line.startsWith("@"))missionCriterionIdentity(index,line)else null)
         fun predicate(ok: Boolean, success: String, failure: String) =
             evidence(if (ok) RequirementResult.PASSED else RequirementResult.FAILED,if (ok) success else failure)
         fun validPath(path: String): Boolean = path.isNotBlank() && path == cleaned(path) &&
@@ -67,7 +74,9 @@ internal fun evaluateMissionRequirements(
 
 internal fun encodeMissionRequirements(rows: List<MissionRequirementEvidence>): String =
     JSONArray().apply { rows.take(40).forEach { row ->
-        put(JSONObject().put("criterion",row.criterion).put("result",row.result.name).put("detail",row.detail))
+        val encoded=JSONObject().put("criterion",row.criterion).put("result",row.result.name).put("detail",row.detail)
+        row.criterionId?.let{encoded.put("id",it)}
+        put(encoded)
     } }.toString()
 
 internal fun decodeMissionRequirements(raw: String?): List<MissionRequirementEvidence> {
@@ -77,9 +86,29 @@ internal fun decodeMissionRequirements(raw: String?): List<MissionRequirementEvi
     return List(entries.length()) { i ->
         val row=entries.getJSONObject(i)
         MissionRequirementEvidence(cleaned(row.getString("criterion")).take(300),
-            RequirementResult.valueOf(row.getString("result")),cleaned(row.getString("detail")).take(500))
+            RequirementResult.valueOf(row.getString("result")),cleaned(row.getString("detail")).take(500),
+            row.optString("id").takeIf(String::isNotBlank))
     }
 }
 
 internal fun unmetExplicitRequirements(rows: List<MissionRequirementEvidence>): List<MissionRequirementEvidence> =
     rows.filter { it.result in setOf(RequirementResult.FAILED,RequirementResult.UNVERIFIED) }
+
+/** A historical successful exit is not evidence for a missing explicit predicate.
+ * New rows bind full criterion text and ordinal; legacy short rows can be
+ * matched exactly in order but truncated legacy display text cannot prove identity.
+ * Natural-language assessments remain the separate reviewer checklist. */
+internal fun explicitMissionRequirementCoverageSatisfied(criteria:String,rows:List<MissionRequirementEvidence>):Boolean{
+    val lines=missionCriterionLines(criteria)
+    if(lines.size>40)return false
+    val expected=lines.mapIndexedNotNull{index,line->
+        if(!line.startsWith("@"))null else cleaned(line) to missionCriterionIdentity(index,line)
+    }
+    val actual=rows.filter{it.criterion.startsWith("@")||it.criterionId!=null}
+    if(actual.size!=expected.size)return false
+    return actual.zip(expected).all{(row,entry)->
+        val (full,id)=entry
+        row.result==RequirementResult.PASSED&&row.detail.isNotBlank()&&row.criterion==full.take(300)&&
+            (row.criterionId==id||row.criterionId==null&&full.length<=300)
+    }
+}

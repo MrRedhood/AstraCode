@@ -43,4 +43,56 @@ class MissionRequirementEvidenceTest {
         assertTrue("Explicit acceptance checks" in state.verificationCoverage().missing)
         assertFalse(missionCompletionVerified(state))
     }
+
+    @Test fun missingPartialDuplicateOrUnresolvedExplicitReceiptsCannotVerifyHistoricalMission(){
+        val criteria="@build\n@file Main.kt\n@contains Main.kt | marker"
+        val spec=MissionSpec(target=GoalTarget.CUSTOM,criteria=criteria)
+        val checks=MissionCheckEvidence(true,true)
+        val state=MissionState(spec,"Goal","identity",phase=MissionPhase.DONE,running=false,checks=checks)
+        val legacyMissing=requireNotNull(MissionState.restore(state.snapshot()-"requirements"))
+        assertFalse(missionCompletionVerified(legacyMissing))
+        assertTrue("Explicit acceptance checks" in legacyMissing.verificationCoverage().missing)
+        val observed=evaluateMissionRequirements(criteria,mapOf("Main.kt" to "// marker"),checks,spec)
+        assertTrue(observed.all{it.result==RequirementResult.PASSED&&it.criterionId!=null})
+        assertTrue(missionCompletionVerified(state.copy(requirements=observed)))
+        assertTrue(missionCompletionVerified(requireNotNull(MissionState.restore(state.copy(requirements=observed).snapshot()))))
+        val legacyShort=observed.map{it.copy(criterionId=null)}
+        assertTrue(missionCompletionVerified(state.copy(requirements=legacyShort)))
+        assertFalse(missionCompletionVerified(state.copy(requirements=observed.dropLast(1))))
+        assertFalse(missionCompletionVerified(state.copy(requirements=listOf(observed[0],observed[0],observed[2]))))
+        assertFalse(missionCompletionVerified(state.copy(requirements=observed.reversed())))
+        assertFalse(missionCompletionVerified(state.copy(requirements=observed.mapIndexed{i,row->
+            if(i==1)row.copy(criterion="@file Other.kt")else row
+        })))
+        assertFalse(missionCompletionVerified(state.copy(requirements=observed.mapIndexed{i,row->
+            if(i==1)row.copy(criterionId=observed[0].criterionId)else row
+        })))
+        assertFalse(missionCompletionVerified(state.copy(requirements=observed.mapIndexed{i,row->
+            if(i==1)row.copy(result=RequirementResult.REVIEW_ONLY)else row
+        })))
+        assertFalse(missionCompletionVerified(state.copy(requirements=observed.mapIndexed{i,row->
+            if(i==1)row.copy(detail="")else row
+        })))
+        val mixedSpec=spec.copy(criteria=criteria+"\nImprove perceived usability")
+        val mixed=evaluateMissionRequirements(mixedSpec.criteria,mapOf("Main.kt" to "// marker"),checks,mixedSpec)
+        assertTrue(explicitMissionRequirementCoverageSatisfied(mixedSpec.criteria,mixed))
+        assertFalse(missionCompletionVerified(state.copy(spec=mixedSpec,requirements=mixed))) // NL assessment still required.
+        assertFalse("Explicit acceptance checks" in state.copy(spec=mixedSpec,requirements=mixed).verificationCoverage().missing)
+    }
+    @Test fun longCriterionReceiptIdentityPreventsTruncatedLegacyOrDuplicateEvidence(){
+        val path="src/"+"x".repeat(140)+".kt"
+        val marker="y".repeat(180)
+        val criteria="@contains $path | ${marker}A\n@contains $path | ${marker}B"
+        val spec=MissionSpec(target=GoalTarget.CUSTOM,criteria=criteria)
+        val checks=MissionCheckEvidence(true,true)
+        val observed=evaluateMissionRequirements(criteria,mapOf(path to "$marker"+"A "+marker+"B"),checks,spec)
+        assertEquals(observed[0].criterion,observed[1].criterion) // historical display alone is ambiguous.
+        assertNotEquals(observed[0].criterionId,observed[1].criterionId)
+        assertTrue(observed.all{it.result==RequirementResult.PASSED})
+        val state=MissionState(spec,"Goal","identity",phase=MissionPhase.DONE,running=false,checks=checks,requirements=observed)
+        assertTrue(missionCompletionVerified(state))
+        assertFalse(missionCompletionVerified(state.copy(requirements=observed.map{it.copy(criterionId=null)})))
+        assertFalse(missionCompletionVerified(state.copy(requirements=listOf(observed[0],observed[0]))))
+        assertEquals(state,MissionState.restore(state.snapshot()))
+    }
 }

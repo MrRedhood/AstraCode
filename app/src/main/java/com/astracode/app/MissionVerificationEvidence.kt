@@ -45,7 +45,8 @@ internal data class VerificationCoverage(val label: String, val missing: List<St
 internal fun MissionState.verificationCoverage(): VerificationCoverage {
     val reviewerChecklistSatisfied=missionChecklistSatisfied(this)
     val missing = buildList {
-        if (unmetExplicitRequirements(requirements).isNotEmpty()) add("Explicit acceptance checks")
+        if (unmetExplicitRequirements(requirements).isNotEmpty()||
+            !explicitMissionRequirementCoverageSatisfied(spec.criteria,requirements)) add("Explicit acceptance checks")
         if(!reviewerChecklistSatisfied)add(
             if(reviewChecklist!=null&&!reviewChecklistConfirmed&&!reviewChecklistInvalidated)
                 "Final source and artifact confirmation of reviewer assessments"

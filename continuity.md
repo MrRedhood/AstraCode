@@ -18,6 +18,9 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 
 ### Additional overnight desktop-class candidate workflows
 
+- Historical requirement integrity: a completed saved mission with explicit deterministic criteria must retain the exact normalized ordered per-item result and evidence, including full criterion hash/ordinal for newly recorded long rows. Historical missing/partial/duplicate/reordered/wrong or unsupported rows cannot falsely badge Verified; genuine short legacy records and exact new evidence remain supported.
+
+
 - Explorer history scope safety: composition and coroutine lifecycle keyed by exact workspace/storage; async verified old directory cannot dispatch into a new workspace even with identical root/history. Recheck identity/cancellation after IO and before navigation; real two-workspace stalled-listing regression preserves both histories and files.
 
 
