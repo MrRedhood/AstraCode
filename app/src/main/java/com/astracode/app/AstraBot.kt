@@ -139,7 +139,7 @@ private val screen = Color(0xFF203354)
 
 @Composable
 private fun clock(active: Boolean, duration: Int): State<Float> {
-    if (!active || !ValueAnimator.areAnimatorsEnabled()) return remember { mutableFloatStateOf(.18f) }
+    if (!active || !ValueAnimator.areAnimatorsEnabled() || !LocalAstraMotionAllowed.current) return remember { mutableFloatStateOf(.18f) }
     return rememberInfiniteTransition(label="AstraBot").animateFloat(
         0f,1f,infiniteRepeatable(tween(duration,easing=LinearEasing)),label="cycle")
 }
@@ -160,7 +160,7 @@ internal fun AstraBot(
     val experience=rememberBotExperience()
     if(!experience.visible)return
     val device=rememberBotDeviceCondition(active && experience.adaptive)
-    val motionEnabled=botMotionAllowed(experience,device,ValueAnimator.areAnimatorsEnabled())
+    val motionEnabled=botMotionAllowed(experience,device,ValueAnimator.areAnimatorsEnabled()&&LocalAstraMotionAllowed.current)
     var idlePose by remember{mutableStateOf(MascotPose.Blink)}
     var touchEpoch by remember{mutableIntStateOf(0)}
     var look by remember { mutableStateOf<Offset?>(null) }
@@ -531,10 +531,10 @@ internal fun LiveAction(face: Expression, motion: Motion, status: String, model:
             AstraBot(face,Modifier.size(48.dp), accentColor = accentColor, pose = activityPose, accessory = accessory)
             Column(Modifier.weight(1f)) {
                 Text("AstraBot · $model",fontSize=12.sp,color=violet,maxLines=1,overflow=TextOverflow.Ellipsis)
-                AnimatedContent(status,label="Current action") { caption ->
+                AstraMotionContent(status,label="Current action") { caption ->
                     Text(caption,fontSize=13.sp,lineHeight=17.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                 }
-                if (last!=null) AnimatedContent(last,label="Last completed action") { action ->
+                if (last!=null) AstraMotionContent(last,label="Last completed action") { action ->
                     Text((if(action.succeeded) "✓ " else "! ")+action.kind.label+" · "+action.detail,
                         color=if(action.succeeded) ice else MaterialTheme.colorScheme.error,
                         fontSize=11.sp,lineHeight=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)

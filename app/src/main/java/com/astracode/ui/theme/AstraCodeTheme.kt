@@ -92,19 +92,24 @@ private val ink = AtelierColorScheme.copy(
 @Composable
 fun AstraCodeTheme(content: @Composable () -> Unit) {
     val appearance = observeAppearance()
-    val colors = when (appearance.palette) {
+    val experience=com.astracode.app.rememberAstraExperience()
+    val motion=com.astracode.app.rememberAstraMotionAllowed(experience)
+    val baseColors = when (appearance.palette) {
         Palette.HARBOR -> AtelierColorScheme
         Palette.PLUM -> plum
         Palette.INK -> ink
     }
+    val colors=experienceColors(baseColors,experience)
     CompositionLocalProvider(
         LocalAppearance provides appearance,
+        com.astracode.app.LocalAstraExperience provides experience,
+        com.astracode.app.LocalAstraMotionAllowed provides motion,
         androidx.compose.material3.LocalContentColor provides colors.onBackground,
     ) {
         MaterialTheme(
             colorScheme = colors,
-            typography = Typography(),
-            shapes = AtelierShapes,
+            typography = experienceTypography(Typography(),experience,androidx.compose.ui.platform.LocalDensity.current.fontScale),
+            shapes = experienceShapes(AtelierShapes,experience.shape),
             content = content,
         )
     }

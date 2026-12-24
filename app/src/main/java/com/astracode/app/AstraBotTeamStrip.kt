@@ -26,7 +26,7 @@ internal fun AstraBotTeamStrip(agents: List<ComparisonAgentProgress>, color: Col
             Surface(shape = MaterialTheme.shapes.small,color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Column(Modifier.widthIn(min = 85.dp,max = 132.dp).padding(horizontal = 7.dp,vertical = 4.dp)) {
                     Text(agent.role,style = MaterialTheme.typography.labelMedium,maxLines = 1,overflow = TextOverflow.Ellipsis)
-                    if (ValueAnimator.areAnimatorsEnabled()) AnimatedContent(agent.stage,label = "Agent handoff") {
+                    if (ValueAnimator.areAnimatorsEnabled()&&LocalAstraMotionAllowed.current) AnimatedContent(agent.stage,label = "Agent handoff") {
                         Text(it.label,style = MaterialTheme.typography.labelSmall)
                     } else Text(agent.stage.label,style = MaterialTheme.typography.labelSmall)
                 }

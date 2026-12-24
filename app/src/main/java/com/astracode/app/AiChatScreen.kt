@@ -250,6 +250,7 @@ internal fun AiChatScreen(
     val context = LocalContext.current
     val designs = designer ?: remember(preferences, activeWorkspaceId) { AstraDesignStore(preferences, activeWorkspaceId) }
     val settings = workspaceUi ?: remember(preferences, activeWorkspaceId) { AstraWorkspaceSettings(preferences, activeWorkspaceId) }
+    val allowDecorativeMotion=LocalAstraMotionAllowed.current
     val design = designs[DesignScreen.Chat]
     val ui = settings.options
     var showDesigner by remember(activeWorkspaceId) { mutableStateOf(false) }
@@ -987,7 +988,7 @@ internal fun AiChatScreen(
                         agentProgress = changed
                         agentLedger?.comparisonProgress(changed)
                         activityEvents = changed.map(ComparisonAgentProgress::wireLine)
-                    },parallel = deviceComparisonWorkerLimit(context,ui.parallelComparisonLimit)) { worker ->
+                    },parallel = deviceComparisonWorkerLimit(context,if(pocketLowMemoryEnabled(preferences,activeWorkspaceId)||experienceProfileLow(AstraExperienceStore.read(context).profile))1 else ui.parallelComparisonLimit)) { worker ->
                         reply(worker.route, worker.baseUrl, "Respond independently as " + worker.role +
                             ". Inspect read-only. Propose changes without applying them, running commands or delegating.\n" + question,
                             false, worker.role)

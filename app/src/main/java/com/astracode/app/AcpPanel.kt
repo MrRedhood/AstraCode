@@ -41,6 +41,7 @@ internal fun Bench.acpPage() {
     Button({
         val commandText=argv;val request=prompt;val selected=sources.filterKeys{it in picked};val home=existingHome
         actionFor(AstraSystem.BRIDGE,"Run reviewed ACP advisory prompt") {
+            com.astracode.connectors.AstraOfflineNetwork.requireOnline()
             require(ChatTool.TERMINAL in enabled() && (selected.isEmpty() || ChatTool.READ in enabled()))
             val args=acpCommand(commandText)
             val executable=File(args.first()).canonicalFile
@@ -51,6 +52,7 @@ internal fun Bench.acpPage() {
                 "Executable "+executable.path+" · SHA-256 "+binarySha+"\nExact argv: "+org.json.JSONArray(exactArgs).toString()+
                     "\nInherited HOME: "+home+"\nSelected redacted scratch files:\n"+selected.entries.joinToString("\n"){it.key+" · SHA "+contentId(it.value.toByteArray())}+
                     "\nUser prompt:\n"+request+"\nLocal binary is not sandboxed. Agent uses its own configured account and may incur charges. AstraCode refuses write/terminal/permission requests.","Launch advisory session"))
+            val external=com.astracode.connectors.AstraOfflineNetwork.beginExternal()
             var scratch:File?=null;var wire:AcpProcessWire?=null
             try {
                 val approved=withContext(Dispatchers.IO) {
@@ -68,7 +70,7 @@ internal fun Bench.acpPage() {
                 }
                 "ACP v1 agent returned "+requireNotNull(answer).stop+". Response is advisory; tool activity reported by external agent is not independently verified."
             } finally {
-                wire?.close()
+                try{wire?.close()}finally{external.close()}
                 withContext(NonCancellable+Dispatchers.IO){scratch?.let{runCatching{deleteAcpScratch(it)}}}
             }
         }

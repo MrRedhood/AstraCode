@@ -55,7 +55,7 @@ internal fun SectionHeading(title: String) {
 internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: @Composable () -> Unit = {
     Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }) {
-    Surface(onClick = onClick, modifier = Modifier.glass(), shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.Transparent) {
+    Surface(onClick = onClick, modifier = Modifier.glass(radius=LocalAstraExperience.current.shape.radius), shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
@@ -78,13 +78,17 @@ internal fun StudioPanel(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var page by remember(initial) { mutableStateOf(initial) }
+    val experience=rememberAstraExperience()
+    var page by remember(initial) { mutableStateOf(if(experienceStudioAllowed(initial,experience))initial else StudioPage.WORKBENCH) }
     var job by remember { mutableStateOf<Job?>(null) }
     var pending by remember { mutableStateOf<PhoneBuild?>(null) }
     var installing by remember { mutableStateOf<PackageGroup?>(null) }
     var packages by remember { mutableStateOf<Set<String>?>(null) }
     var status by remember { mutableStateOf("") }
     var logs by remember { mutableStateOf("") }
+    LaunchedEffect(experience.disabled,job,page){
+        if(!experienceStudioAllowed(page,experience)&&job==null){page=StudioPage.WORKBENCH;status="Optional module disabled in Experience settings"}
+    }
     val exportKey = "last_editor_copy_$workspaceId"
     var exported by remember(workspaceId) { mutableStateOf(preferences.getString(exportKey, null)) }
     val history = remember(workspaceId) { BuildHistory(context, workspaceId) }
@@ -123,7 +127,7 @@ internal fun StudioPanel(
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioPage.entries.sortedByDescending { it == initial }.forEach { target ->
+                    StudioPage.entries.filter{experienceStudioAllowed(it,experience)}.sortedByDescending { it == initial }.forEach { target ->
                         FilterChip(page == target, { page = target; status = ""; logs = "" },
                             { Text(target.title) }, enabled = job == null, modifier = Modifier.testTag("studio-${target.name}"))
                     }
@@ -300,7 +304,8 @@ internal fun StudioPanel(
                     var published = 0L
                     try {
                         var destination: String? = null
-                        outputFile = assembleOnPhone(context, storage, profile, { destination = it }) { chunk ->
+                        outputFile = com.astracode.connectors.AstraOfflineNetwork.beginExternal().use {
+                            assembleOnPhone(context, storage, profile, { destination = it }) { chunk ->
                             recent.append(chunk)
                             if (recent.length > 32_768) recent.delete(0, recent.length - 24_576)
                             val now = android.os.SystemClock.elapsedRealtime()
@@ -308,6 +313,7 @@ internal fun StudioPanel(
                                 published = now
                                 val display = AiSecretRedactor.redact(recent.toString()).content
                                 scope.launch { logs = display }
+                            }
                             }
                         }
                         destination?.let {
@@ -520,9 +526,11 @@ private object PackageInstall {
                 val checkJava = if (name in setOf("openjdk-17","openjdk-21"))
                     " && \"\$PREFIX/lib/jvm/java-${name.substringAfter('-')}-openjdk/bin/javac\" -version" else ""
                 val result = runInterruptible(Dispatchers.IO) {
-                    shell.runner(shell.tmp).execute(
-                        "pkg install -y $name && dpkg -s $name | grep -qx 'Status: install ok installed' && dpkg-query -W $name$checkJava",
-                        timeoutMillis = 900_000L)
+                    com.astracode.connectors.AstraOfflineNetwork.beginExternal().use{
+                        shell.runner(shell.tmp).execute(
+                            "pkg install -y $name && dpkg -s $name | grep -qx 'Status: install ok installed' && dpkg-query -W $name$checkJava",
+                            timeoutMillis = 900_000L)
+                    }
                 }
                 message = when {
                     result.timedOut -> "Install timed out. Check pkg list-installed in Terminal."

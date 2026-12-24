@@ -121,6 +121,7 @@ internal fun Bench.offlineServerPage(openRuntime:()->Unit){
     if(endpoints.isNotEmpty()){
         Text("Private session URLs (secret)",style=MaterialTheme.typography.titleMedium)
         endpoints.forEach{(kind,url)->Text(names.getValue(kind));SelectionContainer{Text(url)}}
+        runningSuite?.let{PocketLocalContractConsole(run,it)}
         TextButton(run::cancel){Text("Stop all local services")}
     }
 }

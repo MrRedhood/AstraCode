@@ -84,8 +84,10 @@ internal fun DevelopmentRun.backend(folder:String):Map<String,String> {
 @Composable
 internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,open:(StudioPage)->Unit) {
     var page by remember { mutableStateOf("Project") }
+    val experience=rememberAstraExperience()
+    LaunchedEffect(experience.disabled,run.active){if(!experienceWorkbenchAllowed(page,experience)&&!run.active)page="Project"}
     val b = remember(run,page) { Bench(run,owner,astraWorkbenchSystem(page)) }
-    b.choices(listOf("Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots","Operating"),page) { page=it }
+    b.choices(listOf("Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots","Operating").filter{experienceWorkbenchAllowed(it,experience)},page) { page=it }
     if (run.active) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
         TextButton({run.cancel()}) { Text("Stop") }
@@ -104,6 +106,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
         TextButton({b.report=""}) { Text("Clear result") }
     }
     if (!run.loaded) return
+    if(!experienceWorkbenchAllowed(page,experience)){Note("Optional module disabled in Experience settings.");return}
     key(page) {
         when(page) {
             "Project" -> b.projectPage(access,open)

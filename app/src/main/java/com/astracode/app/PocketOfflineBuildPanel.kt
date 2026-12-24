@@ -16,7 +16,7 @@ internal fun Bench.pocketOfflineBuildPanel(settings:Map<String,String>){
     var items by remember(run.workspace){mutableStateOf<List<PocketBuildJob>>(emptyList())}
     var loaded by remember(run.workspace){mutableStateOf(false)}
     val selected=PocketTarget.valueOf(target)
-    val low=cfg["pocket-low-memory"]=="on"
+    val low=pocketLowMemoryEnabled(run.prefs,run.workspace)||experienceProfileLow(rememberAstraExperience().profile)
     OutlinedButton({opened=!opened},enabled=idle){Text(if(opened)"Hide offline build queue" else "Pocket offline build engine & scheduler")}
     if(!opened)return
     LaunchedEffect(run,opened){runCatching{run.pocketQueue()}.onSuccess{items=it;loaded=true}.onFailure{loaded=false;report="Offline build queue unreadable. No task started."}}

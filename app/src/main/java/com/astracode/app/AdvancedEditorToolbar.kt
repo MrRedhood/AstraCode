@@ -20,7 +20,7 @@ internal fun AdvancedEditorToolbar(
     path:String,value:TextFieldValue,session:AdvancedEditorSession,
     readOnly:Boolean,smallBuffer:Boolean,commit:(TextFieldValue)->Boolean,
     save:()->Unit,find:()->Unit,sourceTools:()->Unit,lsp:(Boolean)->Unit,peek:()->Unit,blameAvailable:Boolean,blame:()->Unit,preview:()->Unit,noteRecords:ProjectRecords?,
-    wrap:()->Unit,focus:()->Unit,message:(String)->Unit
+    wrap:()->Unit,appearance:LocalEditorAppearance,history:(Boolean)->Unit,focus:()->Unit,message:(String)->Unit
 ) {
     var showCodeNotes by remember(path){mutableStateOf(false)}
     val writable=!readOnly && smallBuffer
@@ -73,23 +73,47 @@ internal fun AdvancedEditorToolbar(
             if(session.recording)TextButton({session.toggleRecord()}){Text("Stop macro")}
             val latestValue by rememberUpdatedState(value)
             val latestCommit by rememberUpdatedState(commit)
+            val currentGesture by rememberUpdatedState<(String)->Unit>({action->
+                perform{
+                    when(action){
+                        "Undo"->{if(!readOnly)history(false)}
+                        "Redo"->{if(!readOnly)history(true)}
+                        "Indent"->{if(writable)edit(applyEditorTool(EditorToolAction.INDENT,value,path).value)}
+                        "Find"->find()
+                        "Definition"->lsp(false)
+                        "References"->lsp(true)
+                        "Source tools"->sourceTools()
+                        else->Unit
+                    }
+                }
+            })
+            val gestureSettings by rememberUpdatedState(appearance)
+            val density=androidx.compose.ui.platform.LocalDensity.current
+            val cursorThreshold=with(density){18.dp.toPx()}
+            val gestureThreshold=with(density){42.dp.toPx()}
             var dragValue by remember { mutableStateOf<TextFieldValue?>(null) }
             Surface(shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Box(Modifier.width(110.dp).height(38.dp).testTag("editor-cursor-pad").pointerInput(path) {
-                    var horizontal=0f;var vertical=0f
-                    detectDragGestures(onDragStart={dragValue=latestValue;horizontal=0f;vertical=0f;session.resetSelections()},
+                Box(Modifier.width(110.dp).height(38.dp).testTag("editor-cursor-pad").pointerInput(path,cursorThreshold,gestureThreshold) {
+                    var horizontal=0f;var vertical=0f;var fired=false
+                    detectDragGestures(onDragStart={dragValue=latestValue;horizontal=0f;vertical=0f;fired=false;session.resetSelections()},
                         onDragEnd={dragValue=null},onDragCancel={dragValue=null}){change,delta->
                         change.consume();horizontal+=delta.x;vertical+=delta.y
-                        var next=dragValue?:latestValue
-                        if(kotlin.math.abs(horizontal)>=18f){
-                            next=EditorAdvancedText.move(next,if(horizontal>0)1 else -1,0);horizontal=0f
+                        val distance=maxOf(kotlin.math.abs(horizontal),kotlin.math.abs(vertical))
+                        if(!fired&&distance>=cursorThreshold){
+                            val action=gestureSettings.gestureFor(horizontal,vertical)
+                            if(action=="Cursor"){
+                                val next=if(kotlin.math.abs(horizontal)>=kotlin.math.abs(vertical))
+                                    EditorAdvancedText.move(dragValue?:latestValue,if(horizontal>0)1 else -1,0)
+                                else EditorAdvancedText.move(dragValue?:latestValue,0,if(vertical>0)1 else -1)
+                                if(latestCommit(next))dragValue=next
+                                horizontal=0f;vertical=0f
+                            }else if(distance>=gestureThreshold){
+                                fired=true
+                                if(action!="None")currentGesture(action)
+                            }
                         }
-                        if(kotlin.math.abs(vertical)>=18f){
-                            next=EditorAdvancedText.move(next,0,if(vertical>0)1 else -1);vertical=0f
-                        }
-                        if(latestCommit(next))dragValue=next
                     }
-                },contentAlignment=Alignment.Center){Text("Drag cursor")}
+                },contentAlignment=Alignment.Center){Text("Cursor / gesture pad")}
             }
         }
     }

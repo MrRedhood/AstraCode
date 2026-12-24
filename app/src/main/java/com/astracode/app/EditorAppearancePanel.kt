@@ -32,6 +32,13 @@ internal fun Bench.editorAppearancePanel(){
     Note("Advanced structure overlays support balanced Kotlin/Java/JS/TS files up to 64k UTF-16 units. Compiler semantic tokens, global type resolution and unsupported dialects are not inferred.")
     Text("Syntax colors");choices(listOf("Default","Soft","Bright"),style.palette){style=style.copy(palette=it)}
     Text("Selection tint");choices(listOf("Theme","Cyan","Amber"),style.selection){style=style.copy(selection=it)}
+    Note("Cursor pad gestures. Map each direction to precise cursor motion, a single reviewed editor action or no action. Gestures apply only on the dedicated pad; ordinary touch selection and scrolling remain unchanged.")
+    listOf("Swipe left","Swipe right","Swipe up","Swipe down").forEachIndexed{index,label->
+        Text(label)
+        choices(LocalEditorAppearance.GESTURE_ACTIONS,style.gestures[index]){action->
+            style=style.copy(gestures=style.gestures.toMutableList().apply{this[index]=action})
+        }
+    }
     OutlinedTextField(symbols,{symbols=it.take(400)},label={Text("Keyboard symbols, one literal per line; Tab is special")},
         minLines=3,maxLines=6,modifier=Modifier.fillMaxWidth())
     button("Save local editor appearance"){

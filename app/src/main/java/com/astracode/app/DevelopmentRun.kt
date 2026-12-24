@@ -377,6 +377,7 @@ internal class DevelopmentRun(
 
     fun launch(scope: CoroutineScope, title: String, action: suspend DevelopmentRun.() -> Unit) = launchSystem(scope,title,AstraSystem.FORGE,action)
     fun launchSystem(scope: CoroutineScope, title: String, system:AstraSystem, action: suspend DevelopmentRun.() -> Unit) {
+        if (!experienceSystemAllowed(system,AstraExperienceStore.read(app))) { status = "Optional "+system.title+" module disabled in Experience settings";return }
         if (active || !loaded) return
         if (DevelopmentService.stopRun != null) { status = "Finish the running project task first"; return }
         val task = scope.launch(start = CoroutineStart.LAZY) {
@@ -803,7 +804,7 @@ $task"""
                             }
                         return proposed
                     }
-                    val allocation=adaptiveAgentAllocation(parallel.coerceIn(1,4),observeAgentResources(app))
+                    val allocation=adaptiveAgentAllocation(if(pocketLowMemoryEnabled(prefs,workspace)||experienceProfileLow(AstraExperienceStore.read(app).profile))1 else parallel.coerceIn(1,4),observeAgentResources(app))
                     val config=if(session!=null)agentBudgetConfiguration else null
                     // Time-limited provider cancellation is scoped to one worker; serialize capped workers to avoid cancelling siblings.
                     val actualSlots=if(config!=null)1 else allocation.concurrent

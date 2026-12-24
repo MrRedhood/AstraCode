@@ -1,0 +1,156 @@
+package com.astracode.app
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.astracode.ui.theme.appearanceStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,designs:AstraDesignStore?){
+    val context=LocalContext.current
+    val current=rememberAstraExperience()
+    val appearance=appearanceStore()
+    var notice by remember{mutableStateOf("")}
+    var accent by remember(current.accent){mutableStateOf(current.accent)}
+    var surface by remember(current.surface){mutableStateOf(current.surface)}
+    var foreground by remember(current.foreground){mutableStateOf(current.foreground)}
+    var icon by remember(current.icon){mutableStateOf(current.icon)}
+    fun save(next:AstraExperiencePrefs){
+        runCatching{AstraExperienceStore.save(context,next)}.onSuccess{notice="Experience settings saved locally."}.onFailure{notice=it.message.orEmpty().take(300)}
+    }
+    SectionHeading("Configuration profiles")
+    Note("Coding keeps your base settings. Debugging enables local syntax checks and terminal keys. Performance and Battery profiles reduce optional motion, new buffer/terminal use and worker allocation. Profiles do not grant permissions or modify project files.")
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        ExperienceProfile.entries.forEach{p->FilterChip(current.profile==p,{save(current.copy(profile=p))},{Text(p.label)})}
+    }
+    Row(Modifier.fillMaxWidth()){
+        Text("Distraction-free focus",Modifier.weight(1f))
+        Switch(current.focus,{save(current.copy(focus=it))})
+    }
+    Note("Focus hides optional floating controls/mini-robot and pauses decorative animation. Core navigation, errors and approval prompts remain reachable.")
+    Text("Motion policy",style=MaterialTheme.typography.bodySmall)
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        ExperienceMotion.entries.forEach{m->FilterChip(current.motion==m,{save(current.copy(motion=m))},{Text(m.label)})}
+    }
+    Note("Android reduced-motion setting and measured thermal, battery and RAM pressure always take priority.")
+    SectionHeading("Advanced theme studio")
+    Note("Choose Material accent, surface, foreground and icon/text-variant colors. Existing legacy brand illustrations keep their artwork. Actual core colors must pass minimum contrast before application.")
+    fun normalize(text:String)=text.uppercase().take(7)
+    OutlinedTextField(accent,{accent=normalize(it)},singleLine=true,label={Text("Accent #RRGGBB")},modifier=Modifier.fillMaxWidth())
+    OutlinedTextField(surface,{surface=normalize(it)},singleLine=true,label={Text("Surface #RRGGBB")},modifier=Modifier.fillMaxWidth())
+    OutlinedTextField(foreground,{foreground=normalize(it)},singleLine=true,label={Text("Text #RRGGBB")},modifier=Modifier.fillMaxWidth())
+    OutlinedTextField(icon,{icon=normalize(it)},singleLine=true,label={Text("Icon & secondary text #RRGGBB")},modifier=Modifier.fillMaxWidth())
+    val valid=experienceContrastValid(accent,surface,foreground,icon)
+    if(valid){
+        fun color(hex:String)=Color(0xFF000000L or hex.removePrefix("#").toLong(16))
+        Column(Modifier.fillMaxWidth().background(color(surface)).padding(8.dp)){
+            Text("Readable theme sample",color=color(foreground))
+            Text("Accent action",color=color(accent))
+            Text("Icon and secondary text",color=color(icon))
+        }
+    }else Note("Enter four valid #RRGGBB values with at least 4.5:1 contrast against the base and raised surface.")
+    OutlinedButton({save(current.copy(customColors=true,accent=accent,surface=surface,foreground=foreground,icon=icon))},enabled=valid){Text("Apply custom theme colors")}
+    TextButton({save(current.copy(customColors=false))},enabled=current.customColors){Text("Use existing palette")}
+    Text("Interface font family",style=MaterialTheme.typography.bodySmall)
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        ExperienceFont.entries.forEach{family->FilterChip(current.font==family,{save(current.copy(font=family))},{Text(family.label)})}
+    }
+    Text("Interface typography scale "+current.uiScale+"%",style=MaterialTheme.typography.bodySmall)
+    Row{
+        TextButton({save(current.copy(uiScale=current.uiScale-5))},enabled=current.uiScale>90){Text("Smaller")}
+        TextButton({save(current.copy(uiScale=current.uiScale+5))},enabled=current.uiScale<120){Text("Larger")}
+        TextButton({save(current.copy(uiScale=100))},enabled=current.uiScale!=100){Text("Reset")}
+    }
+    Text("Interface corner style",style=MaterialTheme.typography.bodySmall)
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        ExperienceShape.entries.forEach{shape->FilterChip(current.shape==shape,{save(current.copy(shape=shape))},{Text(shape.label)})}
+    }
+    SectionHeading("Feature control center")
+    Note("Select optional module access in Studio and Workbench. Turning off a panel never deletes its data, cancels an operation, disables core recovery/security or replaces the app's actual permission system.")
+    ExperienceModule.entries.forEach{module->
+        Row(Modifier.fillMaxWidth()){
+            Column(Modifier.weight(1f)){Text(module.label);Note(module.description)}
+            Switch(module !in current.disabled,{on->save(current.copy(disabled=if(on)current.disabled-module else current.disabled+module))})
+        }
+    }
+    AstraOfflineSettingsPanel()
+    if(workspace!=null&&designs!=null)PortableExperienceControls(workspace,designs)
+    if(notice.isNotBlank())Note(notice)
+}
+
+@Composable
+private fun PortableExperienceControls(workspace:AstraWorkspaceSettings,designs:AstraDesignStore){
+    val context=LocalContext.current
+    val appearance=appearanceStore()
+    val scope=rememberCoroutineScope()
+    var status by remember{mutableStateOf("")}
+    var pending by remember{mutableStateOf<AstraPortableExperience?>(null)}
+    var backup by remember{mutableStateOf(AstraExperienceStore.prefs(context).getString("previous-portable",null))}
+    val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
+        if(uri!=null)scope.launch{
+            try{
+                val text=captureAstraPortableExperience(context,appearance,workspace,designs).encode()
+                withContext(Dispatchers.IO){requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).bufferedWriter().use{it.write(text)}}
+                status="Presentation-only experience settings exported."
+            }catch(error:Exception){status=error.message.orEmpty().take(300)}
+        }
+    }
+    val importer=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)scope.launch{
+            try{pending=withContext(Dispatchers.IO){requireNotNull(context.contentResolver.openInputStream(uri)).use(::readAstraPortableExperience)}}
+            catch(error:Exception){status=error.message.orEmpty().take(300);pending=null}
+        }
+    }
+    SectionHeading("Portable experience settings")
+    Note("Transfer approved themes, configuration profiles, optional module visibility, editor/terminal presentation, robot settings and active native layouts. No API keys, account or provider identifiers, project source, chat history, workspace locations, inherited permissions, private signing keys or AstraOffline authorization.")
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        TextButton({export.launch("astracode-experience.json")}){Text("Export experience settings")}
+        TextButton({importer.launch(arrayOf("application/json","text/plain"))}){Text("Import experience settings")}
+        if(backup!=null)TextButton({
+            pending=runCatching{AstraPortableExperience.decode(requireNotNull(backup))}.getOrNull()
+            if(pending==null)status="Prior settings backup unavailable."
+        }){Text("Restore previous experience")}
+    }
+    if(status.isNotBlank())Note(status)
+    pending?.let{candidate->
+        AlertDialog(onDismissRequest={pending=null},title={Text("Apply reviewed experience preferences?")},
+            text={Text(candidate.experience.profile.label+" · "+candidate.experience.motion.label+" · "+candidate.designs.size+" native layouts\n"+
+                "Robot visibility "+candidate.robot.visible+" · sound "+candidate.robot.sound+" · haptics "+candidate.robot.haptic+
+                "\n"+candidate.experience.disabled.size+" optional modules hidden/disabled. Existing privacy/permission settings stay unchanged. Previous presentation preferences saved for recovery.")},
+            confirmButton={TextButton({
+                runCatching{applyAstraPortableExperience(candidate,context,appearance,workspace,designs)}
+                    .onSuccess{backup=AstraExperienceStore.prefs(context).getString("previous-portable",null);status="Experience preferences applied."}
+                    .onFailure{status="Import did not complete. Restore previous experience if needed: "+it.message.orEmpty().take(200)}
+                pending=null
+            }){Text("Apply preferences")}},dismissButton={TextButton({pending=null}){Text("Cancel")}})
+    }
+}
+
+@Composable
+internal fun ExperienceSettingsSearch(categories:Set<String>,onCategory:(String)->Unit){
+    var query by remember{mutableStateOf("")}
+    OutlinedTextField(query,{query=it.take(100)},label={Text("Search settings")},singleLine=true,modifier=Modifier.fillMaxWidth().testTag("experience-settings-search"))
+    if(query.isNotBlank()){
+        val results=searchExperienceSettings(query).filter{it.category in categories}
+        if(results.isEmpty())Note("No matching setting")
+        else Column(Modifier.heightIn(max=150.dp).verticalScroll(rememberScrollState())){
+            results.take(20).forEach{entry->
+                TextButton({query="";onCategory(entry.category)}){Text(entry.title+" · "+entry.category)}
+            }
+        }
+    }
+}

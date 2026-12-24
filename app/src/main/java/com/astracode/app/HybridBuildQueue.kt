@@ -96,7 +96,10 @@ internal fun decodeHybridQueue(raw:String):List<HybridBuildTask>{
 internal fun recoverHybridQueue(tasks:List<HybridBuildTask>)=tasks.map{if(it.phase==HybridBuildPhase.RUNNING)it.copy(phase=HybridBuildPhase.INTERRUPTED,result="Interrupted; remote work may have continued. Review before any new dispatch.") else it}
 internal suspend fun DevelopmentRun.hybridQueue():List<HybridBuildTask> = withContext(Dispatchers.IO){recoverHybridQueue(decodeHybridQueue(records.read(hybridSlot)["queue"].orEmpty()))}
 internal suspend fun DevelopmentRun.saveHybridQueue(tasks:List<HybridBuildTask>)=withContext(Dispatchers.IO){records.save(hybridSlot,mapOf("queue" to encodeHybridQueue(tasks)))}
-internal suspend fun DevelopmentRun.hybridSourceId():String=withContext(Dispatchers.IO){sourceFingerprint(projectSources(storage).filterKeys{it !in setOf("astra-build-receipt.json","astra-build-provenance.dsse.json")})}
+internal suspend fun DevelopmentRun.hybridSourceId():String{
+    val root=projectRoot()
+    return withContext(Dispatchers.IO){workerSnapshotManifest(root).fingerprint}
+}
 internal suspend fun DevelopmentRun.executeHybridQueueTask(tasks:List<HybridBuildTask>,id:String,update:(List<HybridBuildTask>)->Unit):List<HybridBuildTask>{
     require(ChatTool.TERMINAL in enabled() && ChatTool.READ in enabled())
     projectRoot()

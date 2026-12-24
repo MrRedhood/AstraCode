@@ -51,6 +51,7 @@ fun Brand(modifier: Modifier = Modifier) {
 /** Draw the horizon at the screen's own resolution, independent of status bars. */
 @Composable
 fun Sky(modifier: Modifier = Modifier, planet: Boolean = false) {
+    if(com.astracode.app.LocalAstraExperience.current.focus)return
     Canvas(modifier) {
         val w = size.width
         val h = size.height
@@ -95,7 +96,7 @@ fun Modifier.glass(active: Boolean = false, tint: Color = Iris, radius: Int = 14
 @Composable
 fun StudioTitle(title: String, icon: ImageVector, subtitle: String? = null, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(38.dp).glass(radius = 11), contentAlignment = Alignment.Center) { Icon(icon,null,tint = Lilac) }
+        Box(Modifier.size(38.dp).glass(radius = 11), contentAlignment = Alignment.Center) { Icon(icon,null,tint = MaterialTheme.colorScheme.secondary) }
         Column {
             Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall,

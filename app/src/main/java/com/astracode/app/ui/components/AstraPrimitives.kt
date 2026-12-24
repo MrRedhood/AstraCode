@@ -76,6 +76,9 @@ fun AText(
 /** Tailwind `animate-pulse`: opacity 1 -> 0.5 -> 1. Alpha is read in the graphics layer, so no per-frame recomposition. */
 @Composable
 fun PulseDot(color: Color, size: Dp, modifier: Modifier = Modifier) {
+    if(!com.astracode.app.LocalAstraMotionAllowed.current){
+        Box(modifier.size(size).background(color,CircleShape));return
+    }
     val transition = rememberInfiniteTransition(label = "pulse")
     val alpha = transition.animateFloat(
         initialValue = 1f,
@@ -126,6 +129,7 @@ fun Modifier.panel(shape: Shape, bg: Color, border: Color? = null, borderWidth: 
 /** Tailwind `active:scale-95`. State is read in the graphics layer. */
 @Composable
 fun Modifier.pressScale(source: InteractionSource, pressedScale: Float = 0.95f): Modifier {
+    if(!com.astracode.app.LocalAstraMotionAllowed.current)return this
     val pressed by source.collectIsPressedAsState()
     val scale = animateFloatAsState(if (pressed) pressedScale else 1f, tween(90), label = "pressScale")
     return this.graphicsLayer {

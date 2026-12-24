@@ -135,7 +135,7 @@ internal fun MissionAssignmentGraphPanel(
                             accentColor = workspaceUi.mascotAccent.color,announce = false,accessory = workspaceUi.mascotAccessory)
                         Column {
                             Text("#${handoff.source.ordinal + 1} ${handoff.source.role} → #${handoff.target.ordinal + 1} ${handoff.target.role}",style = MaterialTheme.typography.labelMedium)
-                            if (ValueAnimator.areAnimatorsEnabled()) AnimatedContent(handoff.stage,label = "Mission prerequisite handoff") {
+                            if (ValueAnimator.areAnimatorsEnabled()&&LocalAstraMotionAllowed.current) AnimatedContent(handoff.stage,label = "Mission prerequisite handoff") {
                                 Text(it.label,style = MaterialTheme.typography.bodySmall)
                             } else Text(handoff.stage.label,style = MaterialTheme.typography.bodySmall)
                         }

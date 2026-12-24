@@ -1,0 +1,158 @@
+package com.astracode.app
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.pow
+
+internal enum class ExperienceProfile(val label:String){CODING("Coding"),DEBUGGING("Debugging"),PERFORMANCE("Performance"),BATTERY("Battery saving")}
+internal enum class ExperienceMotion(val label:String){ADAPTIVE("Adaptive"),REDUCED("Reduced"),NONE("Minimal motion")}
+internal enum class ExperienceFont(val label:String){SYSTEM("System"),SERIF("Serif"),MONOSPACE("Monospace")}
+internal enum class ExperienceShape(val label:String,val radius:Int){SHARP("Sharp",3),STANDARD("Standard",14),ROUND("Round",24)}
+internal enum class ExperienceModule(val label:String,val description:String){
+    VISUAL("Visual design","Visual studio and user-initiated AstraCanvas tasks"),
+    AGENTS("Agent studio","Dedicated agent studio and categorized agent tasks"),
+    EXTENSIONS("Extensions","Extension shelf and categorized integration tasks"),
+    DEVICES("Device lab","Workbench device tools; manual core build remains available"),
+    SERVICES("Services & deployment","Workbench deployment/service panel and categorized deployment tasks"),
+    QUALITY("Quality & maintenance panels","Hide optional panels; does not switch off security checks"),
+    SNAPSHOTS("Snapshot panel","Hide optional history panel; source recovery stays available"),
+    OPERATING("Activity overview panel","Hide optional Operating dashboard; actual audit records retained")
+}
+internal data class AstraExperiencePrefs(
+    val profile:ExperienceProfile=ExperienceProfile.CODING,val focus:Boolean=false,
+    val motion:ExperienceMotion=ExperienceMotion.ADAPTIVE,
+    val customColors:Boolean=false,val accent:String="#D1ABFF",val surface:String="#080812",
+    val foreground:String="#F5F2FF",val icon:String="#C3BDD9",
+    val font:ExperienceFont=ExperienceFont.SYSTEM,val uiScale:Int=100,val shape:ExperienceShape=ExperienceShape.STANDARD,
+    val disabled:Set<ExperienceModule> = emptySet()
+){
+    init {
+        require(uiScale in 90..120)
+        require(listOf(accent,surface,foreground,icon).all{it.matches(Regex("#[0-9A-F]{6}"))})
+        require(!customColors||experienceContrastValid(accent,surface,foreground,icon)){"Core text, icon and accent contrast must be at least 4.5:1."}
+    }
+    fun encode():String=JSONObject().put("version",1).put("profile",profile.name).put("focus",focus).put("motion",motion.name)
+        .put("customColors",customColors).put("accent",accent).put("surface",surface).put("foreground",foreground)
+        .put("icon",icon).put("font",font.name).put("uiScale",uiScale).put("shape",shape.name)
+        .put("disabled",JSONArray(disabled.map{it.name}.sorted())).toString()
+    companion object{
+        fun decode(raw:String):AstraExperiencePrefs{
+            require(raw.length in 1..8192&&ContractJson(raw,8192).parse() is Map<*,*>)
+            val o=JSONObject(raw)
+            require(o.keys().asSequence().toSet()==setOf("version","profile","focus","motion","customColors","accent","surface","foreground","icon","font","uiScale","shape","disabled"))
+            require(o.get("version")==1)
+            val modules=o.getJSONArray("disabled")
+            require(modules.length()<=ExperienceModule.entries.size)
+            val values=(0 until modules.length()).map{ExperienceModule.valueOf(modules.getString(it))}
+            require(values.distinct()==values)
+            return AstraExperiencePrefs(ExperienceProfile.valueOf(o.getString("profile")),o.get("focus") as Boolean,
+                ExperienceMotion.valueOf(o.getString("motion")),o.get("customColors") as Boolean,
+                o.getString("accent"),o.getString("surface"),o.getString("foreground"),o.getString("icon"),
+                ExperienceFont.valueOf(o.getString("font")),o.get("uiScale") as Int,ExperienceShape.valueOf(o.getString("shape")),values.toSet())
+        }
+    }
+}
+private fun channels(hex:String):List<Int>{
+    require(hex.matches(Regex("#[0-9A-F]{6}")))
+    return listOf(1,3,5).map{hex.substring(it,it+2).toInt(16)}
+}
+internal fun experienceLuminance(hex:String):Double{
+    val values=channels(hex).map{channel->val x=channel/255.0;if(x<=0.04045)x/12.92 else ((x+0.055)/1.055).pow(2.4)}
+    return 0.2126*values[0]+0.7152*values[1]+0.0722*values[2]
+}
+internal fun experienceContrast(a:String,b:String):Double{
+    val x=experienceLuminance(a);val y=experienceLuminance(b)
+    return (maxOf(x,y)+0.05)/(minOf(x,y)+0.05)
+}
+internal fun experienceMix(a:String,b:String,fraction:Double):String{
+    require(fraction in 0.0..1.0)
+    return "#"+channels(a).zip(channels(b)).joinToString(""){(x,y)->
+        (x*(1-fraction)+y*fraction).toInt().coerceIn(0,255).toString(16).padStart(2,'0').uppercase()
+    }
+}
+internal fun experienceContrastValid(accent:String,surface:String,text:String,icon:String):Boolean = runCatching{
+    val raised=experienceMix(surface,text,0.06)
+    listOf(accent,text,icon).all{experienceContrast(it,surface)>=4.5&&experienceContrast(it,raised)>=4.5}
+}.getOrDefault(false)
+internal object AstraExperienceStore{
+    const val PREFS="astra-experience-v1"
+    const val KEY="settings"
+    fun prefs(context:Context):SharedPreferences=context.applicationContext.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
+    fun read(context:Context)=runCatching{prefs(context).getString(KEY,null)?.let{AstraExperiencePrefs.decode(it)}}.getOrNull()?:AstraExperiencePrefs()
+    fun save(context:Context,value:AstraExperiencePrefs){
+        check(prefs(context).edit().putString(KEY,value.encode()).commit()){"Experience settings could not be saved."}
+    }
+}
+internal val LocalAstraExperience=staticCompositionLocalOf{AstraExperiencePrefs()}
+internal val LocalAstraMotionAllowed=staticCompositionLocalOf{true}
+@Composable internal fun rememberAstraExperience():AstraExperiencePrefs{
+    val context=LocalContext.current.applicationContext
+    val prefs=remember(context){AstraExperienceStore.prefs(context)}
+    var value by remember(prefs){mutableStateOf(AstraExperienceStore.read(context))}
+    DisposableEffect(prefs){
+        val listener=SharedPreferences.OnSharedPreferenceChangeListener{_,key->if(key==AstraExperienceStore.KEY)value=AstraExperienceStore.read(context)}
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        value=AstraExperienceStore.read(context)
+        onDispose{prefs.unregisterOnSharedPreferenceChangeListener(listener)}
+    }
+    return value
+}
+internal fun experienceProfileLow(profile:ExperienceProfile)=profile in setOf(ExperienceProfile.PERFORMANCE,ExperienceProfile.BATTERY)
+internal fun experienceDecorativeMotionAllowed(settings:AstraExperiencePrefs,sample:PocketResourceSample?,systemMotion:Boolean):Boolean{
+    if(!systemMotion||settings.focus||settings.motion!=ExperienceMotion.ADAPTIVE||experienceProfileLow(settings.profile))return false
+    sample?:return false
+    return !sample.lowMemory&&sample.availableMiB>=512&&!sample.saver&&
+        (sample.charging||sample.battery?.let{it>=25}!=false)&&(sample.thermal?.let{it<2}!=false)
+}
+@Composable internal fun rememberAstraMotionAllowed(settings:AstraExperiencePrefs):Boolean{
+    val context=LocalContext.current.applicationContext
+    var sample by remember{mutableStateOf<PocketResourceSample?>(null)}
+    var systemMotion by remember{mutableStateOf(ValueAnimator.areAnimatorsEnabled())}
+    LaunchedEffect(context,settings.motion,settings.focus,settings.profile){
+        if(settings.motion==ExperienceMotion.ADAPTIVE&&!settings.focus&&!experienceProfileLow(settings.profile)){
+            while(true){
+                systemMotion=ValueAnimator.areAnimatorsEnabled()
+                sample=withContext(Dispatchers.IO){runCatching{pocketResourceSample(context)}.getOrNull()}
+                delay(10000)
+            }
+        }else sample=null
+    }
+    return experienceDecorativeMotionAllowed(settings,sample,systemMotion)
+}
+internal fun effectiveExperienceOptions(base:AstraWorkspaceOptions,settings:AstraExperiencePrefs,manualLow:Boolean):AstraWorkspaceOptions{
+    val low=manualLow||experienceProfileLow(settings.profile)
+    val reduced=pocketEffectiveUiOptions(base,low)
+    return reduced.copy(localSyntaxChecks=reduced.localSyntaxChecks||settings.profile==ExperienceProfile.DEBUGGING,
+        terminalQuickKeys=reduced.terminalQuickKeys||settings.profile==ExperienceProfile.DEBUGGING,
+        miniEditorMascot=reduced.miniEditorMascot&&!settings.focus,idleGestures=reduced.idleGestures&&!settings.focus)
+}
+internal fun experienceStudioAllowed(page:StudioPage,settings:AstraExperiencePrefs)=when(page){
+    StudioPage.VISUAL->ExperienceModule.VISUAL !in settings.disabled
+    StudioPage.AGENTS->ExperienceModule.AGENTS !in settings.disabled
+    StudioPage.EXTENSIONS->ExperienceModule.EXTENSIONS !in settings.disabled
+    else->true
+}
+internal fun experienceWorkbenchAllowed(page:String,settings:AstraExperiencePrefs):Boolean{
+    val module=when(page){
+        "Agents"->ExperienceModule.AGENTS;"Devices"->ExperienceModule.DEVICES;"Services"->ExperienceModule.SERVICES
+        "Quality","Maintenance"->ExperienceModule.QUALITY;"Snapshots"->ExperienceModule.SNAPSHOTS;"Operating"->ExperienceModule.OPERATING
+        else->null
+    }
+    return module==null||module !in settings.disabled
+}
+internal fun experienceSystemAllowed(system:AstraSystem,settings:AstraExperiencePrefs)=when(system){
+    AstraSystem.CANVAS->ExperienceModule.VISUAL !in settings.disabled
+    AstraSystem.SWARM->ExperienceModule.AGENTS !in settings.disabled
+    AstraSystem.BRIDGE->ExperienceModule.EXTENSIONS !in settings.disabled
+    AstraSystem.LAB->ExperienceModule.DEVICES !in settings.disabled
+    AstraSystem.DEPLOY->ExperienceModule.SERVICES !in settings.disabled
+    else->true
+}

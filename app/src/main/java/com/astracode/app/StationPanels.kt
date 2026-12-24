@@ -118,6 +118,7 @@ internal fun StudioSettings(
     route: ChatRoute, workspace: String, open: (Destination) -> Unit, manage: () -> Unit,
     recover: () -> Unit, close: () -> Unit,
     workspaceSettings: AstraWorkspaceSettings? = null, openDesigner: () -> Unit = {},
+    designStore:AstraDesignStore?=null, initialCategory:String?=null,
 ) {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty() }
@@ -126,14 +127,22 @@ internal fun StudioSettings(
     val pages = listOf("General" to Icons.Outlined.Settings, "AI & Models" to Icons.Outlined.Layers,
         "Agents" to Icons.Outlined.Hub, "Plugins" to Icons.Outlined.Extension, "Build & Run" to Icons.Outlined.PlayArrow,
         "Workspace" to Icons.Outlined.Folder, "Appearance" to Icons.Outlined.Palette, "Account" to Icons.Outlined.Person) +
-        if (workspaceSettings != null) listOf("Workspace controls" to Icons.Outlined.Settings) else emptyList()
-    var selected by remember { mutableIntStateOf(0) }
+        (if (workspaceSettings != null) listOf("Workspace controls" to Icons.Outlined.Settings) else emptyList())+
+        listOf("Experience" to Icons.Outlined.Settings)
+    val motion=LocalAstraMotionAllowed.current
+    var selected by remember(initialCategory) { mutableIntStateOf(pages.indexOfFirst{it.first==initialCategory}.coerceAtLeast(0)) }
+    LaunchedEffect(initialCategory){if(initialCategory!=null)state.scrollToItem(selected)}
     StudioWindow("Settings","Customize AstraCode to your workflow",Icons.Outlined.Settings,close) {
-        Row(Modifier.fillMaxSize().padding(bottom = 10.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxSize()){
+        ExperienceSettingsSearch(pages.map{it.first}.toSet()){category->
+            val index=pages.indexOfFirst{it.first==category}
+            if(index>=0){selected=index;scope.launch{if(motion)state.animateScrollToItem(index)else state.scrollToItem(index)}}
+        }
+        Row(Modifier.weight(1f).fillMaxWidth().padding(bottom = 10.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.fillMaxWidth(.29f).fillMaxHeight().glass(radius = 11).verticalScroll(rememberScrollState()).padding(4.dp)) {
                 pages.forEachIndexed { index,(title,icon) ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).then(if (selected == index) Modifier.glass(true,radius = 9) else Modifier)
-                        .clickable { selected = index; scope.launch { state.animateScrollToItem(index) } }.padding(5.dp),
+                        .clickable { selected = index; scope.launch { if(motion)state.animateScrollToItem(index)else state.scrollToItem(index) } }.padding(5.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Icon(icon,null,Modifier.size(16.dp))
                         Text(title,Modifier.padding(start = 6.dp),fontSize = 11.sp,lineHeight = 14.sp)
@@ -175,11 +184,13 @@ internal fun StudioSettings(
                             }
                             6 -> AppearanceSettings()
                             7 -> ActionRow("CLI accounts","Antigravity and more",{ open(Destination.AGENTS) })
-                            8 -> workspaceSettings?.let { AstraWorkspaceOptionsPanel(it, openDesigner) }
+                            8 -> if(workspaceSettings!=null) AstraWorkspaceOptionsPanel(workspaceSettings,openDesigner) else AstraExperienceSettingsPanel(null,null)
+                            9 -> AstraExperienceSettingsPanel(workspaceSettings,designStore)
                         }
                     }
                 }
             }
+        }
         }
     }
 }

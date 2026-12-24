@@ -42,6 +42,7 @@ internal fun EditorFrame(
     editSecondary: ((String, String) -> Boolean)? = null,
     saveSecondary: ((String) -> Unit)? = null,
     secondaryReadOnly: Boolean = false,
+    suppressMinimap: Boolean = false,
     explorer: @Composable () -> Unit, editor: @Composable () -> Unit,
 ) {
     val layoutContext=androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -66,7 +67,7 @@ internal fun EditorFrame(
         val referenceWidth = (maxWidth * .30f).coerceIn(240.dp, 410.dp)
         val referenceOptions = if (canSplit) splitEditorTabs(comparisonTabs, path) else emptyList()
         val reference = referenceOptions.firstOrNull { it.path == referencePath }
-        val showMinimap = reference == null && (wide || (compactMinimap && maxWidth >= 320.dp))
+        val showMinimap = !suppressMinimap && reference == null && (wide || (compactMinimap && maxWidth >= 320.dp))
         val dockHeight = (maxHeight * (layout.dockPercent/100f)).coerceIn(132.dp,360.dp)
         val treeWidth = (maxWidth * (layout.treePercent/100f)).coerceIn(140.dp,360.dp)
         Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 3.dp),

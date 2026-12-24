@@ -275,11 +275,13 @@ internal fun VirtualizedCodeEditor(
         if(appearance.syntax)findSyntaxHighlightSpans(source, path, syntaxLines, lineIndex.lineStartsForSyntax()) else emptyList()
     }
     var hasInitializedCaretLine by remember(path) { mutableStateOf(false) }
+    val allowDecorativeMotion=LocalAstraMotionAllowed.current
 
     LaunchedEffect(activeLine, lineIndex.lineCount) {
         val visible = listState.layoutInfo.visibleItemsInfo
         if (visible.none { it.index == activeLine }) {
-            listState.animateScrollToItem(activeLine.coerceIn(0, lineIndex.lineCount - 1))
+            if(allowDecorativeMotion)listState.animateScrollToItem(activeLine.coerceIn(0,lineIndex.lineCount-1))
+            else listState.scrollToItem(activeLine.coerceIn(0,lineIndex.lineCount-1))
         }
         if (!hasInitializedCaretLine) {
             hasInitializedCaretLine = true

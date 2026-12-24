@@ -1191,7 +1191,19 @@ private fun FileManagementScreen(
     }
     val designStore = remember(aiPreferences, activeWorkspaceId) { AstraDesignStore(aiPreferences, activeWorkspaceId) }
     val workspaceSettings = remember(aiPreferences, activeWorkspaceId) { AstraWorkspaceSettings(aiPreferences, activeWorkspaceId) }
-    val uiOptions = workspaceSettings.options
+    var pocketLowMemory by remember(aiPreferences,activeWorkspaceId) { mutableStateOf(pocketLowMemoryEnabled(aiPreferences,activeWorkspaceId)) }
+    DisposableEffect(aiPreferences,activeWorkspaceId) {
+        val listener=android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if(key==pocketLowMemoryPreference(activeWorkspaceId))pocketLowMemory=pocketLowMemoryEnabled(aiPreferences,activeWorkspaceId)
+        }
+        aiPreferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { aiPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val experienceSettings=rememberAstraExperience()
+    val effectiveLowMemory=pocketLowMemory||experienceProfileLow(experienceSettings.profile)
+    val allowDecorativeMotion=LocalAstraMotionAllowed.current
+    val uiOptions = effectiveExperienceOptions(workspaceSettings.options,experienceSettings,pocketLowMemory)
+    val pocketNewBufferLimit = pocketNewEditorLimit(MAX_OPEN_EDITOR_BUFFER_BYTES,effectiveLowMemory)
     var showUiDesigner by remember(activeWorkspaceId) { mutableStateOf(false) }
     val terminalWorkspaceRoot = remember(storage, context, activeWorkspaceId) {
         val existingRoot = (storage as? FileManagementSystem)?.rootDirectory?.toFile()
@@ -3689,7 +3701,7 @@ private fun FileManagementScreen(
             val oldest = editorTabs.firstOrNull{it.path !in smartTabMetadata.pinned}
             if(oldest==null){notify("All tabs are pinned. Unpin or close one before opening another.");return}
             val remainingBufferBytes = editorTabs.filterNot{it.path==oldest.path}.sumOf(::editorTabBufferBytes)
-            if (remainingBufferBytes + sizeBytes * 2L > MAX_OPEN_EDITOR_BUFFER_BYTES) {
+            if (remainingBufferBytes + sizeBytes * 2L > pocketNewBufferLimit) {
                 notify("The editor memory limit would still be exceeded after closing the oldest tab.")
                 return
             }
@@ -3705,7 +3717,7 @@ private fun FileManagementScreen(
         }
 
         val currentBufferBytes = editorTabs.sumOf(::editorTabBufferBytes)
-        if (currentBufferBytes + sizeBytes * 2L > MAX_OPEN_EDITOR_BUFFER_BYTES) {
+        if (currentBufferBytes + sizeBytes * 2L > pocketNewBufferLimit) {
             notify("The open-file memory limit is reached. Save and close another tab before opening this file.")
             return
         }
@@ -4072,7 +4084,7 @@ private fun FileManagementScreen(
                 .sumOf(::editorTabBufferBytes)
             if (
                 otherBufferBytes + snapshot.text.toByteArray(Charsets.UTF_8).size.toLong() * 2L >
-                MAX_OPEN_EDITOR_BUFFER_BYTES
+                pocketNewBufferLimit
             ) {
                 throw java.io.IOException("Opening this file would exceed the editor memory limit. Close another tab first.")
             }
@@ -4659,6 +4671,7 @@ private fun FileManagementScreen(
                             jump = { goToLineRequest = SourceJump(panelPath, it, documentId = panelDocumentId) },
                             sourceTools = { studioPage = StudioPage.SOURCE },
                             compactMinimap = uiOptions.compactMinimap,
+                            suppressMinimap = effectiveLowMemory || experienceSettings.focus,
                             localSyntaxChecks = uiOptions.localSyntaxChecks,
                             comparisonTabs = editorTabs,
                             comparisonWorkspace = activeWorkspaceId,
@@ -5210,7 +5223,7 @@ private fun FileManagementScreen(
             openedFile != null -> activeEditorTab?.isLoading != true
             else -> false
         }
-        if (!hasModalUi && !hasEditorRail && !dockedMiniMascot && LocalAppearance.current.assistant) {
+        if (!experienceSettings.focus && !hasModalUi && !hasEditorRail && !dockedMiniMascot && LocalAppearance.current.assistant) {
             FloatingAiAssistantButton(
                 homeMark = if (home) markBounds else null,
                 preferences = aiPreferences,
@@ -5238,13 +5251,13 @@ private fun FileManagementScreen(
         AnimatedVisibility(
             visible = showAiChat,
             modifier = Modifier.fillMaxSize().zIndex(10f),
-            enter = fadeIn(animationSpec = tween(170)) +
+            enter = if(!allowDecorativeMotion) androidx.compose.animation.EnterTransition.None else fadeIn(animationSpec = tween(170)) +
                 scaleIn(
                     initialScale = 0.06f,
                     transformOrigin = aiChatTransformOrigin,
                     animationSpec = tween(340, easing = FastOutSlowInEasing),
                 ),
-            exit = fadeOut(animationSpec = tween(130)) +
+            exit = if(!allowDecorativeMotion) androidx.compose.animation.ExitTransition.None else fadeOut(animationSpec = tween(130)) +
                 scaleOut(
                     targetScale = 0.06f,
                     transformOrigin = aiChatTransformOrigin,
@@ -5303,7 +5316,7 @@ private fun FileManagementScreen(
                 autoSave, { autoSave = it; aiPreferences.edit().putBoolean("editor_auto_save", it).apply() },
                 homeRoute, workspaceDisplayName, ::navigate, { homeOverlay = null; showWorkspaceManager = true },
                 { homeOverlay = null; recoveryOnly = true; showWorkspaceSafety = true }, { homeOverlay = null },
-                workspaceSettings = workspaceSettings, openDesigner = { showUiDesigner = true })
+                workspaceSettings = workspaceSettings, openDesigner = { showUiDesigner = true }, designStore = designStore)
             Destination.MODELS -> ChatModels(homeRoute, aiPreferences, workspaceAiAssistant, false,
                 { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null; if (chosen.web != null) showAiChat = true }, { homeOverlay = null })
             Destination.SKILLS -> ProjectSkillPicker(shelf) { homeOverlay = null }
@@ -8931,6 +8944,14 @@ private fun EditorPanel(
         if (LocalAppearance.current.tools && !showFindReplace) AdvancedEditorToolbar(
             path,editorFieldValue,advancedEditor,readOnly,!useVirtualizedEditor,::commitEditorValue,
             onSave,{showFindReplace=true},sourceTools,onLspAction,onLspPeek,gitBlameProvider!=null,::requestInlineBlame,{showOfflinePreview=!showOfflinePreview},editorNoteRecords,{onWordWrapChanged(!wordWrapEnabled)},
+            editorAppearance,{redo->
+                onHistoryAction(redo)?.let{restored->
+                    advancedEditor.resetSelections()
+                    val caret=editorFieldValue.selection.end.coerceIn(0,restored.length)
+                    editorFieldValue=TextFieldValue(restored,TextRange(caret))
+                    editorToolMessage=if(redo)"Redid edit." else "Undid edit."
+                }
+            },
             {runCatching{editorFocusRequester.requestFocus()}},{editorToolMessage=it},
         )
         inlineBlame?.takeIf{it.first==editorFieldValue.text&&it.second.line==editorFieldValue.text.take(editorFieldValue.selection.end).count{c->c=='\n'}+1}?.let{(_,blame)->
@@ -9269,7 +9290,7 @@ private fun EditorPanel(
     
         }
 
-            if (LocalAppearance.current.tools) FloatingEditorTools(
+            if (!experienceSettings.focus && LocalAppearance.current.tools) FloatingEditorTools(
                 editorKey = path,
                 modifier = Modifier.fillMaxSize(),
                 wordWrapEnabled = wordWrapEnabled,

@@ -47,7 +47,7 @@ internal fun ChatBar(
         Column(Modifier.weight(1f)) {
             Row(Modifier.testTag("chat-active-model").clickable(enabled = enabled, onClick = models)
                 .padding(vertical = 2.dp),verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.animation.AnimatedContent(model,Modifier.weight(1f,false),label="Selected model") { name ->
+                AstraMotionContent(model,Modifier.weight(1f,false),label="Selected model") { name ->
                     Text(name,fontSize = 16.sp, lineHeight = 20.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

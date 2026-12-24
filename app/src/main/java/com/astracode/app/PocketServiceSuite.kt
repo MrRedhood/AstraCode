@@ -334,6 +334,15 @@ internal class PocketServiceSuite(private val config:PocketServiceConfig,private
                     }catch(_:Exception){if(!upgraded&&!closed.get())runCatching{pocketWriteReply(out,pocketText(400,"Invalid bounded local request."))}}
                 }}catch(_:IOException){}finally{clients-=socket}
     }
+    /** Exact owned loopback listener only. No arbitrary host, redirect, credential or external-network lease. */
+    internal fun localRequest(kind:PocketServiceKind,method:String,path:String,body:ByteArray,contentType:String):PocketReply{
+        require(active&&kind!=PocketServiceKind.WEBSOCKET&&kind in listeners)
+        require(method in setOf("GET","HEAD","POST","PUT","DELETE")&&body.size<=65536&&(body.isEmpty()||method in setOf("POST","PUT")))
+        require(contentType in setOf("application/json","text/plain","application/octet-stream"))
+        val exact=pocketPath(path)
+        val port=listeners.getValue(kind).localPort
+        return pocketProxy(port,"/session/"+token+exact,PocketRequest(method,exact,mapOf("content-type" to contentType),body))
+    }
     val active:Boolean get()=!closed.get()&&listeners.values.all{!it.isClosed}
     // Concurrent close callers wait for the same synchronous listener/socket closure.
     // Do not join workers here: callers include Compose and the expiry executor itself.

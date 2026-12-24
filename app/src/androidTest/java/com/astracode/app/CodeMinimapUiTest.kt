@@ -2,6 +2,7 @@ package com.astracode.app
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
@@ -38,4 +39,23 @@ class CodeMinimapUiTest {
         map.performSemanticsAction(SemanticsActions.SetProgress) { jump -> jump(5f) }
         composeRule.runOnIdle { assertEquals(5,selected) }
     }
+
+    @Test fun lowMemorySuppressesOptionalEditorMinimapWithoutChangingDraft(){
+        val low=androidx.compose.runtime.mutableStateOf(false)
+        composeRule.setContent{
+            AstraCodeTheme{
+                Box(Modifier.requiredWidth(400.dp).height(480.dp)){
+                    EditorFrame("Demo.kt","fun demo() = 1",0,false,"","",emptyList(),
+                        openIssue={},go={},jump={},sourceTools={},compactMinimap=true,suppressMinimap=low.value,
+                        explorer={}){androidx.compose.material3.Text("editor draft fixture")}
+                }
+            }
+        }
+        composeRule.onNodeWithTag("editor-map").assertExists()
+        composeRule.runOnIdle{low.value=true}
+        composeRule.onNodeWithTag("editor-map").assertDoesNotExist()
+        composeRule.runOnIdle{low.value=false}
+        composeRule.onNodeWithTag("editor-map").assertExists()
+    }
+
 }

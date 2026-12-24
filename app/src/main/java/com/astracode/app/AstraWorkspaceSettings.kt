@@ -33,7 +33,7 @@ internal data class AstraWorkspaceOptions(
     val terminalMascot:Boolean=true,
 )
 
-internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, workspace: String) {
+internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, private val workspace: String) {
     private val key = "astra-workspace-ui:$workspace:"
     private val accentKey = "chat-robot-accent-$workspace"
     var options by mutableStateOf(AstraWorkspaceOptions(
@@ -56,6 +56,9 @@ internal class AstraWorkspaceSettings(private val prefs: SharedPreferences, work
         idleSequence = idlePoseSequenceDecode(prefs.getString(key + "idle-sequence",null)),
     ))
         private set
+
+    fun pocketLowMode()=pocketLowMemoryEnabled(prefs,workspace)
+    fun savePocketLowMode(value:Boolean){prefs.edit().putBoolean(pocketLowMemoryPreference(workspace),value).apply()}
 
     fun save(value: AstraWorkspaceOptions) {
         require(value.tabSpaces in listOf(0,2,4,8) && value.terminalFont in 10..24 &&
@@ -82,8 +85,6 @@ internal fun AstraWorkspaceOptionsPanel(settings: AstraWorkspaceSettings, openDe
     val options = settings.options
     fun save(value: AstraWorkspaceOptions) = settings.save(value)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        AstraOfflineSettingsPanel()
-        HorizontalDivider()
         Text("Editor", style = MaterialTheme.typography.titleSmall)
         Text("Editor toolbar Tab inserts", style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

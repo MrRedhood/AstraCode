@@ -20,6 +20,7 @@ internal data class LocalEditorAppearance(
     val selection:String="Theme",
     val symbols:List<String> = DEFAULT_SYMBOLS,
     val semantic:Boolean=false,val rainbow:Boolean=false,val sticky:Boolean=false,val lenses:Boolean=false,val inlays:Boolean=false,
+    val gestures:List<String> = List(4){"Cursor"},
 ) {
     init{
         require(ligatures in setOf("System","On","Off") && lineHeight in 0..45 &&
@@ -27,6 +28,7 @@ internal data class LocalEditorAppearance(
         require(cursor in setOf("Line","Block")&&cursorTint in setOf("Theme","Cyan","Amber"))
         require(whitespace in setOf("Off","Indent guides","All whitespace"))
         require(numbers in setOf("Auto","On","Off")&&palette in setOf("Default","Soft","Bright")&&selection in setOf("Theme","Cyan","Amber"))
+        require(gestures.size==4&&gestures.all{it in GESTURE_ACTIONS}){"Invalid gesture action"}
         require(symbols.size in 1..24 && symbols.distinct().size==symbols.size &&
             symbols.all{it.isNotBlank()&&it.length<=12&&it.none{c->c.isISOControl()||c in '\u202a'..'\u202e'||c in '\u2066'..'\u2069'}})
     }
@@ -35,6 +37,10 @@ internal data class LocalEditorAppearance(
         lineHeight=if(lineHeight==0)base.lineHeight else lineHeight.sp,
         letterSpacing=if(letterSpacing==0)base.letterSpacing else (letterSpacing/10f).sp,
     )
+    fun gestureFor(dx:Float,dy:Float):String{
+        val index=if(kotlin.math.abs(dx)>=kotlin.math.abs(dy)){if(dx<0)0 else 1}else{if(dy<0)2 else 3}
+        return gestures[index]
+    }
     fun showNumbers(wide:Boolean)=when(numbers){"On"->true;"Off"->false;else->wide}
     fun tint(fallback:Color,choice:String=cursorTint)=when(choice){"Cyan"->Color(0xFF55D8DC);"Amber"->Color(0xFFFFC45D);else->fallback}
     fun syntaxStyle(style:SpanStyle):SpanStyle{
@@ -68,6 +74,7 @@ internal data class LocalEditorAppearance(
         return out.toString()
     }
     companion object{
+        val GESTURE_ACTIONS=listOf("Cursor","Undo","Redo","Indent","Find","Definition","References","Source tools","None")
         val DEFAULT_SYMBOLS=listOf("Tab","{","}","(",")","[","]",";","=","/","|","\\","\"",":","<",">")
     }
 }
@@ -81,7 +88,8 @@ internal object EditorAppearancePrefs{
             p.getString("numbers","Auto")!!,p.getBoolean("syntax",true),p.getString("palette","Default")!!,
             p.getString("selection","Theme")!!,
             p.getString("symbols",null)?.split('\n')?:LocalEditorAppearance.DEFAULT_SYMBOLS,
-            p.getBoolean("semantic",false),p.getBoolean("rainbow",false),p.getBoolean("sticky",false),p.getBoolean("lenses",false),p.getBoolean("inlays",false)
+            p.getBoolean("semantic",false),p.getBoolean("rainbow",false),p.getBoolean("sticky",false),p.getBoolean("lenses",false),p.getBoolean("inlays",false),
+            p.getString("gestures",null)?.split('|')?:List(4){"Cursor"}
         )}.getOrElse{LocalEditorAppearance()}
     }
     fun save(context:Context,value:LocalEditorAppearance){
@@ -91,6 +99,6 @@ internal object EditorAppearancePrefs{
             .putString("numbers",value.numbers).putBoolean("syntax",value.syntax).putString("palette",value.palette)
             .putString("selection",value.selection).putString("symbols",value.symbols.joinToString("\n"))
             .putBoolean("semantic",value.semantic).putBoolean("rainbow",value.rainbow).putBoolean("sticky",value.sticky)
-            .putBoolean("lenses",value.lenses).putBoolean("inlays",value.inlays).commit()){"Could not save editor appearance"}
+            .putBoolean("lenses",value.lenses).putBoolean("inlays",value.inlays).putString("gestures",value.gestures.joinToString("|")).commit()){"Could not save editor appearance"}
     }
 }

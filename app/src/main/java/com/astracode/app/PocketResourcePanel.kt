@@ -12,7 +12,8 @@ internal fun Bench.pocketResourcePanel(){
     var sample by remember{mutableStateOf<PocketResourceSample?>(null)}
     var cpu by remember{mutableStateOf<Double?>(null)}
     var failure by remember{mutableStateOf(false)}
-    val low=cfg["pocket-low-memory"]=="on"
+    var low by remember(run.workspace){mutableStateOf(pocketLowMemoryEnabled(run.prefs,run.workspace))}
+    val profileLow=experienceProfileLow(rememberAstraExperience().profile)
     OutlinedButton({opened=!opened}){Text(if(opened)"Hide device resource dashboard" else "Device resource dashboard")}
     if(!opened)return
     LaunchedEffect(run,opened){
@@ -24,7 +25,7 @@ internal fun Bench.pocketResourcePanel(){
     }
     if(failure)Note("Resource sample unavailable; prior readings are not current.")
     sample?.let{s->
-        val allocation=pocketBuildAllocation(s,low)
+        val allocation=pocketBuildAllocation(s,low||profileLow)
         Note("RAM available "+s.availableMiB+" / "+s.totalMiB+" MiB · CPU cores "+s.cores+
             "\nApp PSS "+s.appPssKiB/1024+" MiB · app process CPU "+(cpu?.let{String.format(java.util.Locale.ROOT,"%.1f%% of core capacity",it)}?:"sampling")+
             "\nApp storage available "+s.storageFreeMiB+" / "+s.storageTotalMiB+" MiB · Battery "+(s.battery?.let{"$it%"}?:"unknown")+
@@ -34,9 +35,12 @@ internal fun Bench.pocketResourcePanel(){
             (allocation.blocked?.let{"\nBuild blocked: $it"}?:""))
     }
     Note("CPU and PSS refer to the app process, not total system or child process CPU. OS memory allocation remains Android's responsibility. No network or model call.")
-    task(if(low)"Disable low-memory build mode" else "Enable low-memory build mode"){
-        configureBench(mapOf("pocket-low-memory" to if(low)"off" else "on"))
-        "Low-memory preference saved locally. Applies to Pocket offline builds when available."
+    if(profileLow)Note("Active Performance/Battery experience profile also applies reduced limits.")
+    task(if(low)"Disable manual low-memory build mode" else "Enable manual low-memory build mode"){
+        val next=!low
+        prefs.edit().putBoolean(pocketLowMemoryPreference(workspace),next).apply()
+        low=next
+        "Low-memory profile saved locally. New editor admissions, new terminal sessions, comparisons and Pocket builds use smaller limits. Existing unsaved buffers and active shell are preserved."
     }
     task("Analyze current project storage"){
         authorize(ChatTool.READ,"Inspect project file sizes locally without reading content.")

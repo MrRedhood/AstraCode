@@ -33,13 +33,13 @@ internal fun AstraOfflineSettingsPanel(){
     dialog?.let{next->
         AlertDialog(onDismissRequest={dialog=null},title={Text(if(next)"Enable AstraOffline?" else "Enable online services again?")},
             text={Text(if(next)"Block new app-managed public HTTP, online AI/provider, GitHub, package download, external deployment, worker and browser requests. Finish or close tracked external sessions first. Existing local permissions do not change."
-            else "Remove the offline policy. Existing tool grants and explicit approvals still apply; nothing reconnects, retries or uploads automatically.")},
+            else "Remove the offline policy. Existing tool grants and explicit approvals still apply. Previously opted-in monitors may resume when due; no new release, upload or retry is requested here.")},
             confirmButton={
                 TextButton({
                     dialog=null
                     runCatching{AstraOfflineNetwork.setOffline(context,next)}.onSuccess{
                         enabled=AstraOfflineNetwork.enabled
-                        notice=if(enabled)"AstraOffline enabled." else "Online policy restored; no automatic connection."
+                        notice=if(enabled)"AstraOffline enabled." else "Online policy restored; previously enabled monitors may resume."
                     }.onFailure{enabled=AstraOfflineNetwork.enabled;notice=it.message.orEmpty().take(400)}
                 }){Text(if(next)"Enable offline mode" else "Disable offline mode")}
             },dismissButton={TextButton({dialog=null}){Text("Cancel")}})

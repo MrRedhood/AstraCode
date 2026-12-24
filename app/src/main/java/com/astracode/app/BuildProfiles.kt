@@ -138,6 +138,8 @@ umask 077
 test ! -L build
 test ! -L build/astracode
 mkdir -p build/astracode
+test "${d}(realpath -e -- build/astracode)" = "${d}(pwd -P)/build/astracode"
+test ! -e ${shellQuote(destination)}
 frame=${d}(mktemp build/astracode/frame-XXXXXXXX)
 temp=${d}(mktemp build/astracode/run-XXXXXXXX)
 trap 'rm -f -- "${d}frame" "${d}temp"' EXIT
@@ -162,65 +164,54 @@ internal suspend fun DevelopmentRun.runWorker(cfg:Map<String,String>):String {
 }
 internal suspend fun DevelopmentRun.runWorkerArtifact(cfg:Map<String,String>):WorkerArtifactEvidence {
     val root=projectRoot()
+    require(ChatTool.READ in enabled()&&ChatTool.TERMINAL in enabled())
+    check(!dirty()&&!pending)
     val worker=BuildWorkerDestination(cfg["host"].orEmpty().trim(),cfg["image"].orEmpty().trim(),cfg["engine"] ?: "podman")
     val script=cfg.getValue("compile")+"\n"+cfg.getValue("verify")
     val output=checkedOutput(cfg.getValue("output"))
-    val sources=withContext(Dispatchers.IO){
-        projectSources(storage).filterKeys{runCatching{remoteDevPath(it)}.isSuccess && it !in setOf("astra-build-receipt.json","astra-build-provenance.dsse.json")}
-    }
-    val stage=withContext(Dispatchers.IO){java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(),"astra-worker-snapshot-").toFile().canonicalFile}
+    var allocated:File?=null
     try{
-        val manifest=withContext(Dispatchers.IO){
-            val files=linkedMapOf<String,String>();var total=0L
-            sources.forEach{(path,text)->
-                val bytes=text.toByteArray();total+=bytes.size;require(total<=16L*1024*1024)
-                val dest=File(stage,remoteDevPath(path));dest.parentFile?.mkdirs();dest.writeBytes(bytes);if(File(root,path).canExecute())dest.setExecutable(true,true)
-                files[path]=cacheDigest(bytes.inputStream())
+        withContext(Dispatchers.IO){allocated=java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(),"astra-worker-snapshot-").toFile().canonicalFile}
+        val stage=requireNotNull(allocated)
+        val input=withContext(Dispatchers.IO){workerSnapshotManifest(root,stage)}
+        val manifest=input.digests
+        // Preserve bounded text provenance separately, but only from the reviewed stage.
+        val sources=withContext(Dispatchers.IO){
+            var bytes=0L
+            manifest.keys.filter(::isAiWorkspaceTextFile).associateWith{path->
+                val file=File(stage,path);require(file.canonicalFile==file.absoluteFile&&file.isFile)
+                bytes+=file.length();require(bytes<=4L*1024*1024){"Worker text evidence exceeds 4 MiB."}
+                workerSnapshotText(stage,path,manifest.getValue(path))
             }
-            listOf("gradlew","gradle/wrapper/gradle-wrapper.jar","android/gradlew","android/gradle/wrapper/gradle-wrapper.jar").forEach{path->
-                val source=File(root,path);if(source.isFile && source.canonicalFile==source.absoluteFile && source.length() in 1..1024*1024){
-                    val bytes=source.readBytes();total+=bytes.size;require(total<=16L*1024*1024)
-                    val dest=File(stage,path);dest.parentFile?.mkdirs();dest.writeBytes(bytes);if(source.canExecute())dest.setExecutable(true,true);files[path]=cacheDigest(bytes.inputStream())
-                }
-            }
-            val entries=requireNotNull(chatSnapshot(storage)){"Could not inspect binary source assets."}
-            entries.forEach{(path,entry)->
-                val extension=path.substringAfterLast('.',"").lowercase()
-                if(path !in files && extension in setOf("png","jpg","jpeg","webp","gif","ttf","otf","woff","woff2","mp3","wav","ogg","mp4","aar") && runCatching{remoteDevPath(path)}.isSuccess){
-                    val source=File(root,path)
-                    require(source.canonicalFile==source.absoluteFile && source.isFile && entry.sizeBytes in 1..4L*1024*1024){"Unsupported or oversized binary build input: $path"}
-                    val bytes=java.nio.file.Files.newInputStream(source.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS).use{it.readBytes()}
-                    require(bytes.size.toLong()==entry.sizeBytes);total+=bytes.size;require(total<=16L*1024*1024)
-                    val dest=File(stage,path);dest.parentFile?.mkdirs();dest.writeBytes(bytes);files[path]=cacheDigest(bytes.inputStream())
-                }
-            }
-            require(files.isNotEmpty() && files.size<=2000)
-            files
         }
         val receipt=java.util.UUID.randomUUID().toString().replace("-","").take(12)
         val cmd=workerScript(worker.host,worker.image,worker.engine,manifest.keys.toList(),script,output,receipt,stage.absolutePath)
+        val expected="build/astracode/worker-"+receipt+"-"+output.substringAfterLast('/')
         check(gate.review("Send "+manifest.size+" reviewed files to "+worker.label+"?",
-            "Trusted disposable worker; build scripts may access worker/network. Exact staged content fingerprint "+sourceFingerprint(sources)+"\n"+
-                script+"\n"+manifest.entries.joinToString("\n"){it.key+" · "+it.value}+
-                "\nIncludes bounded common image/font/media/AAR assets and Gradle wrapper when present; unsupported binary inputs excluded. No local project source mutation.","Run build"))
-        withContext(Dispatchers.IO){manifest.forEach{(path,sha)->val file=File(stage,path);require(file.canonicalFile==file.absoluteFile && file.inputStream().use{cacheDigest(it)}==sha)}}
+            "Trusted disposable worker; build scripts may access worker/network. Exact staged input fingerprint "+input.fingerprint+"\n"+
+                script+"\n"+manifest.entries.joinToString("\n"){it.key+" · "+it.value+(if(it.key in input.executable) " · executable" else "")}+
+                "\nIncludes bounded supported binary assets and wrappers; binary contents are not text-redacted and unsupported binary inputs are excluded. No local project source mutation.","Run build"))
+        require(ChatTool.READ in enabled()&&ChatTool.TERMINAL in enabled())
+        withContext(Dispatchers.IO){
+            require(workerSnapshotManifest(stage)==input&&workerSnapshotManifest(root)==input){"Reviewed worker input set, bytes or executable mode changed before dispatch."}
+            val destination=File(root,expected);require(destination.canonicalFile==destination.absoluteFile&&!destination.exists()){"Worker artifact destination already exists."}
+        }
         val result=dispatchReviewedWorkerScript(root,stage,cmd)
         require(result.ok){"Worker build or artifact verification failed. No automatic retry."}
         val evidence=parseWorkerResult(result.text)
         require(ChatTool.READ in enabled()){"Read scope changed; evidence not inspected."}
-        val expected="build/astracode/worker-$receipt-"+output.substringAfterLast('/')
         require(evidence.path==expected)
         withContext(Dispatchers.IO){
             val artifact=freshFile(root,evidence.path,0)
             require(artifact.inputStream().use{digestStream(it)}==evidence.sha256)
-            manifest.forEach{(path,sha)->val current=File(root,path);require(current.canonicalFile==current.absoluteFile&&current.isFile&&current.length()<=16L*1024*1024&&current.inputStream().use{cacheDigest(it)}==sha){"Local input changed during remote build: $path"}}
+            require(workerSnapshotManifest(root)==input){"Current supported input set, bytes or executable mode changed during remote build; artifact is historical, not verified for current project."}
             val record=buildRecord(sources,script,evidence.versions,mapOf(evidence.path to evidence.sha256))+
-                mapOf("InputIntegrity" to "Exact reviewed snapshot transferred; checked local input hashes unchanged after return; remote build input mutation not independently observed",
-                    "Worker" to worker.label,"SourceTransferManifest" to manifest.toSortedMap().entries.joinToString("\n"){it.key+" · "+it.value}.let{full->"Snapshot manifest SHA-256 "+cacheDigest(full.byteInputStream())+" · "+manifest.size+" entries\n"+full.take(90000)+(if(full.length>90000)"\n[Manifest excerpt; digest covers complete reviewed manifest.]" else "")})
+                mapOf("InputIntegrity" to "Exact reviewed eligible snapshot transferred; complete supported input set, bytes and executable modes rechecked before and after remote return. Remote mutation not independently observed.",
+                    "Worker" to worker.label,"SourceTransferManifest" to manifest.toSortedMap().entries.joinToString("\n"){it.key+" · "+it.value+(if(it.key in input.executable) " · executable" else "")}.let{full->"Snapshot fingerprint "+input.fingerprint+" · "+manifest.size+" entries\n"+full.take(90000)+(if(full.length>90000) "\n[Manifest excerpt; digest covers complete reviewed manifest.]" else "")})
             records.save("build-record",record)
         }
         return evidence
-    }finally{withContext(NonCancellable+Dispatchers.IO){eraseCanvasPreview(stage)}}
+    }finally{withContext(NonCancellable+Dispatchers.IO){allocated?.let{eraseCanvasPreview(it)}}}
 }
 
 internal fun probeScript(profile:DevProfile):String {
