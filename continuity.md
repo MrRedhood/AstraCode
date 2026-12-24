@@ -18,6 +18,9 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 
 ### Additional overnight desktop-class candidate workflows
 
+- Exact local test authorization and cleanup: old AST fixture explicitly grants only READ because the new source analysis action requires it; reviewed rename fixtures use scoped READ/WRITE plus actual separate affirmative confirmation. Actual displayed enabled task actions, source preview/no-write and secret-path-only assertions preserved; await real task completion/foreground owner release before closing storage. No production permission relaxation.
+
+
 - Android recipe directory: finish the initial encrypted library read before mounting builtin lazy rows, so newly loaded custom recipes cannot be hidden above a retained builtin anchor. Actual UI scrolls to exact custom/builtin IDs and verifies encryption, insertion, variable reset and stale-write safeguards.
 - Local development regression coverage: confirmed ordinary offline source analysis requires an actual scoped READ approval (old integration fixture lacked approval modal/grant); real no-provider local sequential/cancel/restart task test checks foreground lease completion without manual reset. Preserve production permission gate, actual local previews and no writes.
 

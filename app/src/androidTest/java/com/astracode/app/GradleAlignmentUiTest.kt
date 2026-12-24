@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -14,6 +15,7 @@ import com.astracode.filesystem.FileManagementSystem
 import com.astracode.ui.theme.AstraCodeTheme
 import kotlinx.coroutines.sync.Mutex
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import java.nio.file.Files
@@ -21,6 +23,20 @@ import java.util.UUID
 
 class GradleAlignmentUiTest {
     @get:Rule val compose = createComposeRule()
+
+    private fun completedTask(run:DevelopmentRun,title:String){
+        assertNull("Previous task still owns the development service before $title",DevelopmentService.stopRun)
+        val before=run.status
+        compose.onNodeWithText(title,substring=false).performScrollTo().assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        try{
+            compose.waitUntil(15_000){!run.active&&run.status!=before}
+        }catch(error:ComposeTimeoutException){
+            throw AssertionError("$title did not settle: status=${run.status}, active=${run.active}, serviceOwner=${DevelopmentService.stopRun!=null}, pendingReview=${run.gate.pending!=null}",error)
+        }
+        assertEquals("Completed · $title",run.status)
+        assertNull("Development service ownership did not clear after $title",DevelopmentService.stopRun)
+    }
 
     @Test fun actualIntegrityWatchReportsChangedFileAndStaysQuietWhenResultUnchanged() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -78,15 +94,17 @@ class GradleAlignmentUiTest {
                         }
                     }
                     compose.onNodeWithText("Project health & dependencies").performClick()
-                    compose.onNodeWithText("Scan local credential patterns").performScrollTo().performClick()
+                    completedTask(run,"Scan local credential patterns")
                     compose.waitUntil(15_000) {
                         compose.onAllNodesWithText(".env · 1 match(es)",substring = true).fetchSemanticsNodes().isNotEmpty()
                     }
                     compose.onNodeWithText(fake,substring = true).assertDoesNotExist()
                     assertEquals("APP_TOKEN=$fake",source.readText())
                 } finally {
-                    compose.runOnIdle { show.value = false }
+                    compose.runOnIdle { if(run.active)run.detach();show.value = false }
                     compose.waitForIdle()
+                    compose.onNodeWithText("Project health & dependencies").assertDoesNotExist()
+                    if(run.active)compose.waitUntil(5_000){!run.active&&DevelopmentService.stopRun==null}
                 }
             }
         } finally { root.deleteRecursively() }
@@ -116,7 +134,7 @@ class GradleAlignmentUiTest {
                     compose.onNodeWithText("Android SDK migration").performScrollTo().performClick()
                     compose.onNodeWithText("New compile SDK").performScrollTo().performTextReplacement("36")
                     compose.onNodeWithText("New target SDK").performScrollTo().performTextReplacement("35")
-                    compose.onNodeWithText("Preview Android SDK migration").performScrollTo().performClick()
+                    completedTask(run,"Preview Android SDK migration")
                     compose.waitUntil(15_000) {
                         compose.onAllNodesWithText("Review SDK migration.",substring = true).fetchSemanticsNodes().isNotEmpty()
                     }
@@ -126,8 +144,10 @@ class GradleAlignmentUiTest {
                     }
                     assertEquals(original,script.readText())
                 } finally {
-                    compose.runOnIdle { show.value = false }
+                    compose.runOnIdle { if(run.active)run.detach();show.value = false }
                     compose.waitForIdle()
+                    compose.onNodeWithText("Project health & dependencies").assertDoesNotExist()
+                    if(run.active)compose.waitUntil(5_000){!run.active&&DevelopmentService.stopRun==null}
                 }
             }
         } finally { root.deleteRecursively() }
@@ -159,7 +179,7 @@ class GradleAlignmentUiTest {
                     compose.onNodeWithText("Project health & dependencies").performClick()
                     compose.onNodeWithText("group:artifact[:version]").performScrollTo().performTextReplacement("demo:lib")
                     compose.onNodeWithText("New version", substring = true).performScrollTo().performTextReplacement("3")
-                    compose.onNodeWithText("Preview mixed-version alignment").performScrollTo().performClick()
+                    completedTask(run,"Preview mixed-version alignment")
                     compose.waitUntil(15_000) {
                         compose.onAllNodesWithText("Review 2 Gradle script changes.", substring = true).fetchSemanticsNodes().isNotEmpty()
                     }
@@ -167,8 +187,10 @@ class GradleAlignmentUiTest {
                     assertEquals(a, root.resolve("a/build.gradle.kts").readText())
                     assertEquals(b, root.resolve("b/build.gradle.kts").readText())
                 } finally {
-                    compose.runOnIdle { show.value = false }
+                    compose.runOnIdle { if(run.active)run.detach();show.value = false }
                     compose.waitForIdle()
+                    compose.onNodeWithText("Project health & dependencies").assertDoesNotExist()
+                    if(run.active)compose.waitUntil(5_000){!run.active&&DevelopmentService.stopRun==null}
                 }
             }
         } finally { root.deleteRecursively() }
