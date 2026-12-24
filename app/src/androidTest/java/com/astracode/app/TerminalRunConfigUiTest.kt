@@ -61,4 +61,42 @@ class TerminalRunConfigUiTest {
             terminal.closeWorkspace();root.deleteRecursively()
         }
     }
+    @Test fun activeRunPreventsAnotherStoreFromChangingOrClearingReceiptRetention(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"terminal-run-retention").toFile()
+        val terminal=EmbeddedTerminal(context,root)
+        val config=TerminalRunConfig(newTerminalRunId(),"Retention fixture",false,listOf(
+            TerminalRunStep("Observed","printf",listOf("%s","ok"),"",30)))
+        val store=TerminalRunStore(context,root)
+        val other=TerminalRunStore(context,root)
+        var checked=false
+        try{
+            store.upsert(config,null)
+            store.setHistoryEnabled(true)
+            val runtime=TermuxShell.get(context)
+            val engine=TerminalTaskRunner(root,{terminalToolAvailable(runtime,it)}){step,command,cwd,line->
+                terminal.projectCommandRunner().execute(command,cwd,timeoutMillis=step.timeoutSeconds*1000L,onOutputLine=line)
+            }
+            val result=engine.run(config,record={receipt->
+                store.record(receipt)
+                if(receipt.phase==TerminalRunPhase.RUNNING){
+                    val disable=runCatching{other.setHistoryEnabled(false)}
+                    val clear=runCatching{other.clearHistory()}
+                    assertTrue(disable.isFailure);assertTrue(clear.isFailure)
+                    assertTrue(other.historyEnabled())
+                    checked=true
+                }
+            })
+            assertTrue(checked)
+            assertEquals(TerminalRunPhase.SUCCEEDED,result.receipt.phase)
+            assertEquals(TerminalRunPhase.SUCCEEDED,other.receipts().single().phase)
+            other.setHistoryEnabled(false)
+            assertFalse(other.historyEnabled())
+            other.clearHistory()
+            assertTrue(store.receipts().isEmpty())
+        }finally{
+            runCatching{store.clearHistory();store.remove(config)}
+            terminal.closeWorkspace();root.deleteRecursively()
+        }
+    }
 }

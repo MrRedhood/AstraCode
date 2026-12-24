@@ -201,6 +201,7 @@ private object TerminalRunRegistry{
     }
     @Synchronized fun release(key:String,id:String){if(active[key]==id)active.remove(key)}
     @Synchronized fun running(key:String,id:String)=active[key]==id
+    @Synchronized fun running(key:String)=active.containsKey(key)
 }
 private fun terminalRunWorkspaceKey(root:File):String=MessageDigest.getInstance("SHA-256").digest(root.canonicalPath.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
 
@@ -230,6 +231,7 @@ internal class TerminalRunStore(context:Context,private val root:File){
     fun historyEnabled()=preferences.getBoolean(key+".history",true)
     fun setHistoryEnabled(enabled:Boolean){
         synchronized(lock){
+            require(!TerminalRunRegistry.running(key)){"Finish the current run before changing receipt retention"}
             check(preferences.edit().putBoolean(key+".history",enabled).commit())
         }
     }
@@ -248,7 +250,7 @@ internal class TerminalRunStore(context:Context,private val root:File){
     }
     fun clearHistory(){
         synchronized(lock){
-            require(receipts().none{it.phase==TerminalRunPhase.RUNNING}){"Wait until the current run finishes"}
+            require(!TerminalRunRegistry.running(key)&&receipts().none{it.phase==TerminalRunPhase.RUNNING}){"Wait until the current run finishes"}
             set("receipts",encodeTerminalRunReceipts(emptyList()))
         }
     }
