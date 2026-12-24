@@ -1,6 +1,6 @@
 package com.astracode.ui.theme
 
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -9,28 +9,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 
-// Shared workspace colors, including the editor and modal surfaces.
-val AtelierBackground = Color(0xFF080812)
-val AtelierSurface = Color(0xFF171629)
-val AtelierSurfaceRaised = Color(0xFF242039)
-val AtelierChampagne = Color(0xFFD1ABFF)
-val AtelierText = Color(0xFFF5F2FF)
-val AtelierMutedText = Color(0xFFC3BDD9)
-val AtelierSage = Color(0xFF82DAFD)
-val AtelierBorder = Color(0xFF423A60)
-val AtelierWarning = Color(0xFFFFD48E)
-val AtelierError = Color(0xFFFFADA8)
-val AtelierErrorSurface = Color(0xFF48252D)
+// Blueprint Workbench: graphite-petrol surfaces, warm copper actions, mint activity marks.
+// These stable token names preserve existing editor and theme integrations.
+val AtelierBackground = Color(0xFF0B151A)
+val AtelierSurface = Color(0xFF14262B)
+val AtelierSurfaceRaised = Color(0xFF20373C)
+val AtelierChampagne = Color(0xFFF1BC90)
+val AtelierText = Color(0xFFF4F1E8)
+val AtelierMutedText = Color(0xFFAFC4C4)
+val AtelierSage = Color(0xFF8DE1C4)
+val AtelierBorder = Color(0xFF3C5558)
+val AtelierWarning = Color(0xFFFBDD91)
+val AtelierError = Color(0xFFFFAAA4)
+val AtelierErrorSurface = Color(0xFF462A2A)
 
 private val AtelierColorScheme = darkColorScheme(
     primary = AtelierChampagne,
     onPrimary = AtelierBackground,
-    primaryContainer = Color(0xFF45246C),
+    primaryContainer = Color(0xFF49352C),
     onPrimaryContainer = AtelierText,
     secondary = AtelierSage,
     onSecondary = AtelierBackground,
-    secondaryContainer = Color(0xFF2E2550),
+    secondaryContainer = Color(0xFF214238),
     onSecondaryContainer = AtelierText,
     tertiary = AtelierWarning,
     onTertiary = AtelierBackground,
@@ -51,43 +55,65 @@ private val AtelierColorScheme = darkColorScheme(
     inverseOnSurface = AtelierBackground,
     inversePrimary = AtelierBackground,
     surfaceDim = AtelierBackground,
-    surfaceBright = Color(0xFF3B345A),
-    surfaceContainerLowest = Color(0xFF070711),
-    surfaceContainerLow = Color(0xFF100F1F),
+    surfaceBright = Color(0xFF32484B),
+    surfaceContainerLowest = Color(0xFF071116),
+    surfaceContainerLow = Color(0xFF0F1D21),
     surfaceContainer = AtelierSurface,
     surfaceContainerHigh = AtelierSurfaceRaised,
-    surfaceContainerHighest = Color(0xFF332B4E),
+    surfaceContainerHighest = Color(0xFF2B4346),
 )
 
 private val AtelierShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(26.dp),
+    extraSmall = CutCornerShape(topEnd = 4.dp, bottomStart = 4.dp),
+    small = CutCornerShape(topEnd = 8.dp, bottomStart = 8.dp),
+    medium = CutCornerShape(topEnd = 12.dp, bottomStart = 12.dp),
+    large = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp),
+    extraLarge = CutCornerShape(topEnd = 22.dp, bottomStart = 22.dp),
 )
 
+private val BlueprintType = Typography().let { stock ->
+    stock.copy(
+        titleLarge = stock.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 28.sp),
+        titleMedium = stock.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+        headlineSmall = stock.headlineSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-.4).sp),
+        labelSmall = stock.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, letterSpacing = .15.sp),
+        labelMedium = stock.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+    )
+}
+
+// Historical Palette.PLUM ID remains readable; the associated preset now uses
+// a warm ember workstation palette rather than the former violet decoration.
 private val plum = AtelierColorScheme.copy(
-    primary = Color(0xFFD7AEFF), surfaceTint = Color(0xFFD7AEFF),
-    primaryContainer = Color(0xFF472F65), secondary = Color(0xFFF3B8CB),
-    secondaryContainer = Color(0xFF58324C), background = Color(0xFF17131E),
-    surface = Color(0xFF17131E), surfaceDim = Color(0xFF17131E),
-    surfaceVariant = Color(0xFF2A2235), surfaceContainerLowest = Color(0xFF100D16),
-    surfaceContainerLow = Color(0xFF201929), surfaceContainer = Color(0xFF2A2235),
-    surfaceContainerHigh = Color(0xFF352945), surfaceContainerHighest = Color(0xFF433451),
-    outline = Color(0xFF695678), outlineVariant = Color(0xFF483855),
+    primary = Color(0xFFFFB987), surfaceTint = Color(0xFFFFB987),
+    primaryContainer = Color(0xFF5B3528), secondary = Color(0xFFC9E3A0),
+    secondaryContainer = Color(0xFF39452D), background = Color(0xFF1C1714),
+    surface = Color(0xFF1C1714), surfaceDim = Color(0xFF1C1714),
+    surfaceVariant = Color(0xFF302720), surfaceContainerLowest = Color(0xFF15110F),
+    surfaceContainerLow = Color(0xFF221B17), surfaceContainer = Color(0xFF302720),
+    surfaceContainerHigh = Color(0xFF3D3028), surfaceContainerHighest = Color(0xFF493B30),
+    onSurface = Color(0xFFF9EFE4), onBackground = Color(0xFFF9EFE4),
+    onSurfaceVariant = Color(0xFFD1BFAE), surfaceBright = Color(0xFF554438),
+    outline = Color(0xFF766555), outlineVariant = Color(0xFF59483C),
 )
 
 private val ink = AtelierColorScheme.copy(
     primary = Color(0xFFFFCE84), surfaceTint = Color(0xFFFFCE84),
     primaryContainer = Color(0xFF493218), secondary = Color(0xFFA9CEFF),
     secondaryContainer = Color(0xFF223850), background = Color.Black,
+    onBackground = Color(0xFFF2EFE8), onSurface = Color(0xFFF2EFE8), onSurfaceVariant = Color(0xFFB8C0CB),
     surface = Color.Black, surfaceDim = Color.Black, surfaceVariant = Color(0xFF1A1A1B),
     surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF101011),
     surfaceContainer = Color(0xFF1A1A1B), surfaceContainerHigh = Color(0xFF252526),
     surfaceContainerHighest = Color(0xFF333334), outline = Color(0xFF626261),
     outlineVariant = Color(0xFF424242),
 )
+
+// Palette IDs are durable; swatches describe the actual built-in preset.
+internal fun paletteSwatches(palette:Palette):Pair<Color,Color> = when(palette) {
+    Palette.HARBOR -> AtelierColorScheme.primary to AtelierColorScheme.secondary
+    Palette.PLUM -> plum.primary to plum.secondary
+    Palette.INK -> ink.primary to ink.secondary
+}
 
 @Composable
 fun AstraCodeTheme(content: @Composable () -> Unit) {
@@ -108,7 +134,7 @@ fun AstraCodeTheme(content: @Composable () -> Unit) {
     ) {
         MaterialTheme(
             colorScheme = colors,
-            typography = experienceTypography(Typography(),experience,androidx.compose.ui.platform.LocalDensity.current.fontScale),
+            typography = experienceTypography(BlueprintType,experience,androidx.compose.ui.platform.LocalDensity.current.fontScale),
             shapes = experienceShapes(AtelierShapes,experience.shape),
             content = content,
         )

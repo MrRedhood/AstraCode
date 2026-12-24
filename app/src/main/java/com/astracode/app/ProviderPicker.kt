@@ -52,7 +52,10 @@ internal fun ColumnScope.ProviderPicker(
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to models") }
-        Text("Providers", style = MaterialTheme.typography.titleLarge)
+        Column(Modifier.weight(1f)) {
+            BlueprintLabel("AI CONNECTIONS")
+            Text("Providers", style = MaterialTheme.typography.titleLarge)
+        }
     }
     OutlinedTextField(query, { query = it.take(256) }, Modifier.fillMaxWidth().testTag("provider-search"),
         singleLine = true, placeholder = { Text("Provider or recent model") },
@@ -82,18 +85,18 @@ private fun ProviderRow(id: String, label: String, detail: String, selected: Boo
     Surface(onClick = onPick, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).glass(selected).testTag("provider-option-" + id),
         shape = MaterialTheme.shapes.medium,
         color = androidx.compose.ui.graphics.Color.Transparent) {
-        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp),
+        Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(31.dp).background(Nova,CircleShape),contentAlignment = Alignment.Center) {
+            Box(Modifier.size(38.dp).glass(active=selected,radius=8),contentAlignment = Alignment.Center) {
                 Text(label.take(1).uppercase(),style = MaterialTheme.typography.labelLarge,
-                    color = androidx.compose.ui.graphics.Color.White)
+                    color = MaterialTheme.colorScheme.primary)
             }
             Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.bodyLarge)
+                Text(label, style = MaterialTheme.typography.titleMedium)
                 if (detail.isNotEmpty()) Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (savedKey) Icon(Icons.Filled.Key, "Key saved", Modifier.size(18.dp))
+            if (savedKey) Icon(Icons.Filled.Key, "Key saved", Modifier.size(18.dp), tint=MaterialTheme.colorScheme.secondary)
             if (selected) Icon(Icons.Filled.Check, "Current provider", tint = MaterialTheme.colorScheme.primary)
         }
     }

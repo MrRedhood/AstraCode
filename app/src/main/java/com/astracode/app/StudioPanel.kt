@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,8 +49,12 @@ internal fun Note(text: String) {
 
 @Composable
 internal fun SectionHeading(title: String) {
-    Text(title, Modifier.padding(top = 10.dp, bottom = 2.dp), color = MaterialTheme.colorScheme.primary,
-        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=3.dp),
+        horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.width(4.dp).height(18.dp).background(MaterialTheme.colorScheme.primary))
+        Text(title, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 @Composable
@@ -56,10 +62,24 @@ internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: 
     Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }) {
     Surface(onClick = onClick, modifier = Modifier.glass(radius=LocalAstraExperience.current.shape.radius), shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 9.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val kind=label.lowercase()
+            val glyph=when {
+                "build" in kind || "compile" in kind || "apk" in kind -> Icons.Outlined.Build
+                "test" in kind || "verify" in kind || "check" in kind -> Icons.Outlined.CheckCircle
+                "file" in kind || "project" in kind || "workspace" in kind -> Icons.Outlined.FolderOpen
+                "terminal" in kind || "shell" in kind || "command" in kind -> Icons.Outlined.Terminal
+                "agent" in kind || "team" in kind -> Icons.Outlined.Hub
+                "security" in kind || "secret" in kind || "credential" in kind -> Icons.Outlined.Lock
+                "export" in kind || "archive" in kind || "backup" in kind -> Icons.Outlined.Archive
+                else -> Icons.Outlined.Tune
+            }
+            Box(Modifier.size(32.dp).glass(radius=6),contentAlignment=Alignment.Center) {
+                Icon(glyph,null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(18.dp))
+            }
             Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (detail.isNotBlank()) Note(detail)
             }
@@ -122,16 +142,19 @@ internal fun StudioPanel(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onDismiss, enabled = job == null) { Icon(Icons.Filled.ArrowBack, "Back to workspace") }
                     Brand(Modifier.weight(1f))
-                    Text(page.title, style = MaterialTheme.typography.labelLarge, color = Lilac)
-                    if (job != null) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    Text(page.title, Modifier.glass(active=true,radius=7).padding(horizontal=10.dp,vertical=6.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=6.dp).glass(radius=8).horizontalScroll(rememberScrollState()).padding(horizontal=8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioPage.entries.filter{experienceStudioAllowed(it,experience)}.sortedByDescending { it == initial }.forEach { target ->
                         FilterChip(page == target, { page = target; status = ""; logs = "" },
                             { Text(target.title) }, enabled = job == null, modifier = Modifier.testTag("studio-${target.name}"))
                     }
                 }
+                BlueprintActivityStrip(job!=null || (run.active && page !in setOf(StudioPage.WORKBENCH,StudioPage.AUTO,StudioPage.SOURCE)),
+                    if(pending!=null || page==StudioPage.BUILD)"Running build task…" else "Task in progress",
+                    Modifier.padding(horizontal=10.dp),tag="studio-work-activity")
                 if (!experienceStudioAllowed(page,experience)) {
                     Note("Optional studio disabled in Experience settings.")
                 } else if (page == StudioPage.PREVIEW) {
@@ -164,7 +187,7 @@ internal fun StudioPanel(
                         if (logs.isNotBlank()) {
                             val scroll = rememberScrollState()
                             LaunchedEffect(logs) { scroll.scrollTo(scroll.maxValue) }
-                            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLowest) {
                                 SelectionContainer {
                                     Text(logs, Modifier.fillMaxWidth().heightIn(max = 270.dp).verticalScroll(scroll).padding(12.dp),
                                         fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)

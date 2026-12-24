@@ -220,7 +220,7 @@ internal fun FilesScreen(
             OutlinedButton(
                 onClick = onOpenStandaloneFile,
                 modifier = Modifier.weight(1f).testTag("open-standalone-file-button"),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
             ) {
                 Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -230,13 +230,13 @@ internal fun FilesScreen(
             OutlinedButton(
                 onClick = onManageSavedDocuments,
                 modifier = Modifier.weight(1f).testTag("manage-saved-documents-button"),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
             ) { Text("Saved", maxLines = 1) }
             OutlinedButton(
                 onClick = onOpenSafetyTools,
                 modifier = Modifier.weight(1f).testTag("workspace-safety-tools"),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
             ) { Text("Tools", maxLines = 1) }
         }
@@ -293,7 +293,7 @@ internal fun FilesScreen(
         if (selectionMode) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -346,8 +346,8 @@ internal fun FilesScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("workspace-file-list"),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 3.dp,vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp,vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 items(rows, key = { it.item.path }) { branch ->
                     val item = branch.item
@@ -428,9 +428,10 @@ private fun AtelierFileRow(
         )
     }
     val depth = branch.depth.coerceAtMost(6)
+    val treeGuide = MaterialTheme.colorScheme.outlineVariant
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else if (branch.open) Lilac.copy(.09f) else Color.Transparent,
-        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else if (branch.open) MaterialTheme.colorScheme.secondaryContainer.copy(alpha=.48f) else Color.Transparent,
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth()
             .then(
                 if (selectionMode) Modifier
@@ -439,10 +440,10 @@ private fun AtelierFileRow(
             .testTag("entry-${item.name}"),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().drawBehind {
+            modifier = Modifier.fillMaxWidth().heightIn(min=52.dp).drawBehind {
                 repeat(depth) {
                     val x = (10+10*it).dp.toPx()
-                    drawLine(Lilac.copy(.34f),Offset(x,0f),Offset(x,size.height),1.dp.toPx())
+                    drawLine(treeGuide.copy(alpha=.8f),Offset(x,0f),Offset(x,size.height),1.dp.toPx())
                 }
             }.padding(start=(6+10*depth).dp, end=2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -450,7 +451,7 @@ private fun AtelierFileRow(
         ) {
             if (tree) {
                 if (item.isDirectory) Icon(if (branch.open) Icons.Filled.ExpandMore else Icons.Filled.ChevronRight,
-                    null,Modifier.size(18.dp).semantics { stateDescription = if (branch.open) "Expanded" else "Collapsed" },tint=Lilac)
+                    null,Modifier.size(18.dp).semantics { stateDescription = if (branch.open) "Expanded" else "Collapsed" },tint=MaterialTheme.colorScheme.primary)
                 else Spacer(Modifier.width(18.dp))
             }
             if (selectionMode) {
@@ -465,10 +466,10 @@ private fun AtelierFileRow(
                     .weight(1f)
                     .then(if (selectionMode) Modifier.clickable(onClick = onClick) else Modifier),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(11.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 Box(
-                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(
+                    modifier = Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(
                         if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
                     contentAlignment = Alignment.Center,
@@ -505,7 +506,7 @@ private fun AtelierFileRow(
                     )
                 }
                 if (tree && item.isDirectory) {
-                    IconButton(enter,Modifier.size(44.dp)) { Icon(Icons.Outlined.FolderOpen,"Enter ${item.name}",Modifier.size(18.dp),tint=Lilac) }
+                    IconButton(enter,Modifier.size(44.dp)) { Icon(Icons.Outlined.FolderOpen,"Enter ${item.name}",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary) }
                 }
                 if (selectionMode && selected) {
                     Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)

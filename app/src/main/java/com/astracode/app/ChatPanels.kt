@@ -26,10 +26,8 @@ import androidx.compose.ui.unit.sp
 import com.astracode.connectors.*
 import com.astracode.ui.theme.*
 
-internal fun Modifier.chatPane(radius: Int = 10, active: Boolean = false): Modifier {
-    val shape = RoundedCornerShape(radius.dp)
-    return clip(shape).background(if (active) Color(0xFF392959) else Color(0xFF1A1922))
-}
+internal fun Modifier.chatPane(radius: Int = 10, active: Boolean = false): Modifier =
+    glass(active=active, radius=radius)
 
 @Composable
 internal fun ChatBar(
@@ -42,23 +40,24 @@ internal fun ChatBar(
     onDesignShortcut:((String)->Unit)?=null,
 ) {
     var more by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 6.dp),
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal=6.dp,vertical=5.dp).heightIn(min = 68.dp),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(history, enabled = enabled) { Icon(Icons.Outlined.Menu, "History") }
-        Column(Modifier.weight(1f)) {
-            Row(Modifier.testTag("chat-active-model").clickable(enabled = enabled, onClick = models)
+        Column(Modifier.weight(1f).glass(radius=8).padding(horizontal=8.dp,vertical=3.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min=31.dp).testTag("chat-active-model").clickable(enabled = enabled, onClick = models)
                 .padding(vertical = 2.dp),verticalAlignment = Alignment.CenterVertically) {
                 AstraMotionContent(model,Modifier.weight(1f,false),label="Selected model") { name ->
-                    Text(name,fontSize = 16.sp, lineHeight = 20.sp,
+                    Text(name,fontSize = 15.sp, lineHeight = 20.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Icon(Icons.Outlined.ExpandMore, "Models", Modifier.size(18.dp))
             }
-            Row(Modifier.testTag("chat-active-provider").clickable(enabled = enabled, onClick = providers)
+            Row(Modifier.fillMaxWidth().heightIn(min=29.dp).testTag("chat-active-provider").clickable(enabled = enabled, onClick = providers)
                 .padding(vertical = 2.dp),verticalAlignment = Alignment.CenterVertically) {
-                Text(provider,Modifier.weight(1f,false),color = Lilac,fontSize = 12.sp,lineHeight = 16.sp,
+                Box(Modifier.width(3.dp).height(13.dp).background(MaterialTheme.colorScheme.secondary))
+                Text(provider,Modifier.weight(1f,false).padding(start=6.dp),color = MaterialTheme.colorScheme.secondary,fontSize = 12.sp,lineHeight = 16.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.Outlined.ExpandMore,"Switch provider",Modifier.size(14.dp),tint = Lilac)
+                Icon(Icons.Outlined.ExpandMore,"Switch provider",Modifier.size(14.dp),tint = MaterialTheme.colorScheme.secondary)
             }
         }
         IconButton(newChat, enabled = enabled) { Icon(Icons.Outlined.Edit,"New chat",Modifier.size(21.dp)) }
@@ -93,12 +92,12 @@ private fun Foldout(title: String, icon: ImageVector, tag: String, caption: Stri
     var expanded by rememberSaveable { mutableStateOf(initial) }
     Column(Modifier.fillMaxWidth().chatPane(8)) {
         Row(Modifier.fillMaxWidth().testTag(tag).clickable { expanded = !expanded }
-            .background(Color(0xFF201F2B))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh).heightIn(min=44.dp)
             .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, Modifier.size(16.dp), tint = Color(0xFFE0C3FF))
+            Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
             Text(title, Modifier.weight(1f).padding(start = 8.dp), fontSize = 12.sp, lineHeight = 16.sp,
                 fontWeight = FontWeight.SemiBold)
-            if (caption.isNotEmpty()) Text(caption, fontSize = 11.sp, color = Color(0xFFCCC4DC))
+            if (caption.isNotEmpty()) Text(caption, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                 if (expanded) "Collapse" else "Expand", Modifier.size(18.dp))
         }
@@ -182,16 +181,16 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                 }.testTag("chat-tool-action-$index").padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Box(Modifier.width(8.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF775399)))
-                    Box(Modifier.size(6.dp).background(Color(0xFFC488FC),CircleShape))
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outline))
+                    Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary,CircleShape))
                 }
                 Icon(icon, null, Modifier.size(15.dp))
                 Text(item.policyDecision?.label ?: if (item.succeeded) label else "Failed", fontSize = 11.sp, lineHeight = 15.sp,
                     color = when {
-                        item.policyDecision != null -> Color(0xFFFFD677)
-                        !item.succeeded -> Color(0xFFFF939D)
+                        item.policyDecision != null -> MaterialTheme.colorScheme.tertiary
+                        !item.succeeded -> MaterialTheme.colorScheme.error
                         item.kind == ActivityKind.CREATED -> Mint
-                        item.kind == ActivityKind.EDITED -> Color(0xFF60DEEA)
+                        item.kind == ActivityKind.EDITED -> MaterialTheme.colorScheme.secondary
                         else -> Lilac
                     })
                 Text(if (item.policyDecision != null) item.operationLabel.orEmpty() else item.detail,
@@ -217,7 +216,7 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                 }
                 if (item.kind == ActivityKind.COMMAND && item.policyDecision == null) Note("Raw command output is not stored in this timeline.")
             }
-            if (index != actions.lastIndex) HorizontalDivider(Modifier.padding(start = 34.dp,end = 10.dp),0.5.dp,Color(0xFF353148))
+            if (index != actions.lastIndex) HorizontalDivider(Modifier.padding(start = 34.dp,end = 10.dp),0.5.dp,MaterialTheme.colorScheme.outlineVariant)
         }
         if (actions.size > limit) TextButton({ limit += 30 }) { Text("Show more actions") }
     }

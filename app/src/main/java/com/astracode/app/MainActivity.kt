@@ -7160,6 +7160,7 @@ private fun FileManagementScreen(
                         singleLine = true,
                         enabled = !buildBusy,
                     )
+                    BlueprintActivityStrip(buildBusy,"Running Gradle build…",tag="gradle-build-activity")
                     buildMessage?.let { message ->
                         Text(
                             message,
@@ -8216,8 +8217,9 @@ private fun AppTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .heightIn(min=60.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(
@@ -8242,8 +8244,8 @@ private fun AppTopBar(
             Text(
                 fileName(openedFile),
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

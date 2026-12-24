@@ -97,7 +97,7 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
     SectionHeading(if (editor) "Source tools" else "Autonomous project")
     Text(run.status,style = MaterialTheme.typography.titleMedium)
     if (run.active) {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
+        BlueprintActivityStrip(true,"Project task in progress",tag="project-task-activity")
         Button(run::cancel) { Text("Stop project task") }
         Note("You can close this panel. Stay in this project while the task runs.")
     }

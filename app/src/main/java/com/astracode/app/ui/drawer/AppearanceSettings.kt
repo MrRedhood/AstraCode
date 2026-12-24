@@ -3,6 +3,7 @@ package com.astracode.app.ui.drawer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
@@ -62,7 +63,14 @@ internal fun AppearanceSettings() {
     SectionHeading("Theme")
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Palette.entries.forEach { choice ->
-            FilterChip(current.palette == choice, { current.copy(palette = choice).write(prefs) }, { Text(choice.label) })
+            FilterChip(current.palette == choice, { current.copy(palette = choice).write(prefs) }, { Text(choice.label) },
+                leadingIcon = {
+                    val (a,b)=paletteSwatches(choice)
+                    Row(horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Box(Modifier.size(10.dp).background(a,MaterialTheme.shapes.extraSmall))
+                        Box(Modifier.size(10.dp).background(b,MaterialTheme.shapes.extraSmall))
+                    }
+                })
         }
     }
     Row(Modifier.horizontalScroll(rememberScrollState())) {

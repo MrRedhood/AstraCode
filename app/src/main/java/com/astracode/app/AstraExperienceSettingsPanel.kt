@@ -7,6 +7,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -35,7 +40,13 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
     SectionHeading("Configuration profiles")
     Note("Coding keeps your base settings. Debugging enables local syntax checks and terminal keys. Performance and Battery profiles reduce optional motion, new buffer/terminal use and worker allocation. Profiles do not grant permissions or modify project files.")
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-        ExperienceProfile.entries.forEach{p->FilterChip(current.profile==p,{save(current.copy(profile=p))},{Text(p.label)})}
+        ExperienceProfile.entries.forEach{p->FilterChip(current.profile==p,{save(current.copy(profile=p))},{Text(p.label)},
+            leadingIcon={Icon(when(p){
+                ExperienceProfile.CODING->Icons.Outlined.Code
+                ExperienceProfile.DEBUGGING->Icons.Outlined.BugReport
+                ExperienceProfile.PERFORMANCE->Icons.Outlined.Speed
+                ExperienceProfile.BATTERY->Icons.Outlined.BatteryFull
+            },null,Modifier.size(17.dp))})}
     }
     Row(Modifier.fillMaxWidth()){
         Text("Distraction-free focus",Modifier.weight(1f))
@@ -61,7 +72,7 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
         Switch(current.nativePointer,{save(current.copy(nativePointer=it))})
     }
     SectionHeading("Advanced theme studio")
-    Note("Choose Material accent, surface, foreground and icon/text-variant colors. Existing legacy brand illustrations keep their artwork. Actual core colors must pass minimum contrast before application.")
+    Note("Choose accent, surface, foreground and icon/text colors for the Blueprint frame and Material controls. Actual core colors must pass minimum contrast before application.")
     fun normalize(text:String)=text.uppercase().take(7)
     OutlinedTextField(accent,{accent=normalize(it)},singleLine=true,label={Text("Accent #RRGGBB")},modifier=Modifier.fillMaxWidth())
     OutlinedTextField(surface,{surface=normalize(it)},singleLine=true,label={Text("Surface #RRGGBB")},modifier=Modifier.fillMaxWidth())
@@ -70,8 +81,13 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
     val valid=experienceContrastValid(accent,surface,foreground,icon)
     if(valid){
         fun color(hex:String)=Color(0xFF000000L or hex.removePrefix("#").toLong(16))
-        Column(Modifier.fillMaxWidth().background(color(surface)).padding(8.dp)){
-            Text("Readable theme sample",color=color(foreground))
+        val shape=MaterialTheme.shapes.medium
+        Column(Modifier.fillMaxWidth().clip(shape).background(color(surface)).border(1.dp,color(icon),shape).padding(12.dp),
+            verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                Box(Modifier.width(4.dp).height(22.dp).background(color(accent)))
+                Text("Readable theme sample",Modifier.weight(1f),color=color(foreground),style=MaterialTheme.typography.titleMedium)
+            }
             Text("Accent action",color=color(accent))
             Text("Icon and secondary text",color=color(icon))
         }
@@ -103,7 +119,22 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
     SectionHeading("Feature control center")
     Note("Select optional module access in Studio and Workbench. Turning off a panel never deletes its data, cancels an operation, disables core recovery/security or replaces the app's actual permission system.")
     ExperienceModule.entries.forEach{module->
-        Row(Modifier.fillMaxWidth()){
+        Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            Icon(when(module){
+                ExperienceModule.VISUAL->Icons.Outlined.Palette
+                ExperienceModule.AGENTS->Icons.Outlined.Hub
+                ExperienceModule.EXTENSIONS->Icons.Outlined.Extension
+                ExperienceModule.DEVICES->Icons.Outlined.PhoneAndroid
+                ExperienceModule.SERVICES->Icons.Outlined.Dns
+                ExperienceModule.QUALITY->Icons.Outlined.CheckCircle
+                ExperienceModule.MAINTENANCE->Icons.Outlined.Handyman
+                ExperienceModule.SNAPSHOTS->Icons.Outlined.History
+                ExperienceModule.AUTOMATION->Icons.Outlined.AccountTree
+                ExperienceModule.PREVIEW->Icons.Outlined.Visibility
+                ExperienceModule.ANALYZE->Icons.Outlined.Search
+                ExperienceModule.OPERATING->Icons.Outlined.Dashboard
+            },null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(22.dp))
             Column(Modifier.weight(1f)){Text(module.label);Note(module.description)}
             Switch(module !in current.disabled,{on->save(current.copy(disabled=if(on)current.disabled-module else current.disabled+module))})
         }

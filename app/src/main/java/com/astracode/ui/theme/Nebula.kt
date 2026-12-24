@@ -2,105 +2,120 @@ package com.astracode.ui.theme
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 
-val Iris = Color(0xFFAA5AFF)
-val Lilac = Color(0xFFE6B9FF)
-val Aurora = Color(0xFF67DFFF)
-val Mint = Color(0xFF59E8A1)
-val Nova = Brush.linearGradient(listOf(Color(0xFFCC80FF), Color(0xFF9B42EF), Color(0xFF6547E0)))
+// Stable public color and modifier names used by existing screens and saved layout profiles.
+val Iris = Color(0xFFF1BC90)
+val Lilac = Color(0xFFF7CEA9)
+val Aurora = Color(0xFF8DD8E4)
+val Mint = Color(0xFF8DE1C4)
+// Dark copper fill maintains legible white labels/icons.
+val Nova = Brush.linearGradient(listOf(Color(0xFF80502E), Color(0xFF61422C), Color(0xFF344343)))
 
 @Composable
 fun AstraMark(modifier: Modifier = Modifier.size(28.dp)) {
+    val ink = MaterialTheme.colorScheme.primary
+    val signal = MaterialTheme.colorScheme.secondary
     Canvas(modifier) {
-        val w = size.width / 100f
-        val h = size.height / 100f
-        fun facet(vararg points: Pair<Int,Int>, colors: List<Color>) {
-            val path = Path().apply {
-                points.forEachIndexed { i, p -> if (i == 0) moveTo(w*p.first, h*p.second) else lineTo(w*p.first, h*p.second) }
-                close()
-            }
-            drawPath(path, Brush.linearGradient(colors, Offset(w*38,h*5),Offset(w*63,h*94)))
-        }
-        drawCircle(Brush.radialGradient(listOf(Iris.copy(.36f), Color.Transparent)))
-        facet(2 to 94, 48 to 6, 52 to 6, 61 to 28, 22 to 87, colors = listOf(Color.White, Color(0xFF9150EA), Color(0xFFFFB3FD)))
-        facet(48 to 6, 52 to 6, 98 to 94, 79 to 88, 50 to 33, colors = listOf(Color.White, Color(0xFFB59AFF), Color(0xFF6053FA)))
-        facet(28 to 80, 47 to 59, 68 to 53, 83 to 81, 60 to 72, 43 to 73, colors = listOf(Iris, Color(0xFF7952FA), Lilac))
+        val w = size.width
+        val h = size.height
+        val t = minOf(w,h) * .105f
+        fun p(x: Float,y: Float) = Offset(w*x,h*y)
+        // Two open drafting brackets and a diagonal path suggest the letter A and code.
+        val left = Path().apply { moveTo(w*.33f,h*.13f); lineTo(w*.12f,h*.13f)
+            lineTo(w*.04f,h*.30f); lineTo(w*.04f,h*.85f); lineTo(w*.26f,h*.85f) }
+        val right = Path().apply { moveTo(w*.67f,h*.13f); lineTo(w*.88f,h*.13f)
+            lineTo(w*.96f,h*.30f); lineTo(w*.96f,h*.85f); lineTo(w*.74f,h*.85f) }
+        drawPath(left,ink,style=androidx.compose.ui.graphics.drawscope.Stroke(t,cap=StrokeCap.Square,join=StrokeJoin.Bevel))
+        drawPath(right,ink,style=androidx.compose.ui.graphics.drawscope.Stroke(t,cap=StrokeCap.Square,join=StrokeJoin.Bevel))
+        drawLine(signal,p(.30f,.72f),p(.60f,.27f),t,StrokeCap.Square)
+        drawLine(signal,p(.60f,.27f),p(.75f,.57f),t,StrokeCap.Square)
+        drawLine(ink,p(.43f,.56f),p(.68f,.56f),t*.72f,StrokeCap.Square)
+        drawCircle(ink,radius=t*.48f,center=p(.61f,.89f))
     }
 }
 
 @Composable
 fun Brand(modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AstraMark()
-        Text("AstraCode", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
+        Text("AstraCode", fontWeight = FontWeight.Bold, fontSize = 17.sp, letterSpacing = (-.25).sp, maxLines = 1)
     }
 }
 
-/** Draw the horizon at the screen's own resolution, independent of status bars. */
+/** Sparse, static blueprint rails. No animation, blur or multi-pass glow in the workspace shell. */
 @Composable
 fun Sky(modifier: Modifier = Modifier, planet: Boolean = false) {
     if(com.astracode.app.LocalAstraExperience.current.focus)return
+    val scheme = MaterialTheme.colorScheme
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val orbit = Path().apply {
-            moveTo(-w*.08f,h*.88f)
-            cubicTo(w*.27f,h*.87f,w*.59f,h*.76f,w*.77f,-h*.19f)
+        if (w <= 0f || h <= 0f) return@Canvas
+        drawRect(Brush.verticalGradient(listOf(scheme.surfaceContainerLow, scheme.background)))
+        val grid = scheme.outline.copy(alpha = .18f)
+        val spacing = 30.dp.toPx()
+        var gx = spacing
+        while (gx < w) { drawLine(grid,Offset(gx,0f),Offset(gx,h*.64f),strokeWidth=.6.dp.toPx()); gx += spacing }
+        var gy = spacing
+        while (gy < h*.64f) { drawLine(grid,Offset(0f,gy),Offset(w,gy),strokeWidth=.6.dp.toPx()); gy += spacing }
+        // A compact corner trace; home gets a longer path, never a new stack of effects.
+        val edge = Path().apply {
+            moveTo(w*.76f,0f); lineTo(w*.93f,0f); lineTo(w*.99f,h*.18f)
+            lineTo(w*.99f,h*(if(planet) .65f else .43f)); lineTo(w*.94f,h*(if(planet) .78f else .58f))
         }
-        fun glow(path: Path, brush: Brush) {
-            for (i in 1..12) drawPath(path, brush, alpha = .042f, style = Stroke((i*i/2f+1).dp.toPx()))
-            drawPath(path, brush, style = Stroke(.85.dp.toPx()))
-        }
-        drawRect(Brush.radialGradient(listOf(Color(0xFF271343),Color.Transparent), Offset(w*.35f,-h*.02f),w*.55f))
-        glow(orbit, Brush.horizontalGradient(0f to Color.Transparent, .35f to Color(0x337039E9), .63f to Iris, .75f to Lilac))
-        if (planet) {
-            val rim = Path().apply {
-                moveTo(-w*.06f,h*.96f)
-                cubicTo(w*.23f,h*.52f,w*.68f,h*.18f,w*1.06f,h*.78f)
-            }
-            val fill = Path().apply {
-                addPath(rim)
-                lineTo(w*1.1f, h)
-                lineTo(-w*.1f, h)
-                close()
-            }
-            drawPath(fill, Brush.verticalGradient(listOf(Color(0xFF5639E0),Color(0xFF171248),Color(0xFF090A18))))
-            glow(rim, Brush.horizontalGradient(0f to Color.Transparent,.4f to Color(0xFF8256FF),.65f to Aurora,.86f to Color(0xFF3260E5),1f to Color.Transparent))
-        }
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent,Color(0xFF080812)), startY = h*.56f))
+        drawPath(edge,scheme.primary.copy(alpha=.45f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        drawCircle(scheme.secondary.copy(alpha=.6f),radius=2.dp.toPx(),center=Offset(w*.94f,h*(if(planet) .78f else .58f)))
     }
 }
 
-fun Modifier.glass(active: Boolean = false, tint: Color = Iris, radius: Int = 14): Modifier {
-    val shape = RoundedCornerShape(radius.dp)
-    val border = if (active) listOf(Color(0xFFF5CEFF), tint, Color(0xFFA375FF))
-        else listOf(tint.copy(.48f),Color(0x66484069),tint.copy(.27f))
-    val wash = if (active) listOf(tint.copy(.72f),tint.copy(.23f),tint.copy(.39f))
-        else listOf(tint.copy(.125f),Color(0x18181236),tint.copy(.045f))
-    return clip(shape).background(Color(0xED100F1E)).background(Brush.linearGradient(wash))
-        .border(1.dp, Brush.linearGradient(border), shape)
+/**
+ * Shared Blueprint panel frame. Keep the modifier contract so existing offline screen
+ * layouts and controls are still reusable. Respect the selected/custom theme; only
+ * explicit category tints alter the accent. Two simple surfaces replace the old glow.
+ */
+fun Modifier.glass(active: Boolean = false, tint: Color = Iris, radius: Int = 14): Modifier = composed {
+    val scheme = MaterialTheme.colorScheme
+    val setting = com.astracode.app.LocalAstraExperience.current.shape
+    val shape = if (setting == com.astracode.app.ExperienceShape.STANDARD)
+        CutCornerShape(topEnd = radius.coerceAtLeast(0).dp, bottomStart = (radius/2).coerceAtLeast(0).dp)
+        else RoundedCornerShape(minOf(setting.radius, if(setting==com.astracode.app.ExperienceShape.ROUND)radius.coerceAtLeast(0)*2 else radius.coerceAtLeast(0)).dp)
+    val accent = if (tint == Iris) scheme.primary else tint
+    val fill = if(active) lerp(scheme.surfaceContainerHigh,accent,.12f) else scheme.surfaceContainerLow
+    val edge = if(active) accent else lerp(scheme.outlineVariant,accent,.18f)
+    this.clip(shape).background(fill).border(1.dp,edge,shape)
+}
+
+/** A small index rule followed by an ordinary, readable label. */
+@Composable
+fun BlueprintLabel(text: String, modifier: Modifier = Modifier, accent: Color = MaterialTheme.colorScheme.secondary) {
+    Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.width(18.dp).height(2.dp).background(accent))
+        Text(text,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable
 fun StudioTitle(title: String, icon: ImageVector, subtitle: String? = null, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(38.dp).glass(radius = 11), contentAlignment = Alignment.Center) { Icon(icon,null,tint = MaterialTheme.colorScheme.secondary) }
-        Column {
-            Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(42.dp).glass(radius = 10), contentAlignment = Alignment.Center) { Icon(icon,null,tint = MaterialTheme.colorScheme.secondary) }
+        Column(Modifier.weight(1f)) {
+            Text(title,style=MaterialTheme.typography.titleLarge)
             if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
         }
+        Box(Modifier.width(4.dp).height(23.dp).background(MaterialTheme.colorScheme.primary))
     }
 }

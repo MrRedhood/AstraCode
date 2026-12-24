@@ -62,7 +62,7 @@ private fun PanelLabel(icon: ImageVector, text: String) {
 private fun SegmentBar(labels: List<String>, active: Int, select: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().glass().padding(3.dp)) {
         labels.forEachIndexed { i,text ->
-            Box(Modifier.weight(1f).height(37.dp).then(if (i == active) Modifier.glass(true) else Modifier)
+            Box(Modifier.weight(1f).heightIn(min=48.dp).then(if (i == active) Modifier.glass(true) else Modifier)
                 .clickable { select(i) },contentAlignment = Alignment.Center) {
                 Text(text,style = MaterialTheme.typography.labelLarge,maxLines = 1)
             }
@@ -191,15 +191,16 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
 @Composable
 internal fun ConsoleText(output: String, modifier: Modifier = Modifier) {
     val scroll = rememberScrollState()
-    val text = remember(output) {
+    val scheme=MaterialTheme.colorScheme
+    val text = remember(output,scheme.primary,scheme.secondary,scheme.error,scheme.onSurface) {
         buildAnnotatedString {
             output.lineSequence().forEach { line ->
                 val tint = when {
-                    line.startsWith("$ ") -> Aurora
-                    line.startsWith("[exit 0 ") -> Mint
+                    line.startsWith("$ ") -> scheme.primary
+                    line.startsWith("[exit 0 ") -> scheme.secondary
                     line.startsWith("[exit ") || line.startsWith("Terminal error") || line.startsWith("[command timed") ->
-                        Color(0xFFFF859A)
-                    else -> Color(0xFFE6E2F7)
+                        scheme.error
+                    else -> scheme.onSurface
                 }
                 withStyle(SpanStyle(color = tint)) { append(line); append("\n") }
             }
@@ -253,7 +254,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
             }
         }
         Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = (design.spacing.gap + 2).dp).glass()) {
-            Row(Modifier.fillMaxWidth().background(Iris.copy(.08f)).padding(start = 10.dp),
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(if (reviewing && page==0) "Review · " else if (busy && page==0) "Running · " else "●  ",
                     color = if (busy || reviewing) Lilac else Mint,style=MaterialTheme.typography.labelSmall)
@@ -262,7 +263,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                 IconButton({ help = !help }) { Icon(Icons.Outlined.Info,"Shell details") }
                 if (page == 0) IconButton(clear,enabled = !busy) { Icon(Icons.Outlined.DeleteOutline,"Clear") }
             }
-            Text(directory,Modifier.padding(horizontal = 10.dp,vertical = 4.dp),color = Lilac,
+            Text(directory,Modifier.padding(horizontal = 12.dp,vertical = 6.dp),color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.labelSmall)
             if (help) Text("Termux Bash · $shell\nEach command runs with app permissions in a new shell. Only cd persists in Quick Run. The Termux tab keeps an interactive session open.",
                 Modifier.padding(10.dp),style = MaterialTheme.typography.bodySmall)
@@ -284,7 +285,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                 2 -> ConsoleText(buildLog.ifBlank { "No build output yet" },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                 else -> {
                     ConsoleText(output.ifEmpty { "$ " },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    BlueprintActivityStrip(busy && page==0,"Running command…",tag="quick-run-activity")
                     TerminalCompletionRow(terminal,directory,command,edit,busy || reviewing)
                     if (!typing || !reviewing) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -295,7 +296,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                     if (reviewing) Text("From chat · Review the whole script before running with app permissions.",
                         Modifier.padding(horizontal = 10.dp),color = Lilac,style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(command,edit,Modifier.fillMaxWidth().padding(8.dp).testTag("terminal-command-input"),
-                        enabled = !busy,maxLines = if (reviewing) 6 else 3,shape = RoundedCornerShape(14.dp),
+                        enabled = !busy,maxLines = if (reviewing) 6 else 3,shape = MaterialTheme.shapes.medium,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                         placeholder = { Text("Type a command…") },leadingIcon = { Text("$") },
                         trailingIcon = {
@@ -304,8 +305,8 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                                 index = history.size
                                 run()
                             },enabled = !busy && command.isNotBlank(),modifier = Modifier.padding(6.dp)
-                                .size(38.dp).background(Nova,RoundedCornerShape(11.dp)).testTag("terminal-run-command")) {
-                                Icon(Icons.Outlined.Send,"Run")
+                                .size(44.dp).background(Nova,MaterialTheme.shapes.small).testTag("terminal-run-command")) {
+                                Icon(Icons.Outlined.Send,"Run",tint=Color.White)
                             }
                         })
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),

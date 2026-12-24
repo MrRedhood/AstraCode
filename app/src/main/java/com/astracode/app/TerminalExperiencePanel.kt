@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.astracode.ui.theme.glass
 import kotlinx.coroutines.*
 
 @Composable
@@ -27,7 +28,7 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
     val active=workspace.sessions.firstOrNull{it.id==workspace.active}?:workspace.sessions.first()
     val secondary=workspace.sessions.firstOrNull{it.id==workspace.secondary&&it.id!=active.id}
     Column(modifier){
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        Row(Modifier.fillMaxWidth().glass(radius=8).padding(horizontal=6.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             workspace.sessions.forEach{s->
                 FilterChip(active.id==s.id,{workspace.select(s.id)},label={Text(s.label)},modifier=Modifier.testTag("pty-session-"+s.id))
             }
@@ -59,8 +60,8 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
                         key(secondary.id){TerminalPane(secondary.terminal,directory,Modifier.weight(1f).fillMaxHeight(),options)}
                     }
                 }else Column(Modifier.fillMaxSize()){
-                    key(active.id){TerminalPane(active.terminal,directory,Modifier.weight(1f).fillMaxWidth(),options)}
-                    key(secondary.id){TerminalPane(secondary.terminal,directory,Modifier.weight(1f).fillMaxWidth(),options)}
+                    key(active.id){TerminalPane(active.terminal,directory,Modifier.weight(1f).fillMaxWidth(),options,compact=true)}
+                    key(secondary.id){TerminalPane(secondary.terminal,directory,Modifier.weight(1f).fillMaxWidth(),options,compact=true)}
                 }
             }
         }

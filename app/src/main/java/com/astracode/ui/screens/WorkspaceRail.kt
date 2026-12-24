@@ -1,6 +1,7 @@
 package com.astracode.ui.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,7 +21,7 @@ internal fun entryColor(name: String, directory: Boolean): Color {
         "test","tests","src" -> Mint
         "assets","resources" -> Color(0xFFFFCB50)
         "web","lib","app" -> Color(0xFF5DBAFF)
-        else -> if (name.length % 2 == 0) Color(0xFF8DA4FF) else Color(0xFFB191FF)
+        else -> Color(0xFF8DD8E4)
     }
     return when (name.substringAfterLast('.').lowercase()) {
         "kt","kts","yaml","yml","xml","css" -> Lilac
@@ -33,11 +34,11 @@ internal fun entryColor(name: String, directory: Boolean): Color {
 
 @Composable
 internal fun WorkspaceRail(editing: Boolean, go: (Destination) -> Unit) {
-    Column(Modifier.width(46.dp).fillMaxHeight().glass().verticalScroll(rememberScrollState())
+    Column(Modifier.width(50.dp).fillMaxHeight().glass(radius=8).verticalScroll(rememberScrollState())
         .padding(vertical = 6.dp),horizontalAlignment = Alignment.CenterHorizontally) {
         @Composable fun action(icon: ImageVector, name: String, destination: Destination, selected: Boolean = false) {
-            IconButton({ go(destination) },Modifier.size(43.dp).then(if (selected) Modifier.glass(true,radius = 11) else Modifier)) {
-                Icon(icon,name,Modifier.size(21.dp))
+            IconButton({ go(destination) },Modifier.size(48.dp).then(if (selected) Modifier.glass(true,radius = 8) else Modifier)) {
+                Icon(icon,name,Modifier.size(21.dp),tint=if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         action(Icons.Outlined.Folder,"Project tree",Destination.TREE,!editing)

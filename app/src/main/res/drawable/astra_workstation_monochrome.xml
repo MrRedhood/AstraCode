@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Single-color silhouette for Android's themed launcher icons. -->
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="3.4" android:strokeLineJoin="round"
+        android:pathData="M25,34L34,25H74L83,34V74L74,83H34L25,74Z M31,36H77 M63,39V66 M31,68H77"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="square"
+        android:strokeLineJoin="round" android:pathData="M36,59L45,44L54,59 M40,54H50"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M69,44H75 M69,51H75 M69,58H75 M36,72L39,74L36,76 M44,74H54"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M71,72H75V76H71Z"/>
+</vector>

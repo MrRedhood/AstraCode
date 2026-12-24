@@ -73,7 +73,7 @@ internal fun EditorFrame(
         val showMinimap = !suppressMinimap && reference == null && (wide || (compactMinimap && maxWidth >= 320.dp))
         val dockHeight = (maxHeight * (layout.dockPercent/100f)).coerceIn(132.dp,360.dp)
         val treeWidth = (maxWidth * (layout.treePercent/100f)).coerceIn(140.dp,360.dp)
-        Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 3.dp),
+        Row(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (wide) WorkspaceRail(true) {
                 if (it == Destination.TREE) showTree = !showTree
@@ -92,7 +92,7 @@ internal fun EditorFrame(
                 }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (wide && showTree && !layout.treeRight) Box(Modifier.width(treeWidth).fillMaxHeight()) { explorer() }
-                    Row(Modifier.weight(1f).fillMaxHeight().glass(radius = 11)) {
+                    Row(Modifier.weight(1f).fillMaxHeight().glass(radius = 6).padding(1.dp)) {
                         Box(Modifier.weight(1f)){editor()}
                         if (showMinimap && text.length in 1..160_000) CodeMap(text,caret,jump)
                     }
@@ -123,14 +123,14 @@ internal fun EditorFrame(
                     }
                 }
                 if (wide && room) {
-                    Column(Modifier.fillMaxWidth().height(if (expanded) dockHeight else 42.dp).glass(radius = 11)) {
-                        Row(Modifier.fillMaxWidth().height(42.dp),verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.fillMaxWidth().height(if (expanded) dockHeight else 48.dp).glass(radius = 8)) {
+                        Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment = Alignment.CenterVertically) {
                             TextButton(sourceTools) { Text("Source") }
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 listOf("Terminal","Output","Problems (${diagnostics.size})").forEachIndexed { i,label ->
                                     Text(label,Modifier.then(if (i == panel) Modifier.glass(true,radius = 8) else Modifier)
-                                        .clickable { panel = i; expanded = true }.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        .clickable { panel = i; expanded = true }.padding(horizontal = 10.dp, vertical = 8.dp),
                                         style = MaterialTheme.typography.labelMedium)
                                 }
                             }
@@ -159,7 +159,7 @@ internal fun EditorFrame(
                     val at = caret.coerceIn(0,text.length)
                     val line = remember(text,at) { 1 + text.take(at).count { it == '\n' } }
                     val column = at - text.lastIndexOf('\n',at - 1)
-                    Row(Modifier.fillMaxWidth().glass(radius = 8).padding(horizontal = 12.dp,vertical = 3.dp),
+                    Row(Modifier.fillMaxWidth().glass(radius = 6).padding(horizontal = 12.dp,vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(20.dp),verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Code,null,Modifier.size(16.dp),Lilac)
                         Spacer(Modifier.weight(1f))
@@ -186,7 +186,8 @@ internal fun CodeMap(text: String, caret: Int, jump: (Int) -> Unit) {
     val hoverAction=remember(text){ {line:Int?->hover=line} }
     val nativePointer=LocalAstraExperience.current.nativePointer
     val action by rememberUpdatedState(jump)
-    Canvas(Modifier.width(48.dp).fillMaxHeight().background(Iris.copy(.04f)).testTag("editor-map")
+    val scheme=MaterialTheme.colorScheme
+    Canvas(Modifier.width(48.dp).fillMaxHeight().background(scheme.surfaceContainerLow).testTag("editor-map")
         .semantics {
             contentDescription = "Code minimap"
             stateDescription = "Line ${current + 1} of ${lines.size}"
@@ -234,6 +235,6 @@ internal fun CodeMap(text: String, caret: Int, jump: (Int) -> Unit) {
                 Offset(minOf(size.width - 2,start + code.length * size.width / 84f),y), 1.2f)
         }
         val markerY = (((preview ?: hover?.takeIf{nativePointer})?.minus(1) ?: current) + .5f) * step
-        drawLine(Color.White, Offset(0f,markerY), Offset(size.width,markerY), 2f)
+        drawLine(scheme.primary, Offset(0f,markerY), Offset(size.width,markerY), 2f)
     }
 }

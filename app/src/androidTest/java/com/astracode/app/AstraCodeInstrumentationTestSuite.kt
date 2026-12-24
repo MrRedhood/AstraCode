@@ -12,6 +12,8 @@ import org.junit.runners.Suite
     TerminalCommandRunnerAndroidTest::class,
     TerminalWorkspaceSessionsAndroidTest::class,
     AiChatScreenUiTest::class,
+    BlueprintHomeUiTest::class,
+    BlueprintActivityUiTest::class,
     StudioDeviceTest::class,
     OfflineDroidArtifactInstrumentedTest::class,
     OfflineDroidToolsUiTest::class,

@@ -183,7 +183,10 @@ internal fun AstraScreenDesign(spec: ScreenDesign, content: @Composable () -> Un
         spec.palette == DesignPalette.HighContrast -> darkColorScheme(
             primary = Color(0xFFFFFF75), onPrimary = Color.Black, background = Color.Black, onBackground = Color.White,
             surface = Color(0xFF101014), onSurface = Color.White, surfaceVariant = Color(0xFF2A2930),
-            onSurfaceVariant = Color(0xFFF1EFF7), outline = Color(0xFFE0DFE6),
+            onSurfaceVariant = Color(0xFFF1F1F1), outline = Color.White, outlineVariant=Color(0xFFBFC4C4),
+            surfaceContainerLowest=Color.Black,surfaceContainerLow=Color(0xFF111616),surfaceContainer=Color(0xFF1B2121),
+            surfaceContainerHigh=Color(0xFF242A2A),surfaceContainerHighest=Color(0xFF333939),
+            secondary=Color(0xFFA3F6D1),onSecondary=Color.Black,
         )
         tint != null -> palette.copy(primary = tint,
             onPrimary = if (palette.surface.red < .5f) Color(0xFF141119) else Color.White)

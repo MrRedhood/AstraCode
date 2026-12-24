@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -17,6 +19,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.astracode.filesystem.FileManagementSystem
 import kotlinx.coroutines.*
+import com.astracode.ui.theme.BlueprintLabel
+import com.astracode.ui.theme.glass
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -87,13 +91,36 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
     val experience=rememberAstraExperience()
     LaunchedEffect(experience.disabled,run.active){if(!experienceWorkbenchAllowed(page,experience)&&!run.active)page="Project"}
     val b = remember(run,page) { Bench(run,owner,astraWorkbenchSystem(page)) }
-    b.choices(listOf("Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots","Automation","Operating").filter{experienceWorkbenchAllowed(it,experience)},page) { page=it }
+    BlueprintLabel("WORKBENCH STATIONS")
+    Row(Modifier.fillMaxWidth().glass(radius=8).padding(horizontal=6.dp)
+        .horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        listOf("Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots","Automation","Operating")
+            .filter{experienceWorkbenchAllowed(it,experience)}.forEach { station ->
+                val glyph=when(station){
+                    "Project"->Icons.Outlined.FolderOpen
+                    "Builds"->Icons.Outlined.Build
+                    "Agents"->Icons.Outlined.Hub
+                    "Devices"->Icons.Outlined.PhoneAndroid
+                    "Services"->Icons.Outlined.Dns
+                    "Quality"->Icons.Outlined.CheckCircle
+                    "Maintenance"->Icons.Outlined.Handyman
+                    "Snapshots"->Icons.Outlined.History
+                    "Automation"->Icons.Outlined.AccountTree
+                    else->Icons.Outlined.Dashboard
+                }
+                FilterChip(page==station,{page=station},{Text(station)},enabled=b.idle,
+                    leadingIcon={Icon(glyph,null,Modifier.size(18.dp))})
+            }
+    }
     if (run.active) {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
+        BlueprintActivityStrip(true,"Task in progress",tag="workbench-task-activity")
         TextButton({run.cancel()}) { Text("Stop") }
     }
     val anchor = remember { BringIntoViewRequester() }
-    Box(Modifier.bringIntoViewRequester(anchor)) { Note(run.status) }
+    Column(Modifier.fillMaxWidth().glass(radius=8).bringIntoViewRequester(anchor).padding(10.dp)) {
+        BlueprintLabel(if(run.active)"ACTIVE TASK" else "TASK STATUS")
+        Note(run.status)
+    }
     LaunchedEffect(b.report,run.active) {
         if (b.report.isNotBlank() || run.status.startsWith("Stopped")) anchor.bringIntoView()
     }

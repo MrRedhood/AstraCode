@@ -5,6 +5,12 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontFamily
+import com.astracode.ui.theme.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -41,6 +47,9 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
         private set
     var ended by mutableStateOf(false)
         private set
+    // UI receipt for delivered PTY output only, independent of key/touch activity.
+    var outputStamp by mutableLongStateOf(0L)
+        private set
     var failure by mutableStateOf<String?>(null)
         private set
 
@@ -69,6 +78,7 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
             require(cwd.isDirectory && (cwd == workspace || cwd.path.startsWith(workspace.path + "/")))
             val env = runtime.environment(workspace).map { (key,value) -> "$key=$value" }
             ended = false
+            outputStamp = 0L
             val next = TerminalSession(runtime.bash,cwd.path,
                 arrayOf("bash","--noprofile","--rcfile",runtime.init,"-i"),env.toTypedArray(),scrollback.coerceIn(1_000,5_000),this)
             next.updateSize(80,24,9,18)
@@ -97,15 +107,20 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
         detach()
         session?.takeIf { it.pid > 0 }?.finishIfRunning()
         session = null
+        outputStamp = 0L
         captureRunId=null
     }
     override fun onTextChanged(changed: TerminalSession) {
-        if (changed === session){view?.onScreenUpdated()}
+        if (changed === session){
+            val now=android.os.SystemClock.elapsedRealtime()
+            if(outputStamp==0L||now-outputStamp>=250L)outputStamp=now
+            view?.onScreenUpdated()
+        }
     }
     override fun onSessionFinished(finished: TerminalSession) {
         if (finished === session) ended = true
     }
-    override fun onColorsChanged(session: TerminalSession) = onTextChanged(session)
+    override fun onColorsChanged(session: TerminalSession) { if(session===this.session)view?.onScreenUpdated() }
     override fun onSingleTapUp(event: MotionEvent) {
         val target = view ?: return
         target.requestFocus()
@@ -151,28 +166,41 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
 
 @Composable
 internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifier: Modifier = Modifier,
-    options: AstraWorkspaceOptions = AstraWorkspaceOptions()) {
+    options: AstraWorkspaceOptions = AstraWorkspaceOptions(), compact: Boolean = false) {
     val textPixels = with(LocalDensity.current) { options.terminalFont.sp.roundToPx() }
     val active = terminal.session
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    Column(modifier.padding(6.dp)) {
+    Column(modifier.padding(if(compact)4.dp else 8.dp),verticalArrangement=Arrangement.spacedBy(if(compact)3.dp else 6.dp)) {
+        Row(Modifier.fillMaxWidth().glass(radius=8).padding(horizontal=10.dp,vertical=if(compact)4.dp else 8.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Outlined.Terminal,null,tint=MaterialTheme.colorScheme.secondary)
+            Column(Modifier.weight(1f)) {
+                if(!compact) Text("Local terminal",style=MaterialTheme.typography.titleMedium)
+                Text((if(compact)File(directory).name else directory).ifBlank { "Workspace" },style=MaterialTheme.typography.labelSmall,
+                    color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            val state=when { active==null -> "Not started"; terminal.ended -> "Exited"; active.isRunning -> "Running"; else -> "Starting" }
+            Text(state,style=MaterialTheme.typography.labelSmall,
+                color=if(active?.isRunning==true&&!terminal.ended)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        PtyOutputPulse(terminal)
         if (active == null) {
             Note("Termux Bash runs inside AstraCode. Use pkg list-all for the offline catalog.")
             terminal.failure?.let { Text(it) }
-            Button({ terminal.start(directory, options.terminalScrollback) },Modifier.testTag("start-pty")) { Text("Start shell") }
+            Button({ terminal.start(directory, options.terminalScrollback) },Modifier.fillMaxWidth().testTag("start-pty")) { Text("Start shell") }
         } else {
             key(active) {
                 AndroidView(factory = { ctx -> TerminalView(ctx, null).also { terminal.attach(it,active) } },
-                    modifier = Modifier.fillMaxWidth().weight(1f).background(Color.Black).testTag("embedded-terminal"),
+                    modifier = Modifier.fillMaxWidth().weight(1f).glass(radius=8).padding(2.dp).background(Color.Black).testTag("embedded-terminal"),
                     onRelease = { terminal.detach(it) },
                     update = { terminal.applyTextPreference(it, textPixels) })
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            Row(Modifier.fillMaxWidth().glass(radius=8).padding(horizontal=4.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
                 if (terminal.ended) TextButton({ terminal.start(directory) }) { Text("Restart") }
                 else if (options.terminalQuickKeys) {
                     listOf("Ctrl+C" to "\u0003","Tab" to "\t","Esc" to "\u001b","↑" to "\u001b[A",
                         "↓" to "\u001b[B","←" to "\u001b[D","→" to "\u001b[C","Enter" to "\r").forEach { (name, keys) ->
-                        TextButton({ active.write(keys) }) { Text(name) }
+                        TextButton({ active.write(keys) }) { Text(name,fontFamily=FontFamily.Monospace) }
                     }
                     TextButton({ clipboard.getText()?.text?.take(8192)?.let { active.emulator?.paste(it) } }) { Text("Paste") }
                 }

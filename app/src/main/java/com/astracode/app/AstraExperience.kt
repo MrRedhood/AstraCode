@@ -35,8 +35,8 @@ internal enum class ExperienceModule(val label:String,val description:String){
 internal data class AstraExperiencePrefs(
     val profile:ExperienceProfile=ExperienceProfile.CODING,val focus:Boolean=false,
     val motion:ExperienceMotion=ExperienceMotion.ADAPTIVE,
-    val customColors:Boolean=false,val accent:String="#D1ABFF",val surface:String="#080812",
-    val foreground:String="#F5F2FF",val icon:String="#C3BDD9",
+    val customColors:Boolean=false,val accent:String="#F1BC90",val surface:String="#0B151A",
+    val foreground:String="#F4F1E8",val icon:String="#AFC4C4",
     val font:ExperienceFont=ExperienceFont.SYSTEM,val uiScale:Int=100,val shape:ExperienceShape=ExperienceShape.STANDARD,
     val disabled:Set<ExperienceModule> = emptySet(),
     val reach:ExperienceReach=ExperienceReach.OFF,val touchHaptic:Boolean=false,val nativePointer:Boolean=true,

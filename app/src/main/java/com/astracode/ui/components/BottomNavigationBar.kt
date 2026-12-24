@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import com.astracode.app.ExperienceNavigationIcons
@@ -31,10 +32,10 @@ internal fun AstraCodeBottomNav(
 ) {
     val experience=LocalAstraExperience.current
     val scheme=MaterialTheme.colorScheme
-    val shape=RoundedCornerShape(21.dp)
+    val shape=CutCornerShape(topEnd=16.dp,bottomStart=16.dp)
     val shell=if(experience.customColors)Modifier.clip(shape).background(scheme.surface).border(1.dp,scheme.outline,shape)
-        else Modifier.glass(radius=21)
-    Row(modifier.padding(horizontal = 10.dp, vertical = 8.dp).then(shell).padding(5.dp),
+        else Modifier.glass(radius=12)
+    Row(modifier.padding(horizontal = 8.dp, vertical = 5.dp).then(shell).padding(4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         val tabs = listOf(
             Triple("Home",Icons.Outlined.Home,Destination.HOME),
@@ -50,10 +51,10 @@ internal fun AstraCodeBottomNav(
                 Destination.PROJECTS -> "files"
                 else -> title.lowercase()
             }
-            val activeShape=RoundedCornerShape(14.dp)
+            val activeShape=MaterialTheme.shapes.small
             val selectedStyle=if(!active)Modifier else if(experience.customColors)
                 Modifier.clip(activeShape).background(scheme.surfaceContainer).border(1.dp,scheme.primary,activeShape)
-                else Modifier.glass(true)
+                else Modifier.glass(true,radius=8)
             val filled=when(target){
                 Destination.HOME->Icons.Filled.Home
                 Destination.CHAT->Icons.Filled.ChatBubble
@@ -63,12 +64,14 @@ internal fun AstraCodeBottomNav(
                 else->icon
             }
             val glyph=if(experience.navigationIcons==ExperienceNavigationIcons.FILLED)filled else icon
-            Column(Modifier.weight(1f).height(48.dp).then(selectedStyle)
+            Column(Modifier.weight(1f).heightIn(min=54.dp).then(selectedStyle)
                 .clickable { navigate(target) }.testTag("bottom-nav-" + tag),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(glyph,null,Modifier.size(20.dp).testTag("bottom-nav-icon-"+experience.navigationIcons.name+"-"+tag),
-                    tint=if(active)if(experience.customColors)scheme.primary else Color.White else scheme.onSurfaceVariant)
-                Text(title,maxLines = 1,fontSize = 10.sp, lineHeight = 15.sp)
+                Box(Modifier.width(18.dp).height(2.dp).background(if(active)scheme.primary else Color.Transparent))
+                Spacer(Modifier.height(3.dp))
+                Icon(glyph,null,Modifier.size(21.dp).testTag("bottom-nav-icon-"+experience.navigationIcons.name+"-"+tag),
+                    tint=if(active)scheme.primary else scheme.onSurfaceVariant)
+                Text(title,maxLines = 1,fontSize = 11.sp, lineHeight = 15.sp,color=if(active)scheme.primary else scheme.onSurfaceVariant)
             }
         }
     }

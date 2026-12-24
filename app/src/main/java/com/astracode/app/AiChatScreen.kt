@@ -1146,7 +1146,7 @@ internal fun AiChatScreen(
         },
     ) {
         AstraScreenDesign(design) { Column(
-            modifier = Modifier.fillMaxSize().background(if (design.palette == DesignPalette.HighContrast) Color.Black else Color(0xFF101016)).statusBarsPadding().navigationBarsPadding().imePadding(),
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding(),
         ) {
             Box {
                 ChatBar(
@@ -1873,7 +1873,7 @@ private fun HistoryDrawer(
                         var menuExpanded by remember(thread.id) { mutableStateOf(false) }
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(MaterialTheme.shapes.medium)
                                 .background(if (thread.id == currentThreadId) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
                                 .combinedClickable(onClick = { onOpen(thread) }, onLongClick = { menuExpanded = true })
                                 .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -1977,8 +1977,8 @@ private fun ChatMessageItem(
     if (isUser) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Top) {
             Box(Modifier.weight(1f, false).padding(start = 46.dp, end = 6.dp)) {
-                Text(message.content, color = Color.White, fontSize = 14.sp, lineHeight = 19.sp,
-                    modifier = Modifier.chatPane(18, true).combinedClickable(onClick = {}, onLongClick = { menuExpanded = true })
+                Text(message.content, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, lineHeight = 21.sp,
+                    modifier = Modifier.chatPane(12, true).combinedClickable(onClick = {}, onLongClick = { menuExpanded = true })
                         .padding(horizontal = 12.dp, vertical = 8.dp))
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) }, onClick = { menuExpanded = false; onEdit() })
@@ -2057,15 +2057,15 @@ internal fun CodeMessageCard(language: String, code: String, review: ((String) -
     val colored=parsed?.takeIf { it.first==(language to code) }?.second ?: remember(code) { AnnotatedString(code) }
     @Composable fun panel(full: Boolean) {
         Column(Modifier.fillMaxWidth().chatPane(9)) {
-            Row(Modifier.fillMaxWidth().background(Color(0xFF242039)).padding(horizontal = 8.dp),
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Code, null, Modifier.size(15.dp))
                 Text(language, Modifier.weight(1f).padding(start = 5.dp),fontSize = 11.sp,maxLines = 1)
                 if (review != null) TextButton({ review(code) }) { Text("Review command") }
-                IconButton({ clipboard.setText(AnnotatedString(code)) }, Modifier.size(32.dp)) {
+                IconButton({ clipboard.setText(AnnotatedString(code)) }, Modifier.size(44.dp)) {
                     Icon(Icons.Filled.ContentCopy, "Copy code", Modifier.size(15.dp))
                 }
-                IconButton({ expanded = !full }, Modifier.size(32.dp)) {
+                IconButton({ expanded = !full }, Modifier.size(44.dp)) {
                     Icon(if (full) Icons.Filled.Close else Icons.Outlined.OpenInFull,
                         if (full) "Close code" else "Expand code", Modifier.size(16.dp))
                 }
@@ -2080,7 +2080,7 @@ internal fun CodeMessageCard(language: String, code: String, review: ((String) -
     }
     panel(false)
     if (expanded) Dialog({ expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color(0xFF101016)).statusBarsPadding().navigationBarsPadding().padding(10.dp)) { panel(true) }
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().padding(10.dp)) { panel(true) }
     }
 }
 
@@ -2143,22 +2143,22 @@ private fun ChatComposer(
     onStop: () -> Unit,
     sending: Boolean,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).chatPane(21).padding(9.dp),
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).chatPane(12).padding(9.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            IconButton(onAttach,Modifier.size(35.dp).background(Color(0xFF2C2443),CircleShape),enabled = enabled) {
+            IconButton(onAttach,Modifier.size(44.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh,MaterialTheme.shapes.small),enabled = enabled) {
                 Icon(Icons.Filled.Add, "Attach text or dictate",Modifier.size(22.dp))
             }
-            Row(Modifier.weight(1f).padding(start = 8.dp),verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).heightIn(min = 36.dp,max = 100.dp),contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) Text(if (planning) "What should we plan?" else "Ask AstraCode anything…",color = Color(0xFFC5BCD6),fontSize = 13.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
+            Row(Modifier.weight(1f).padding(start = 4.dp),verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).heightIn(min = 42.dp,max = 114.dp),contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) Text(if (planning) "What should we plan?" else "Ask AstraCode anything…",color = MaterialTheme.colorScheme.onSurfaceVariant,fontSize = 14.sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
                     BasicTextField(value,onValueChange,enabled = enabled,modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(Lilac),maxLines = 4)
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),maxLines = 4)
                 }
-                IconButton(onVoice,Modifier.size(35.dp),enabled = enabled) { Icon(Icons.Filled.Mic,"Dictate message",Modifier.size(19.dp)) }
+                IconButton(onVoice,Modifier.size(44.dp),enabled = enabled) { Icon(Icons.Filled.Mic,"Dictate message",Modifier.size(19.dp)) }
             }
-            IconButton(if (sending) onStop else onSend,Modifier.size(36.dp).background(Nova,CircleShape),
+            IconButton(if (sending) onStop else onSend,Modifier.size(48.dp).background(Nova,MaterialTheme.shapes.small),
                 enabled = sending || enabled && (value.isNotBlank() || hasFiles)) {
                 Icon(if (sending) Icons.Filled.Stop else Icons.Outlined.Send, if (sending) "Stop response" else "Send message",
                     Modifier.size(19.dp),tint = Color.White)
@@ -2166,18 +2166,18 @@ private fun ChatComposer(
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             @Composable fun chip(label: String, icon: ImageVector, action: () -> Unit) {
-                Row(Modifier.clickable(enabled = enabled,onClick = action).heightIn(min = 29.dp)
-                    .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon,null,Modifier.size(15.dp),tint = if (label == "Tools" && toolsEnabled) Lilac else Color(0xFFC9C6D4))
-                    Text(label,Modifier.padding(start = 4.dp),fontSize = 11.sp, lineHeight = 14.sp)
+                Row(Modifier.clickable(enabled = enabled,onClick = action).heightIn(min = 44.dp).glass(radius=6)
+                    .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon,null,Modifier.size(15.dp),tint = if (label == "Tools" && toolsEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(label,Modifier.padding(start = 4.dp),fontSize = 12.sp, lineHeight = 16.sp)
                 }
             }
             chip(permissionLabel, Icons.Filled.Tune, onPermissions)
             chip(if (planning) "Plan ✓" else "Plan",Icons.Filled.List,togglePlan)
-            if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
-            if (onMission != null) chip("Mission",Icons.Filled.AutoAwesome,onMission)
             chip("Tools",Icons.Outlined.ViewInAr,onActions)
             chip("Files", Icons.Outlined.AlternateEmail,onDocument)
+            if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
+            if (onMission != null) chip("Mission",Icons.Filled.AutoAwesome,onMission)
             if (onTerminal != null) chip("Terminal",Icons.Outlined.Terminal,onTerminal)
             chip("Agents",Icons.Outlined.Group,onAgents)
         }

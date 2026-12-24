@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -52,10 +53,10 @@ internal fun StudioWindow(title: String, subtitle: String, icon: ImageVector, cl
 internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Destination) -> Unit,
     manage: () -> Unit, tools: () -> Unit, close: () -> Unit,experience:(()->Unit)?=null) {
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Row(Modifier.fillMaxSize().background(Color.Black.copy(.28f)).testTag("editor-hamburger-drawer")) {
-            Surface(Modifier.widthIn(max = 350.dp).fillMaxWidth(.82f).fillMaxHeight(), color = Color(0xFF0C0A1A),
-                shape = RoundedCornerShape(topEnd = 24.dp,bottomEnd = 24.dp)) {
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color(0xFF100C21),Color(0xFF28144A))))) {
+        Row(Modifier.fillMaxSize().background(Color.Black.copy(.44f)).testTag("editor-hamburger-drawer")) {
+            Surface(Modifier.widthIn(max = 350.dp).fillMaxWidth(.82f).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = CutCornerShape(topEnd = 18.dp,bottomEnd = 18.dp)) {
+                Box(Modifier.fillMaxSize()) {
                     Sky(Modifier.fillMaxWidth().height(110.dp))
                     Column(Modifier.safeDrawingPadding().padding(horizontal = 12.dp)) {
                         Row(Modifier.padding(top = 9.dp),verticalAlignment = Alignment.CenterVertically) {
@@ -64,8 +65,8 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                         }
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).glass(radius = 13).clickable { go(Destination.SETTINGS) }.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(38.dp).background(Nova,CircleShape),contentAlignment = Alignment.Center) {
-                                if (name.isBlank()) Icon(Icons.Outlined.Person,null) else Text(name.take(1).uppercase(),fontWeight = FontWeight.Bold)
+                            Box(Modifier.size(42.dp).background(Nova,MaterialTheme.shapes.small),contentAlignment = Alignment.Center) {
+                                if (name.isBlank()) Icon(Icons.Outlined.Person,null,tint=Color.White) else Text(name.take(1).uppercase(),fontWeight = FontWeight.Bold,color=Color.White)
                             }
                             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                 Text(name.ifBlank { "Local profile" },fontWeight = FontWeight.SemiBold,maxLines = 1,overflow = TextOverflow.Ellipsis)
@@ -76,17 +77,20 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
                             @Composable fun line(label: String, icon: ImageVector, dest: Destination? = null, action: (() -> Unit)? = null) {
                                 val active = (dest == Destination.HOME && current == Screen.Editor) || (dest == Destination.PROJECTS && current == Screen.Files)
-                                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).then(if (active) Modifier.glass(true,radius = 10) else Modifier)
+                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (active) Modifier.glass(true,radius = 10) else Modifier)
                                     .testTag(if (action == tools) "drawer-Tools" else "menu-" + label)
                                     .clickable { if (dest != null) go(dest) else action?.invoke() }
                                     .padding(horizontal = 12.dp,vertical = 9.dp),verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(icon,null,Modifier.size(21.dp),tint = if (active) Color.White else Color(0xFFE1DBF5))
-                                    Text(label,Modifier.weight(1f).padding(start = 16.dp),fontSize = 15.sp)
+                                    Box(Modifier.width(3.dp).height(22.dp).background(if(active)MaterialTheme.colorScheme.primary else Color.Transparent))
+                                    Icon(icon,null,Modifier.padding(start=10.dp).size(21.dp),tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(label,Modifier.weight(1f).padding(start = 12.dp),style=MaterialTheme.typography.bodyMedium)
                                 }
                             }
+                            BlueprintLabel("NAVIGATION",Modifier.padding(start=10.dp,top=10.dp,bottom=5.dp))
                             line("Home",Icons.Outlined.Home,Destination.HOME)
                             line("Chat",Icons.Outlined.ChatBubbleOutline,Destination.CHAT)
                             line("Browser",Icons.Outlined.Language,Destination.BROWSER)
+                            BlueprintLabel("DEVELOPMENT",Modifier.padding(start=10.dp,top=10.dp,bottom=5.dp))
                             line("Project planner",Icons.Outlined.Assignment,Destination.PLANNER)
                             line("Agents",Icons.Outlined.Hub,Destination.AGENTS)
                             line("Projects",Icons.Outlined.FolderOpen,Destination.PROJECTS)
@@ -96,12 +100,13 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                             line("Skills",Icons.Outlined.AutoAwesome,Destination.SKILLS)
                             line("Models & Providers",Icons.Outlined.ViewInAr,Destination.MODELS)
                             HorizontalDivider(Modifier.padding(vertical = 7.dp))
-                            Text("Workspace",Modifier.padding(8.dp),color = Lilac,style = MaterialTheme.typography.labelMedium)
+                            BlueprintLabel("WORKSPACE",Modifier.padding(start=10.dp,top=8.dp,bottom=5.dp))
                             line("Workspaces",Icons.Outlined.FolderCopy,action = manage)
                             line("Source control",Icons.Outlined.AccountTree,Destination.GIT)
                             line("Developer tools",Icons.Outlined.Handyman,action = tools)
                             if(experience!=null)line("Astra experience",Icons.Outlined.Search,action=experience)
                             HorizontalDivider(Modifier.padding(vertical = 7.dp))
+                            BlueprintLabel("PREFERENCES",Modifier.padding(start=10.dp,top=8.dp,bottom=5.dp))
                             line("Settings",Icons.Outlined.Settings,Destination.SETTINGS)
                             line("Help & Docs",Icons.Outlined.HelpOutline,Destination.GUIDE)
                         }
@@ -139,24 +144,27 @@ internal fun StudioSettings(
             val index=pages.indexOfFirst{it.first==category}
             if(index>=0){selected=index;scope.launch{if(motion)state.animateScrollToItem(index)else state.scrollToItem(index)}}
         }
-        Row(Modifier.weight(1f).fillMaxWidth().padding(bottom = 10.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.fillMaxWidth(.29f).fillMaxHeight().glass(radius = 11).verticalScroll(rememberScrollState()).padding(4.dp)) {
-                pages.forEachIndexed { index,(title,icon) ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).then(if (selected == index) Modifier.glass(true,radius = 9) else Modifier)
-                        .clickable { selected = index; scope.launch { if(motion)state.animateScrollToItem(index)else state.scrollToItem(index) } }.padding(5.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(icon,null,Modifier.size(16.dp))
-                        Text(title,Modifier.padding(start = 6.dp),fontSize = 11.sp,lineHeight = 14.sp)
-                    }
-                }
+        // Full-width settings on small phones: make categories an explicit, horizontally
+        // scrollable rail instead of squeezing text into a narrow permanent sidebar.
+        BlueprintLabel("SETTINGS CATEGORIES",Modifier.padding(top=4.dp,bottom=4.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom=8.dp),
+            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            pages.forEachIndexed { index,(title,icon) ->
+                FilterChip(selected == index,
+                    { selected = index; scope.launch { if(motion)state.animateScrollToItem(index)else state.scrollToItem(index) } },
+                    { Text(title) }, leadingIcon = { Icon(icon,null,Modifier.size(18.dp)) },
+                    modifier=Modifier.testTag("settings-category-"+index))
             }
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().padding(bottom=10.dp)) {
             LazyColumn(Modifier.weight(1f),state = state,verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 items(pages.size) { index ->
-                    Column(Modifier.fillMaxWidth().glass(radius = 12).padding(11.dp)) {
+                    Column(Modifier.fillMaxWidth().glass(radius = 12).padding(14.dp)) {
                         val (title,icon) = pages[index]
                         Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(icon,null,Modifier.size(18.dp),tint = Lilac)
-                            Text(title,fontWeight = FontWeight.Bold)
+                            Icon(icon,null,Modifier.size(21.dp),tint = MaterialTheme.colorScheme.secondary)
+                            Text(title,style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+                            Box(Modifier.width(3.dp).height(20.dp).background(MaterialTheme.colorScheme.primary))
                         }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         when(index) {

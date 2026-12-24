@@ -5,6 +5,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -33,7 +34,7 @@ fun AstraDrawerContent(
     var showGuide by remember { mutableStateOf(false) }
     if (showGuide) WorkspaceGuide({ showGuide = false }, ::run)
     val colors = MaterialTheme.colorScheme
-    Surface(modifier = modifier, color = colors.surfaceContainerLow, shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)) {
+    Surface(modifier = modifier, color = colors.surfaceContainerLow, shape = CutCornerShape(topEnd = 18.dp, bottomEnd = 18.dp)) {
         Column(Modifier.safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Code, null, tint = colors.primary)
@@ -75,8 +76,8 @@ fun AstraDrawerContent(
                             }
                         }
                         items(state.workspaces, key = { "workspace-" + it.id }) { ws ->
-                            Surface(shape = RoundedCornerShape(13.dp), color = if (ws.isActive) colors.primaryContainer else colors.surfaceContainerLow) {
-                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+                            Surface(shape = MaterialTheme.shapes.medium, color = if (ws.isActive) colors.primaryContainer else colors.surfaceContainerLow) {
+                                Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
                                     .combinedClickable(onClick = { onEvent(DrawerEvent.WorkspaceClicked(ws.id)) },
                                         onLongClick = { onEvent(DrawerEvent.WorkspaceLongPressed(ws.id)) })
                                     .testTag("drawer-workspace-" + ws.id).padding(start = 10.dp),
@@ -178,7 +179,7 @@ fun AstraDrawerContent(
 
 @Composable
 private fun Link(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(12.dp)) {
+    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.medium) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

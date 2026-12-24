@@ -275,7 +275,7 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
                 }
             })
     }
-    if (busy || installing) LinearProgressIndicator(Modifier.fillMaxWidth())
+    BlueprintActivityStrip(busy || installing,if(installing)"Installing reviewed APK…" else "Inspecting build…",tag="apk-preview-activity")
     if (message.isNotBlank()) Note(message)
     app?.let { item ->
         Text(item.packageName + " · " + item.version,style = MaterialTheme.typography.titleMedium)

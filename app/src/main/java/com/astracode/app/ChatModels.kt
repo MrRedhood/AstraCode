@@ -129,14 +129,29 @@ internal fun ChatModels(
                     return@Column
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (connecting) "Provider connection" else "AI model", Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Column(Modifier.weight(1f)) {
+                        BlueprintLabel("MODEL CONTROL")
+                        Text(if (connecting) "Provider connection" else "AI model",
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    }
                     IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close model selector") }
                 }
                 Surface({ keyboard?.hide(); providers = true }, Modifier.fillMaxWidth().glass().testTag("ai-provider-$id"),
                     shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
-                    Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(local?.title ?: provider.displayName, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(38.dp).glass(radius=8),contentAlignment=Alignment.Center) {
+                            Icon(if(local!=null)Icons.Filled.Terminal else Icons.Filled.Hub,null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(20.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(local?.title ?: provider.displayName, style=MaterialTheme.typography.titleMedium)
+                            Text(when {
+                                local!=null -> "Command line"
+                                connected==null -> "Checking connection"
+                                approved -> "API key saved"
+                                else -> "API key needed"
+                            },style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         Icon(Icons.Filled.ExpandMore, "Choose provider")
                     }
                 }
@@ -246,7 +261,7 @@ internal fun ChatModels(
                         val alternatives = AiProvider.entries.filter { it != provider }
                             .sortedByDescending { it in connected.orEmpty() }
                         SectionHeading("Switch provider")
-                        LazyColumn(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LazyColumn(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(alternatives,key = { it.id }) { destination ->
                                 val last = prefs.getString("model_" + destination.id,"").orEmpty()
                                 ActionRow(destination.displayName, last.ifBlank {
