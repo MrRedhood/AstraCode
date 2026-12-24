@@ -29,6 +29,9 @@ internal fun ExplorerHistoryBar(access:ExplorerNavigatorAccess,currentDirectory:
     val latestDirectory by rememberUpdatedState(currentDirectory)
     val latestEnabled by rememberUpdatedState(enabled)
     val latestNavigate by rememberUpdatedState(onNavigateFolder)
+    val latestAccess by rememberUpdatedState(access)
+    fun sameWorkspace(owner:ExplorerNavigatorAccess)=
+        latestAccess.workspaceId==owner.workspaceId&&latestAccess.storage===owner.storage
     var history by remember(access.workspaceId){mutableStateOf(ExplorerFolderHistory())}
     var loaded by remember(access.workspaceId){mutableStateOf(false)}
     var observedDirectory by remember(access.workspaceId){mutableStateOf<String?>(null)}
@@ -48,8 +51,9 @@ internal fun ExplorerHistoryBar(access:ExplorerNavigatorAccess,currentDirectory:
         val coroutine=currentCoroutineContext()
         try{
             val result=withContext(Dispatchers.IO){
-                observeFolderHistory(access.records,currentDirectory,requested?.takeIf{it.path==currentDirectory}?.intent){coroutine.isActive}
+                observeFolderHistory(access.records,currentDirectory,requested?.takeIf{it.path==currentDirectory}?.intent){coroutine.isActive&&sameWorkspace(access)}
             }
+            if(!sameWorkspace(access))return@LaunchedEffect
             history=result;observedDirectory=currentDirectory;loaded=true;error=""
             if(pending==requested&&requested!=null){
                 pending=null
@@ -77,20 +81,28 @@ internal fun ExplorerHistoryBar(access:ExplorerNavigatorAccess,currentDirectory:
         if(!available||!latestEnabled)return
         val prior=history
         val from=currentDirectory
+        val owner=access
         val intent=index?.let{FolderHistoryIntent(prior,it,path)}
         busy=true;status=""
         scope.launch{
             try{
-                val exists=withContext(Dispatchers.IO){verifyHistoryFolder(access.storage,path)}
+                val exists=withContext(Dispatchers.IO){verifyHistoryFolder(owner.storage,path)}
+                // A matching path/history in another project is not authorization.
+                currentCoroutineContext().ensureActive()
+                if(!sameWorkspace(owner))throw CancellationException("Workspace changed during folder verification.")
                 require(exists){"Folder no longer exists or is not an eligible directory. Its saved history is preserved."}
                 check(latestEnabled&&latestDirectory==from&&history==prior){"The visible folder changed; retry navigation."}
                 if(path==from){
                     if(intent!=null){
-                        val result=withContext(Dispatchers.IO){observeFolderHistory(access.records,path,intent)}
+                        val coroutine=currentCoroutineContext()
+                        val result=withContext(Dispatchers.IO){observeFolderHistory(owner.records,path,intent){coroutine.isActive&&sameWorkspace(owner)}}
+                        if(!sameWorkspace(owner))throw CancellationException("Workspace changed during history navigation.")
                         history=result;observedDirectory=path
                     }
                     showing=false
                 }else{
+                    currentCoroutineContext().ensureActive()
+                    if(!sameWorkspace(owner))throw CancellationException("Workspace changed before folder navigation.")
                     pending=PendingFolderNavigation(path,intent)
                     latestNavigate(path)
                     showing=false

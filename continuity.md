@@ -18,6 +18,9 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 
 ### Additional overnight desktop-class candidate workflows
 
+- Explorer history scope safety: composition and coroutine lifecycle keyed by exact workspace/storage; async verified old directory cannot dispatch into a new workspace even with identical root/history. Recheck identity/cancellation after IO and before navigation; real two-workspace stalled-listing regression preserves both histories and files.
+
+
 - Android smoke runner reliability: E2 actual all 4 app variants and fresh edited offline starter installed/launched, but unrelated verified Pixel Launcher system ANR overlay obscured the edited label. Classify exact Android title/buttons, require a second fresh identical confirmation, allow only one real launcher dismiss/relaunch, check app/starter ANR/crash event log before/after and require actual edited label/live process/airplane/wifi proof. Never dismiss an app error or skip evidence. Six classifier and nine mock-ADB journey regressions passed; exact Android smoke rerun required.
 
 

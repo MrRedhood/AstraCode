@@ -2,10 +2,13 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.filesystem.FileEntryType
+import com.astracode.filesystem.FileEntry
+import com.astracode.filesystem.WorkspaceStorage
 import com.astracode.filesystem.FileManagementSystem
 import com.astracode.ui.models.AtelierFileItem
 import com.astracode.ui.screens.FilesScreen
@@ -17,6 +20,10 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class ExplorerFolderHistoryDomainAndroidTest {
     @Test fun actualWorkspaceHistoryPersistsEncryptedAndRejectsStaleWrite(){
@@ -159,4 +166,91 @@ class ExplorerFolderHistoryUiTest {
             }
         }finally{records.save(EXPLORER_FOLDER_HISTORY_SLOT,emptyMap());root.deleteRecursively()}
     }
+    @Test fun switchingWorkspaceWhileFolderVerificationIsPendingCannotNavigateTheNewProject(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val a=UUID.randomUUID().toString();val b=UUID.randomUUID().toString()
+        val firstRecords=ProjectRecords(context,a);val secondRecords=ProjectRecords(context,b)
+        val firstRoot=Files.createTempDirectory(context.cacheDir.toPath(),"history-switch-first").toFile()
+        val secondRoot=Files.createTempDirectory(context.cacheDir.toPath(),"history-switch-second").toFile()
+        val first=FileManagementSystem(firstRoot.toPath());val second=FileManagementSystem(secondRoot.toPath())
+        val pauseRead=AtomicBoolean(false)
+        val entered=CountDownLatch(1);val resume=CountDownLatch(1);val completed=CountDownLatch(1)
+        // A real storage adapter with a deliberately stalled directory listing. All
+        // file data and existence checks still come from the real selected directory.
+        val stalled=object:WorkspaceStorage by first{
+            override fun listDirectory(relativePath:String):List<FileEntry>{
+                if(relativePath.isEmpty()&&pauseRead.compareAndSet(true,false)){
+                    entered.countDown()
+                    try{
+                        check(resume.await(15,TimeUnit.SECONDS))
+                        return first.listDirectory(relativePath)
+                    }finally{completed.countDown()}
+                }
+                return first.listDirectory(relativePath)
+            }
+        }
+        var active by mutableIntStateOf(0)
+        var directory by mutableStateOf("")
+        var shown by mutableStateOf(true)
+        val navigations=AtomicInteger(0)
+        try{
+            first.createDirectory("docs");second.createDirectory("docs")
+            first.writeText("docs/first.txt","first")
+            second.writeText("docs/second.txt","second")
+            // Deliberately identical history and root path: comparing only history
+            // or folder text cannot distinguish the two actual workspace scopes.
+            fun seed(records:ProjectRecords):ExplorerFolderHistory{
+                observeFolderHistory(records,"")
+                observeFolderHistory(records,"docs")
+                return observeFolderHistory(records,"")
+            }
+            val historyA=seed(firstRecords);val historyB=seed(secondRecords)
+            assertEquals(historyA,historyB)
+            fun rows(storage:FileManagementSystem,path:String)=storage.listDirectory(path).map{entry->
+                AtelierFileItem(entry.path,entry.name,if(entry.type==FileEntryType.DIRECTORY)"Folder"else"File",
+                    entry.type==FileEntryType.DIRECTORY,entry.sizeBytes,"fixture")
+            }
+            compose.setContent{AstraCodeTheme{if(shown){
+                val storage=if(active==0)first else second
+                val workspace=if(active==0)a else b
+                val records=if(active==0)firstRecords else secondRecords
+                val access=ExplorerNavigatorAccess(if(active==0)stalled else second,records,workspace,directory,null,emptyList(),
+                    {true},{},{_,_->},{_,_->})
+                FilesScreen(navigate={},rootName=if(active==0)"First"else"Second",currentDirectory=directory,storageLabel="Private",
+                    items=remember(workspace,directory){rows(storage,directory)},expanded=emptySet(),setExpanded={},
+                    revision=workspace to 0,loadBranch={path->rows(storage,path)},selectedPaths=emptySet(),selectionMode=false,
+                    savedWorkspaceCount=2,onAddWorkspace={},onManageWorkspaces={},onNewFile={},onNewFolder={},
+                    onOpenStandaloneFile={},onManageSavedDocuments={},onOpenSafetyTools={},onSelectionModeChanged={},
+                    onToggleSelection={_,_->},onBulkAction={},onOpenEntry={},onInspectEntry={},onLongPressEntry={},
+                    onGoUp={},navigator=access,onNavigateFolder={path->navigations.incrementAndGet();directory=path},
+                    historyNavigationEnabled=true)
+            }}}
+            compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-history-back") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+            pauseRead.set(true)
+            compose.onNodeWithTag("explorer-history-back").assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            assertTrue("Previous-folder verification must enter the stalled storage",entered.await(5,TimeUnit.SECONDS))
+            compose.runOnIdle{active=1}
+            compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-history-back") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+            resume.countDown()
+            assertTrue(completed.await(5,TimeUnit.SECONDS))
+            compose.waitForIdle()
+            compose.runOnIdle{
+                assertEquals(0,navigations.get())
+                assertEquals("",directory)
+            }
+            assertEquals(historyA,loadFolderHistory(firstRecords))
+            assertEquals(historyB,loadFolderHistory(secondRecords))
+            assertEquals("first",first.readTextFresh("docs/first.txt").text)
+            assertEquals("second",second.readTextFresh("docs/second.txt").text)
+        }finally{
+            resume.countDown()
+            if(entered.count==0L)completed.await(5,TimeUnit.SECONDS)
+            runCatching{compose.runOnIdle{shown=false};compose.waitForIdle()}
+            first.close();second.close()
+            firstRecords.save(EXPLORER_FOLDER_HISTORY_SLOT,emptyMap())
+            secondRecords.save(EXPLORER_FOLDER_HISTORY_SLOT,emptyMap())
+            firstRoot.deleteRecursively();secondRoot.deleteRecursively()
+        }
+    }
+
 }

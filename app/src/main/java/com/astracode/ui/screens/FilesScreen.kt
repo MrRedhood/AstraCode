@@ -339,7 +339,11 @@ internal fun FilesScreen(
         }
 
         if(navigator!=null&&onNavigateFolder!=null){
-            ExplorerHistoryBar(navigator,currentDirectory,!selectionMode&&historyNavigationEnabled,onNavigateFolder)
+            // Folder validation may suspend. A switched workspace must dispose the
+            // old history coroutine/dialog before the new root can receive callbacks.
+            key(navigator.workspaceId,navigator.storage){
+                ExplorerHistoryBar(navigator,currentDirectory,!selectionMode&&historyNavigationEnabled,onNavigateFolder)
+            }
         }
         if (searching && !selectionMode) {
             OutlinedTextField(filter, { filter = it.take(250) }, singleLine = true,
