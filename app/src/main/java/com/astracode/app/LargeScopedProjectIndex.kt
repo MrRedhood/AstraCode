@@ -10,7 +10,7 @@ private const val LargeIndexByteLimit=64L*1024*1024
 private const val LargeIndexSymbolLimit=100000
 internal data class IndexedSource(val path:String,val digest:String,val bytes:Long,val symbols:List<ScopedProjectSymbol>,val declarationLimit:Boolean)
 internal data class LargeSymbolSearch(val total:Int,val displayed:List<ScopedProjectSymbol>)
-internal data class LargeScopedReferences(val hits:List<ScopedSymbolReference>,val ambiguous:Boolean,val truncated:Boolean,val staleFiles:Int)
+internal data class LargeScopedReferences(val hits:List<ScopedSymbolReference>,val ambiguous:Boolean,val truncated:Boolean,val staleFiles:Int,val sameLanguageOnly:Boolean=false,val unindexedEligibleFiles:Int=0,val excludedLanguageFiles:Int=0)
 internal class LargeScopedProjectIndex(val files:List<IndexedSource>,val candidates:Int,val skipped:Int,val capped:Boolean,val refreshed:Int,val reused:Int){
     val declarations=files.sumOf{it.symbols.size}
     val inputBytes=files.sumOf{it.bytes}
@@ -24,18 +24,22 @@ internal class LargeScopedProjectIndex(val files:List<IndexedSource>,val candida
         return LargeSymbolSearch(total,shown)
     }
     fun expectedDigest(path:String):String?=files.firstOrNull{it.path==path}?.digest
-    suspend fun references(storage:WorkspaceStorage,symbol:ScopedProjectSymbol,limit:Int=150):LargeScopedReferences{
+    suspend fun references(storage:WorkspaceStorage,symbol:ScopedProjectSymbol,limit:Int=150,sameLanguageOnly:Boolean=false):LargeScopedReferences{
         require(limit in 1..250)
         require(files.any{it.path==symbol.path && symbol in it.symbols})
         val expected=requireNotNull(expectedDigest(symbol.path))
         require(currentScopedDigest(storage,symbol.path)==expected){"Selected declaration changed. Refresh the project index before finding references."}
-        val ambiguous=(names[symbol.name]?:0)>1
+        val family=scopedReferenceFamily(symbol.path)
+        val eligibleFiles=if(sameLanguageOnly)files.filter{scopedReferenceFamily(it.path)==family}else files
+        val ambiguous=if(sameLanguageOnly)eligibleFiles.sumOf{file->file.symbols.count{it.name==symbol.name}}>1 else (names[symbol.name]?:0)>1
         val pattern=Regex("(?<![A-Za-z0-9_\$])"+Regex.escape(symbol.name)+"(?![A-Za-z0-9_\$])")
         val owner=symbol.owner.substringAfterLast('.')
         val hits=mutableListOf(ScopedSymbolReference(symbol.path,symbol.line,symbol.column,"Indexed declaration"))
         var truncated=false;var stale=0
         val currentInventory=requireNotNull(chatSnapshot(storage)){"Could not refresh the reference inventory."}
-        for(file in files){
+        val indexedPaths=files.mapTo(hashSetOf()){it.path}
+        val unindexed=currentInventory.keys.count{path->path !in indexedPaths&&scopedLanguage(path) in indexedLanguages&&isAiWorkspaceTextFile(path)&&(!sameLanguageOnly||scopedReferenceFamily(path)==family)}
+        for(file in eligibleFiles){
             currentCoroutineContext().ensureActive()
             val currentEntry=currentInventory[file.path]
             if(currentEntry==null){stale++;continue}
@@ -43,8 +47,8 @@ internal class LargeScopedProjectIndex(val files:List<IndexedSource>,val candida
             if(body==null || contentId(body.toByteArray())!=file.digest){stale++;continue}
             val masked=scopedMasked(file.path,body)
             for((index,line) in masked.lineSequence().withIndex()){
-                if(index+1==symbol.line&&file.path==symbol.path)continue
                 for(hit in pattern.findAll(line)){
+                    if(index+1==symbol.line&&file.path==symbol.path&&hit.range.first+1==symbol.column)continue
                     if(hits.size>=limit){truncated=true;break}
                     val prefix=line.substring(0,hit.range.first).trimEnd()
                     val confidence=when{
@@ -59,7 +63,7 @@ internal class LargeScopedProjectIndex(val files:List<IndexedSource>,val candida
             }
             if(truncated)break
         }
-        return LargeScopedReferences(hits,ambiguous,truncated,stale)
+        return LargeScopedReferences(hits,ambiguous,truncated,stale,sameLanguageOnly,unindexed,files.size-eligibleFiles.size)
     }
 }
 private fun readScopedSource(storage:WorkspaceStorage,path:String,declaredBytes:Long):String?{

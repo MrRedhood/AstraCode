@@ -21,10 +21,10 @@ import com.astracode.ui.theme.glass
 import java.text.DateFormat
 import java.util.Date
 
-internal data class ChatLiveDraftSlot(val threadId:String?,val chars:Int,val attachments:Int)
+internal data class ChatLiveDraftSlot(val threadId:String?,val chars:Int,val attachments:Int,val fingerprint:String)
 internal data class ChatDraftInboxEntry(
     val threadId:String?,val title:String,val liveChars:Int,val attachments:Int,
-    val retainedAt:Long?,val active:Boolean,
+    val retainedAt:Long?,val active:Boolean,val retainedVersion:String?=null,val liveFingerprint:String?=null,
 ){
     val key:String get()=threadId?:"new"
 }
@@ -60,7 +60,7 @@ internal fun ChatDraftInboxDialog(
     AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Unsent drafts")},
         modifier=Modifier.testTag("chat-draft-inbox"),
         text={Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(7.dp)){
-            Note("Only this project's unsent drafts. Text already in memory is not automatically saved. If recovery is enabled, retained text is encrypted for up to seven days; attachments remain in memory only.")
+            Note("Only this project's unsent drafts. Text already in memory is not automatically saved. If recovery is enabled, retained text is encrypted for up to seven days (24 retained slots per project); attachments remain in memory only.")
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Text(if(state==null)if(busy)"Reading draft slots…"else"Draft list unavailable" else "${state.entries.size} draft slots",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
                 TextButton(refresh,enabled=!busy,modifier=Modifier.testTag("draft-inbox-refresh")){Text("Refresh")}
@@ -97,7 +97,7 @@ internal fun ChatDraftInboxDialog(
     confirm?.let{entry->
         AlertDialog(onDismissRequest={confirm=null},title={Text("Discard this unsent draft?")},
             text={Text(entry.title+"\nOnly this draft text, recovery copy and its attachment selections are cleared. No source file or conversation message is deleted, and nothing is sent.")},
-            confirmButton={TextButton({confirm=null;discard(entry)},modifier=Modifier.testTag("draft-inbox-confirm-discard")){Text("Discard draft")}},
+            confirmButton={TextButton({confirm=null;discard(entry)},enabled=!busy,modifier=Modifier.testTag("draft-inbox-confirm-discard")){Text("Discard draft")}},
             dismissButton={TextButton({confirm=null}){Text("Cancel")}})
     }
 }

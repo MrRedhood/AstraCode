@@ -112,6 +112,58 @@ class AdvancedWorkstationTerminalGitTest {
         assertFalse(File(repo,"sentinel").exists())
     }
 
+    @Test fun gitMetadataRedirectsFailBeforeNativeDispatchAndCannotMutateAnotherRepository()=fixture{repo,client,native->
+        native("commit","--allow-empty","-m","selected")
+        val branch=native("symbolic-ref","--short","HEAD").trim()
+        val outside=File(repo.parentFile,"outside").apply{mkdir()}
+        native("-C",outside.path,"init","-b",branch)
+        native("-C",outside.path,"-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","-m","outside")
+        val externalBefore=native("-C",outside.path,"show-ref")
+        val metadata=File(repo,".git")
+        val scratch=File(repo.parentFile,"scratch")
+        val worktrees=File(repo.parentFile,"trees")
+        var dispatched=0
+        val probe=GitProClient(repo,scratch,worktrees){_,_->
+            dispatched++;error("A redirected repository must be refused before native dispatch")
+        }
+        // A real .git directory with a common-directory marker still passes
+        // the former working-tree check and can be clean. Actual native Git
+        // resolves its refs in the unrelated fixture instead of this repo.
+        val redirect=File(metadata,"commondir")
+        redirect.writeText(File(outside,".git").absolutePath+"\n")
+        assertEquals(repo.path,native("rev-parse","--show-toplevel").trim())
+        assertEquals(File(outside,".git").path,native("rev-parse","--git-common-dir").trim())
+        assertTrue(native("status","--porcelain=v1","-z").isEmpty())
+        assertTrue(runCatching{client.branchDesk()}.isFailure)
+        assertTrue(runCatching{probe.version()}.isFailure)
+        assertEquals(0,dispatched)
+        assertTrue(runCatching{GitProClient(repo,scratch,worktrees){_,_->dispatched++;error("No dispatch")}}.isFailure)
+        assertEquals(externalBefore,native("-C",outside.path,"show-ref"))
+        assertTrue(redirect.delete())
+
+        val nested=File(metadata,"refs/heads/redirected")
+        Files.createSymbolicLink(nested.toPath(),File(outside,".git/refs/heads/$branch").toPath())
+        assertTrue(runCatching{probe.version()}.isFailure)
+        assertEquals(0,dispatched)
+        Files.delete(nested.toPath())
+
+        val alternates=File(metadata,"objects/info/alternates")
+        alternates.parentFile.mkdirs()
+        alternates.writeText(File(outside,".git/objects").path+"\n")
+        assertTrue(runCatching{probe.version()}.isFailure)
+        assertEquals(0,dispatched)
+        assertTrue(alternates.delete())
+
+        val config=File(metadata,"config")
+        val prior=config.readText()
+        config.appendText("\n[includeIf \"gitdir:./\"]\n path = "+File(outside,".git/config").path+"\n")
+        assertTrue(runCatching{probe.version()}.isFailure)
+        assertEquals(0,dispatched)
+        config.writeText(prior)
+        assertTrue(client.version().contains("git version"))
+        assertEquals(externalBefore,native("-C",outside.path,"show-ref"))
+    }
+
     private class LocalGitCommand(private val execute:(Array<out String>)->String){operator fun invoke(vararg args:String)=execute(args)}
     private fun fixture(run:(File,GitProClient,LocalGitCommand)->Unit) {
         // Linux unit CI uses the real Git executable; Android native runtime compatibility is separately tested on-device.

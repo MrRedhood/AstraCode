@@ -123,6 +123,7 @@ internal data class ChatAccess(
     val saveWorkspaceTabs:(()->Unit)?=null,
     val restoreWorkspaceTabs:(()->Unit)?=null,
     val jumpWorkspaceCursor:((String,Int,Int)->Unit)?=null,
+    val excerptStorage:com.astracode.filesystem.FileManagementSystem?=null,
 )
 
 internal data class ToolReview(val title: String, val body: String, val action: String,
@@ -197,6 +198,15 @@ private fun blockedTool(tool: ChatTool?, decision: ToolPolicyDecision): MessageA
     MessageActivity(tool?.kind ?: ActivityKind.OTHER,decision.label,succeeded = false,
         operationLabel = tool?.label ?: "Tool request",policyDecision = decision).safe()
 
+// Live checks are independent of result paging; cancellation must never be interpreted as a denial.
+internal fun liveToolScopeAllows(scope:((ChatTool)->Boolean)?,tool:ChatTool):Boolean =
+    try { scope?.invoke(tool) ?: true }
+    catch(cancelled:CancellationException){throw cancelled}
+    catch(_:Exception){false}
+
+private class LiveToolScopeChanged : IllegalStateException("Workspace or tool scope changed; review permissions and start a new request.")
+private const val liveToolScopeNotice = "No action taken. Workspace or tool scope changed; earlier completed actions remain. Review permissions and start a new request."
+
 internal class ToolSession(
     val enabled: Set<ChatTool>, val destination: String, val access: ChatAccess?,
     val approve: suspend (String, String, String) -> Boolean, val record: (MessageActivity) -> Unit,
@@ -204,8 +214,16 @@ internal class ToolSession(
     val command: (suspend (String, String) -> Boolean)? = null,
     val recordPolicy: (MessageActivity) -> Unit = {},
     private val captureTurnResults:Boolean=false,
+    private val liveScopeCurrent:((ChatTool)->Boolean)?=null,
 ) {
     private val checkpointId = java.util.UUID.randomUUID().toString()
+    private suspend fun requireLiveScope(tool:ChatTool){
+        currentCoroutineContext().ensureActive()
+        if(!liveToolScopeAllows(liveScopeCurrent,tool)){
+            recordPolicy(blockedTool(tool,ToolPolicyDecision.OutsideScope))
+            throw LiveToolScopeChanged()
+        }
+    }
     // A fresh stack for every invocation. No job or prior exit code is reused.
     suspend fun run(call: ToolCall, step: Int = 0, privateOutput: Boolean = false): ToolOutcome? {
         val ledger=access?.operationLedger
@@ -216,6 +234,7 @@ internal class ToolSession(
             phase=auditToolPhase(call.tool in enabled,result)
             return result
         }catch(cancelled:CancellationException){throw cancelled}
+        catch(blocked:LiveToolScopeChanged){phase=AstraOperationPhase.BLOCKED;throw blocked}
         catch(error:Exception){phase=AstraOperationPhase.FAILED;throw error}
         finally{ledger?.finish(id,phase)}
     }
@@ -230,6 +249,7 @@ internal class ToolSession(
             recordPolicy(blockedTool(tool,ToolPolicyDecision.OutsideScope))
             return ToolOutcome("Disabled tool · " + tool.label, false)
         }
+        requireLiveScope(tool)
         if(tool==ChatTool.AGENT && call.input.startsWith("mcp:")) {
             val name=call.input.removePrefix("mcp:")
             val runtime=try {
@@ -237,7 +257,8 @@ internal class ToolSession(
                     val current=if(host.mcpRuntime!=null)host.mcpRuntime.invoke() else host.shelf?.mcp
                     current?.takeIf { it===host.shelf?.mcp }
                 }
-            } catch(_:Exception){null}
+            } catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){null}
             val legacyAgent=access.agent(call.input)
             val installed=runtime?.hasTool(name)==true
             if(installed && legacyAgent!=null)return ToolOutcome("MCP tool alias conflicts with an existing agent; rename it before running.",false)
@@ -250,7 +271,9 @@ internal class ToolSession(
                     recordPolicy(blockedTool(mcpScope,ToolPolicyDecision.OutsideScope))
                     return ToolOutcome("Enable "+mcpScope.label+" access for the selected MCP tool.",false)
                 }
+                requireLiveScope(mcpScope)
                 val headers=try {snapshot.tool.compile(call.replacement,snapshot.connection.protocol==McpProtocol.MODERN)}
+                    catch(cancelled:CancellationException){throw cancelled}
                     catch(_:Exception){return ToolOutcome("Invalid or unsupported MCP tool JSON arguments. Review its selected schema.",false)}
                 if(!approve("Run external MCP tool "+snapshot.tool.name+"?",
                     snapshot.connection.destinationLabel+"\nTool: "+snapshot.tool.name+"\nArguments:\n"+call.replacement+
@@ -260,21 +283,30 @@ internal class ToolSession(
                     "Send exact request")) {
                     recordPolicy(blockedTool(tool,ToolPolicyDecision.Declined));return null
                 }
+                requireLiveScope(tool)
+                requireLiveScope(mcpScope)
                 val sameWorkspace=try {
                     access?.let { host -> if(host.mcpRuntime!=null)host.mcpRuntime.invoke()===runtime else host.shelf?.mcp===runtime }==true
-                } catch(_:Exception){false}
+                } catch(cancelled:CancellationException){throw cancelled}
+                catch(_:Exception){false}
                 if(!sameWorkspace)return ToolOutcome("Workspace changed; no MCP request sent.",false)
-                currentCoroutineContext().ensureActive()
+                requireLiveScope(tool)
+                requireLiveScope(mcpScope)
                 progress("Running reviewed MCP tool")
                 val start=System.nanoTime()/1_000_000L
                 var success=false
                 try {
+                    requireLiveScope(tool)
+                    requireLiveScope(mcpScope)
                     val result=runtime.call(snapshot,call.replacement,true)
                     success=result.ok && !result.quarantined
+                    requireLiveScope(tool)
+                    requireLiveScope(mcpScope)
                     if(result.quarantined)recordPolicy(MessageActivity(ActivityKind.OTHER,"External MCP instructions withheld",
                         succeeded=false,operationLabel="MCP tool",policyDecision=ToolPolicyDecision.QuarantinedOutput).safe())
                     return ToolOutcome(result.text,success,result.quarantined)
                 } catch(cancelled:CancellationException){throw cancelled}
+                catch(blocked:LiveToolScopeChanged){throw blocked}
                 catch(error:Exception){return ToolOutcome("MCP request did not complete. Check connection, permissions and refreshed schema; no automatic retry.",false)}
                 finally {
                     record(MessageActivity(ActivityKind.OTHER,"MCP "+snapshot.tool.name,
@@ -292,13 +324,15 @@ internal class ToolSession(
             if(definition==null && legacyAgent==null)return ToolOutcome("Custom tool is not selected in this workspace. Use CATALOG.",false)
             // Preserve a pre-existing agent whose name used the namespace before custom tools.
             if(definition!=null) {
-            val action=try { definition.expand(call.replacement) } catch(error:Exception) {
+            val action=try { definition.expand(call.replacement) } catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception) {
                 return ToolOutcome("Invalid custom tool arguments · "+AiSecretRedactor.redact(error.message.orEmpty()).content.take(180),false)
             }
             if(action.tool !in enabled) {
                 recordPolicy(blockedTool(action.tool,ToolPolicyDecision.OutsideScope))
                 return ToolOutcome("The underlying tool is disabled: "+action.tool.label,false)
             }
+            requireLiveScope(action.tool)
             if(!approve("Run custom tool "+definition.id+"?",
                 "Workspace-scoped custom schema; one compiled "+action.tool.label+" action. Current tool permissions still apply.\n\n"+
                     action.input+"\n"+action.replacement,"Allow once")) {
@@ -306,8 +340,12 @@ internal class ToolSession(
                 return null
             }
             if(registry?.resolve(id)!=definition) return ToolOutcome("Custom tool changed while awaiting review; run again.",false)
-            currentCoroutineContext().ensureActive()
-            return run(action,step,privateOutput)
+            requireLiveScope(tool)
+            requireLiveScope(action.tool)
+            val outcome=run(action,step,privateOutput)
+            requireLiveScope(tool)
+            requireLiveScope(action.tool)
+            return outcome
             }
         }
         if (tool == ChatTool.AGENT) {
@@ -320,17 +358,24 @@ internal class ToolSession(
                 val missing = steps.firstOrNull { it.tool !in enabled }
                 if (missing != null) return ToolOutcome("Enable " + missing.tool.label + " in Tools first",false)
                 val trusted = access?.shelf?.library?.automatic(agent) != false
-                val executor = if (trusted) this else ToolSession(enabled,agent.name,access,approve,record,ChatPermissions(),progress,command,recordPolicy)
+                val executor = if (trusted) this else ToolSession(enabled,agent.name,access,approve,record,ChatPermissions(),progress,command,recordPolicy,liveScopeCurrent=liveScopeCurrent)
                 val output = mutableListOf<String>()
                 for ((index, action) in steps.withIndex()) {
+                    requireLiveScope(tool)
+                    requireLiveScope(action.tool)
                     val result = executor.run(action,index) ?: return null
                     if (result.quarantined) return result
+                    requireLiveScope(tool)
+                    requireLiveScope(action.tool)
                     output += action.tool.label + "\n" + if (result.ok) agent.analyze(call.replacement,result.text) else result.text
                     if (!result.ok) return ToolOutcome(output.joinToString("\n\n"),false)
                 }
+                requireLiveScope(tool)
+                steps.forEach{requireLiveScope(it.tool)}
                 success = true
                 return ToolOutcome(output.joinToString("\n\n"))
             } catch (e: CancellationException) { throw e }
+            catch (e: LiveToolScopeChanged) {throw e}
             catch (e: Exception) { return ToolOutcome("Agent error · " + AiSecretRedactor.redact(e.message.orEmpty()).content,false) }
             finally {
                 record(MessageActivity(ActivityKind.TASK,agent.name,(System.nanoTime() / 1000000L)-start,success).safe())
@@ -351,6 +396,7 @@ internal class ToolSession(
             }
         }
         val protectedCommand = tool.grant == Grant.COMMAND && access?.commandProtection?.invoke() == true
+        requireLiveScope(tool)
         val accepted = if (protectedCommand) approve(tool.label,"Workspace has protected AI paths. Shell/package commands can bypass file-tool protections; approve this one command only.\n\n"+review,"Allow once")
             else if (toolAvailability(tool, enabled, permissions) == ToolAvailability.Allowed) true
             else if (tool == ChatTool.TERMINAL && command != null) command(call.input, review)
@@ -365,7 +411,7 @@ internal class ToolSession(
             recordPolicy(blockedTool(tool,ToolPolicyDecision.Declined))
             return null
         }
-        currentCoroutineContext().ensureActive()
+        requireLiveScope(tool)
         val operation = if (tool == ChatTool.TERMINAL) call.input.substringBefore(' ').substringBefore('\n')
             .takeIf { it.matches(Regex("[a-zA-Z0-9_./-]{1,32}")) } ?: "command" else tool.label
         val caption = if (privateOutput) "Running private inspection" else when (tool) {
@@ -378,6 +424,7 @@ internal class ToolSession(
         val start = (System.nanoTime() / 1000000L)
         var changePreview: String? = null
         val result = try {
+            requireLiveScope(tool)
             if (tool in setOf(ChatTool.CREATE,ChatTool.WRITE,ChatTool.MOVE,ChatTool.DELETE,ChatTool.REPLACE)) {
                 val paths = when (tool) {
                     ChatTool.MOVE -> setOf(call.input, call.replacement)
@@ -386,8 +433,9 @@ internal class ToolSession(
                 }
                 access?.checkpoint?.invoke(paths, checkpointId)
             }
+            requireLiveScope(tool)
             when (tool) {
-                ChatTool.RECALL -> withContext(Dispatchers.Default) { requireNotNull(access?.recall).invoke(call.input) }
+                ChatTool.RECALL -> withContext(Dispatchers.Default) { requireLiveScope(tool);requireNotNull(access?.recall).invoke(call.input) }
                 ChatTool.CATALOG -> requireNotNull(access?.shelf).let { shelf ->
                     shelf.catalog(call.input)+"\nSelected custom tools\n"+shelf.customTools.catalog(call.input)+
                         (if(ChatTool.AGENT in enabled && shelf.mcp.connection?.let{(if(it.local)ChatTool.TERMINAL else ChatTool.WEB) in enabled}==true)"\nSelected MCP tools\n"+shelf.mcp.catalog(call.input) else "")
@@ -396,7 +444,7 @@ internal class ToolSession(
                 ChatTool.SAVE_AGENT -> requireNotNull(access?.shelf).library.save(call.input, call.replacement)
                 ChatTool.SAVE_SKILL, ChatTool.IMPORT_SKILLS -> requireNotNull(access?.shelf)
                     .addSkills(call.input,call.replacement,tool == ChatTool.IMPORT_SKILLS)
-                ChatTool.SEARCH, ChatTool.WEB -> withContext(Dispatchers.IO) { publicPage(call) }
+                ChatTool.SEARCH, ChatTool.WEB -> withContext(Dispatchers.IO) { requireLiveScope(tool);publicPage(call) }
                 ChatTool.INSTALL -> requireNotNull(access?.command).invoke(packageCommand(call.input), record)
                 ChatTool.TERMINAL -> if (privateOutput)
                     requireNotNull(access?.privateCommand) { "Private terminal inspection is unavailable." }.invoke(call.input)
@@ -410,6 +458,7 @@ internal class ToolSession(
                 }
             }
         } catch (e: CancellationException) { throw e }
+        catch (e: LiveToolScopeChanged) {throw e}
         catch (e: Exception) {
             "Tool error: " + AiSecretRedactor.redact(e.message.orEmpty().take(300)).content
         }
@@ -432,6 +481,7 @@ internal class ToolSession(
         record(MessageActivity(tool.kind, shown, (System.nanoTime() / 1000000L) - start, ok,
             previousPath = call.input.takeIf { tool == ChatTool.MOVE }, operationLabel = tool.label,
             changePreview = changePreview.takeIf { ok }).safe())
+        requireLiveScope(tool)
         // Redact before clipping so an excerpt cannot cut off a credential prefix.
         val clean = withContext(Dispatchers.Default) { AiSecretRedactor.redact(result).content }
         val signals = if (privateOutput || tool == ChatTool.RECALL) emptySet() else withContext(Dispatchers.Default) {
@@ -464,6 +514,13 @@ internal suspend fun toolTurn(
     ask: suspend (String) -> String,
 ): String {
     val results = ArrayDeque<String>()
+    // Non-pageable turns retain a compact legacy result envelope; remember its
+    // actual contributing scopes so revoked output is not forwarded in a later request.
+    val usedScopes=linkedSetOf<ChatTool>()
+    val checkedScope:((ChatTool)->Boolean)?=resultScopeCurrent?.let{current->
+        { tool:ChatTool -> liveToolScopeAllows(current,tool).also{if(it)synchronized(usedScopes){usedScopes+=tool}} }
+    }
+    fun stillCurrent(tool:ChatTool)=liveToolScopeAllows(checkedScope,tool)
     val reference = access?.recall?.takeIf { ChatTool.RECALL in enabled && question.length>6000 }?.let {
         TurnReference(question,it,requiredCurrentRequest)
     }
@@ -474,11 +531,19 @@ internal suspend fun toolTurn(
         if(isTurnResultRecall(query))ledger.recall(query)else requireNotNull(recalledHost?.recall).invoke(query)
     })
     val session = ToolSession(enabled,destination,host,approve,record,permissions,progress,command,recordPolicy,
-        captureTurnResults=ledger!=null)
+        captureTurnResults=ledger!=null,liveScopeCurrent=checkedScope)
     var correction=""
     var delegations = 0
     var invalidRequests = 0
     for (step in 0..maxSteps) {
+        currentCoroutineContext().ensureActive()
+        if(ledger==null&&resultScopeCurrent!=null){
+            val revoked=synchronized(usedScopes){usedScopes.toList()}.firstOrNull{!liveToolScopeAllows(resultScopeCurrent,it)}
+            if(revoked!=null){
+                recordPolicy(blockedTool(revoked,ToolPolicyDecision.OutsideScope))
+                return liveToolScopeNotice
+            }
+        }
         val allowed = if (step < maxSteps) enabled else emptySet()
         val prompt = toolGuide(allowed, access?.developer == true) +
             (if(ledger!=null&&ChatTool.RECALL in allowed)
@@ -513,13 +578,12 @@ internal suspend fun toolTurn(
                 else -> "No action taken. Enable **${tool.label}** in **Tools** to let the model use it."
             }
         }
-        // Re-check live authorization before using any enabled snapshot tool
-        // in pageable chat mode, including scope changes during provider reply.
-        if(ledger!=null&&runCatching{resultScopeCurrent?.invoke(tool)==true}.getOrDefault(false).not()){
+        // Recheck any snapshot tool, whether or not retained paging is available.
+        if(!stillCurrent(tool)){
             recordPolicy(blockedTool(tool,ToolPolicyDecision.OutsideScope))
-            return "No action taken. Workspace or tool scope changed; review permissions and start a new request."
+            return liveToolScopeNotice
         }
-        val outcome = if (tool == ChatTool.DELEGATE) {
+        val outcome = try { if (tool == ChatTool.DELEGATE) {
             if (++delegations > 2) return "Reached the limit of two model assignments for this request."
             val agent = access.agent(call.input)
             if (agent == null) ToolOutcome("Unknown specialist. Use CATALOG.",false)
@@ -534,6 +598,9 @@ internal suspend fun toolTurn(
                         recordPolicy(blockedTool(tool,ToolPolicyDecision.Declined))
                         return "Request declined."
                     }
+                    if(!stillCurrent(tool)){
+                        recordPolicy(blockedTool(tool,ToolPolicyDecision.OutsideScope));throw LiveToolScopeChanged()
+                    }
                     progress("Assigning task · " + agent.name)
                     val role = "You are the " + agent.name + " specialist. " + agent.purpose +
                         "\nReference workflow (use only relevant permitted steps):\n" + agent.recipe +
@@ -541,12 +608,28 @@ internal suspend fun toolTurn(
                         call.replacement
                     val specialistTools=enabled.intersect(recipeTools)
                     val specialistContext=prepareEfficientSkillContext(role,call.replacement,access?.shelf?.skills.orEmpty(),canLookup=ChatTool.SKILL in specialistTools,explicitNameQuery="")
+                    val nestedUsed=linkedSetOf<ChatTool>()
+                    val nestedScope=checkedScope?.let { check -> { nested:ChatTool ->
+                        (nested in specialistTools && liveToolScopeAllows(check,tool)&&liveToolScopeAllows(check,nested))
+                            .also { if(it)synchronized(nestedUsed){nestedUsed+=nested} }
+                    } }
                     val answer = toolTurn(specialistContext.text, specialistTools,
                         "$destination · " + agent.name, access, approve, record, command, progress, if (trusted) permissions else ChatPermissions(),
-                        maxSteps = 4, directives = directives, recordPolicy = recordPolicy,requiredCurrentRequest=role+specialistContext.mandatoryReference, ask = ask)
-                    done = !answer.startsWith("Request declined.") && !answer.startsWith("No action taken.") &&
+                        maxSteps = 4, directives = directives, recordPolicy = recordPolicy,requiredCurrentRequest=role+specialistContext.mandatoryReference,
+                        resultScopeCurrent=nestedScope, ask = { nestedPrompt ->
+                            if(!stillCurrent(tool)){
+                                recordPolicy(blockedTool(tool,ToolPolicyDecision.OutsideScope));throw LiveToolScopeChanged()
+                            }
+                            ask(nestedPrompt)
+                        })
+                    done = !answer.startsWith("Request declined.") && !answer.startsWith("No action taken.") && !answer.startsWith(liveToolScopeNotice) &&
                         !answer.startsWith(EXTERNAL_STOP)
                     if (!done) return answer
+                    val revoked=synchronized(nestedUsed){nestedUsed.toList()}.firstOrNull{!liveToolScopeAllows(nestedScope,it)}
+                    if(!stillCurrent(tool)||revoked!=null){
+                        done=false
+                        recordPolicy(blockedTool(revoked?:tool,ToolPolicyDecision.OutsideScope));throw LiveToolScopeChanged()
+                    }
                     ToolOutcome(AiSecretRedactor.redact(answer).content.take(5200))
                 } finally {
                     if (!declined) {
@@ -555,6 +638,7 @@ internal suspend fun toolTurn(
                 }
             }
         } else session.run(call,step) ?: return "Request declined. I stopped before using " + tool.label + "."
+        }catch(_:LiveToolScopeChanged){return liveToolScopeNotice}
         if (outcome.quarantined) return "$EXTERNAL_STOP\n\n" + ExternalInstructionGuard.NOTICE +
             " Automated steps stopped after this result. Earlier completed actions remain."
         val excerpt = (if (outcome.ok) "" else "Failed · ") + outcome.text.take(if (tool == ChatTool.SKILL) 8192 else 5200)

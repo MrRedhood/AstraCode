@@ -67,6 +67,20 @@ class TerminalCommandRunnerAndroidTest {
         }
     }
 
+    @Test
+    fun successfulOneShotStopsAlreadyStartedRedirectedChildOnAndroid(){
+        val workspace=createWorkspace()
+        try{
+            val runner=TerminalCommandRunner(workspace,shellOverride="/system/bin/sh")
+            val result=runner.execute("(printf started > child-started; sleep 1; printf late > child-finished) >/dev/null 2>&1 & while [ ! -f child-started ]; do sleep 0.01; done; printf done; exit 0")
+            assertTrue(result.succeeded)
+            assertEquals("done",result.standardOutput)
+            assertTrue("The ordinary child really started",File(workspace,"child-started").isFile)
+            Thread.sleep(1250L)
+            assertFalse("A redirected descendant wrote after the successful reviewed run",File(workspace,"child-finished").exists())
+        }finally{workspace.deleteRecursively()}
+    }
+
     private fun createWorkspace(): File {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val workspace = File(context.cacheDir, "astracode-terminal-${System.nanoTime()}")

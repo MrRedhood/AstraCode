@@ -6,6 +6,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
@@ -56,8 +59,10 @@ private class OutputBudget(maxCharacters: Int) {
  * PRoot, a Linux root filesystem, package managers and PTY-backed TUI programs
  * require a separate, device-compatible userland installation.
  *
- * Commands run in their own process session. This lets timeout and cancellation
- * signals reach ordinary child processes without signaling the Android app.
+ * Commands run in a verified, anchored process session. On every one-shot exit,
+ * including successful runs, ordinary descendants are terminated before returning.
+ * Interactive PTYs and deliberately persistent services use separate mechanisms.
+ * A program that deliberately creates a new session is outside this boundary.
  */
 class TerminalCommandRunner(
     workspaceRoot: File,
@@ -68,9 +73,6 @@ class TerminalCommandRunner(
 ) {
     val workspaceRoot: File = workspaceRoot.canonicalFile
     val shellPath: String = shellOverride ?: detectShell()
-
-    private val sessionLauncher = findUtility("setsid")
-    private val signalLauncher = findUtility("kill")
 
     val shellDescription: String
         get() = if (shellPath == "/system/bin/sh") {
@@ -112,49 +114,24 @@ class TerminalCommandRunner(
         if (!temporaryDirectory.exists() && !temporaryDirectory.mkdirs()) {
             throw IOException("Could not create the terminal temporary directory")
         }
-        if (!temporaryDirectory.isDirectory) {
-            throw IOException("The terminal temporary path is not a directory")
+        if (!temporaryDirectory.isDirectory || temporaryDirectory.canonicalFile != temporaryDirectory.absoluteFile) {
+            throw IOException("The terminal temporary path must be a regular workspace directory")
         }
-        val sessionIdFile = File.createTempFile("terminal-session-", ".pid", temporaryDirectory)
-        val bootstrap = "printf '%s\\n' \"\$\$\" > \"\$ASTRACODE_SESSION_PID_FILE\" || exit 125; unset ASTRACODE_SESSION_PID_FILE; exec \"\$@\""
-        val signalLauncherCommand = signalLauncher.joinToString(" ") { quoteForShell(it) }
-        val shellDollar = '$'
-        val supervisor = listOf(
-            "\"" + shellDollar + "@\" &",
-            "sessionProcess=" + shellDollar + "!",
-            "wait \"" + shellDollar + "sessionProcess\"",
-            "commandExitCode=" + shellDollar + "?",
-            "sessionId=\"\"",
-            "if IFS= read -r sessionId < \"" + shellDollar + "ASTRACODE_SESSION_PID_FILE\"; then",
-            "    if [ -n \"" + shellDollar + "sessionId\" ]; then",
-            signalLauncherCommand + " -KILL -- \"-" + shellDollar + "sessionId\" >/dev/null 2>&1 || true",
-            "    fi",
-            "fi",
-            "exit \"" + shellDollar + "commandExitCode\"",
-        ).joinToString("\n")
-        val launchCommand = listOf(shellPath, "-c", supervisor, "astracode-supervisor") +
-            sessionLauncher +
-            listOf(shellPath, "-c", bootstrap, "astracode-session", shellPath, "-c", command)
-        val process = try {
-            ProcessBuilder(launchCommand)
+        val owned=TerminalOwnedSession()
+        val process=try {
+            ProcessBuilder(owned.command(listOf(shellPath,"-c",command)))
                 .directory(cwd)
                 .apply {
-                    val env = environment()
-                    env["HOME"] = workspaceRoot.absolutePath
-                    env["TMPDIR"] = temporaryDirectory.absolutePath
-                    env["ASTRACODE_SESSION_PID_FILE"] = sessionIdFile.absolutePath
-                    val existingPath = env["PATH"].orEmpty()
-                    env["PATH"] = listOf("/system/bin", "/system/xbin", "/usr/bin", "/bin", existingPath)
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                        .joinToString(File.pathSeparator)
+                    val env=environment()
+                    env["HOME"]=workspaceRoot.absolutePath
+                    env["TMPDIR"]=temporaryDirectory.absolutePath
+                    val existingPath=env["PATH"].orEmpty()
+                    env["PATH"]=listOf("/system/bin","/system/xbin","/usr/bin","/bin",existingPath)
+                        .filter{it.isNotBlank()}.distinct().joinToString(File.pathSeparator)
                     env.putAll(shellEnvironment)
-                }
-                .start()
-        } catch (failure: Exception) {
-            sessionIdFile.delete()
-            throw failure
-        }
+                    owned.configure(env)
+                }.start()
+        }catch(failure:Exception){owned.close();throw failure}
 
         val readers = Executors.newFixedThreadPool(2) { runnable ->
             Thread(runnable, "astracode-terminal-output").apply { isDaemon = true }
@@ -163,154 +140,87 @@ class TerminalCommandRunner(
         val stdoutFuture = readers.submit(Callable { capture(process.inputStream, outputBudget, onOutputLine) })
         val stderrFuture = readers.submit(Callable { capture(process.errorStream, outputBudget) })
 
-        var sessionId: Long? = null
-        var timedOut = false
-        var result: TerminalCommandResult? = null
-        var failure: Exception? = null
+        var timedOut=false
+        var exitCode:Int?=null
+        var result:TerminalCommandResult?=null
+        var failure:Exception?=null
+        var cleanupAttempted=false
+
+        fun cleanup(){
+            if(cleanupAttempted)return
+            cleanupAttempted=true
+            // Keep the control pipe open until the exact live group identity has been
+            // rechecked and signaled. Cancellation must not interrupt this cleanup.
+            val interrupted=Thread.interrupted()
+            try{
+                if(!owned.finish(process))throw IOException("Terminal process-group cleanup could not be verified")
+            }finally{if(interrupted)Thread.currentThread().interrupt()}
+        }
 
         try {
-            // This runner is non-interactive; EOF lets commands that read stdin
-            // terminate instead of waiting until the timeout.
-            process.outputStream.close()
-
-            sessionId = awaitSessionId(sessionIdFile, process)
-                ?: throw IOException("Could not establish an isolated terminal process session. " +
-                    runCatching { stderrFuture.get(250, TimeUnit.MILLISECONDS).text.take(1024) }.getOrDefault(""))
-
-            val finished = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
-            if (!finished) {
-                timedOut = true
-                terminateProcessGroup(process, sessionId)
+            if(!owned.awaitIdentity(process)){
+                throw IOException("Could not verify an isolated terminal process session. No command started.")
+            }
+            owned.activate(process)
+            val deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+            while(true){
+                if(Thread.currentThread().isInterrupted)throw InterruptedException("Terminal command cancelled")
+                if(System.nanoTime()>=deadline){timedOut=true;break}
+                exitCode=owned.readExit()
+                if(exitCode!=null)break
+                if(!process.isAlive)throw IOException("Terminal session exited without a verified command receipt")
+                process.waitFor(30,TimeUnit.MILLISECONDS)
             }
 
-            val outputDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(OUTPUT_DRAIN_TIMEOUT_MILLIS)
-            var stdout = awaitCapture(stdoutFuture, outputDeadline, "stdout")
-            var stderr = awaitCapture(stderrFuture, outputDeadline, "stderr")
-
-            if (stdout == null || stderr == null) {
-                // A child may have inherited a pipe and kept it open after the
-                // shell exited. Stop the session, close both pipes, and give the
-                // reader tasks one final bounded chance to finish.
-                terminateProcessGroup(process, sessionId)
+            // Even successful commands may leave ordinary descendants with both output
+            // streams redirected. Clean the exact live group before reporting an exit.
+            cleanup()
+            if(Thread.currentThread().isInterrupted)throw InterruptedException("Terminal command cancelled")
+            val outputDeadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(OUTPUT_DRAIN_TIMEOUT_MILLIS)
+            var stdout=awaitCapture(stdoutFuture,outputDeadline,"stdout")
+            var stderr=awaitCapture(stderrFuture,outputDeadline,"stderr")
+            if(stdout==null||stderr==null){
+                // A deliberately escaped session is not safe to signal. Bound output
+                // capture without guessing an unrelated process ID.
                 closeQuietly(process.inputStream)
                 closeQuietly(process.errorStream)
-                val cleanupDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(OUTPUT_CLEANUP_TIMEOUT_MILLIS)
-                stdout = stdout ?: awaitCapture(stdoutFuture, cleanupDeadline, "stdout")
-                stderr = stderr ?: awaitCapture(stderrFuture, cleanupDeadline, "stderr")
+                val cleanupDeadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(OUTPUT_CLEANUP_TIMEOUT_MILLIS)
+                stdout=stdout?:awaitCapture(stdoutFuture,cleanupDeadline,"stdout")
+                stderr=stderr?:awaitCapture(stderrFuture,cleanupDeadline,"stderr")
             }
 
-            val capturedStdout = stdout ?: CapturedOutput("[stdout capture did not stop after process cleanup]", true)
-            val capturedStderr = stderr ?: CapturedOutput("[stderr capture did not stop after process cleanup]", true)
-
-            result = TerminalCommandResult(
-                command = command,
-                workingDirectory = cwd.absolutePath,
-                exitCode = if (timedOut) null else process.exitValue(),
-                standardOutput = capturedStdout.text,
-                standardError = capturedStderr.text,
-                timedOut = timedOut,
-                outputTruncated = capturedStdout.truncated || capturedStderr.truncated,
-                durationMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
+            val capturedStdout=stdout?:CapturedOutput("[stdout capture did not stop after process cleanup]",true)
+            val capturedStderr=stderr?:CapturedOutput("[stderr capture did not stop after process cleanup]",true)
+            result=TerminalCommandResult(
+                command=command,workingDirectory=cwd.absolutePath,
+                exitCode=if(timedOut)null else exitCode,
+                standardOutput=capturedStdout.text,standardError=capturedStderr.text,
+                timedOut=timedOut,outputTruncated=capturedStdout.truncated||capturedStderr.truncated,
+                durationMillis=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-startedAt),
             )
-        } catch (exception: Exception) {
-            failure = exception
-            sessionId = sessionId ?: readSessionId(sessionIdFile)
-            if (sessionId == null && process.isAlive) {
-                // Failure or interruption can race with the tiny bootstrap
-                // step that records the new session ID. Give it a bounded
-                // chance to publish the ID before falling back to supervisor
-                // cleanup.
-                sessionId = runCatching { awaitSessionId(sessionIdFile, process) }.getOrNull()
+        }catch(exception:Exception){
+            failure=exception
+        }finally{
+            try{cleanup()}catch(cleanupFailure:Exception){
+                if(failure==null)failure=cleanupFailure else failure.addSuppressed(cleanupFailure)
             }
-            try {
-                terminateProcessGroup(process, sessionId)
-            } catch (cleanupFailure: Exception) {
-                exception.addSuppressed(cleanupFailure)
-            }
-        } finally {
             closeQuietly(process.outputStream)
             closeQuietly(process.inputStream)
             closeQuietly(process.errorStream)
-            stdoutFuture.cancel(true)
-            stderrFuture.cancel(true)
-            readers.shutdownNow()
-            try {
-                readers.awaitTermination(READER_SHUTDOWN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-            } catch (cleanupInterrupted: InterruptedException) {
+            stdoutFuture.cancel(true);stderrFuture.cancel(true);readers.shutdownNow()
+            try{readers.awaitTermination(READER_SHUTDOWN_TIMEOUT_MILLIS,TimeUnit.MILLISECONDS)}
+            catch(interrupted:InterruptedException){
                 Thread.currentThread().interrupt()
-                if (failure == null) {
-                    failure = cleanupInterrupted
-                } else {
-                    failure.addSuppressed(cleanupInterrupted)
-                }
+                if(failure==null)failure=interrupted else failure.addSuppressed(interrupted)
             }
-            sessionIdFile.delete()
+            owned.close()
         }
 
-        if (failure != null) {
-            if (failure is InterruptedException) Thread.currentThread().interrupt()
+        if(failure!=null){
+            if(failure is InterruptedException)Thread.currentThread().interrupt()
             throw failure
         }
-        return result ?: throw IllegalStateException("Terminal command did not produce a result")
-    }
-
-    private fun readSessionId(sessionIdFile: File): Long? =
-        runCatching { sessionIdFile.readText().trim().toLongOrNull() }
-            .getOrNull()
-            ?.takeIf { it > 1L }
-
-    private fun awaitSessionId(sessionIdFile: File, process: Process): Long? {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SESSION_ID_WAIT_MILLIS)
-        while (System.nanoTime() < deadline) {
-            val value = readSessionId(sessionIdFile)
-            if (value != null) return value
-            if (!process.isAlive) return null
-            Thread.sleep(10L)
-        }
-        return readSessionId(sessionIdFile)
-    }
-
-    private fun quoteForShell(value: String): String =
-        "'" + value.replace("'", "'\\''") + "'"
-
-    private fun terminateProcessGroup(process: Process, sessionId: Long?) {
-        if (sessionId != null) {
-            signalProcessGroup(sessionId, "TERM")
-            try {
-                process.waitFor(PROCESS_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)
-            } catch (interrupted: InterruptedException) {
-                signalProcessGroup(sessionId, "KILL")
-                process.destroyForcibly()
-                runCatching { process.waitFor(PROCESS_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS) }
-                throw interrupted
-            }
-            // Send KILL even when the session leader has exited: descendants can
-            // outlive their shell while retaining the original process group.
-            signalProcessGroup(sessionId, "KILL")
-        }
-
-        if (process.isAlive) {
-            process.destroyForcibly()
-            process.waitFor(PROCESS_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)
-        }
-    }
-
-    private fun signalProcessGroup(sessionId: Long, signal: String) {
-        val signalProcess = ProcessBuilder(signalLauncher + listOf("-$signal", "--", "-$sessionId"))
-            .redirectOutput(File("/dev/null"))
-            .redirectError(File("/dev/null"))
-            .start()
-
-        try {
-            if (!signalProcess.waitFor(SIGNAL_COMMAND_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
-                signalProcess.destroyForcibly()
-                signalProcess.waitFor(READER_SHUTDOWN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-            }
-        } catch (interrupted: InterruptedException) {
-            signalProcess.destroyForcibly()
-            runCatching { signalProcess.waitFor(READER_SHUTDOWN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS) }
-            throw interrupted
-        }
+        return result?:throw IllegalStateException("Terminal command did not produce a result")
     }
 
     private fun awaitCapture(
@@ -387,36 +297,238 @@ class TerminalCommandRunner(
             ?: throw IllegalStateException("No supported system shell was found on this device")
     }
 
-    private fun findUtility(name: String): List<String> {
-        val candidates = when (name) {
-            "setsid" -> listOf(
-                listOf("/system/bin/setsid"),
-                listOf("/system/bin/toybox", "setsid"),
-                listOf("/usr/bin/setsid"),
-                listOf("/bin/setsid"),
-                listOf("/usr/bin/toybox", "setsid"),
-                listOf("/bin/toybox", "setsid"),
-            )
-            "kill" -> listOf(
-                listOf("/system/bin/kill"),
-                listOf("/system/bin/toybox", "kill"),
-                listOf("/usr/bin/kill"),
-                listOf("/bin/kill"),
-                listOf("/usr/bin/toybox", "kill"),
-                listOf("/bin/toybox", "kill"),
-            )
-            else -> emptyList()
-        }
-        return candidates.firstOrNull { File(it.first()).canExecute() }
-            ?: throw IllegalStateException("Required terminal utility is not available: $name")
-    }
-
     companion object {
-        private const val SESSION_ID_WAIT_MILLIS = 1_000L
-        private const val PROCESS_TERMINATION_GRACE_MILLIS = 250L
-        private const val SIGNAL_COMMAND_TIMEOUT_MILLIS = 500L
         private const val OUTPUT_DRAIN_TIMEOUT_MILLIS = 1_000L
         private const val OUTPUT_CLEANUP_TIMEOUT_MILLIS = 500L
         private const val READER_SHUTDOWN_TIMEOUT_MILLIS = 500L
+    }
+}
+
+/** An owned session leader remains alive on a private control pipe until Java
+ * validates and signals the original process group. The worker never inherits the
+ * control pipe or identity receipts. No native task starts until identity is proven. */
+private class TerminalOwnedSession : Closeable {
+    private data class ProcIdentity(val pid:Int,val parent:Int,val group:Int,val session:Int,val startTicks:Long)
+    private data class Identity(val outer:ProcIdentity,val leader:ProcIdentity)
+
+    private val shell=listOf("/system/bin/sh","/bin/sh").firstOrNull{File(it).canExecute()}
+        ?:error("No compatible shell for an isolated terminal session")
+    private val launcher=utility("setsid")
+    private val signal=utility("kill")
+    private val directory=Files.createTempDirectory(File(System.getProperty("java.io.tmpdir")).canonicalFile.toPath(),"astra-terminal-session-")
+    private val outerReceipt=directory.resolve("outer.pid")
+    private val leaderReceipt=directory.resolve("leader.pid")
+    private val exitReceipt=directory.resolve("exit.status")
+    val activation=UUID.randomUUID().toString()
+    private var identity:Identity?=null
+    var wasActivated=false
+        private set
+
+    init{
+        try{
+            Files.createFile(outerReceipt);Files.createFile(leaderReceipt);Files.createFile(exitReceipt)
+        }catch(error:Exception){close();throw error}
+    }
+
+    fun command(original:List<String>):List<String> =
+        listOf(shell,"-c",OUTER_SCRIPT,"astracode-terminal-supervisor")+launcher+
+            listOf(shell,"-c",LEADER_SCRIPT,"astracode-terminal-session")+original
+
+    fun configure(environment:MutableMap<String,String>){
+        // Overwrite any caller-supplied values for these internal channels. The scripts unset
+        // them before executing the user command and never pass control tokens via its stdin.
+        // Keep runtime loader and shell-init configuration out of the trusted
+        // system supervisor; restore these only inside the actual worker subshell.
+        for(key in WORKER_ONLY_ENV){
+            val saved="ASTRACODE_TERMINAL_SAVED_"+key
+            environment.remove(saved)
+            environment.remove(key)?.let{environment[saved]=it}
+        }
+        environment["ASTRACODE_TERMINAL_OUTER_PID"]=outerReceipt.toString()
+        environment["ASTRACODE_TERMINAL_LEADER_PID"]=leaderReceipt.toString()
+        environment["ASTRACODE_TERMINAL_EXIT_STATUS"]=exitReceipt.toString()
+        environment["ASTRACODE_TERMINAL_ACTIVATE"]=activation
+    }
+
+    fun awaitIdentity(process:Process):Boolean{
+        val deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(3_000)
+        while(process.isAlive&&System.nanoTime()<deadline){
+            val outer=readPid(outerReceipt)?.let(::procIdentity)
+            val leader=readPid(leaderReceipt)?.let(::procIdentity)
+            if(outer!=null&&leader!=null&&leader.parent==outer.pid&&leader.pid!=outer.pid&&
+                leader.group==leader.pid&&leader.session==leader.pid){
+                identity=Identity(outer,leader);return true
+            }
+            Thread.sleep(10L)
+        }
+        return false
+    }
+
+    fun activate(process:Process){
+        val reviewed=requireNotNull(identity){"Missing isolated terminal identity"}
+        check(process.isAlive&&sameGroup(reviewed)){"Terminal session changed before activation"}
+        // Mark conservatively before writing: if flushing fails after a complete token was
+        // received, cleanup still treats the group as potentially running.
+        wasActivated=true
+        process.outputStream.write((activation+"\n").toByteArray(StandardCharsets.UTF_8))
+        process.outputStream.flush()
+    }
+
+    fun readExit():Int? {
+        val raw=readReceipt(exitReceipt)?:return null
+        if(!raw.matches(Regex("[0-9]{1,3}\\n")))return null
+        return raw.trim().toIntOrNull()?.takeIf{it in 0..255}
+    }
+
+    /** Do not issue a negative-PID signal unless the anchored leader is the exact
+     * process whose parent, session, group and start ticks were checked at activation.
+     * The leader waits on its still-open control pipe even after the task writes its exit
+     * receipt, so normal completion and cancellation both clean ordinary descendants. */
+    fun finish(process:Process):Boolean{
+        var signaled=!wasActivated
+        try{
+            val reviewed=identity
+            if(reviewed!=null&&sameGroup(reviewed)){
+                signaled=killGroup(reviewed.leader.pid)
+            }
+        }finally{
+            // If identity was not established, the command never received activation.
+            // If identity is no longer verifiable, only terminate the actual wrapper handle.
+            runCatching{process.outputStream.close()}
+            if(process.isAlive&&!waitBounded(process,1_000)){
+                runCatching{process.destroyForcibly()}
+                waitBounded(process,1_000)
+            }
+        }
+        return signaled&&!process.isAlive
+    }
+
+    private fun sameGroup(reviewed:Identity):Boolean{
+        val nowOuter=procIdentity(reviewed.outer.pid)?:return false
+        val nowLeader=procIdentity(reviewed.leader.pid)?:return false
+        return nowOuter.startTicks==reviewed.outer.startTicks&&nowLeader.startTicks==reviewed.leader.startTicks&&
+            nowLeader.parent==nowOuter.pid&&nowLeader.group==nowLeader.pid&&nowLeader.session==nowLeader.pid
+    }
+
+    private fun killGroup(id:Int):Boolean{
+        require(id>1)
+        val process=ProcessBuilder(signal+listOf("-KILL","--","-"+id))
+            .redirectOutput(File("/dev/null")).redirectError(File("/dev/null")).start()
+        return try{
+            if(!waitBounded(process,1_000)){
+                process.destroyForcibly();waitBounded(process,250);false
+            }else process.exitValue()==0
+        }finally{
+            runCatching{process.outputStream.close()}
+            runCatching{process.inputStream.close()}
+            runCatching{process.errorStream.close()}
+        }
+    }
+
+    private fun waitBounded(process:Process,millis:Long):Boolean{
+        val deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(millis)
+        var interrupted=false
+        try{
+            while(process.isAlive){
+                val remaining=deadline-System.nanoTime()
+                if(remaining<=0L)return false
+                try{if(process.waitFor(remaining,TimeUnit.NANOSECONDS))return true}
+                catch(cancel:InterruptedException){interrupted=true}
+            }
+            return true
+        }finally{if(interrupted)Thread.currentThread().interrupt()}
+    }
+
+    private fun readReceipt(path:java.nio.file.Path):String?=runCatching{
+        require(Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)&&Files.size(path)<=64)
+        Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS).use{input->
+            val bytes=ByteArray(64);val count=input.read(bytes)
+            if(count<=0||input.read()!=-1)null else String(bytes,0,count,StandardCharsets.US_ASCII)
+        }
+    }.getOrNull()
+    private fun readPid(path:java.nio.file.Path):Int?{
+        val raw=readReceipt(path)?:return null
+        if(!raw.matches(Regex("[0-9]{1,10}\\n")))return null
+        return raw.trim().toIntOrNull()?.takeIf{it>1}
+    }
+    private fun procIdentity(pid:Int):ProcIdentity?=runCatching{
+        require(pid>1)
+        val raw=File("/proc/"+pid+"/stat").readText()
+        require(raw.startsWith(pid.toString()+" ("))
+        val end=raw.lastIndexOf(')')
+        require(end>0)
+        // /proc/<pid>/stat's comm field can contain spaces or ')' characters.
+        val fields=raw.substring(end+1).trim().split(Regex("\\s+"))
+        require(fields.size>19)
+        ProcIdentity(pid,fields[1].toInt(),fields[2].toInt(),fields[3].toInt(),fields[19].toLong()).also{require(it.startTicks>0)}
+    }.getOrNull()
+
+    override fun close(){
+        listOf(outerReceipt,leaderReceipt,exitReceipt,directory).forEach{runCatching{Files.deleteIfExists(it)}}
+    }
+
+    private companion object {
+        val WORKER_ONLY_ENV=listOf("BASH_ENV","ENV","LD_LIBRARY_PATH","LD_PRELOAD","LD_AUDIT","LD_DEBUG","LD_DEBUG_OUTPUT","GCONV_PATH","GLIBC_TUNABLES")
+        fun utility(name:String):List<String>{
+            val candidates=listOf(
+                listOf("/system/bin/"+name),listOf("/system/bin/toybox",name),
+                listOf("/usr/bin/"+name),listOf("/bin/"+name),
+                listOf("/usr/bin/toybox",name),listOf("/bin/toybox",name)
+            )
+            return candidates.firstOrNull{File(it.first()).canExecute()}
+                ?:error("Required isolated terminal utility is not available: "+name)
+        }
+        // Positional arguments only: no project command or path is interpolated into shell source.
+        // Noninteractive shell job control is off; explicit stdin redirection preserves the parent
+        // pipe for the trusted session leader. Its actual worker receives /dev/null instead.
+        val OUTER_SCRIPT=listOf(
+            "printf '%s\\n' \"\$\$\" > \"\$ASTRACODE_TERMINAL_OUTER_PID\" || exit 125",
+            "unset ASTRACODE_TERMINAL_OUTER_PID",
+            "exec 3<&0",
+            "\"\$@\" <&3 3<&- &",
+            "launcher=\$!",
+            "exec 3<&-",
+            "wait \"\$launcher\" 2>/dev/null",
+            "exit \$?"
+        ).joinToString("\n")
+        val LEADER_SCRIPT=listOf(
+            "pidfile=\$ASTRACODE_TERMINAL_LEADER_PID",
+            "receipt=\$ASTRACODE_TERMINAL_EXIT_STATUS",
+            "expected=\$ASTRACODE_TERMINAL_ACTIVATE",
+            "unset ASTRACODE_TERMINAL_LEADER_PID ASTRACODE_TERMINAL_EXIT_STATUS ASTRACODE_TERMINAL_ACTIVATE",
+            "printf '%s\\n' \"\$\$\" > \"\$pidfile\" || exit 125",
+            "IFS= read -r approval || exit 125",
+            "[ \"\$approval\" = \"\$expected\" ] || exit 125",
+            "unset approval expected pidfile",
+            "(",
+            "if [ \"\${ASTRACODE_TERMINAL_SAVED_BASH_ENV+x}\" = x ]; then export BASH_ENV=\"\$ASTRACODE_TERMINAL_SAVED_BASH_ENV\"; fi",
+            "unset ASTRACODE_TERMINAL_SAVED_BASH_ENV",
+            "if [ \"\${ASTRACODE_TERMINAL_SAVED_ENV+x}\" = x ]; then export ENV=\"\$ASTRACODE_TERMINAL_SAVED_ENV\"; fi",
+            "unset ASTRACODE_TERMINAL_SAVED_ENV",
+            "if [ \"\${ASTRACODE_TERMINAL_SAVED_LD_LIBRARY_PATH+x}\" = x ]; then export LD_LIBRARY_PATH=\"\$ASTRACODE_TERMINAL_SAVED_LD_LIBRARY_PATH\"; fi",
+            "unset ASTRACODE_TERMINAL_SAVED_LD_LIBRARY_PATH",
+            "if [ \"\${ASTRACODE_TERMINAL_SAVED_LD_PRELOAD+x}\" = x ]; then export LD_PRELOAD=\"\$ASTRACODE_TERMINAL_SAVED_LD_PRELOAD\"; fi",
+            "unset ASTRACODE_TERMINAL_SAVED_LD_PRELOAD",
+            "if [ \"\${ASTRACODE_TERMINAL_SAVED_LD_AUDIT+x}\" = x ]; then export LD_AUDIT=\"\$ASTRACODE_TERMINAL_SAVED_LD_AUDIT\"; fi",
+            "unset ASTRACODE_TERMINAL_SAVED_LD_AUDIT",
+            "if [ \"\${ASTRACODE_TERMINAL_SAVED_LD_DEBUG+x}\" = x ]; then export LD_DEBUG=\"\$ASTRACODE_TERMINAL_SAVED_LD_DEBUG\"; fi",
+            "unset ASTRACODE_TERMINAL_SAVED_LD_DEBUG",
+            "if [ \"\${ASTRACODE_TERMINAL_SAVED_LD_DEBUG_OUTPUT+x}\" = x ]; then export LD_DEBUG_OUTPUT=\"\$ASTRACODE_TERMINAL_SAVED_LD_DEBUG_OUTPUT\"; fi",
+            "unset ASTRACODE_TERMINAL_SAVED_LD_DEBUG_OUTPUT",
+            "if [ \"\${ASTRACODE_TERMINAL_SAVED_GCONV_PATH+x}\" = x ]; then export GCONV_PATH=\"\$ASTRACODE_TERMINAL_SAVED_GCONV_PATH\"; fi",
+            "unset ASTRACODE_TERMINAL_SAVED_GCONV_PATH",
+            "if [ \"\${ASTRACODE_TERMINAL_SAVED_GLIBC_TUNABLES+x}\" = x ]; then export GLIBC_TUNABLES=\"\$ASTRACODE_TERMINAL_SAVED_GLIBC_TUNABLES\"; fi",
+            "unset ASTRACODE_TERMINAL_SAVED_GLIBC_TUNABLES",
+            "exec \"\$@\"",
+            ") </dev/null &",
+            "worker=\$!",
+            "wait \"\$worker\"",
+            "code=\$?",
+            "printf '%s\\n' \"\$code\" > \"\$receipt\" || exit 125",
+            // Stay in the group until the verified parent terminates it. EOF is a fail-safe
+            // if the parent dies before sending activation/cleanup.
+            "IFS= read -r keep || :",
+            "exit \"\$code\""
+        ).joinToString("\n")
     }
 }

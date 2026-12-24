@@ -14,6 +14,9 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 
 class ChatConversationInboxUiTest {
     @get:Rule val compose=createComposeRule()
@@ -123,6 +126,131 @@ class ChatConversationInboxUiTest {
             store.deleteThread(active.id);store.deleteThread(saved.id);store.deleteThread(foreign.id)
             store.close();prefs.edit().clear().commit()
         }
+    }
+
+    @Test fun encryptedDraftCasRejectsNewCiphertextAtSameTimeAndKeepsOtherProjectQuota(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="draft-cas-"+UUID.randomUUID();val other=workspace+"-other"
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val recovery=AiRecovery(store)
+        val thread=store.createThread(workspace,"CAS fixture")
+        val allOther=mutableListOf<AiConversationThread>()
+        try{
+            recovery.saveDraft(workspace,thread.id,"Reviewed old draft")
+            val old=recovery.listDraftSlots(workspace).single()
+            recovery.saveDraft(workspace,thread.id,"Newer encrypted draft")
+            // Defeat timestamp/rowid-only protection. SQLite can reuse rowid
+            // after deleting the old row in saveDraft, and timestamps can tie.
+            store.writableDatabase.execSQL("UPDATE ai_recovery SET saved_at=? WHERE workspace_id=? AND kind='draft' AND slot=?",
+                arrayOf<Any>(old.savedAtEpochMillis,workspace,thread.id))
+            val replacement=recovery.listDraftSlots(workspace).single()
+            assertEquals(old.savedAtEpochMillis,replacement.savedAtEpochMillis)
+            assertNotEquals(old.version,replacement.version)
+            assertFalse(recovery.discardReviewedDraft(workspace,thread.id,old))
+            assertFalse(recovery.discardReviewedDraft(workspace,thread.id,null))
+            assertEquals("Newer encrypted draft",recovery.draft(workspace,thread.id))
+            // A different project's retained quota must not evict this copy.
+            repeat(25){index->
+                val row=store.createThread(other,"Quota fixture "+index);allOther+=row
+                recovery.saveDraft(other,row.id,"Other project's draft "+index)
+            }
+            assertEquals(24,recovery.listDraftSlots(other).size)
+            assertEquals(replacement,recovery.listDraftSlots(workspace).single())
+            assertEquals("Newer encrypted draft",recovery.draft(workspace,thread.id))
+            assertFalse(recovery.discardReviewedDraft(other,thread.id,replacement))
+            // A queued save from a newer composer must not be cancelled by a
+            // stale retained-only review.
+            prefs.edit().putBoolean("save_drafts_"+workspace,true).commit()
+            val disk=DraftRecovery(context,prefs,workspace)
+            disk.save(thread.id,"New queued text")
+            assertFalse(runBlocking{disk.discard(thread.id,replacement,null)})
+            runBlocking{withTimeout(12_000){while(recovery.draft(workspace,thread.id)!="New queued text")delay(50)}}
+            val current=recovery.listDraftSlots(workspace).single()
+            assertTrue(recovery.discardReviewedDraft(workspace,thread.id,current))
+            assertNull(recovery.draft(workspace,thread.id))
+            assertEquals(24,recovery.listDraftSlots(other).size)
+        }finally{
+            prefs.edit().putBoolean("save_drafts_"+workspace,false).commit()
+            recovery.clearDrafts(workspace);recovery.clearDrafts(other)
+            allOther.forEach{store.deleteThread(it.id)}
+            store.deleteThread(thread.id);store.close();prefs.edit().clear().commit()
+        }
+    }
+
+    @Test fun staleInboxConfirmationRefusesReplacedSavedDraftAndNewButtonKeepsUnsentText(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="draft-inbox-cas-"+UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val recovery=AiRecovery(store)
+        val active=store.createThread(workspace,"Current")
+        val saved=store.createThread(workspace,"Saved")
+        store.appendMessage(active.id,AiConversationRole.ASSISTANT,"Current fixture reply")
+        recovery.saveDraft(workspace,saved.id,"Original retained draft")
+        val old=recovery.listDraftSlots(workspace).single()
+        prefs.edit().putString("active_ai_thread_"+workspace,active.id).putBoolean("save_drafts_"+workspace,true).commit()
+        try{
+            compose.setContent{AstraCodeTheme{AiChatScreen(workspace,assistant=WorkspaceAiAssistant(context),
+                conversationStore=store,preferences=prefs)}}
+            compose.waitUntil(10_000){compose.onAllNodesWithText("Current fixture reply").fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithContentDescription("History").performClick()
+            compose.waitUntil(5_000){runCatching{compose.onNodeWithTag("chat-history-drafts").assertIsDisplayed()}.isSuccess}
+            compose.onNodeWithTag("chat-history-drafts").performClick()
+            compose.waitUntil(10_000){compose.onAllNodesWithTag("draft-inbox-entry-"+saved.id).fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithTag("draft-inbox-discard-"+saved.id).performScrollTo().performClick()
+            recovery.saveDraft(workspace,saved.id,"Replacement while review open")
+            store.writableDatabase.execSQL("UPDATE ai_recovery SET saved_at=? WHERE workspace_id=? AND kind='draft' AND slot=?",
+                arrayOf<Any>(old.savedAtEpochMillis,workspace,saved.id))
+            compose.onNodeWithTag("draft-inbox-confirm-discard").performClick()
+            compose.waitUntil(10_000){compose.onAllNodesWithText("The draft changed or its saved copy could not be verified",substring=true).fetchSemanticsNodes().isNotEmpty()}
+            assertEquals("Replacement while review open",recovery.draft(workspace,saved.id))
+            compose.waitUntil(10_000){compose.onAllNodes(hasTestTag("draft-inbox-discard-"+saved.id) and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+            // Refreshed exact receipt permits normal explicitly confirmed discard.
+            compose.onNodeWithTag("draft-inbox-discard-"+saved.id).performScrollTo().performClick()
+            compose.onNodeWithTag("draft-inbox-confirm-discard").performClick()
+            compose.waitUntil(10_000){recovery.draft(workspace,saved.id)==null}
+            compose.waitUntil(10_000){compose.onAllNodesWithTag("draft-inbox-entry-"+saved.id).fetchSemanticsNodes().isEmpty()}
+            compose.onNodeWithText("Close",substring=false).performClick()
+            compose.onNodeWithText("New",substring=false).performClick()
+            compose.onNodeWithTag("ai-chat-composer").performTextInput("Do not lose this new draft")
+            compose.waitUntil(12_000){recovery.draft(workspace,null)=="Do not lose this new draft"}
+            compose.onNodeWithContentDescription("History").performClick()
+            compose.onNodeWithText("New",substring=false).performClick()
+            compose.onNodeWithTag("ai-chat-composer").assertTextContains("Do not lose this new draft",substring=true)
+            assertEquals("Do not lose this new draft",recovery.draft(workspace,null))
+            assertNotNull(store.getThread(saved.id))
+        }finally{
+            prefs.edit().putBoolean("save_drafts_"+workspace,false).commit()
+            recovery.clearDrafts(workspace);store.deleteThread(active.id);store.deleteThread(saved.id)
+            store.close();prefs.edit().clear().commit()
+        }
+    }
+
+    @Test fun staleLiveDraftConfirmationKeepsDifferentTextWithSameLength(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="draft-live-cas-"+UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val thread=store.createThread(workspace,"Live")
+        store.appendMessage(thread.id,AiConversationRole.ASSISTANT,"Live fixture reply")
+        prefs.edit().putString("active_ai_thread_"+workspace,thread.id).commit()
+        val draftStore=ChatDrafts(thread.id)
+        try{
+            compose.setContent{AstraCodeTheme{AiChatScreen(workspace,assistant=WorkspaceAiAssistant(context),
+                conversationStore=store,preferences=prefs,draftStore=draftStore)}}
+            compose.waitUntil(10_000){compose.onAllNodesWithText("Live fixture reply").fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithTag("ai-chat-composer").performTextInput("Old text")
+            compose.onNodeWithContentDescription("History").performClick()
+            compose.waitUntil(5_000){runCatching{compose.onNodeWithTag("chat-history-drafts").assertIsDisplayed()}.isSuccess}
+            compose.onNodeWithTag("chat-history-drafts").performClick()
+            compose.waitUntil(10_000){compose.onAllNodesWithTag("draft-inbox-entry-"+thread.id).fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithTag("draft-inbox-discard-"+thread.id).performScrollTo().performClick()
+            compose.runOnIdle{draftStore.text.value="New text"}
+            compose.onNodeWithTag("draft-inbox-confirm-discard").performClick()
+            compose.waitUntil(10_000){compose.onAllNodesWithText("The draft changed after review",substring=true).fetchSemanticsNodes().isNotEmpty()}
+            compose.runOnIdle{assertEquals("New text",draftStore.text.value)}
+        }finally{store.deleteThread(thread.id);store.close();prefs.edit().clear().commit()}
     }
 
     @Test fun recordedReviewAcknowledgmentReopensForNewEvidenceAndJumpsToOriginalReply(){

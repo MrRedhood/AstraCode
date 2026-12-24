@@ -11,7 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Metadata only: the payload remains encrypted until the exact draft is opened. */
-data class AiRecoveredDraftSlot(val threadId:String?,val savedAtEpochMillis:Long)
+data class AiRecoveredDraftSlot(val threadId:String?,val savedAtEpochMillis:Long,val version:String)
 
 /** Private, expiring local recovery. Conversation export never reads this table. */
 class AiRecovery(private val store: AiConversationStore) {
@@ -81,9 +81,17 @@ class AiRecovery(private val store: AiConversationStore) {
                 put("saved_at", now)
                 put("payload", encrypted)
             })
-            db.execSQL("""DELETE FROM ai_recovery WHERE kind=? AND rowid NOT IN
-                (SELECT rowid FROM ai_recovery WHERE kind=? ORDER BY saved_at DESC, rowid DESC LIMIT ?)""",
-                arrayOf<Any>(kind, kind, if (kind == "agent") 8 else 24))
+            if(kind=="draft"){
+                // A draft written in project B may not evict a retained draft
+                // from project A. Keep the advertised quota within this project.
+                db.execSQL("""DELETE FROM ai_recovery WHERE workspace_id=? AND kind='draft' AND rowid NOT IN
+                    (SELECT rowid FROM ai_recovery WHERE workspace_id=? AND kind='draft' ORDER BY saved_at DESC,rowid DESC LIMIT 24)""",
+                    arrayOf<Any>(workspace,workspace))
+            }else{
+                db.execSQL("""DELETE FROM ai_recovery WHERE kind=? AND rowid NOT IN
+                    (SELECT rowid FROM ai_recovery WHERE kind=? ORDER BY saved_at DESC,rowid DESC LIMIT 8)""",
+                    arrayOf<Any>(kind,kind))
+            }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -131,14 +139,39 @@ class AiRecovery(private val store: AiConversationStore) {
         require(workspace.isNotBlank()&&workspace.length<=256)
         val cutoff=(System.currentTimeMillis()-LIFETIME_MS).toString()
         return store.readableDatabase.rawQuery("""
-            SELECT r.thread_id,r.saved_at
+            SELECT r.thread_id,r.saved_at,hex(substr(r.payload,1,12))||hex(substr(r.payload,-16))
             FROM ai_recovery r LEFT JOIN conversations c ON c.id=r.thread_id
-            WHERE r.workspace_id=? AND r.kind='draft' AND r.saved_at>=?
+            WHERE r.workspace_id=? AND r.kind='draft' AND r.saved_at>=? AND length(r.payload)>=28
                 AND ((r.thread_id IS NULL AND r.slot='') OR (r.thread_id=r.slot AND c.workspace_id=?))
             ORDER BY r.saved_at DESC LIMIT 24
         """.trimIndent(),arrayOf(workspace,cutoff,workspace)).use{rows->
-            buildList{while(rows.moveToNext())add(AiRecoveredDraftSlot(if(rows.isNull(0))null else rows.getString(0),rows.getLong(1)))}
+            buildList{while(rows.moveToNext())add(AiRecoveredDraftSlot(if(rows.isNull(0))null else rows.getString(0),rows.getLong(1),rows.getString(2)))}
         }
+    }
+
+    /** Compare-and-delete the reviewed encrypted version, not merely its timestamp
+     * or rowid (both can be reused). The opaque token is the AES-GCM nonce plus
+     * authentication tag, derived in SQLite without decrypting or returning text.
+     * A null receipt explicitly means no committed retained copy was listed. */
+    fun discardReviewedDraft(workspace:String,thread:String?,expected:AiRecoveredDraftSlot?):Boolean{
+        require(workspace.isNotBlank()&&workspace.length<=256)
+        if(expected!=null)require(expected.threadId==thread&&expected.version.matches(Regex("[0-9A-F]{56}")))
+        val db=store.writableDatabase
+        val slot=thread.orEmpty()
+        db.beginTransaction()
+        try{
+            // Expired rows are not retained copies and can be removed regardless of UI history.
+            db.delete("ai_recovery","workspace_id=? AND kind='draft' AND slot=? AND saved_at<?",
+                arrayOf(workspace,slot,(System.currentTimeMillis()-LIFETIME_MS).toString()))
+            val accepted=if(expected==null){
+                !db.rawQuery("SELECT 1 FROM ai_recovery WHERE workspace_id=? AND kind='draft' AND slot=?",arrayOf(workspace,slot))
+                    .use{it.moveToFirst()}
+            }else db.delete("ai_recovery",
+                "workspace_id=? AND kind='draft' AND slot=? AND saved_at=? AND (hex(substr(payload,1,12))||hex(substr(payload,-16)))=?",
+                arrayOf(workspace,slot,expected.savedAtEpochMillis.toString(),expected.version))==1
+            db.setTransactionSuccessful()
+            return accepted
+        }finally{db.endTransaction()}
     }
 
     /** Remove one unsent encrypted draft slot, never a message, agent checkpoint or another workspace. */

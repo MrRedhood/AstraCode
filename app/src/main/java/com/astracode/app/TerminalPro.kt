@@ -54,7 +54,7 @@ internal fun TerminalProDialog(primary:EmbeddedTerminal,close:()->Unit,quickComm
                 "Sessions"->TerminalProSessions(group)
                 "Profiles"->TerminalProProfiles(store,runtime)
                 "Commands"->TerminalProCommands(store,runtime,quickCommand,edit)
-                "Debugger"->TerminalProDebugger(primary.projectDirectory(),store,runtime)
+                "Debugger"->TerminalProDebugger(primary.projectDirectory(),store,runtime,taskGate){taskRunning=it}
                 "Runs"->TerminalRunConfigsPanel(primary,runtime,taskGate){taskRunning=it}
             }
         }},
@@ -246,7 +246,7 @@ private fun terminalBashReview(root:File,path:String):BashReview{
     return BashReview(path,digest,visible)
 }
 @Composable
-private fun TerminalProDebugger(root:File,store:TerminalProStore,runtime:TermuxShell?){
+private fun TerminalProDebugger(root:File,store:TerminalProStore,runtime:TermuxShell?,taskGate:TerminalProjectTaskGate?,taskRunning:(Boolean)->Unit){
     val scope=rememberCoroutineScope()
     var path by remember{mutableStateOf("")}
     var reviewed by remember{mutableStateOf<BashReview?>(null)}
@@ -255,9 +255,16 @@ private fun TerminalProDebugger(root:File,store:TerminalProStore,runtime:TermuxS
     var output by remember{mutableStateOf("")}
     var status by remember{mutableStateOf("")}
     fun run(trace:Boolean){
+        if(task!=null)return
         val active=runtime?:return
         val receipt=reviewed?:return
-        task=scope.launch{
+        val gate=if(trace) taskGate else null
+        if(trace){
+            if(gate==null){status="Open this tool from the active private project to trace.";return}
+            if(!runCatching{gate.tryBegin()}.getOrDefault(false)){status="Save open drafts and finish other workspace tasks before tracing.";return}
+            taskRunning(true)
+        }
+        val launched=scope.launch(start=CoroutineStart.UNDISPATCHED){
             status=if(trace)"Tracing reviewed script…" else "Checking syntax…";output=""
             try{
                 val result=runInterruptible(Dispatchers.IO){
@@ -273,33 +280,41 @@ private fun TerminalProDebugger(root:File,store:TerminalProStore,runtime:TermuxS
                 output=if(terminalRetentionSensitive("",captured))"[Possible sensitive trace withheld.]" else safeTerminalDisplay(captured).take(20000)
                 status=(if(result.timedOut)"Timed out" else "Exit "+result.exitCode)+" · "+result.durationMillis+" ms"+if(result.outputTruncated)" · truncated"else""
             }catch(e:CancellationException){status="Cancelled.";throw e}catch(e:Exception){status=e.message.orEmpty()}
-            finally{task=null}
+            finally{
+                try{if(gate!=null)withContext(NonCancellable){runCatching{gate.finish()}}}
+                finally{if(trace)taskRunning(false);task=null}
+            }
         }
+        task=launched.takeIf{it.isActive}
     }
     TerminalProCard("Bash script debugger","Syntax check does not execute the script body. Trace executes the reviewed saved script and observes Bash expanded commands, including variables. It is not an OS sandbox or a full step debugger."){
         OutlinedTextField(path,{path=it.take(220);reviewed=null;output=""},label={Text("Workspace script (.sh)")},
-            modifier=Modifier.fillMaxWidth(),singleLine=true,enabled=task==null)
+            modifier=Modifier.fillMaxWidth().testTag("terminal-pro-script-path"),singleLine=true,enabled=task==null&&!confirmation)
         Button({
             val input=path
             task=scope.launch{try{reviewed=withContext(Dispatchers.IO){terminalBashReview(root,input)};status="Reviewed saved script: "+reviewed?.digest?.take(12)}
                 catch(e:CancellationException){throw e}catch(e:Exception){reviewed=null;status=e.message.orEmpty()}finally{task=null}}
-        },enabled=task==null&&path.isNotBlank(),modifier=Modifier.testTag("terminal-pro-script-review")){Text("Review script")}
+        },enabled=task==null&&!confirmation&&path.isNotBlank(),modifier=Modifier.testTag("terminal-pro-script-review")){Text("Review script")}
         reviewed?.let{review->
             Note("First 6,000 source characters. Review the entire file in the editor before tracing.")
             SelectionContainer{Text(review.source,fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)}
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                OutlinedButton({run(false)},enabled=task==null&&runtime!=null){Text("Syntax check")}
-                Button({confirmation=true},enabled=task==null&&runtime!=null&&!review.source.startsWith("[Review sensitive")){Text("Trace script")}
+                OutlinedButton({run(false)},enabled=task==null&&!confirmation&&runtime!=null){Text("Syntax check")}
+                Button({confirmation=true},enabled=task==null&&!confirmation&&runtime!=null&&taskGate!=null&&!review.source.startsWith("[Review sensitive"),modifier=Modifier.testTag("terminal-pro-script-trace")){Text("Trace script")}
             }
         }
-        if(task!=null){LinearProgressIndicator(Modifier.fillMaxWidth());TextButton({task?.cancel()}){Text("Cancel")}
+        if(task!=null){LinearProgressIndicator(Modifier.fillMaxWidth());TextButton({task?.cancel()},modifier=Modifier.testTag("terminal-pro-script-cancel")){Text("Cancel")}
         }
+        if(taskGate==null)Note("Trace execution is available only through the active private workspace task gate.")
         if(status.isNotBlank())Note(status)
         if(output.isNotBlank())SelectionContainer{Text(output,fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)}
     }
-    if(confirmation)AlertDialog(onDismissRequest={confirmation=false},title={Text("Execute reviewed script with Bash tracing?")},
-        text={Text("This runs the actual script with AstraCode permissions. It may write files, start processes, or access the network if the script requests it. Expanded variable values may appear locally. Only run your own trusted script.")},
-        confirmButton={TextButton({confirmation=false;run(true)}){Text("Run trace")}},dismissButton={TextButton({confirmation=false}){Text("Cancel")}})
+    if(confirmation)TerminalProCard("Execute reviewed script with Bash tracing?","This runs the actual script with AstraCode permissions. It may write files, start processes, or access the network if the script requests it. Expanded variable values may appear locally. Only run your own trusted script."){
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Button({confirmation=false;run(true)},enabled=task==null&&taskGate!=null,modifier=Modifier.testTag("terminal-pro-script-confirm")){Text("Run trace")}
+            TextButton({confirmation=false}){Text("Cancel")}
+        }
+    }
 }
 
 @Composable

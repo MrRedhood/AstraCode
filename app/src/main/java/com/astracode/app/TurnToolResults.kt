@@ -71,7 +71,7 @@ internal class TurnToolResults(private val allowed:Set<ChatTool>,private val sco
     private val invalidated=mutableSetOf<ChatTool>()
     private fun scope(tool:ChatTool):Boolean{
         if(tool !in allowed||tool in invalidated)return false
-        if(runCatching{scopeCurrent(tool)}.getOrDefault(false))return true
+        if(liveToolScopeAllows(scopeCurrent,tool))return true
         // Revocation is permanent for this invocation, even if a setting is
         // subsequently restored. Discard stored page bytes rather than re-granting
         // an earlier authorization under a new setting.

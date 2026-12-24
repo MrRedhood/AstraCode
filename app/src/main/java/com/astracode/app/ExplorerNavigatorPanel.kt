@@ -40,7 +40,9 @@ internal data class ExplorerNavigatorAccess(
     val canMutate:()->Boolean,val onReveal:(String)->Unit,val onDiff:(String,Boolean)->Unit,
     val onCopiesChanged:(List<String>,List<String>)->Unit,
     val tryBeginMutation:()->Boolean=canMutate,
-    val finishMutation:()->Unit={}
+    val finishMutation:()->Unit={},
+    val onEdited:(List<String>)->Unit={},
+    val onPendingChanged:(Boolean)->Unit={}
 )
 
 /** Hold the root workspace lease until the journal/UI refresh is complete.
@@ -138,8 +140,15 @@ internal fun ExplorerNavigatorDialog(
     var renameFavorite by remember{mutableStateOf<ExplorerFavorite?>(null)}
     var renameLabel by remember{mutableStateOf("")}
     var copyRequests by remember(access.workspaceId){mutableStateOf(linkedMapOf<String,String>())}
+    var compareLeft by remember(access.workspaceId){mutableStateOf("")}
+    var compareRight by remember(access.workspaceId){mutableStateOf("")}
     var copyJob by remember(access.workspaceId){mutableStateOf<Job?>(null)}
     var status by remember(access.workspaceId){mutableStateOf("")}
+    fun chooseCompare(path:String){
+        if(!explorerSafePath(path)||path==compareLeft||path==compareRight)return
+        if(compareLeft.isEmpty()){compareLeft=path;status="First comparison path selected; choose a second file."}
+        else {compareRight=path;page="Compare";status="Both comparison paths selected. Check exact files before making changes."}
+    }
 
     LaunchedEffect(access.storage,includeHidden,includeGenerated,scans){
         scanning=true;indexError="";index=null
@@ -230,7 +239,7 @@ internal fun ExplorerNavigatorDialog(
                     Icon(Icons.Outlined.FolderOpen,null,Modifier.size(26.dp),tint=MaterialTheme.colorScheme.secondary)
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    listOf("Quick open","Favorites","Entry points","Git changes","Copy review").forEachIndexed{i,label->
+                    listOf("Quick open","Favorites","Entry points","Git changes","Copy review","Compare").forEachIndexed{i,label->
                         FilterChip(page==label,{page=label;status=""},{Text(if(label=="Copy review"&&copyRequests.isNotEmpty())"$label (${copyRequests.size})"else label)},
                             enabled=copyJob==null,modifier=Modifier.testTag("explorer-navigator-tab-"+i))
                     }
@@ -276,7 +285,9 @@ internal fun ExplorerNavigatorDialog(
                                 items(entries,key={it.path}){entry->
                                     NavigatorEntryRow(entry,git.badge(entry.path,entry.directory),entry.path in pinPaths,pinsLoaded&&!pinsBusy,
                                         onOpen={onOpen(entry.path)},onReveal={checkedReveal(entry.path)},onPin={togglePin(entry)},
-                                        copied=entry.path in copyRequests,onCopy=if(!entry.directory&&access.storage is FileManagementSystem)({queueCopy(entry.path)})else null)
+                                        copied=entry.path in copyRequests,onCopy=if(!entry.directory&&access.storage is FileManagementSystem)({queueCopy(entry.path)})else null,
+                                        onCompare=if(!entry.directory&&access.storage is FileManagementSystem)({chooseCompare(entry.path)})else null,
+                                        compareChosen=entry.path==compareLeft||entry.path==compareRight)
                                 }
                             }
                         }
@@ -343,6 +354,9 @@ internal fun ExplorerNavigatorDialog(
                     }
                     "Copy review"->ExplorerCopyReviewPanel(access,copyRequests,{copyRequests=LinkedHashMap(it)},copyJob,{copyJob=it},
                         onStatus={status=it},modifier=Modifier.weight(1f).fillMaxWidth())
+                    "Compare"->ExplorerComparePanel(access,compareLeft,compareRight,
+                        {compareLeft=it.take(400)},{compareRight=it.take(400)},copyJob,{copyJob=it},
+                        onStatus={status=it},modifier=Modifier.weight(1f).fillMaxWidth())
                 }
             }
         }
@@ -361,7 +375,8 @@ internal fun ExplorerNavigatorDialog(
 
 @Composable
 private fun NavigatorEntryRow(entry:ExplorerIndexedEntry,badge:ExplorerGitBadge?,pinned:Boolean,pinsEnabled:Boolean,
-    onOpen:()->Unit,onReveal:()->Unit,onPin:()->Unit,copied:Boolean,onCopy:(()->Unit)?){
+    onOpen:()->Unit,onReveal:()->Unit,onPin:()->Unit,copied:Boolean,onCopy:(()->Unit)?,
+    onCompare:(()->Unit)?=null,compareChosen:Boolean=false){
     Column(Modifier.fillMaxWidth().glass(radius=10).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
             Box(Modifier.weight(1f)){NavigatorPathIdentity(entry)}
@@ -375,6 +390,9 @@ private fun NavigatorEntryRow(entry:ExplorerIndexedEntry,badge:ExplorerGitBadge?
                     tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(22.dp))
             }
             if(onCopy!=null)TextButton(onCopy){Text(if(copied)"Remove copy"else"Queue copy")}
+            if(onCompare!=null)TextButton(onCompare,enabled=!compareChosen,modifier=Modifier.testTag("explorer-compare-choose-"+entry.path)){
+                Text(if(compareChosen)"Compared path"else"Compare")
+            }
         }
     }
 }

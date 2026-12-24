@@ -29,6 +29,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.eclipse.jgit:org.eclipse.jgit:5.13.5.202508271544-r")
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")

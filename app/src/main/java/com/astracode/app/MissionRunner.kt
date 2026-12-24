@@ -20,7 +20,7 @@ internal fun DevelopmentRun.missionIdentity(consensus:Boolean=false,failover:Boo
 internal suspend fun DevelopmentRun.saveMission(next: MissionState, line: String = "") {
     val proof = if (line.isEmpty()) next.evidence else (next.evidence + cleaned(line).take(900)).takeLast(48)
     val state = next.copy(evidence = proof,calls = calls,commands = budget.commands,tokens = budget.estimatedTokens,
-        reasoningTier=activeReasoningPlan?.tier ?: next.reasoningTier,authorRoutes=missionAuthorRoutes.toSet(),failovers=missionFailovers ?: next.failovers)
+        reasoningTier=activeReasoningPlan?.tier ?: next.reasoningTier,authorRoutes=next.authorRoutes+missionAuthorRoutes,failovers=missionFailovers ?: next.failovers)
     withContext(Dispatchers.IO) { records.save("mission",state.snapshot()) }
     if (missionCompletionVerified(state) && mission?.phase != MissionPhase.DONE)
         missionVerifiedAt = android.os.SystemClock.elapsedRealtime()
@@ -82,7 +82,8 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
     require(!prefs.getBoolean("chat-plan-$workspace",false)) { "Leave Plan mode before starting a mission" }
     require(!pending && !dirty()) { "Recover transactions and save open drafts first" }
     withContext(Dispatchers.IO){checkedPrimaryEndpoint()}
-    val prior = if (resume) requireNotNull(mission) else null
+    val previousMission=mission
+    val prior = if (resume) requireNotNull(previousMission) else null
     val spec = prior?.spec ?: missionSpec
     spec.validate()
     if(spec.visualBaselineSha.isNotBlank())require(readDeviceVisualBaseline()?.sha==spec.visualBaselineSha){"Pinned visual baseline was removed or replaced. Restore it or start a newly reviewed mission."}
@@ -104,10 +105,11 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
     val originalTest = tests
     val originalGoal = goal
     missionRunning = true
+    var activatingAuthorId:String?=null
     try {
+        val authorProof=prepareDurableMissionAuthors(prior)
         missionAuthorRoutes.clear()
-        missionAuthorRoutes+=prior?.authorRoutes.orEmpty()
-        missionAuthorRoutes+=reviewerRouteKey(route.id,route.model)
+        missionAuthorRoutes+=authorProof.routes
         if(spec.consensusReview) require(eligibleConsensusReviewers(missionAuthorRoutes).size==2) {
             "Configure two connected dedicated reviewer workers distinct from the author model before starting."
         }
@@ -118,7 +120,8 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
                 event("Adaptive reasoning · ${plan.tier.name}, ${plan.requestLimit} request envelope, ~${plan.tokenLimit} text tokens")
             }
         } else null
-        val initial = prior ?: MissionState(spec,request,identity,build = build,tests = tests)
+        val initial = (prior ?: MissionState(spec,request,identity,build = build,tests = tests))
+            .copy(authorProvenanceId=authorProof.id,authorRoutes=authorProof.routes)
         val agentConfig=AgentBudgetConfig.from(benchSettings)
         if(agentConfig!=null){
             require(route.cli==null){"Per-agent budget controller requires a supported API route."}
@@ -129,7 +132,17 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
             prepareAgentBudget(contentId((identity+"\u0000"+request).toByteArray()),resume,agentConfig)
         }
         if (spec.target == GoalTarget.CUSTOM) require(listOf(initial.build,initial.tests).all { it.isNotBlank() && cleaned(it) == it })
+        // The author reservation journal is durable before the mission state
+        // can dispatch work. Separate per-mission IDs preserve the old journal
+        // if a new checkpoint fails before its atomic commit.
+        withContext(Dispatchers.IO){records.save(missionAuthorProvenanceSlot(authorProof.id),authorProof.encode())}
+        activatingAuthorId=authorProof.id
         saveMission(initial.copy(running = true),if (resume) "Resumed · " + initial.phase.title else "Mission started · " + spec.target.title)
+        if(prior==null){
+            previousMission?.authorProvenanceId?.takeIf{it.isNotBlank()&&it!=authorProof.id}?.let{oldId->
+                withContext(Dispatchers.IO){runCatching{records.save(missionAuthorProvenanceSlot(oldId),emptyMap())}}
+            }
+        }
         if(spec.allowFailover) {
             require(route.cli==null) { "Choose a configured API model for provider fallback." }
             val alternatives=configuredFallbackWorkers(route.id)
@@ -166,10 +179,19 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         develop(resume = prior != null && initial.phase != MissionPhase.PREPARE, respond = respond)
     } catch (error: Exception) {
         val state = mission
-        if (state != null && state.phase != MissionPhase.DONE) withContext(NonCancellable) {
+        if (state != null && state.phase != MissionPhase.DONE && activatingAuthorId!=null &&
+            state.authorProvenanceId==activatingAuthorId) withContext(NonCancellable) {
             val resumeAfterRestart = error is CancellationException && error !is TimeoutCancellationException && !explicitStop
             saveMission(state.copy(running = resumeAfterRestart),
                 if (error is CancellationException) "Paused · " + state.phase.title else "Blocked · " + error.message.orEmpty().take(400))
+        }else if(prior!=null&&prior.spec.consensusReview&&error !is CancellationException){
+            // A missing/legacy provenance record must not trigger an automatic
+            // restart loop or overwrite the older checkpoint's author evidence.
+            withContext(NonCancellable){
+                missionAuthorRoutes.clear();missionAuthorRoutes+=prior.authorRoutes
+                val reason=cleaned(error.message.orEmpty()).take(400)
+                saveMission(prior.copy(running=false,failure=reason),"Blocked · "+reason)
+            }
         }
         throw error
     } finally {

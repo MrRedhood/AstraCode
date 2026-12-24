@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.ui.theme.AstraCodeTheme
 import org.junit.Assert.*
@@ -109,4 +110,39 @@ class TerminalRunConfigUiTest {
             terminal.closeWorkspace();root.deleteRecursively()
         }
     }
+    @Test fun reviewedTraceAcquiresGateOnlyAtExecutionAndRefreshesAfterActualExit(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"terminal-trace-ui").toFile()
+        val terminal=EmbeddedTerminal(context,root)
+        File(root,"fixture.sh").writeText("printf 'observed' > trace-marker.txt\n")
+        val begins=AtomicInteger(0);val finishes=AtomicInteger(0);val sawOutput=AtomicInteger(0)
+        val visible=mutableStateOf(true)
+        try{
+            compose.setContent{
+                AstraCodeTheme{
+                    if(visible.value)TerminalProDialog(terminal,{visible.value=false},taskGate=TerminalProjectTaskGate(
+                        tryBegin={begins.incrementAndGet();true},finish={
+                            if(File(root,"trace-marker.txt").takeIf{it.isFile}?.readText()=="observed")sawOutput.incrementAndGet()
+                            finishes.incrementAndGet()
+                        }))
+                }
+            }
+            try{
+                compose.onNodeWithTag("terminal-pro-tab-debugger").performScrollTo().performClick()
+                compose.waitUntil(15_000){runCatching{compose.onNodeWithTag("terminal-pro-script-path").assertIsEnabled()}.isSuccess}
+                compose.onNodeWithTag("terminal-pro-script-path").performScrollTo().performTextInput("fixture.sh")
+                compose.onNodeWithTag("terminal-pro-script-review").performScrollTo().performClick()
+                compose.waitUntil(20_000){runCatching{compose.onNodeWithTag("terminal-pro-script-trace").assertIsEnabled()}.isSuccess}
+                assertEquals(0,begins.get());assertFalse(File(root,"trace-marker.txt").exists())
+                compose.onNodeWithTag("terminal-pro-script-trace").performScrollTo().performClick()
+                compose.waitUntil(15_000){runCatching{compose.onNodeWithTag("terminal-pro-script-confirm").assertIsEnabled()}.isSuccess}
+                assertEquals(0,begins.get());assertFalse(File(root,"trace-marker.txt").exists())
+                compose.onNodeWithTag("terminal-pro-script-confirm").performScrollTo().performClick()
+                compose.waitUntil(30_000){finishes.get()==1}
+                assertEquals(1,begins.get());assertEquals(1,sawOutput.get())
+                assertEquals("observed",File(root,"trace-marker.txt").readText())
+            }finally{compose.runOnIdle{visible.value=false};compose.waitForIdle()}
+        }finally{terminal.closeWorkspace();root.deleteRecursively()}
+    }
+
 }

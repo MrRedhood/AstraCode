@@ -2,11 +2,25 @@ package com.astracode.connectors
 
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.Closeable
+import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.TimeUnit
+import okhttp3.Authenticator
+import okhttp3.Call
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.Response
+import okio.BufferedSink
 
 class AiProviderRequestException(
     message: String,
@@ -15,6 +29,7 @@ class AiProviderRequestException(
     cause: Throwable? = null,
     val initialHttpFailure:Boolean=false,
     val retryAfterAt:Long?=null,
+    val restrictedFailure:Boolean=false,
 ) : IOException(message, cause)
 
 class AiProviderProtocolException(
@@ -30,59 +45,82 @@ class AiRequestCancelledException(
 /** Small HTTP transport shared by all provider adapters. */
 internal class AiProviderTransport(private val cooldowns:ProviderCooldownStore?=null) {
     private val cancellationRequested = AtomicBoolean(false)
-    private val activeConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
+    private val cancellationEpoch=AtomicLong()
+    private class ActiveRequest(val call:Call,val lease:Closeable,val epoch:Long){
+        val userCancelled=AtomicBoolean(false)
+        fun cancel(){userCancelled.set(true);call.cancel()}
+    }
+    private val activeRequests=ConcurrentHashMap.newKeySet<ActiveRequest>()
 
     /** Starts a new top-level user operation. */
     fun beginOperation() {
         cancellationRequested.set(false)
     }
 
-    /** Immediately disconnects all active provider requests for this operation. */
+    /** Call.cancel closes active sockets, including a reader blocked on peer-held SSE.
+     * The worker still owns its response and lease until actual cleanup completes. */
     fun cancelActiveRequests() {
         cancellationRequested.set(true)
-        activeConnections.toList().forEach { connection ->
-            runCatching { connection.disconnect() }
-        }
+        cancellationEpoch.incrementAndGet()
+        activeRequests.toList().forEach { request -> runCatching{request.cancel()} }
     }
 
     fun isCancellationRequested(): Boolean = cancellationRequested.get()
 
+    private fun checkCancelled(request:ActiveRequest?=null){
+        if(cancellationRequested.get()||Thread.currentThread().isInterrupted||
+            request?.userCancelled?.get()==true||request!=null&&request.epoch!=cancellationEpoch.get())throw AiRequestCancelledException()
+    }
+    private fun safeRequestError(error:AiProviderRequestException,provider:AiProvider,url:String,key:String):AiProviderRequestException{
+        checkCancelled()
+        val diagnostic=classifyProviderFailure(provider,null,
+            httpStatus=error.statusCode.takeIf{error.initialHttpFailure},
+            observedProviderStatus=error.statusCode.takeUnless{error.initialHttpFailure},
+            internalMessage=error.message.orEmpty(),retryableOverride=error.retryable)
+        return AiProviderRequestException(redactRequestDiagnostic(diagnostic.message,key,url),
+            error.statusCode,error.retryable,initialHttpFailure=error.initialHttpFailure,retryAfterAt=error.retryAfterAt,
+            restrictedFailure=error.restrictedFailure||diagnostic.restricted)
+    }
+    private fun diagnosticError(provider:AiProvider,url:String,key:String,message:String,retryable:Boolean=false)=
+        AiProviderRequestException(redactRequestDiagnostic(provider.displayName+" "+message,key,url),null,retryable)
+    private fun checkAvailable(provider:AiProvider,url:String,key:String){
+        checkCancelled()
+        try{cooldowns?.requireAvailable(provider)}
+        catch(error:AiProviderRequestException){throw safeRequestError(error,provider,url,key)}
+    }
+
     fun getJson(
-        url: String,
-        apiKey: String,
-        provider: AiProvider,
-    ): JSONObject {
-        cooldowns?.requireAvailable(provider)
-        val connection = openConnection(url, "GET", apiKey, provider, false)
-        try {
-            val status = connection.responseCode
-            val body = readResponse(connection, status)
-            if (status !in 200..299) throw requestError(provider, status, body, connection.getHeaderField("Retry-After"))
-            return parseJson(body, provider)
-        } catch (cancelled: AiRequestCancelledException) {
-            throw cancelled
-        } catch (error: AiProviderRequestException) {
-            if (cancellationRequested.get()) {
-                throw AiRequestCancelledException(cause = error)
+        url:String,
+        apiKey:String,
+        provider:AiProvider,
+    ):JSONObject{
+        checkAvailable(provider,url,apiKey)
+        val request=openRequest(url,apiKey,provider,null)
+        try{
+            return request.call.execute().use{response->
+                checkCancelled(request)
+                val status=response.code
+                if(status !in 200..299)throw initialHttpError(request,response,provider,status)
+                val result=parseJson(readResponse(request,response),provider)
+                checkCancelled(request)
+                result
             }
-            throw error
-        } catch (error: AiProviderProtocolException) {
-            throw AiProviderRequestException(
-                provider.displayName + " returned an invalid model catalogue",
-                null,
-                false,
-                error,
-            )
-        } catch (error: Exception) {
-            if (cancellationRequested.get()) throw AiRequestCancelledException(cause = error)
-            throw AiProviderRequestException(
-                provider.displayName + " network request failed",
-                null,
-                true,
-                error,
-            )
-        } finally {
-            releaseConnection(connection)
+        }catch(_:AiRequestCancelledException){
+            throw AiRequestCancelledException()
+        }catch(_:CancellationException){
+            checkCancelled(request)
+            throw CancellationException("The AI request was cancelled.")
+        }catch(error:AiProviderRequestException){
+            checkCancelled(request)
+            throw safeRequestError(error,provider,url,apiKey)
+        }catch(_:AiProviderProtocolException){
+            checkCancelled(request)
+            throw diagnosticError(provider,url,apiKey,"returned an invalid model catalogue.")
+        }catch(_:Exception){
+            checkCancelled(request)
+            throw diagnosticError(provider,url,apiKey,"network request failed.",true)
+        }finally{
+            releaseRequest(request)
         }
     }
 
@@ -94,179 +132,208 @@ internal class AiProviderTransport(private val cooldowns:ProviderCooldownStore?=
         onEvent: (AiStreamEvent) -> Unit,
         pricing: AiModelPricing? = null,
     ): AiStreamResult {
-        cooldowns?.requireAvailable(provider)
-        body.put("stream", true)
-        val connection = openConnection(url, "POST", apiKey, provider, true)
-        try {
-            connection.setRequestProperty("Accept", "text/event-stream")
-            // Avoid buffering a second complete copy of a large request in HttpURLConnection.
-            val payload = body.toString().toByteArray(StandardCharsets.UTF_8)
-            connection.setFixedLengthStreamingMode(payload.size)
-            connection.outputStream.use { it.write(payload) }
-            val status = connection.responseCode
-            if (status !in 200..299) {
-                val response = readResponse(connection, status)
-                throw requestError(provider, status, response, connection.getHeaderField("Retry-After"))
-            }
-            val accumulator = AiStreamAccumulator(provider,retainToolContinuation=body.has("tools"))
-            val input = connection.inputStream.bufferedReader(StandardCharsets.UTF_8)
-            input.use { reader -> AiSseReader.read(reader, accumulator, onEvent) }
-            return accumulator.result().let { rawResult ->
-                val result = rawResult.copy(usage = rawResult.usage?.withPricing(pricing))
-                // A failed or incomplete response may still have consumed billable
-                // tokens. Report its final usage before returning the error.
-                result.usage?.let { usage -> onEvent(AiStreamEvent.Usage(usage)) }
-                val terminalStatus = result.finalPayload?.optString("status")
-                if (terminalStatus in setOf("failed", "cancelled", "incomplete")) {
-                    throw AiProviderRequestException(
-                        provider.displayName + " returned status " + terminalStatus,
-                        null,
-                        false,
-                    )
+        checkAvailable(provider,url,apiKey)
+        body.put("stream",true)
+        val payload=body.toString().toByteArray(StandardCharsets.UTF_8)
+        val request=openRequest(url,apiKey,provider,OneShotJsonBody(payload))
+        try{
+            return request.call.execute().use{response->
+                checkCancelled(request)
+                val status=response.code
+                if(status !in 200..299)throw initialHttpError(request,response,provider,status)
+                val accumulator=AiStreamAccumulator(provider,retainToolContinuation=body.has("tools"))
+                val input=response.body?.byteStream()?.bufferedReader(StandardCharsets.UTF_8)
+                    ?:throw AiProviderProtocolException("The AI response had no stream body")
+                var readSucceeded=false
+                try{
+                    try{
+                        AiSseReader.read(input,accumulator){event->checkCancelled(request);onEvent(event)}
+                        readSucceeded=true
+                    }finally{
+                        // A verified terminal event is sufficient even if the peer holds its
+                        // HTTP body open. Cancel only the call, not the user operation, before
+                        // closing the reader. A malformed/aborted stream is discarded too.
+                        if(accumulator.terminalFrameReceived||!readSucceeded)request.call.cancel()
+                        runCatching{input.close()}
+                    }
+                }catch(failure:Exception){
+                    if(failure is IOException||failure is CancellationException)runCatching{
+                        accumulator.observedUsage()?.withPricing(pricing)?.let{onEvent(AiStreamEvent.Usage(it))}
+                    }
+                    throw failure
                 }
-                if (result.finalPayload == null) {
-                    throw AiProviderProtocolException(
-                        provider.displayName + " stream ended without a completion event",
-                    )
+                val metered=accumulator.observedUsage()?.withPricing(pricing)
+                metered?.let{onEvent(AiStreamEvent.Usage(it))}
+                checkCancelled(request)
+                val completed=accumulator.completedResult().copy(usage=metered)
+                if(completed.toolCalls.isNotEmpty()){
+                    val declarations=body.optJSONArray("tools")
+                    val allowed=if(declarations==null)emptySet()else (0 until declarations.length()).mapNotNull{index->
+                        val item=declarations.optJSONObject(index)?:return@mapNotNull null
+                        when(provider){
+                            AiProvider.OPENAI,AiProvider.GOOGLE_GEMINI,AiProvider.ANTHROPIC->item.opt("name") as? String
+                            else->item.optJSONObject("function")?.opt("name") as? String
+                        }
+                    }.toSet()
+                    if(completed.toolCalls.any{it.name !in allowed})
+                        throw AiProviderProtocolException("The provider requested a tool that was not declared for this request")
                 }
-                if (result.text.isBlank() && result.toolCalls.isEmpty() &&
-                    terminalStatus != "requires_action"
-                ) {
-                    throw AiProviderProtocolException(provider.displayName + " returned no text or tool calls")
-                }
-                result
+                checkCancelled(request)
+                completed
             }
-        } catch (error: AiProviderRequestException) {
-            if (cancellationRequested.get()) {
-                throw AiRequestCancelledException(cause = error)
-            }
-            throw error
-        } catch (error: AiProviderProtocolException) {
-            throw AiProviderRequestException(
-                provider.displayName + " returned invalid streaming data: " + error.message,
-                null,
-                false,
-                error,
-            )
-        } catch (error: IOException) {
-            if (cancellationRequested.get()) throw AiRequestCancelledException(cause = error)
-            throw AiProviderRequestException(
-                provider.displayName + " streaming request failed: " + (error.message ?: "network error"),
-                null,
-                true,
-                error,
-            )
-        } finally {
-            releaseConnection(connection)
+        }catch(_:AiRequestCancelledException){
+            throw AiRequestCancelledException()
+        }catch(_:CancellationException){
+            checkCancelled(request)
+            throw CancellationException("The AI request was cancelled.")
+        }catch(error:AiProviderRequestException){
+            checkCancelled(request)
+            throw safeRequestError(error,provider,url,apiKey)
+        }catch(_:AiProviderProtocolException){
+            checkCancelled(request)
+            throw diagnosticError(provider,url,apiKey,"returned invalid or incomplete streaming data.")
+        }catch(_:IOException){
+            checkCancelled(request)
+            throw diagnosticError(provider,url,apiKey,"streaming request failed.",true)
+        }catch(_:Exception){
+            checkCancelled(request)
+            throw diagnosticError(provider,url,apiKey,"could not process the streaming response.")
+        }finally{
+            releaseRequest(request)
         }
     }
 
-    private fun openConnection(
-        url: String,
-        method: String,
-        apiKey: String,
-        provider: AiProvider,
-        hasBody: Boolean,
-    ): HttpURLConnection {
-        if (cancellationRequested.get()) throw AiRequestCancelledException()
-        val connection = AstraOfflineNetwork.openHttp(URL(url))
-        activeConnections.add(connection)
-        try {
-            if (cancellationRequested.get()) throw AiRequestCancelledException()
-            connection.requestMethod = method
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = READ_TIMEOUT_MS
-            connection.setRequestProperty("Accept", "application/json")
-            if (hasBody) {
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            }
-            AiProviderAdapters.forProvider(provider)
-                .authenticationHeaders(apiKey)
-                .forEach { (name, value) -> connection.setRequestProperty(name, value) }
-            if (cancellationRequested.get()) throw AiRequestCancelledException()
-            return connection
-        } catch (error: Exception) {
-            releaseConnection(connection)
-            if (cancellationRequested.get()) throw AiRequestCancelledException(cause = error)
-            throw error
+
+    /** Preserve explicit endpoint policy before building a request carrying a key.
+     * Production adapters use HTTPS. Numeric loopback HTTP is usable only by
+     * internal local fixtures; never accept credentials in the URL itself. */
+    private fun checkedUrl(url:String):HttpUrl{
+        val uri=runCatching{URI(url)}.getOrNull()?:throw AiProviderProtocolException("Invalid provider endpoint")
+        val secure=uri.scheme.equals("https",true)
+        val localFixture=uri.scheme.equals("http",true)&&AstraOfflineNetwork.literalLoopback(uri.host)
+        if((!secure&&!localFixture)||uri.host.isNullOrBlank()||uri.rawUserInfo!=null||uri.rawFragment!=null)
+            throw AiProviderProtocolException("Invalid provider endpoint")
+        return url.toHttpUrlOrNull()?:throw AiProviderProtocolException("Invalid provider endpoint")
+    }
+
+    private fun openRequest(url:String,apiKey:String,provider:AiProvider,body:RequestBody?):ActiveRequest{
+        checkCancelled()
+        val epoch=cancellationEpoch.get()
+        val lease=try{AstraOfflineNetwork.beginExternal()}
+        catch(offline:AstraOfflineException){checkCancelled();throw offline}
+        catch(_:Exception){checkCancelled();throw diagnosticError(provider,url,apiKey,"could not open its configured connection.")}
+        var active:ActiveRequest?=null
+        try{
+            val builder=Request.Builder().url(checkedUrl(url))
+                .header("Accept",if(body==null)"application/json" else "text/event-stream")
+            AiProviderAdapters.forProvider(provider).authenticationHeaders(apiKey)
+                .forEach{(name,value)->builder.header(name,value)}
+            if(body==null)builder.get()else builder.post(body)
+            val entry=ActiveRequest(client.newCall(builder.build()),lease,epoch)
+            active=entry
+            activeRequests.add(entry)
+            checkCancelled(entry)
+            return entry
+        }catch(_:Exception){
+            active?.let{activeRequests.remove(it);runCatching{it.call.cancel()}}
+            runCatching{lease.close()}
+            checkCancelled(active)
+            throw diagnosticError(provider,url,apiKey,"could not configure its connection.")
         }
     }
 
-    private fun releaseConnection(connection: HttpURLConnection) {
-        activeConnections.remove(connection)
-        runCatching { AstraOfflineNetwork.closeHttp(connection) }
+    private fun releaseRequest(request:ActiveRequest){
+        activeRequests.remove(request)
+        // Responses are closed by their owning worker. Never release the lease from
+        // cancelActiveRequests while a socket/read may still be unwinding.
+        runCatching{request.lease.close()}
     }
 
-    private fun readResponse(connection: HttpURLConnection, status: Int): String {
-        val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-        return stream?.bufferedReader(StandardCharsets.UTF_8)?.use { reader ->
-            val result = StringBuilder()
-            val buffer = CharArray(4_096)
-            while (true) {
-                val count = reader.read(buffer)
-                if (count < 0) break
-                if (result.length + count > MAX_RESPONSE_CHARS) {
-                    throw AiProviderProtocolException("AI response exceeded size limit")
+    private fun readResponse(request:ActiveRequest,response:Response):String{
+        return response.body?.byteStream()?.bufferedReader(StandardCharsets.UTF_8)?.use{reader->
+            val result=StringBuilder()
+            val buffer=CharArray(4096)
+            var complete=false
+            try{
+                while(true){
+                    checkCancelled(request)
+                    val count=reader.read(buffer)
+                    if(count<0){complete=true;break}
+                    if(result.length+count>MAX_RESPONSE_CHARS)
+                        throw AiProviderProtocolException("AI response exceeded size limit")
+                    result.append(buffer,0,count)
                 }
-                result.append(buffer, 0, count)
+                result.toString()
+            }finally{
+                if(!complete)request.call.cancel()
             }
-            result.toString()
         }.orEmpty()
     }
 
-    private fun parseJson(value: String, provider: AiProvider): JSONObject {
-        val result = try {
-            JSONObject(value)
-        } catch (error: Exception) {
-            throw AiProviderProtocolException(provider.displayName + " returned invalid JSON", error)
-        }
-        result.optJSONObject("error")?.let { error ->
-            val details = listOf(
-                error.optString("type"),
-                error.optString("code"),
-                error.optString("message"),
-            ).joinToString(" ").lowercase()
-            val retryable = listOf(
-                "rate_limit", "rate limit", "overloaded", "timeout",
-                "temporarily_unavailable", "temporarily unavailable",
-                "internal server", "server_error", "service unavailable",
-            ).any { it in details }
-            throw AiProviderRequestException(
-                error.optString("message", provider.displayName + " request failed"),
-                null,
-                retryable,
-            )
+    /** Explicitly one-shot POST bodies prevent OkHttp's internal follow-up machinery
+     * from resending a paid request (e.g. HTTP 503 with Retry-After: 0). */
+    private class OneShotJsonBody(private val bytes:ByteArray):RequestBody(){
+        override fun contentType():MediaType=JSON
+        override fun contentLength():Long=bytes.size.toLong()
+        override fun isOneShot()=true
+        override fun writeTo(sink:BufferedSink){sink.write(bytes)}
+    }
+
+    private fun parseJson(value:String,provider:AiProvider):JSONObject{
+        val result=try{JSONObject(value)}
+        catch(_:Exception){throw AiProviderProtocolException(provider.displayName+" returned invalid JSON")}
+        if(result.has("error")&&!result.isNull("error")){
+            val diagnostic=classifyProviderFailure(provider,result)
+            throw AiProviderRequestException(diagnostic.message,diagnostic.statusCode,diagnostic.retryable,
+                restrictedFailure=diagnostic.restricted)
         }
         return result
     }
 
-    private fun requestError(provider: AiProvider, status: Int, body: String, retryHeader:String?): AiProviderRequestException {
-        val message = runCatching {
-            val json = JSONObject(body)
-            json.optJSONObject("error")?.optString("message")
-                ?.takeIf { it.isNotBlank() }
-                ?: json.optString("message").takeIf { it.isNotBlank() }
-        }.getOrNull()
-        val retryable = status == 408 || status == 409 || status == 425 ||
-            status == 429 || status in 500..599
+    private fun initialHttpError(request:ActiveRequest,response:Response,provider:AiProvider,status:Int):AiProviderRequestException{
+        val rawBody=try{readResponse(request,response)}catch(_:Exception){
+            checkCancelled(request)
+            if(status==429)runCatching{cooldowns?.record(provider,null)}
+            // Actual HTTP status is known, but unreadable error details might hide a
+            // restriction. Preserve the status without allowing an ambiguous replay.
+            return AiProviderRequestException(provider.displayName+" returned HTTP "+status+
+                " with unreadable error details.",status,false,initialHttpFailure=true,restrictedFailure=true)
+        }
+        checkCancelled(request)
+        val json=runCatching{JSONObject(rawBody)}.getOrNull()
+        val retryable=status in setOf(408,409,425,429)||status in 500..599
+        val diagnostic=classifyProviderFailure(provider,json,httpStatus=status,
+            internalMessage=if(json==null)rawBody else "",retryableOverride=retryable)
         val now=System.currentTimeMillis()
-        val quotaBlocked=runCatching{JSONObject(body).optJSONObject("error")?.let{listOf(it.optString("code"),it.optString("type")).any{code->code.contains("quota",true)||code.contains("billing",true)||code.contains("insufficient",true)}}==true}.getOrDefault(false)
-        val retryAt=if(status==429&&!quotaBlocked)retryAfterEpochMillis(retryHeader,now) else null
+        val retryAt=if(status==429&&!diagnostic.quota)retryAfterEpochMillis(response.header("Retry-After"),now)else null
         if(status==429)runCatching{cooldowns?.record(provider,retryAt,now)}
-        return AiProviderRequestException(
-            message ?: (provider.displayName + " request failed with HTTP " + status),
-            status,
-            retryable,
-            initialHttpFailure=true,
-            retryAfterAt=retryAt,
-        )
+        return AiProviderRequestException(diagnostic.message,status,retryable,initialHttpFailure=true,
+            retryAfterAt=retryAt,restrictedFailure=diagnostic.restricted)
     }
 
     private companion object {
-        const val CONNECT_TIMEOUT_MS = 15_000
-        const val READ_TIMEOUT_MS = 120_000
-        const val MAX_RESPONSE_CHARS = 2 * 1024 * 1024
+        const val CONNECT_TIMEOUT_MS=15_000L
+        const val READ_TIMEOUT_MS=120_000L
+        const val MAX_RESPONSE_CHARS=2*1024*1024
+        val JSON="application/json; charset=utf-8".toMediaType()
+        val client=OkHttpClient.Builder()
+            .connectTimeout(CONNECT_TIMEOUT_MS,TimeUnit.MILLISECONDS)
+            .readTimeout(READ_TIMEOUT_MS,TimeUnit.MILLISECONDS)
+            .writeTimeout(READ_TIMEOUT_MS,TimeUnit.MILLISECONDS)
+            .followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
+            // OkHttp otherwise follows up a 503 with Retry-After: 0 even when
+            // retryOnConnectionFailure=false. Suppress that hidden replay for GET
+            // catalogue probes too. Only the observed 503 status is classified;
+            // Retry-After is meaningful for our 429 cooldown handling, untouched here.
+            .addNetworkInterceptor{chain->
+                val response=chain.proceed(chain.request())
+                val retryAfter=response.header("Retry-After")?.trim()
+                if(response.code==503&&retryAfter!=null&&retryAfter.isNotEmpty()&&retryAfter.all{it=='0'})
+                    response.newBuilder().removeHeader("Retry-After").build()
+                else response
+            }
+            .build()
     }
 }

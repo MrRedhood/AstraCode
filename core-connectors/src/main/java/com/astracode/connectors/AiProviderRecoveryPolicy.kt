@@ -2,7 +2,7 @@ package com.astracode.connectors
 
 /** Never interpret an exhausted quota, rate limit, or policy denial as permission to change provider. */
 fun restrictedProviderFailure(error:AiProviderRequestException):Boolean {
-    if(error.statusCode in setOf(401,403,429))return true
+    if(error.restrictedFailure||error.statusCode in setOf(401,403,429))return true
     val reason=error.message.orEmpty().lowercase()
     return listOf("quota","rate limit","rate_limit","rate-limit","billing","payment","credit balance",
         "authentication","authorization","forbidden","policy","safety","usage limit","insufficient credits","insufficient_quota").any { it in reason }

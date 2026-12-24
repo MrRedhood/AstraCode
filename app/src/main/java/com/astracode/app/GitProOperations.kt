@@ -3,6 +3,12 @@ package com.astracode.app
 import java.io.File
 import java.security.MessageDigest
 import java.nio.file.Files
+import java.nio.file.FileVisitResult
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.Locale
 import java.util.UUID
 
 /** The adapter executes fixed native Git argv and environment settings, never caller-supplied shell source. */
@@ -117,6 +123,103 @@ internal fun gitProSelectedPatch(patch:GitProPatch,hunkIndex:Int,selected:Set<In
     return patch.prefix+header+"\n"+content.joinToString("\n")+"\n"
 }
 
+/** File-backed private Git Pro operates only on the selected primary .git.
+ * A real .git directory is not sufficient: commondir, alternates, config
+ * includes and symlinked refs/objects can redirect native Git outside it. */
+private fun gitMetadataText(file:File,maximum:Int):String{
+    require(file.canonicalFile==file.absoluteFile&&Files.isRegularFile(file.toPath(),LinkOption.NOFOLLOW_LINKS)&&
+        file.length() in 0L..maximum.toLong()){"Unsupported or redirected Git metadata file."}
+    val data=Files.newInputStream(file.toPath(),LinkOption.NOFOLLOW_LINKS).use{input->
+        val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(4096)
+        while(true){
+            if(Thread.currentThread().isInterrupted)throw InterruptedException("Git metadata validation cancelled")
+            val n=input.read(buffer);if(n<0)break
+            require(out.size()+n<=maximum){"Git metadata exceeds review bounds."}
+            out.write(buffer,0,n)
+        }
+        out.toByteArray()
+    }
+    return data.decodeToString(throwOnInvalidSequence=true)
+}
+private fun gitExistingPath(file:File)=Files.exists(file.toPath(),LinkOption.NOFOLLOW_LINKS)
+private fun gitResolvedMetadataPath(parent:File,value:String):File{
+    require(value.isNotBlank()&&value.length<=4096&&value.none(Char::isISOControl)){"Invalid Git metadata path."}
+    val path=File(value).let{if(it.isAbsolute)it else File(parent,value)}.toPath().normalize().toFile().absoluteFile
+    require(path.canonicalFile==path){"Linked Git metadata path is not supported."}
+    return path
+}
+private fun validateGitConfigScope(file:File){
+    if(!gitExistingPath(file))return
+    for(raw in gitMetadataText(file,256*1024).lineSequence()){
+        val line=raw.trimStart().removePrefix("\uFEFF").trimStart()
+        if(line.startsWith("[")){
+            val section=line.drop(1).trimStart().takeWhile{it.isLetterOrDigit()||it=='-'}.lowercase(Locale.ROOT)
+            require(section!="include"&&section!="includeif"){"Redirected Git config includes are not supported in this private station."}
+        }else{
+            val key=line.takeWhile{it.isLetterOrDigit()||it=='-'||it=='.'}.lowercase(Locale.ROOT)
+            require(key !in setOf("worktree","core.worktree","alternaterefscommand","core.alternaterefscommand")){"Redirected or executable Git config is not supported."}
+        }
+    }
+}
+private fun validateGitProMetadataScope(base:File,metadata:File,worktreesDirectory:File){
+    require(base.canonicalFile==base.absoluteFile&&metadata.canonicalFile==metadata.absoluteFile&&
+        Files.isDirectory(metadata.toPath(),LinkOption.NOFOLLOW_LINKS)&&worktreesDirectory.canonicalFile==worktreesDirectory.absoluteFile)
+    for(name in listOf("commondir","gitdir","objects/info/alternates","objects/info/http-alternates")){
+        require(!gitExistingPath(File(metadata,name))){"Redirected Git metadata ($name) is not supported."}
+    }
+    // Native commands also read refs, reflogs, objects and operation state.
+    // The walk follows no links and rejects special entries rather than asking
+    // Git to interpret them. Keep mobile review bounded and cancellable.
+    var count=0
+    fun verifyEntry(attrs:BasicFileAttributes){
+        if(Thread.currentThread().isInterrupted)throw InterruptedException("Git metadata validation cancelled")
+        require(++count<=50_000){"Git metadata exceeds this private station's verification budget."}
+        require(!attrs.isSymbolicLink&&(attrs.isRegularFile||attrs.isDirectory)){"Linked or special Git metadata is not supported."}
+    }
+    Files.walkFileTree(metadata.toPath(),emptySet<java.nio.file.FileVisitOption>(),40,object:SimpleFileVisitor<Path>(){
+        override fun preVisitDirectory(dir:Path,attrs:BasicFileAttributes):FileVisitResult{
+            verifyEntry(attrs);return FileVisitResult.CONTINUE
+        }
+        override fun visitFile(file:Path,attrs:BasicFileAttributes):FileVisitResult{
+            verifyEntry(attrs)
+            require(attrs.isRegularFile){"Git metadata depth exceeds verification budget."}
+            if(file.fileName.toString()=="config.worktree")validateGitConfigScope(file.toFile())
+            return FileVisitResult.CONTINUE
+        }
+        override fun visitFileFailed(file:Path,exc:java.io.IOException):FileVisitResult{
+            throw java.io.IOException("Could not verify Git metadata boundary.",exc)
+        }
+    })
+    validateGitConfigScope(File(metadata,"config"))
+    // A worktree created by this station has a nested administrative directory
+    // referencing the primary metadata and the exact managed worktree's .git
+    // backlink. Other redirected/unmanaged worktree metadata is not verified here.
+    val linked=File(metadata,"worktrees")
+    if(gitExistingPath(linked)){
+        require(linked.isDirectory)
+        Files.newDirectoryStream(linked.toPath()).use{rows->
+            var linkedCount=0
+            for(row in rows){
+                if(Thread.currentThread().isInterrupted)throw InterruptedException("Git metadata validation cancelled")
+                require(++linkedCount<=80){"Too many worktrees for verified private Git operations."}
+                val admin=row.toFile()
+                require(admin.isDirectory&&admin.canonicalFile==admin.absoluteFile)
+                val common=gitResolvedMetadataPath(admin,gitMetadataText(File(admin,"commondir"),4096).trimEnd('\r','\n'))
+                require(common==metadata){"Linked worktree common metadata is outside the primary repository."}
+                val backlink=gitResolvedMetadataPath(admin,gitMetadataText(File(admin,"gitdir"),4096).trimEnd('\r','\n'))
+                val checkout=backlink.parentFile
+                require(backlink.name==".git"&&checkout!=null&&checkout.parentFile==worktreesDirectory){"Only the station's managed worktree metadata is supported."}
+                // A missing checkout can be listed as stale, but cannot be removed
+                // by this station's ordinary clean-worktree removal action.
+                if(gitExistingPath(backlink)){
+                    val marker=gitMetadataText(backlink,4096).trimEnd('\r','\n')
+                    require(marker.startsWith("gitdir: ")&&gitResolvedMetadataPath(checkout,marker.removePrefix("gitdir: "))==admin){"Managed worktree backlink is not verified."}
+                }else require(!gitExistingPath(checkout)){"Managed checkout is missing its verified Git backlink."}
+            }
+        }
+    }
+}
+
 internal class GitProClient(private val root:File,private val scratch:File,private val worktreesDirectory:File,
                             private val executor:(List<String>,Map<String,String>)->GitProResult){
     private val base=root.canonicalFile
@@ -125,6 +228,7 @@ internal class GitProClient(private val root:File,private val scratch:File,priva
         require(base==root.absoluteFile&&metadata.isDirectory&&metadata.canonicalFile==metadata.absoluteFile){"Open a private initialized Git repository"}
         require(scratch.isDirectory&&scratch.canonicalFile==scratch.absoluteFile)
         require(worktreesDirectory.isDirectory&&worktreesDirectory.canonicalFile==worktreesDirectory.absoluteFile)
+        validateGitProMetadataScope(base,metadata,worktreesDirectory)
     }
     private val settings=listOf("-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","gc.auto=0",
         "-c","maintenance.auto=false","-c","rebase.updateRefs=false","-c","rebase.autoStash=false","-c","rebase.autoSquash=false",
@@ -133,16 +237,22 @@ internal class GitProClient(private val root:File,private val scratch:File,priva
     private val fixedEnvironment=mapOf(
         "GIT_TERMINAL_PROMPT" to "0","GIT_CONFIG_GLOBAL" to "/dev/null","GIT_CONFIG_NOSYSTEM" to "1","GIT_PAGER" to "cat",
         "GIT_ALLOW_PROTOCOL" to "file","GIT_LFS_SKIP_SMUDGE" to "1","GIT_NO_REPLACE_OBJECTS" to "1","GIT_EDITOR" to "true",
-        "GIT_OPTIONAL_LOCKS" to "0","LC_ALL" to "C"
+        "GIT_OPTIONAL_LOCKS" to "0","GIT_CONFIG_COUNT" to "0","GIT_ALTERNATE_OBJECT_DIRECTORIES" to "","LC_ALL" to "C"
     )
     private fun run(args:List<String>,extra:Map<String,String> = emptyMap(),acceptFailure:Boolean=false):GitProResult{
         require(args.isNotEmpty()&&args.size<=140&&args.all{it.length<=8192&&'\u0000' !in it})
+        validateGitProMetadataScope(base,metadata,worktreesDirectory)
         val prefix=listOf("-C",base.path)+settings
         val actual=executor(prefix+listOf("rev-parse","--show-toplevel"),fixedEnvironment)
         require(actual.exit==0&&!actual.truncated&&actual.stdout.trim()==base.path){"Git working tree moved or is not this workspace"}
+        val metadataActual=executor(prefix+listOf("rev-parse","--absolute-git-dir","--git-common-dir","--git-path","index","--git-path","objects","--git-path","refs"),fixedEnvironment)
+        require(metadataActual.exit==0&&!metadataActual.truncated){"Could not verify native Git metadata scope."}
+        val resolved=metadataActual.stdout.trimEnd('\r','\n').split('\n').map{gitResolvedMetadataPath(base,it.removeSuffix("\r"))}
+        require(resolved==listOf(metadata,metadata,File(metadata,"index"),File(metadata,"objects"),File(metadata,"refs"))){"Native Git metadata, index, objects or refs are outside the selected repository."}
         val executableConfig=executor(prefix+listOf("config","--get-regexp",
             "^(filter\\..*\\.(clean|smudge|process)|merge\\..*\\.driver|diff\\..*\\.(command|textconv)|diff\\.external)$"),fixedEnvironment)
         require(executableConfig.exit==1&&!executableConfig.truncated){"Configured executable Git filters, merge drivers or diff helpers are not supported in this offline station"}
+        validateGitProMetadataScope(base,metadata,worktreesDirectory)
         val result=executor(prefix+args,fixedEnvironment+extra)
         require(!result.truncated){"Git output exceeded its safety limit; narrow the selection"}
         if(!acceptFailure&&result.exit!=0)error("Git failed ("+(result.exit?.toString()?:"timeout")+") · "+safeTerminalDisplay(result.stderr).take(1200))

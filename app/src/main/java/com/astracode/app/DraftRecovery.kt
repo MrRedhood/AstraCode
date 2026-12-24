@@ -80,16 +80,31 @@ internal class DraftRecovery(context: Context, private val prefs: SharedPreferen
         synchronized(pending){saved.filterNot{pending[Slot(workspace,it.threadId)]?.value?.isBlank()==true}}
     }
 
-    /** Serialize the exact removal after earlier saves, then await the real database result. */
-    suspend fun discard(thread:String?):Boolean=withContext(Dispatchers.IO){
+    /** Discard only the inspected encrypted receipt and the exact reviewed live
+     * text's queued save. A different/newly committed save belongs to a newer
+     * draft; do not cancel it or delete its ciphertext. */
+    suspend fun discard(thread:String?,expected:AiRecoveredDraftSlot?,reviewedLiveText:String?):Boolean=withContext(Dispatchers.IO){
         try{
             val slot=Slot(workspace,thread)
+            require(expected==null||expected.threadId==thread)
             val future=synchronized(pending){
-                pending.remove(slot)?.job?.cancel(false)
-                queue.submit<Unit>{AiConversationStore(app).use{AiRecovery(it).discardDraft(workspace,thread)}}
+                val captured=pending[slot]
+                if(captured!=null&&captured.value!=reviewedLiveText)return@withContext false
+                queue.submit<Boolean>{
+                    // A save already running may commit a new encrypted version
+                    // before this serialized task starts. Refuse, then refresh.
+                    if(synchronized(pending){pending[slot]!==captured})return@submit false
+                    val removed=AiConversationStore(app).use{AiRecovery(it).discardReviewedDraft(workspace,thread,expected)}
+                    if(!removed)return@submit false
+                    synchronized(pending){
+                        // A newer edit can be scheduled while the DB call runs.
+                        // It must win and remains queued; never cancel that save.
+                        if(pending[slot]!==captured)false
+                        else {pending.remove(slot)?.job?.cancel(false);true}
+                    }
+                }
             }
             future.get()
-            true
         }catch(e:kotlinx.coroutines.CancellationException){throw e}
         catch(_:Exception){failed=true;false}
     }

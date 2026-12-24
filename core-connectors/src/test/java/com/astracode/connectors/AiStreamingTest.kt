@@ -4,6 +4,8 @@ import java.io.BufferedReader
 import java.io.StringReader
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.json.JSONObject
 
@@ -47,7 +49,9 @@ class AiStreamingTest {
             )
         }
         assertTrue(error.retryable)
-        assertEquals("Temporary server issue", error.message)
+        assertTrue(error.message.orEmpty().contains("service failure"))
+        assertFalse(error.message.orEmpty().contains("Temporary server issue"))
+        assertEquals(500,error.statusCode)
     }
 
     @Test
@@ -70,7 +74,7 @@ class AiStreamingTest {
             stream.accept("""{"event_type":"step.delta","delta":{"type":"thought_summary","content":{"type":"text","text":"$part"}}}""",events::accept)
         }
         stream.accept("""{"event_type":"step.delta","delta":{"type":"text","text":"Done"}}""",events::accept)
-        stream.accept("""{"event_type":"interaction.completed","interaction":{"id":"test"}}""",events::accept)
+        stream.accept("""{"event_type":"interaction.completed","interaction":{"id":"test","status":"completed"}}""",events::accept)
         assertEquals("Done",stream.result().text)
         assertEquals(listOf(MessageActivity(ActivityKind.SUMMARY,"Checked layout")),events.snapshot())
     }
@@ -316,5 +320,38 @@ class AiStreamingTest {
         AiSseReader.read(input, accumulator)
         assertEquals("Hello!", accumulator.result().text)
         assertTrue(accumulator.result().toolCalls.isEmpty())
+    }
+
+    @Test fun anthropicUsageOnlyDeltaDoesNotCompleteAStream(){
+        val stream=AiStreamAccumulator(AiProvider.ANTHROPIC)
+        stream.accept("""{"type":"message_start","message":{"usage":{"input_tokens":9}}}""")
+        stream.accept("""{"type":"content_block_delta","delta":{"type":"text_delta","text":"Partial"}}""")
+        stream.accept("""{"type":"message_delta","usage":{"output_tokens":1},"delta":{"stop_reason":null}}""")
+        stream.accept("""{"type":"message_stop"}""")
+        assertEquals(null,stream.result().finalPayload)
+        assertEquals(10L,stream.observedUsage()?.totalTokens)
+        val inputOnly=AiStreamAccumulator(AiProvider.ANTHROPIC)
+        inputOnly.accept("""{"type":"message_start","message":{"usage":{"input_tokens":9}}}""")
+        assertEquals(9L,inputOnly.observedUsage()?.inputTokens)
+        assertEquals(null,inputOnly.observedUsage()?.totalTokens)
+    }
+    @Test fun invalidUsageCannotInventCountersOverflowOrBreakPricing(){
+        val acc=AiStreamAccumulator(AiProvider.OPENROUTER)
+        acc.accept("""{"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}""")
+        acc.accept("""{"choices":[],"usage":{"prompt_tokens":3.5,"completion_tokens":7,"total_tokens":9223372036854775807,"prompt_tokens_details":{"cached_tokens":100}}}""")
+        val measured=acc.completedResult().usage!!
+        assertNull(measured.inputTokens);assertEquals(7L,measured.outputTokens);assertNull(measured.totalTokens)
+        assertNull(measured.withPricing(AiModelPricing(1.0,2.0,0.1)).estimatedCostUsd)
+        val badCache=AiTokenUsage(10,5,3,11).withPricing(AiModelPricing(1.0,2.0,0.1))
+        assertEquals(10L,badCache.inputTokens);assertEquals(5L,badCache.outputTokens)
+        assertNull(badCache.cachedInputTokens);assertNull(badCache.totalTokens);assertNull(badCache.estimatedCostUsd)
+        val unknownCache=AiTokenUsage(10,5,15).withPricing(AiModelPricing(1.0,2.0,0.1))
+        assertNull(unknownCache.estimatedCostUsd)
+        val huge=AiTokenUsage(Long.MAX_VALUE,1,Long.MAX_VALUE,0).plus(AiTokenUsage(2,1,3,0))
+        assertNull(huge.inputTokens);assertNull(huge.totalTokens);assertEquals(2L,huge.outputTokens)
+        val bounded=AiTokenUsage(1_000_000_000_000L,0,1_000_000_000_000L,0)
+            .plus(AiTokenUsage(1,1,2,0))
+        assertNull(bounded.inputTokens);assertNull(bounded.totalTokens);assertEquals(1L,bounded.outputTokens)
+        assertNull(AiTokenUsage(100,20,120,0).withPricing(AiModelPricing(Double.MAX_VALUE,Double.MAX_VALUE)).estimatedCostUsd)
     }
 }

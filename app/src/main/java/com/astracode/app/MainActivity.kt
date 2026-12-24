@@ -2632,6 +2632,26 @@ private fun FileManagementScreen(
         }
     }
 
+    fun refreshChatFiles(changes: Map<String, ActivityKind>) {
+        refreshKey++
+        if (changes.isEmpty()) return
+        editorTabs = editorTabs.mapNotNull { tab ->
+            val change = changes[tab.path] ?: return@mapNotNull tab
+            if (tab.text != tab.savedText || tab.path == savingEditorPath) return@mapNotNull tab
+            clearEditorAutosaveSchedule(tab.path)
+            editorBuffers.remove(tab.path)
+            if (change == ActivityKind.DELETED) null else EditorTab(path = tab.path, isLoading = true)
+        }
+        if (editorTabs.none { it.path == openedFile }) openedFile = null
+    }
+
+    suspend fun refreshNativeCleanTabs() {
+        if(storage !is FileManagementSystem){refreshKey++;return}
+        val cleanTabs=editorTabs.filter{!it.isLoading&&it.text==it.savedText}.associate{it.path to it.savedText}
+        val changes=withContext(Dispatchers.IO){gitRefreshOpenFiles(storage,cleanTabs)}
+        refreshChatFiles(changes)
+    }
+
     fun executeTerminalCommand() {
         if(terminalBusy||bulkActionInProgress||buildBusy||development.active||aiBusy){if(!terminalBusy)notify("Finish the current managed workspace task first.");return}
         val command = terminalCommand.trim()
@@ -2734,8 +2754,11 @@ private fun FileManagementScreen(
                 if(storage===requestedStorage)terminalOutput=(terminalOutput+"\n[command cancelled]\n").takeLast(96*1024)
                 throw cancelled
             } finally {
-                ledger.finish(receipt,phase)
-                if(storage===requestedStorage){terminalBusy=false;terminalQuickJob=null}
+                try{ledger.finish(receipt,phase)}
+                finally{
+                    if(storage===requestedStorage)try{withContext(kotlinx.coroutines.NonCancellable){refreshNativeCleanTabs()}}
+                    finally{terminalBusy=false;terminalQuickJob=null}
+                }
             }
         }
     }
@@ -3297,7 +3320,7 @@ private fun FileManagementScreen(
     }
 
     fun requestWorkspaceSwitch(action: () -> Unit) {
-        if (development.active || gitMutationLease) { notify("Finish the current project task before switching workspaces"); return }
+        if (development.active || terminalBusy || gitMutationLease) { notify("Finish the current project task before switching workspaces"); return }
         val hasUnsavedWorkspaceTab = editorTabs.any { it.text != it.savedText }
         val hasUnsavedStandaloneDocument = selectedDocument != null && editorText != savedText
         if (hasUnsavedWorkspaceTab || hasUnsavedStandaloneDocument) {
@@ -4862,19 +4885,6 @@ private fun FileManagementScreen(
             (selectedDocument==null||standaloneEditorText==standaloneSavedText) &&
             (!bulkActionInProgress||explorerPlannerLease) &&
             !aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false)
-    fun refreshChatFiles(changes: Map<String, ActivityKind>) {
-        refreshKey++
-        if (changes.isEmpty()) return
-        editorTabs = editorTabs.mapNotNull { tab ->
-            val change = changes[tab.path] ?: return@mapNotNull tab
-            if (tab.text != tab.savedText || tab.path == savingEditorPath) return@mapNotNull tab
-            clearEditorAutosaveSchedule(tab.path)
-            editorBuffers.remove(tab.path)
-            if (change == ActivityKind.DELETED) null else EditorTab(path = tab.path, isLoading = true)
-        }
-        if (editorTabs.none { it.path == openedFile }) openedFile = null
-    }
-
     val renderTree: @Composable (Boolean) -> Unit = { embedded ->
         WorkspaceTreeDrawer(
             embedded = embedded,
@@ -5178,6 +5188,8 @@ private fun FileManagementScreen(
                             modifier = Modifier.weight(1f),
                             rootName = workspaceDisplayName,
                             currentDirectory = currentDirectory,
+                            onNavigateFolder={path->requestNavigation{selectionMode=false;selectedPaths=emptySet();currentDirectory=path;refreshKey++}},
+                            historyNavigationEnabled=(openedFile==null&&selectedDocument==null)||editorText==savedText,
                             storageLabel = when {
                                 storage.storageType == WorkspaceStorageType.DOCUMENT_TREE ->
                                     "External storage · provider-managed"
@@ -5241,7 +5253,9 @@ private fun FileManagementScreen(
                                     if(allowed){explorerPlannerLease=true;bulkActionInProgress=true}
                                     allowed
                                 },
-                                finishMutation={if(explorerPlannerLease){explorerPlannerLease=false;bulkActionInProgress=false}}
+                                finishMutation={if(explorerPlannerLease){explorerPlannerLease=false;bulkActionInProgress=false}},
+                                onEdited={paths->refreshChatFiles(paths.associateWith{ActivityKind.EDITED})},
+                                onPendingChanged={development.pending=it}
                             ),
                             onOpenEntry = ::openWorkspaceEntry,
                             onInspectEntry = { inspectExplorerItem(it, false) },
@@ -5475,6 +5489,7 @@ private fun FileManagementScreen(
             editor = selectedDocument?.name ?: openedFile,
             directory = terminalWorkingDirectory,
             privateProject = storage is FileManagementSystem,
+            excerptStorage = storage as? FileManagementSystem,
             command = { script, record -> runChatCommand(script,record) },
             privateCommand = { script -> runChatCommand(script,{},privateOutput = true) },
             history = { entry ->
@@ -5585,9 +5600,7 @@ private fun FileManagementScreen(
                     accepted
                 },finish={
                     if(gitMutationLease)try{
-                        val cleanTabs=editorTabs.filter{!it.isLoading&&it.text==it.savedText}.associate{it.path to it.savedText}
-                        val changes=withContext(Dispatchers.IO){gitRefreshOpenFiles(storage,cleanTabs)}
-                        refreshChatFiles(changes)
+                        refreshNativeCleanTabs()
                     }finally{gitMutationLease=false;terminalBusy=false}
                 }),
                 onDismiss = {
@@ -7477,11 +7490,13 @@ private fun FileManagementScreen(
                 design = designStore[DesignScreen.Terminal], options = uiOptions,
                 blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}},ptyRecords=if(storage is FileManagementSystem)development.records else null,initialPro=terminalProRequested,cancelQuick=terminalQuickJob?.takeIf{it.isActive}?.let{job->{job.cancel()}},
                 taskGate=TerminalProjectTaskGate(tryBegin={
-                    val allowed=storage is FileManagementSystem&&!terminalBusy&&!terminalTaskLease&&!buildBusy&&!development.active&&!development.pending&&!development.dirty()&&!bulkActionInProgress&&!aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false)
+                    val allowed=canExplorerPlannerMutation()&&!terminalTaskLease&&!bulkActionInProgress&&
+                        !gitMutationLease&&!autosaveInProgress&&editorTabs.none{it.isLoading}
                     if(allowed){terminalTaskLease=true;terminalBusy=true}
                     allowed
                 },finish={
-                    if(terminalTaskLease){terminalTaskLease=false;terminalBusy=false;refreshKey++}
+                    if(terminalTaskLease)try{refreshNativeCleanTabs()}
+                    finally{terminalTaskLease=false;terminalBusy=false}
                 },openSource={path,line->
                     if(!terminalBusy&&astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}
                 })) }

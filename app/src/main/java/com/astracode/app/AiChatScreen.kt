@@ -246,9 +246,30 @@ internal class ChatDrafts(thread: String? = null, initial: String = "") {
     fun slotSnapshot(thread:String?):Pair<String,List<ChatFile>> =
         (if(thread==current)text.value else parked[thread].orEmpty()) to attachments[thread].orEmpty().toList()
 
+    private fun liveFingerprint(value:String,files:List<ChatFile>):String?{
+        if(value.isBlank()&&files.isEmpty())return null
+        // Compare draft text and selected attachment descriptors without putting
+        // either content or URI text in the inbox's metadata rows.
+        val digest=java.security.MessageDigest.getInstance("SHA-256")
+        fun field(text:String){
+            digest.update(java.nio.ByteBuffer.allocate(4).putInt(text.length).array())
+            // Preserve exact UTF-16 units, even an incomplete surrogate in an
+            // editable draft. UTF-8 replacement could conflate different text.
+            val bytes=java.nio.ByteBuffer.allocate(text.length*2)
+            text.forEach{bytes.putChar(it)}
+            digest.update(bytes.array())
+        }
+        field(value);field(files.size.toString())
+        for(file in files){
+            field(file.uri.toString());field(file.name);field(file.mime);field(file.size?.toString()?:"unknown")
+        }
+        return digest.digest().joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
+    }
+    fun slotFingerprint(thread:String?):String?=slotSnapshot(thread).let{(value,files)->liveFingerprint(value,files)}
+
     fun liveSlots():List<ChatLiveDraftSlot> = (parked.keys.toList()+attachments.keys.toList()+listOf(current)).distinct().mapNotNull{thread->
         val (value,files)=slotSnapshot(thread)
-        if(value.isBlank()&&files.isEmpty())null else ChatLiveDraftSlot(thread,value.length,files.size)
+        liveFingerprint(value,files)?.let{ChatLiveDraftSlot(thread,value.length,files.size,it)}
     }
 
     fun discardSlot(thread:String?){
@@ -394,6 +415,9 @@ internal fun AiChatScreen(
         }
     }
     var showChatActions by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
+    var showPromptRecipes by remember(activeWorkspaceId,currentThread?.id){mutableStateOf(false)}
+    var showProjectExcerpt by remember(activeWorkspaceId,currentThread?.id){mutableStateOf(false)}
+    val promptRecipeStore=remember(context.applicationContext,activeWorkspaceId){ChatPromptRecipeStore(ProjectRecords(context.applicationContext,activeWorkspaceId))}
     var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var contextReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatContextReceipt?>(null) }
     var retainContextReceipt by remember(activeWorkspaceId) { mutableStateOf(false) }
@@ -618,16 +642,18 @@ internal fun AiChatScreen(
 
     fun createNewConversation() {
         if (isSending) return
+        if(currentThread==null&&drafts.current==null&&!opening){
+            // Already composing a new conversation. A second New action is
+            // not consent to discard text or attachment selections.
+            scope.launch{drawerState.close()}
+            return
+        }
         explicitlyPickedSkillIds=emptySet()
         voiceConversation = false
         queuedVoice = null
         offlineVoice.stop()
         threadGeneration++
         opening = false
-        if (currentThread == null) {
-            updateDraft("")
-            drafts.attachments.remove(null)
-        }
         drafts.select(null)
         explicitlyPickedSkillIds=emptySet()
         currentThread = null
@@ -661,7 +687,8 @@ internal fun AiChatScreen(
         }
         return ChatDraftInboxState(ids.mapNotNull{slot->
             val title=if(slot==null)"New unsent conversation"else titles[slot]?:return@mapNotNull null
-            ChatDraftInboxEntry(slot,title,live[slot]?.chars?:0,live[slot]?.attachments?:0,saved[slot]?.savedAtEpochMillis,drafts.current==slot)
+            ChatDraftInboxEntry(slot,title,live[slot]?.chars?:0,live[slot]?.attachments?:0,saved[slot]?.savedAtEpochMillis,drafts.current==slot,
+                saved[slot]?.version,live[slot]?.fingerprint)
         }.sortedWith(compareByDescending<ChatDraftInboxEntry>{it.active}.thenByDescending{it.retainedAt?:0L}.thenBy{it.title}),unavailable)
     }
 
@@ -705,11 +732,21 @@ internal fun AiChatScreen(
 
     fun discardInboxDraft(entry:ChatDraftInboxEntry){
         if(inboxes.draftInboxLoading||inboxes.draftInboxMutating||isSending||opening)return
+        if(drafts.slotFingerprint(entry.threadId)!=entry.liveFingerprint||
+            (entry.retainedAt!=null&&entry.retainedVersion==null)){
+            inboxes.draftInboxNotice="The draft changed after review. Its current text and selections were kept."
+            inboxes.draftInboxRevision++;return
+        }
         inboxes.draftInboxMutating=true;inboxes.draftInboxNotice=""
         val expected=drafts.slotSnapshot(entry.threadId)
+        val retained=entry.retainedAt?.let{at->AiRecoveredDraftSlot(entry.threadId,at,requireNotNull(entry.retainedVersion))}
         scope.launch{
             try{
-                check(disk.discard(entry.threadId)){"Saved draft was not cleared."}
+                val removed=disk.discard(entry.threadId,retained,expected.first.takeIf{entry.liveFingerprint!=null})
+                if(!removed){
+                    inboxes.draftInboxNotice="The draft changed or its saved copy could not be verified. Current contents were kept."
+                    inboxes.draftInboxRevision++;return@launch
+                }
                 val current=drafts.slotSnapshot(entry.threadId)
                 if(current==expected){
                     drafts.discardSlot(entry.threadId)
@@ -1240,7 +1277,7 @@ internal fun AiChatScreen(
                 val startingOffline=com.astracode.connectors.AstraOfflineNetwork.enabled
                 fun resultScopeCurrent(tool:ChatTool):Boolean=
                     latestComparisonWorkspace==workspaceId&&currentThread?.id==thread.id&&
-                    latestAccess?.directory==startingDirectory&&startingDirectory!=null&&
+                    latestAccess?.directory==startingDirectory&&(startingDirectory!=null||tool in setOf(ChatTool.SEARCH,ChatTool.WEB))&&
                     permissions==startingPermissions&&ChatPermissions.read(preferences,workspaceId)==startingPermissions&&
                     planning==readOnly&&preferences.getBoolean(planKey,false)==readOnly&&
                     com.astracode.connectors.AstraOfflineNetwork.enabled==startingOffline&&tool in tools&&
@@ -1272,8 +1309,14 @@ internal fun AiChatScreen(
                         !chatRouteEndpointReviewRequired(preferences,thread.id,destination))){"Custom provider destination or credential binding changed; review before retrying."}
                     val followUp=!firstCall
                     fun requireCurrentResultScope(){
-                        if(followUp&&host!=null&&ChatTool.RECALL in tools)
-                            check(resultScopeCurrent(ChatTool.RECALL)){"Workspace or tool scope changed. Review permissions before resuming retained results."}
+                        if(followUp){
+                            val scopedTool=tools.firstOrNull{it==ChatTool.RECALL}?:tools.firstOrNull{
+                                !startingOffline||it !in setOf(ChatTool.SEARCH,ChatTool.WEB,ChatTool.INSTALL,ChatTool.DELEGATE,ChatTool.IMPORT_SKILLS)
+                            }
+                            if(scopedTool!=null) check(resultScopeCurrent(scopedTool)){
+                                "Workspace or tool scope changed. Review permissions before resuming tool results."
+                            }
+                        }
                     }
                     requireCurrentResultScope()
                     if(destination.cli==null||destination.model.isNotBlank())check(withContext(Dispatchers.IO){
@@ -1778,6 +1821,9 @@ internal fun AiChatScreen(
                 Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickChip("Attach files", Icons.Filled.Description, onClick = ::pickFiles)
+                    if(access?.excerptStorage!=null) QuickChip("Project excerpt",Icons.Filled.Code,modifier=Modifier.testTag("chat-project-excerpt-open")) {
+                        showAttachmentTray=false;showProjectExcerpt=true
+                    }
                     if (shelf != null) QuickChip("Skills", Icons.Filled.AutoAwesome) {
                         showAttachmentTray = false
                         showSkills = true
@@ -1850,6 +1896,7 @@ internal fun AiChatScreen(
                 scopeLabel = draftScope.label,
                 onContextScope = { showContextInspector=true },
                 onFindMessages = { lookup=false },
+                onPromptRecipes={showPromptRecipes=true},
                 toolsEnabled = enabledTools.isNotEmpty(),
                 onSkills = shelf?.let { { showSkills = true } },
                 onAgents = { showTeam = true },
@@ -1864,6 +1911,16 @@ internal fun AiChatScreen(
         } }
     }
 
+    if(showProjectExcerpt) access?.excerptStorage?.let { sourceStorage ->
+        ChatProjectExcerptDialog(sourceStorage,draft,!isSending&&!opening,close={showProjectExcerpt=false},insert={excerpt->
+            val next=if(!isSending&&!opening&&latestAccess?.excerptStorage===sourceStorage)appendChatRecipe(draft,excerpt)else null
+            if(next==null)false else{updateDraft(next);showProjectExcerpt=false;chatError="Saved source excerpt inserted into draft. Nothing was sent.";true}
+        })
+    }
+    if(showPromptRecipes)ChatPromptRecipesDialog(promptRecipeStore,draft,!isSending&&!opening,close={showPromptRecipes=false},insert={expanded->
+        val next=if(!isSending&&!opening)appendChatRecipe(draft,expanded)else null
+        if(next==null)false else {updateDraft(next);showPromptRecipes=false;chatError="Recipe inserted as an editable draft. Nothing was sent.";true}
+    })
     if(inboxes.showDraftInbox)ChatDraftInboxDialog(inboxes.draftInboxState,inboxes.draftInboxLoading||inboxes.draftInboxMutating,inboxes.draftInboxNotice,
         close={inboxes.showDraftInbox=false},refresh={inboxes.draftInboxRevision++},resume=::resumeInboxDraft,discard=::discardInboxDraft)
     if(inboxes.showReviewInbox)ChatReviewInboxDialog(inboxes.reviewInboxState,inboxes.reviewInboxLoading||inboxes.reviewInboxMutating,inboxes.reviewInboxNotice,
@@ -1999,6 +2056,10 @@ internal fun AiChatScreen(
                 }
                 TextButton(onClick = { showChatActions = false; showDesigner = true }) { Text("UI Designer") }
                 TextButton(onClick = { showChatActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
+                if(access?.excerptStorage!=null) TextButton(onClick={showChatActions=false;showProjectExcerpt=true},enabled=!isSending&&!opening,
+                    modifier=Modifier.testTag("chat-project-excerpt-actions")){Text("Project excerpt")}
+                TextButton(onClick={showChatActions=false;showPromptRecipes=true},enabled=!isSending&&!opening,
+                    modifier=Modifier.testTag("chat-prompt-recipes-actions")){Text("Prompt recipes")}
                 TextButton(onClick = { showChatActions = false; showProjectDecisions = true }) { Text("Project decisions") }
                 TextButton(onClick = { showChatActions = false; showProjectCorrections = true }) { Text("Saved AI corrections") }
                 TextButton(onClick = { showChatActions = false; showAiRules = true }) { Text("Project AI rules") }
@@ -2655,6 +2716,7 @@ private fun ChatComposer(
     scopeLabel:String,
     onContextScope:()->Unit,
     onFindMessages:()->Unit,
+    onPromptRecipes:()->Unit,
     toolsEnabled: Boolean,
     onVoice: () -> Unit,
     onTerminal: (() -> Unit)?,
@@ -2700,6 +2762,7 @@ private fun ChatComposer(
             chip(permissionLabel, Icons.Filled.Tune, onPermissions)
             chip(if (planning) "Plan ✓" else "Plan",Icons.Filled.List,togglePlan)
             chip("Tools",Icons.Outlined.ViewInAr,onActions)
+            chip("Recipes",Icons.Outlined.BookmarkBorder,onPromptRecipes,"chat-prompt-recipes-open")
             chip("Context",Icons.Outlined.Layers,onContextScope,"chat-draft-scope",true)
             chip("Find",Icons.Outlined.Search,onFindMessages,"chat-find",true)
             chip("Files", Icons.Outlined.AlternateEmail,onDocument)

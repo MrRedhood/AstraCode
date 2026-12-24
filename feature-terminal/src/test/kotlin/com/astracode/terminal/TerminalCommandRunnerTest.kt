@@ -175,4 +175,36 @@ class TerminalCommandRunnerTest {
             assertEquals(listOf("dlstatus:1:25:Downloading","dlstatus:2:99:Downloading"),lines.toList())
         }finally{root.deleteRecursively()}
     }
+    @Test fun completedCommandCleansAnAlreadyRunningRedirectedChildBeforeReportingSuccess(){
+        val root=Files.createTempDirectory("astracode-terminal-anchored").toFile()
+        try{
+            val runner=TerminalCommandRunner(root,shellOverride="/bin/sh")
+            val result=runner.execute("(printf started > child-started; sleep 1; printf late > child-finished) >/dev/null 2>&1 & while [ ! -f child-started ]; do sleep 0.01; done; printf 'done'; exit 0")
+            assertTrue(result.succeeded)
+            assertEquals("done",result.standardOutput)
+            assertTrue(File(root,"child-started").isFile,"The ordinary descendant must start before the reviewed shell exits")
+            Thread.sleep(1250L)
+            assertTrue(!File(root,"child-finished").exists(),"A redirected descendant wrote after the successful one-shot receipt")
+        }finally{root.deleteRecursively()}
+    }
+
+    @Test fun workerShellInitIsPreservedButNeverRunsInsideTrustedSupervisor(){
+        val bash=File("/bin/bash")
+        if(!bash.canExecute())return
+        val root=Files.createTempDirectory("astracode-terminal-worker-env").toFile()
+        try{
+            val init=File(root,"init.sh").apply{writeText("printf 'init\\n' >> init-count\nexport TEST_PROFILE=restored\n")}
+            val runner=TerminalCommandRunner(root,shellOverride=bash.absolutePath,shellEnvironment=mapOf(
+                "BASH_ENV" to init.absolutePath,
+                "ASTRACODE_TERMINAL_OUTER_PID" to File(root,"fake-pid").absolutePath,
+                "ASTRACODE_TERMINAL_ACTIVATE" to "fake",
+            ))
+            val result=runner.execute("printf '%s:%s' \"\$TEST_PROFILE\" \"\${ASTRACODE_TERMINAL_ACTIVATE-unset}\"")
+            assertTrue(result.succeeded)
+            assertEquals("restored:unset",result.standardOutput)
+            assertEquals(listOf("init"),File(root,"init-count").readLines())
+            assertTrue(!File(root,"fake-pid").exists())
+        }finally{root.deleteRecursively()}
+    }
+
 }

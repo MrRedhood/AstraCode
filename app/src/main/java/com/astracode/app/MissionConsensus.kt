@@ -28,27 +28,9 @@ internal fun parseIndependentReview(key:String,label:String,raw:String):MissionC
         "Suspicious external reviewer instructions were withheld.")
     return MissionConsensusEvidence(key,label,if(passed)ConsensusVerdict.ACCEPTED else ConsensusVerdict.REJECTED,reason)
 }
-// Never silently truncate a changed line or file before an acceptance decision.
-internal fun completeConsensusDiff(changes:List<Revision>,limit:Int=15000):String = buildString {
-    for(change in changes) {
-        val before=change.before?.lines().orEmpty()
-        val after=change.after?.lines().orEmpty()
-        val prefix=(0 until minOf(before.size,after.size)).firstOrNull { before[it]!=after[it] } ?: minOf(before.size,after.size)
-        var suffix=0
-        while(prefix+suffix<minOf(before.size,after.size) && before[before.lastIndex-suffix]==after[after.lastIndex-suffix])suffix++
-        append(change.path).append(" · ").append(if(change.before==null)"created" else if(change.after==null)"deleted" else "changed")
-            .append(" · line ").append(prefix+1).append('\n')
-        require(length<=limit) { "Independent review requires a smaller source diff." }
-        for(line in before.subList(prefix,before.size-suffix)) {
-            require(line.length<=limit-length-3) { "Independent review requires a smaller source diff." }
-            append("- ").append(line).append('\n')
-        }
-        for(line in after.subList(prefix,after.size-suffix)) {
-            require(line.length<=limit-length-3) { "Independent review requires a smaller source diff." }
-            append("+ ").append(line).append('\n')
-        }
-    }
-}
+// Compatibility entry for a complete bounded review; never truncate a changed line.
+internal fun completeConsensusDiff(changes:List<Revision>,limit:Int=REVIEW_PACKET_BYTES):String=
+    buildSourceReviewPacket(changes,limit).wire
 
 internal fun consensusSatisfied(rows:List<MissionConsensusEvidence>,authors:Set<String>):Boolean =
     rows.size==2 && rows.map { it.key }.distinct().size==2 && rows.all { it.key !in authors && it.verdict==ConsensusVerdict.ACCEPTED }
@@ -69,7 +51,7 @@ internal fun decodeConsensusEvidence(raw:String?):List<MissionConsensusEvidence>
 }
 
 internal suspend fun DevelopmentRun.runMissionConsensus(prompt:String):Pair<Boolean,String> {
-    val authors=missionAuthorRoutes.toSet()
+    val authors=readDurableMissionAuthors()
     val reviewers=eligibleConsensusReviewers(authors)
     require(reviewers.size==2) { "Two distinct configured reviewer routes separate from implementation routes are required." }
     val safe=cleaned(prompt)
@@ -90,5 +72,5 @@ internal suspend fun DevelopmentRun.runMissionConsensus(prompt:String):Pair<Bool
         saveMission(requireNotNull(mission).copy(consensusReviews=rows.toList()),"Independent reviewer · $label · ${row.verdict.name}")
     }
     val text=rows.joinToString("\n"){ "${it.label} · ${it.verdict.name} · ${it.evidence}" }
-    return consensusSatisfied(rows,authors) to text
+    return consensusSatisfied(rows,readDurableMissionAuthors()) to text
 }

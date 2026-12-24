@@ -80,6 +80,7 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
         if(activeRuntime==null){message="Install a compatible shell toolchain first.";return}
         val gate=currentGate
         if(gate==null){message="Open this tool from the active private project.";return}
+        if(!config.connected&&config.steps.any(::terminalStepNeedsNetwork)){message="This saved configuration needs a connected profile. Edit and explicitly enable it before running.";return}
         if(config.connected&&AstraOfflineNetwork.enabled){message="AstraOffline blocks connected run configurations.";return}
         if(!runCatching{gate.tryBegin()}.getOrDefault(false)){message="Save open drafts and finish other workspace tasks before running.";return}
         runningChange(true)
@@ -108,9 +109,8 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
                     val retained=withContext(NonCancellable+Dispatchers.IO){runCatching{store.receipts()}.getOrNull()}
                     if(retained!=null)receipts=retained
                 }finally{
-                    runCatching{gate.finish()}
-                    runningChange(false)
-                    job=null
+                    try{withContext(NonCancellable){runCatching{gate.finish()}}}
+                    finally{runningChange(false);job=null}
                 }
             }
         }
@@ -126,6 +126,7 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
         }
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             FilterChip(page=="Library",{page="Library"},{Text("Configurations")},enabled=!inTask)
+            FilterChip(page=="Discover",{page="Discover"},{Text("Discover tasks")},enabled=!inTask&&work==null&&editing==null)
             FilterChip(page=="Receipts",{page="Receipts"},{Text("Run receipts")},enabled=!inTask)
         }
         if(loading||work!=null)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -153,15 +154,22 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
                 }
             }
             if(config.connected&&AstraOfflineNetwork.enabled)Note("AstraOffline is currently enabled. This connected configuration cannot start.")
+            val requiresConnected=config.steps.any(::terminalStepNeedsNetwork)
+            if(requiresConnected&&!config.connected)Note("This older saved configuration contains a recognized connected command. Cancel and edit it to enable the connected profile, or use an installed offline tool.")
+            config.origin?.let{Note("Manifest source: "+it.path+". Any byte change requires rediscovery and fresh review; referenced source files, includes and dependencies are not fingerprinted.")}
             Note("Execution uses the exact saved argv after a new readiness check and stops on failure, cancellation or timeout.")
 
-            Button({confirm=null;run(config)},enabled=job==null&&work==null&&runtime!=null&&taskGate!=null&&(!config.connected||!AstraOfflineNetwork.enabled),
+            Button({confirm=null;run(config)},enabled=job==null&&work==null&&runtime!=null&&taskGate!=null&&(!requiresConnected||config.connected)&&(!config.connected||!AstraOfflineNetwork.enabled),
                 modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("terminal-run-confirm")){Text("Run locally")}
             TextButton({confirm=null},modifier=Modifier.fillMaxWidth()){Text("Cancel")}
         }
         return
     }
-    if(page=="Library"){
+    if(page=="Discover"){
+        TerminalTaskDiscoveryPanel(root,enabled=!inTask&&work==null&&configs.size<20,onImport={task->
+            expected=null;editing=terminalDiscoveredRun(task);page="Library"
+        })
+    }else if(page=="Library"){
         if(editing==null){
             Button({
                 expected=null
@@ -173,6 +181,8 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
                     // Primary action stays in the vertical document, never inside a nested horizontal scroller.
                     Button({confirm=config},enabled=!inTask&&work==null&&runtime!=null&&taskGate!=null,
                         modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("terminal-run-review-"+config.id)){Text("Review run")}
+                    config.origin?.let{Note("Discovered from "+it.path+" · rechecked before execution")}
+                    if(!config.connected&&config.steps.any(::terminalStepNeedsNetwork))Note("Connected profile now required; edit before running.")
                     config.steps.forEachIndexed{i,step->
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text((i+1).toString(),Modifier.width(26.dp),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
@@ -263,11 +273,13 @@ private fun TerminalRunConfigEditor(config:TerminalRunConfig,change:(TerminalRun
     val step=config.steps[active]
     fun edit(next:TerminalRunStep)=change(config.copy(steps=config.steps.toMutableList().apply{set(active,next)}))
     RunConfigCard("Edit run configuration","Use a non-secret name, an installed program, and independent literal arguments. For shell scripts, select Bash or sh and pass the script file as an argument."){
+        val editableInvocation=enabled&&config.origin==null
+        config.origin?.let{Note("Discovered from "+it.path+". Invocation is fixed to the reviewed candidate; use a manual configuration to customize arguments or steps.")}
         OutlinedTextField(config.name,{change(config.copy(name=it.take(48)))},enabled=enabled,modifier=Modifier.fillMaxWidth(),
             singleLine=true,label={Text("Configuration name")},)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f)){
-                Text("Connected profile");Text("Requires connectivity for explicit recognized network commands",style=MaterialTheme.typography.bodySmall)
+                Text("Connected profile");Text("Required for recognized network commands and Gradle wrapper bootstrap",style=MaterialTheme.typography.bodySmall)
             }
             Switch(config.connected,{change(config.copy(connected=it))},enabled=enabled)
         }
@@ -278,20 +290,20 @@ private fun TerminalRunConfigEditor(config:TerminalRunConfig,change:(TerminalRun
             TextButton({
                 selected=config.steps.size
                 change(config.copy(steps=config.steps+TerminalRunStep("Step "+(config.steps.size+1),"pwd",emptyList(),"",120)))
-            },enabled=enabled&&config.steps.size<6){Text("Add step")}
+            },enabled=editableInvocation&&config.steps.size<6){Text("Add step")}
             TextButton({
                 change(config.copy(steps=config.steps.filterIndexed{i,_->i!=active}));selected=(active-1).coerceAtLeast(0)
-            },enabled=enabled&&config.steps.size>1){Text("Remove step")}
+            },enabled=editableInvocation&&config.steps.size>1){Text("Remove step")}
             TextButton({
                 val rows=config.steps.toMutableList();rows.removeAt(active);rows.add(active-1,step);selected=active-1;change(config.copy(steps=rows))
-            },enabled=enabled&&active>0){Text("Move up")}
+            },enabled=editableInvocation&&active>0){Text("Move up")}
             TextButton({
                 val rows=config.steps.toMutableList();rows.removeAt(active);rows.add(active+1,step);selected=active+1;change(config.copy(steps=rows))
-            },enabled=enabled&&active<config.steps.lastIndex){Text("Move down")}
+            },enabled=editableInvocation&&active<config.steps.lastIndex){Text("Move down")}
         }
         OutlinedTextField(step.label,{edit(step.copy(label=it.take(48)))},enabled=enabled,singleLine=true,modifier=Modifier.fillMaxWidth(),label={Text("Step label")})
-        OutlinedTextField(step.executable,{edit(step.copy(executable=it.take(64)))},enabled=enabled,singleLine=true,modifier=Modifier.fillMaxWidth(),label={Text("Executable name")})
-        OutlinedTextField(step.directory,{edit(step.copy(directory=it.take(300)))},enabled=enabled,singleLine=true,modifier=Modifier.fillMaxWidth(),label={Text("Workspace-relative folder (blank = root)")})
+        OutlinedTextField(step.executable,{edit(step.copy(executable=it.take(64)))},enabled=editableInvocation,singleLine=true,modifier=Modifier.fillMaxWidth(),label={Text("Executable name")})
+        OutlinedTextField(step.directory,{edit(step.copy(directory=it.take(300)))},enabled=editableInvocation,singleLine=true,modifier=Modifier.fillMaxWidth(),label={Text("Workspace-relative folder (blank = root)")})
         var timeoutText by remember(config.id,active){mutableStateOf(step.timeoutSeconds.toString())}
         OutlinedTextField(timeoutText,{value->
             val clean=value.filter(Char::isDigit).take(3)
@@ -302,11 +314,11 @@ private fun TerminalRunConfigEditor(config:TerminalRunConfig,change:(TerminalRun
         step.arguments.forEachIndexed{i,arg->
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
                 OutlinedTextField(arg,{value->edit(step.copy(arguments=step.arguments.toMutableList().apply{set(i,value.take(512))}))},
-                    enabled=enabled,singleLine=true,label={Text("Argument "+(i+1))},modifier=Modifier.weight(1f))
-                TextButton({edit(step.copy(arguments=step.arguments.filterIndexed{j,_->j!=i}))},enabled=enabled){Text("Remove")}
+                    enabled=editableInvocation,singleLine=true,label={Text("Argument "+(i+1))},modifier=Modifier.weight(1f))
+                TextButton({edit(step.copy(arguments=step.arguments.filterIndexed{j,_->j!=i}))},enabled=editableInvocation){Text("Remove")}
             }
         }
-        OutlinedButton({edit(step.copy(arguments=step.arguments+""))},enabled=enabled&&step.arguments.size<24){Text("Add argument")}
+        OutlinedButton({edit(step.copy(arguments=step.arguments+""))},enabled=editableInvocation&&step.arguments.size<24){Text("Add argument")}
         val valid=remember(config){runCatching{validateTerminalRunConfig(config)}.exceptionOrNull()}
         if(valid!=null)Note(terminalRunMessage(valid))
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){

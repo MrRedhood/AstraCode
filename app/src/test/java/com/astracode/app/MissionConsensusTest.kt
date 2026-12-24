@@ -34,8 +34,8 @@ class MissionConsensusTest {
 
     @Test fun completeSourceDiffRefusesPerFileTruncationAndIdentifiesEmptyFileCreation() {
         val diff=completeConsensusDiff(listOf(Revision("empty.txt",null,""),Revision("A.kt","head\nold\nend","head\nnew\nend")))
-        assertTrue(diff.contains("empty.txt · created"))
-        assertTrue(diff.contains("- old\n+ new"))
+        assertTrue(diff.contains("\"empty.txt\" · created"))
+        assertTrue(diff.contains("- "+org.json.JSONObject.quote("old\n")+"\n+ "+org.json.JSONObject.quote("new\n")))
         assertTrue(runCatching { completeConsensusDiff(listOf(Revision("A.kt",null,"x".repeat(15001)))) }.isFailure)
         assertTrue(completeConsensusDiff(listOf(Revision("A.kt",null,"x".repeat(12500)))).contains("x".repeat(12500)))
     }

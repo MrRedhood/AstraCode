@@ -18,7 +18,13 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 
 ### Additional overnight desktop-class candidate workflows
 
-- Compiler integration repair: imported outlined action button and linear progress component used by the conversation inbox. No test or feature removed.
+- API36 screenshot regression fixture: preserve actual offline save, fresh reopen, changed-image comparison and visible baseline result, explicitly remove the real composed panel and wait idle before reopening and before cleanup/Activity destruction. Previous failure stack was Compose runtime disposal, with no demonstrated application-thread mutation. No production comparison or acceptance assertions weakened.
+
+
+- History drawer reliability: a single drawer-open refresh, preserve same-query rows/popup while asynchronously updating and disable stale row actions; explicit search/filter changes clear old rows. Dismiss editor IME/focus on opening. Actual Android pin/archive/restore and draft recovery assertions retained, with visible enabled action synchronization and archived database check.
+
+
+- Compiler integration repair: imported Material outlined action and linear progress controls for conversation inbox.
 
 
 - Android UI regression repair: delayed streaming fixture observes actual second wire callback while paused, resumes and proves tail marker before final latch release, then exact persisted response and send-ready. Wait for real request/disposal before closing SQLite; production follow behavior unchanged absent crash evidence. Both Android test workflows capture bounded crash-buffer diagnostics before the emulator shuts down on failure and retain exact original exit status.
@@ -39,10 +45,58 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 - Additional credential safety: unsafe legacy and user-entered model IDs (including exact locally saved keys/reflected endpoint data) refused before persistent chat metadata or request dispatch, bounded hashed local decision cache invalidated on credential change; worker and model labels suppress invalid IDs. Explicit picker-owned catalogue/probe operations are cancellable without cancelling other chat work; legacy planner discards stale results and cancels only its own active lookup/test.
 
 
+- Provider responsiveness and metering hardening: actual cancellable pinned OkHttp 4.12.0 Call replaces blocking disconnect; cancellation epoch isolates old operations, managed network lease stays held through real cleanup, no redirects or automatic request replay/follow-up. Real loopback peers remain open until cancel completes; strict protocol and privacy diagnostics preserve known usage, integer bounded/checked accounting, cancellation takes precedence. Exact 55/55 local host stream/transport/privacy/usage tests passed; Android integrated CI required.
+
+
 - Exact provider route safety: reviewed custom endpoint/model is bound to selected chat and mission, workers/reviewers rechecked before model catalog and actual source dispatch, no cross-thread command receipt carryover, stale catalog/health/capability results withheld by exact endpoint+credential revision. Known reflected raw key/custom endpoint rejected from decoded model metadata, cached evidence and manual model. Legacy planner requires separately reviewed exact model/endpoint and refuses stale/missing/foreign or unreviewed secondary routes; finished local-only recovery still requires saved-settings verification but no new route. API26 terminal review and confirmation use visible full-width actions, retaining actual execution/receipt assertions.
 
 
+- Encrypted draft loss prevention: exact reviewed retained ciphertext version and independent live descriptor/fingerprint, transactionally refuse stale confirmation or newer pending saves even with same timestamp/length, per-workspace 24-draft quota, repeated New no longer silently clears unsent draft. Actual encrypted database and UI fixtures retained, no draft contents in receipt metadata.
+
+
+- Durable mission author provenance: per-mission ID plus encrypted bounded hashed author route set reserved before every actual provider call and restored on restart. Strict resume without trusted evidence fails closed, reviewer checks exact author ledger before dispatch. Source review distinguishes actual deletion from present but newly ineligible/oversized/protected content; incomplete review refuses acceptance.
+
+
+- Native one-shot process ownership: trusted system supervisor/setsid anchor verified from live process identity and exact private receipt before worker starts. Owned group cleanup on all exits, including successful redirected background children, before root refresh. Actual host 10/10 tests and Android fixture; separate explicit service/PTY pathways preserved.
+
+
+- Strict native stream completion: exact native protocol end marker/status and complete declared tool identities/argument objects; incomplete, contradictory, error, unknown and undeclared calls fail closed before execution. Known usage from failed streams is retained once, error envelopes classified and sanitized, EOF-only compatible chat plus valid trailing-usage frames preserved.
+
+
+- Native terminal review hardening: Gradle wrapper bootstrap and go get are connected workflows even with requested offline flags; installed Gradle --offline remains local. Existing wrapper profiles must explicitly acknowledge connected mode rather than silently switching. Actual reviewed script debugger uses the same exclusive host lease and post-cleanup buffer refresh; inline same-window review and task import avoid nested Android dialog focus loss.
+
+
+- Live chat authorization hardening: recheck exact current scope regardless of whether result paging/RECALL is enabled, after approval and checkpoint waits and before actual dispatch, including external/nested recipe and specialist operations. Restricted specialist scope and cancellation preserved; stale nonpaged results withheld; no-project WEB/SEARCH remains supported.
+
+
+- Native Git scope hardening: reject redirected primary Git metadata/common directories, alternates, unsafe includes and symlinked metadata before commands. Validate actual selected Git/common/index/object/ref paths and supported managed worktree backlink. Disposable external common-dir fixture reproduces former scope escape and verifies external refs unchanged.
+
+
 - Reliability repairs from actual API26 and source audit: diagnostic source hit target separate from advice; same-window reviewed terminal confirmation, no lost cancellation receipt on IO switch; bounded no-follow reports/source and offline provider lease. Legacy workspace planner now requires explicit exact custom endpoint/model review, saves a key bound to entered endpoint and blocks unreviewed custom secondary routes (use independently reviewed modern chat/mission). No hidden endpoint edits or fallback.
+
+
+- **Explorer folder navigation history:** encrypted per-workspace Back/Forward timeline and independent recent folders, actual visited directory transitions and navigation branch truncation, verify each target is an eligible directory, stale metadata remains removable without source deletion. Retains unsaved-editor navigation contract; explicit history clear only changes metadata.
+
+
+- **Verified reference peek and strict local rename:** existing symbol index now exposes same-language scope, indexed/unindexed coverage, same-line token references, saved excerpts and fresh hash-checked source navigation. Direct immutable local-variable rename in supported Kotlin forms reviews exact token positions and diff; guarded real single-file transaction with stale/protected refusal and explicit scoped Undo. Ambiguous/shadowed/dynamic cases are not claimed as safe project-wide semantic renames.
+
+
+- **Project excerpt to draft:** explicit private saved source file and line-range selection, bounded strict UTF-8 preview with exact byte count and literal fence, complete source hash verified again before visible insert-only into unchanged draft. Protected/recognized secret-bearing, symlinked, oversized or stale source refused; no automatic attachment, hidden prompt or model request. External document-provider files remain separate.
+
+
+- **Terminal project task discovery:** bounded offline static npm scripts, simple Make targets and literal Gradle task declarations from exact manifest fingerprints. Review literal argv/cwd and import a selected task into an ordinary run configuration; no discovery execution or unsupported dynamic/Python entrypoint inference. Recheck origin before saving/running, normal exclusive permissions and cancellation still apply. Native terminal / Quick Run / Git refresh already-open clean private editor buffers after actual process cleanup, preserve dirty drafts, and block managed workspace switching while busy.
+
+
+- **Complete AI review evidence:** deterministic exact multi-hunk changed-line coverage instead of silently truncated diffs, exact source fingerprints and line terminators, bounded 15,000-byte review packet, preflight rejects oversized/protected proposals before writes, fresh source snapshot before independent review and drift recheck after real checks/review. Reuses existing reviewer calls and structured result; not automatic proof of reviewer correctness or non-source runtime coverage.
+
+
+- **Streaming transport terminal handling:** exact provider protocol completion markers stop an already-finished SSE response without waiting for peer connection closure; chat finish_reason alone retains trailing usage, EOF-only provider compatibility remains. Failures preserve observed usage once without retry/fallback; support CR/LF/CRLF/BOM and bound empty frames. Local loopback socket regression holds peer open to reproduce previous post-response delay; no live provider request.
+
+
+- **Explorer Compare:** exact bounded no-follow byte/checksum comparison of selected private regular files; binary offsets read-only, bidirectional line hunks for supported exact text, individually selected reviewed merge preserving CRLF/EOF, recheck both sources before guarded transaction and scope-specific encrypted reverse receipt for stale-safe Undo. Protected paths, unreviewed drafts, known credentials and oversized files refused. Clean changed editor buffers refresh and pending-recovery state updates before release of exclusive mutation lease.
+
+
+- **Prompt recipes:** six transparent built-in task starters, up to 24 encrypted project-scoped templates, reviewed variable expansion with byte/size preview and literal escaping, append-only insert in existing draft, no automatic sending or hidden injection. Variable values remain transient, known credential-like content rejected; explicit deletion and stale edit protection.
 
 
 - Integration repair: Wave A APK builds exposed JVM method-size overflow in FileManagementScreen. Isolated the workspace, explorer, file-operation and build safety dialog renderers without changing order or callbacks.

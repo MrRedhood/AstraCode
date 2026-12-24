@@ -120,7 +120,15 @@ class DevelopmentUiTest {
                                 else if (plans == 1) """{"files":{"Demo.kt":"// broken"}}"""
                                 else """{"files":{"Demo.kt":"// fixed"}}"""
                             }
-                            else -> "Verified project"
+                            prompt.startsWith("Review the actual") -> {
+                                assertTrue(prompt.contains("Complete eligible text diff · 2 files"))
+                                assertTrue(prompt.contains("File \"Demo.kt\" · created"))
+                                assertTrue(prompt.contains("File \"Check.kt\" · created"))
+                                assertTrue(prompt.contains(JSONObject.quote("// fixed")))
+                                assertTrue(prompt.contains("Configured build and test commands returned successful exit statuses"))
+                                """{"passed":true,"evidence":"Verified project"}"""
+                            }
+                            else -> error("Unexpected request")
                         }
                     }
                     assertEquals(2,peak)
@@ -134,6 +142,123 @@ class DevelopmentUiTest {
                 }
             }
         } finally { root.deleteRecursively() }
+    }
+
+    @Test fun completeReviewGateWithholdsIncompleteAndDriftedSourceBeforeReviewerRequests()=runBlocking{
+        for(oversized in listOf(true,false)){
+            val root=Files.createTempDirectory(context.cacheDir.toPath(),"review-coverage").toFile()
+            val id=UUID.randomUUID().toString()
+            val prefs=context.getSharedPreferences("review-coverage-"+id,Context.MODE_PRIVATE)
+            try{
+                FileManagementSystem(root.toPath()).use{storage->
+                    ChatPermissions(AccessLevel.FULL).save(prefs,id)
+                    val run=DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex())
+                    val commands=mutableListOf<String>()
+                    run.latest={ChatAccess(null,root.path,{error("unexpected tool")},{},command={script,_->
+                        commands+=script
+                        if(!oversized&&script=="fixture-test")storage.writeText("Demo.kt","// unexpected local source drift")
+                        "Exit 0\n"
+                    })}
+                    run.load();run.goal="Implement a checked feature";run.build="fixture-build";run.tests="fixture-test"
+                    run.lowPower=false;run.retries=0;run.rollbackOnFailure=false
+                    val proposed=if(oversized)"val data = \""+("x".repeat(15_001))+"\"" else "// reviewed change"
+                    var reviewerCalls=0
+                    val result=runCatching{
+                        run.develop{prompt->
+                            when{
+                                prompt.startsWith("Plan this")->"""{"summary":"fixture","tasks":[{"task":"implement","files":["Demo.kt"]}]}"""
+                                prompt.startsWith("Implement only")->JSONObject().put("files",JSONObject().put("Demo.kt",proposed)).toString()
+                                prompt.startsWith("Review the actual")->{reviewerCalls++;"""{"passed":true,"evidence":"Unexpected pass"}"""}
+                                else->error("Unexpected request")
+                            }
+                        }
+                    }
+                    assertTrue(result.isFailure)
+                    assertEquals(0,reviewerCalls)
+                    assertEquals(if(oversized)emptyList<String>() else listOf(run.build,run.tests),commands)
+                    val message=result.exceptionOrNull()?.message.orEmpty()
+                    assertTrue(message,if(oversized)message.contains("Automatic review") else message.contains("Sources changed during configured checks"))
+                    assertEquals(!oversized,storage.exists("Demo.kt"))
+                    assertFalse(run.notes.contains("Unexpected pass"))
+                }
+            }finally{prefs.edit().clear().commit();root.deleteRecursively()}
+        }
+    }
+
+    @Test fun durableAuthorReservationSurvivesRestartBeforeMissionCheckpointAndFreshMissionIsIsolated()=runBlocking{
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"mission-author-proof").toFile()
+        val id=UUID.randomUUID().toString()
+        val prefs=context.getSharedPreferences("author-proof-"+id,Context.MODE_PRIVATE)
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+                fun session()=DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex())
+                val first=session();first.load()
+                val primary=reviewerRouteKey(first.route.id,first.route.model)
+                val actual=reviewerRouteKey("fixture-alternate-provider","actual-author-model")
+                val initial=prepareMissionAuthorProof(null,primary)
+                val checkpoint=MissionState(MissionSpec(GoalTarget.CUSTOM,consensusReview=true),
+                    "goal","identity",phase=MissionPhase.IMPLEMENT,authorRoutes=initial.routes,authorProvenanceId=initial.id)
+                first.records.save(missionAuthorProvenanceSlot(initial.id),initial.encode())
+                first.records.save("mission",checkpoint.snapshot())
+                first.mission=checkpoint
+                first.missionAuthorRoutes+=initial.routes
+                first.reserveDurableMissionAuthor(actual)
+                // No progress checkpoint after the reservation: exactly the hard
+                // restart window that used to lose an actual author route.
+                assertEquals(setOf(primary),MissionState.restore(first.records.read("mission"))!!.authorRoutes)
+                val second=session();second.load()
+                val restored=second.prepareDurableMissionAuthors(second.mission)
+                assertEquals(setOf(primary,actual),restored.routes)
+                assertEquals(restored.routes,second.readDurableMissionAuthors())
+                val fresh=second.prepareDurableMissionAuthors(null)
+                assertNotEquals(initial.id,fresh.id)
+                assertEquals(setOf(primary),fresh.routes)
+                second.records.save(missionAuthorProvenanceSlot(fresh.id),fresh.encode())
+                assertEquals(restored.routes,MissionAuthorProvenance.decode(second.records.read(missionAuthorProvenanceSlot(initial.id))).routes)
+                // Even a valid old checkpoint cannot claim independence after
+                // its encrypted reservation evidence is unavailable.
+                second.records.save(missionAuthorProvenanceSlot(initial.id),emptyMap())
+                assertTrue(runCatching{second.prepareDurableMissionAuthors(second.mission)}.isFailure)
+                second.records.save(missionAuthorProvenanceSlot(fresh.id),emptyMap())
+                second.records.save("mission",emptyMap())
+            }
+        }finally{prefs.edit().clear().commit();root.deleteRecursively()}
+    }
+
+    @Test fun reviewSnapshotDoesNotMistakeIneligibleExistingSourceForDeletion()=runBlocking{
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"review-eligibility").toFile()
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+                val source=File(root,"Source.kt")
+                source.writeText("val original = 1")
+                val old=mapOf("@time" to "1")+projectSources(storage)
+                assertEquals("val original = 1",old["Source.kt"])
+                val token="sk-"+"A".repeat(30)
+                for(bytes in listOf(ByteArray(524_289){'x'.code.toByte()},
+                    "val token = \"$token\"".toByteArray(),
+                    byteArrayOf(0xef.toByte(),0xbb.toByte(),0xbf.toByte())+"val original = 2".toByteArray(),
+                    byteArrayOf(0xff.toByte(),0xfe.toByte(),0x61))){
+                    source.writeBytes(bytes)
+                    assertFalse(projectSources(storage).containsKey("Source.kt"))
+                    val blocked=runCatching{checkedReviewSources(storage,old)}.exceptionOrNull()
+                    assertNotNull(blocked)
+                    assertTrue(blocked!!.message.orEmpty().contains("still present"))
+                    assertFalse(blocked.message.orEmpty().contains(token))
+                }
+                assertTrue(source.delete())
+                val snapshot=checkedReviewSources(storage,old)
+                val packet=buildReviewSnapshot(old,snapshot).packet
+                assertEquals(listOf("Source.kt"),packet.files.map{it.path})
+                assertNull(packet.files.single().afterSha)
+                assertTrue(packet.wire.contains("deleted"))
+                // A dangling link is an existing path, not evidence of absence.
+                Files.createSymbolicLink(source.toPath(),root.toPath().resolve("missing-target.kt"))
+                try{
+                    assertTrue(runCatching{confirmedReviewPathAbsent(storage,"Source.kt")}.isFailure)
+                    assertTrue(runCatching{checkedReviewSources(storage,old)}.isFailure)
+                }finally{Files.delete(source.toPath())}
+            }
+        }finally{root.deleteRecursively()}
     }
 
     @Test fun missionResumesAtDependentWorkerAfterInterruption() {

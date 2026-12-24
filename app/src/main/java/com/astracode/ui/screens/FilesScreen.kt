@@ -3,6 +3,7 @@ package com.astracode.ui.screens
 import com.astracode.app.DesignScreen
 import com.astracode.app.ScreenDesign
 import com.astracode.app.ExplorerNavigatorAccess
+import com.astracode.app.ExplorerHistoryBar
 import com.astracode.app.ExplorerNavigatorDialog
 import com.astracode.app.ExplorerGitBadge
 import com.astracode.app.ExplorerGitBadgeView
@@ -144,6 +145,8 @@ internal fun FilesScreen(
     showDotfiles: Boolean = true,
     onOpenAdvancedFiles: (() -> Unit)? = null,
     navigator: ExplorerNavigatorAccess? = null,
+    onNavigateFolder: ((String)->Unit)? = null,
+    historyNavigationEnabled: Boolean = true,
 ) {
     var order by remember(revision.first, defaultOrder) { mutableStateOf(defaultOrder) }
     var orderMenu by remember { mutableStateOf(false) }
@@ -335,6 +338,9 @@ internal fun FilesScreen(
             ) { Text(if (selectionMode) "Cancel" else "Select") }
         }
 
+        if(navigator!=null&&onNavigateFolder!=null){
+            ExplorerHistoryBar(navigator,currentDirectory,!selectionMode&&historyNavigationEnabled,onNavigateFolder)
+        }
         if (searching && !selectionMode) {
             OutlinedTextField(filter, { filter = it.take(250) }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("folder-filter"),

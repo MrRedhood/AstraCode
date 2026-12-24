@@ -86,9 +86,13 @@ internal data class MissionState(
     val consensusReviews: List<MissionConsensusEvidence> = emptyList(),
     val failovers:Int=0,
     val handoffReceipts:List<MissionHandoffReceipt> = emptyList(),
+    val authorProvenanceId:String = "",
 ) {
-    init { validateMissionBusReceipts(handoffReceipts,assignmentGraph,validatedWorkers) }
-    val canResumeAutomatically get() = running && spec.resume && phase in setOf(
+    init {
+        validateMissionBusReceipts(handoffReceipts,assignmentGraph,validatedWorkers)
+        require(authorProvenanceId.isEmpty()||validMissionAuthorProvenanceId(authorProvenanceId))
+    }
+    val canResumeAutomatically get() = running && spec.resume && (!spec.consensusReview||authorProvenanceId.isNotBlank()) && phase in setOf(
         MissionPhase.PLAN, MissionPhase.IMPLEMENT)
     fun snapshot(): Map<String,String> = mapOf(
         "target" to spec.target.name,"setup" to spec.setup.toString(),"auto" to spec.resume.toString(),
@@ -104,7 +108,7 @@ internal data class MissionState(
         "validatedWorkers" to validatedWorkers.sorted().joinToString(","),
         "assignmentGraph" to encodeMissionGraph(assignmentGraph),
         "requirements" to encodeMissionRequirements(requirements),"reasoningTier" to reasoningTier?.name.orEmpty(),
-        "authorRoutes" to authorRoutes.sorted().joinToString(","),"consensusReviews" to encodeConsensusEvidence(consensusReviews),"failovers" to failovers.toString(),"handoffReceipts" to encodeMissionBusReceipts(handoffReceipts)) +
+        "authorRoutes" to authorRoutes.sorted().joinToString(","),"authorProvenanceId" to authorProvenanceId,"consensusReviews" to encodeConsensusEvidence(consensusReviews),"failovers" to failovers.toString(),"handoffReceipts" to encodeMissionBusReceipts(handoffReceipts)) +
         (if(spec.visualBaselineSha.isNotBlank())mapOf("visualBaseline" to spec.visualBaselineSha,"visualTolerance" to spec.visualChannelTolerance.toString(),"visualAllowed" to spec.visualChangedBps.toString())else emptyMap())+
         (checks.visual?.let{mapOf("checkVisual" to it.encode())} ?:emptyMap())
     companion object {
@@ -131,7 +135,7 @@ internal data class MissionState(
                 map["reasoningTier"]?.takeIf(String::isNotBlank)?.let { ReasoningTier.valueOf(it) },
                 map["authorRoutes"].orEmpty().split(',').filter { it.isNotBlank() }.toSet().also { routes ->
                     require(routes.size<=24 && routes.all { it.matches(Regex("[a-f0-9]{64}")) })
-                },decodeConsensusEvidence(map["consensusReviews"]),map["failovers"]?.toInt()?.also { require(it in 0..MAX_MISSION_FALLBACKS) } ?:0,decodeMissionBusReceipts(map["handoffReceipts"]))
+                },decodeConsensusEvidence(map["consensusReviews"]),map["failovers"]?.toInt()?.also { require(it in 0..MAX_MISSION_FALLBACKS) } ?:0,decodeMissionBusReceipts(map["handoffReceipts"]),map["authorProvenanceId"].orEmpty())
         }
     }
 }

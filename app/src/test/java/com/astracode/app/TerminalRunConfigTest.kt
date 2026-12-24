@@ -11,12 +11,20 @@ class TerminalRunConfigTest {
     @Test fun configRoundTripLiteralArgvAndConservativeConnectedClassification(){
         val config=TerminalRunConfig(newTerminalRunId(),"Build check",false,listOf(
             TerminalRunStep("Inspect","printf",listOf("%s","x'; touch sentinel",""),"",30),
-            TerminalRunStep("Gradle","bash",listOf("./gradlew","assembleDebug","--offline"),"app",600)))
+            TerminalRunStep("Gradle","gradle",listOf("assembleDebug","--offline"),"app",600)))
         assertEquals(listOf(config),decodeTerminalRunConfigs(encodeTerminalRunConfigs(listOf(config))))
         assertEquals("'printf' '%s' 'x'\\''; touch sentinel' ''",terminalRunCommand(config.steps.first()))
         assertFalse(terminalStepNeedsNetwork(config.steps.last()))
         assertTrue(terminalStepNeedsNetwork(TerminalRunStep("Download","curl",listOf("https://example.invalid"))))
         assertTrue(terminalStepNeedsNetwork(TerminalRunStep("Gradle","bash",listOf("./gradlew","assembleDebug"))))
+        assertTrue(terminalStepNeedsNetwork(TerminalRunStep("Offline wrapper","bash",listOf("./gradlew","assembleDebug","--offline"))))
+        assertTrue(terminalStepNeedsNetwork(TerminalRunStep("Wrapper","gradlew",listOf("--offline","test"))))
+        assertTrue(terminalStepNeedsNetwork(TerminalRunStep("Shell wrapper","sh",listOf("-c","./tools/gradlew --offline test"))))
+        assertTrue(terminalStepNeedsNetwork(TerminalRunStep("Go get","go",listOf("get","example.invalid/pkg"))))
+        val old=config.copy(steps=listOf(TerminalRunStep("Legacy wrapper","bash",listOf("./gradlew","--offline","test"))))
+        assertEquals(old,decodeTerminalRunConfigs(encodeTerminalRunConfigs(listOf(old))).single()) // legacy remains readable, not authorized
+        assertTrue(runCatching{validateTerminalRunConfig(old)}.isFailure)
+        validateTerminalRunConfig(old.copy(connected=true))
         assertTrue(runCatching{validateTerminalRunConfig(config.copy(steps=listOf(TerminalRunStep("Fetch","git",listOf("fetch")))))}.isFailure)
         validateTerminalRunConfig(config.copy(connected=true,steps=listOf(TerminalRunStep("Fetch","git",listOf("fetch")))))
         assertTrue(runCatching{terminalRunCommand(TerminalRunStep("Secret","git",listOf("--token", "abc")))}.isFailure)

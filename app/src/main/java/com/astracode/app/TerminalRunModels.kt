@@ -15,7 +15,7 @@ internal data class TerminalRunStep(
     val label:String,val executable:String,val arguments:List<String>,val directory:String="",val timeoutSeconds:Int=120
 )
 internal data class TerminalRunConfig(
-    val id:String,val name:String,val connected:Boolean,val steps:List<TerminalRunStep>
+    val id:String,val name:String,val connected:Boolean,val steps:List<TerminalRunStep>,val origin:TerminalTaskOrigin?=null
 )
 internal enum class TerminalRunPhase { PENDING,RUNNING,SUCCEEDED,FAILED,TIMED_OUT,CANCELLED,SKIPPED,INTERRUPTED }
 internal data class TerminalRunStepReceipt(
@@ -38,7 +38,7 @@ internal data class TerminalRunProgress(
 /** The hosting workspace owns the cross-screen busy/dirty gate. No task can run without
  * explicit acquisition of that gate; there is no implicit background launch or auto replay. */
 internal data class TerminalProjectTaskGate(
-    val tryBegin:()->Boolean,val finish:()->Unit,val openSource:((String,Int)->Unit)?=null
+    val tryBegin:()->Boolean,val finish:suspend ()->Unit,val openSource:((String,Int)->Unit)?=null
 )
 
 private fun terminalRunId(id:String)=id.also{
@@ -56,6 +56,8 @@ private fun terminalRunFolderName(relative:String){
 }
 private val terminalNetworkTools=setOf("curl","wget","ssh","scp","sftp","rsync","telnet","nc","ncat","npx","gh")
 private val terminalPackageTools=setOf("npm","pnpm","yarn","pip","pip3","pkg","apt","apt-get","cargo","gem","go")
+private val wrapperInvocation=Regex("""(?:^|[\s/'"&;|()])gradlew(?:$|[\s'"&;|()])""")
+private val shellPrograms=setOf("sh","bash","dash","zsh","fish","ksh")
 private val connectedActions=setOf("add","install","ci","update","upgrade","publish","download","fetch","pull","push","clone","ls-remote","submodule")
 /** Conservative classification of direct network-intent commands. Local project scripts
  * can still access network if written to do so: this is not an OS sandbox. */
@@ -67,8 +69,11 @@ internal fun terminalStepNeedsNetwork(step:TerminalRunStep):Boolean{
     if(tool=="git"&&args.any{it in connectedActions})return true
     val packageTool=tool in terminalPackageTools||(tool.startsWith("python")&&args.contains("pip"))
     if(packageTool&&args.any{it in connectedActions}&&args.none{it=="--offline"||it=="--no-index"})return true
-    val gradle=tool=="gradle"||args.any{it=="gradlew"||it=="./gradlew"}
-    return gradle&&"--offline" !in args
+    // A wrapper can download its distribution before Gradle receives --offline.
+    // Installed Gradle itself may use a prepared local distribution/cache.
+    if(tool=="gradlew"||tool in shellPrograms&&args.any{wrapperInvocation.containsMatchIn(it)})return true
+    if(tool=="go"&&"get" in args)return true
+    return tool=="gradle"&&"--offline" !in args
 }
 internal fun terminalRunCommand(step:TerminalRunStep):String{
     require(step.executable.matches(Regex("[A-Za-z][A-Za-z0-9_.+-]{0,63}"))&&
@@ -80,8 +85,9 @@ internal fun terminalRunCommand(step:TerminalRunStep):String{
     require(command.length<=6000){"The command exceeds the reviewed argv limit"}
     return command
 }
-internal fun validateTerminalRunConfig(config:TerminalRunConfig){
+internal fun validateTerminalRunConfig(config:TerminalRunConfig,enforceConnection:Boolean=true){
     terminalRunId(config.id);terminalRunName(config.name)
+    config.origin?.let(::validateTerminalTaskOrigin)
     require(config.steps.size in 1..6){"Choose one to six sequential steps"}
     require(config.steps.sumOf{it.timeoutSeconds.toLong()}<=1800){"Combined task timeout must not exceed 30 minutes"}
     var total=0
@@ -89,12 +95,13 @@ internal fun validateTerminalRunConfig(config:TerminalRunConfig){
         terminalRunName(step.label);terminalRunFolderName(step.directory)
         require(step.timeoutSeconds in 5..900){"Each step timeout must be 5–900 seconds"}
         total+=terminalRunCommand(step).length
-        require(config.connected||!terminalStepNeedsNetwork(step)){"Recognized connected command. Enable the connected profile explicitly, or choose an offline-compatible command."}
+        require(!enforceConnection||config.connected||!terminalStepNeedsNetwork(step)){"Recognized connected command. Enable the connected profile explicitly, or choose an offline-compatible command."}
     }
     require(total<=16000){"Combined command arguments exceed the profile limit"}
 }
 internal fun terminalRunPreflight(config:TerminalRunConfig,root:File,available:(String)->Boolean):List<TerminalRunReadiness>{
     validateTerminalRunConfig(config)
+    verifyTerminalTaskOrigin(config,root)
     return config.steps.mapIndexed{index,step->
         val folder=runCatching{terminalLocalDirectory(root,step.directory)}.isSuccess
         val executable=runCatching{available(step.executable)}.getOrDefault(false)
@@ -107,7 +114,9 @@ internal fun encodeTerminalRunConfigs(configs:List<TerminalRunConfig>):String{
         configs.map{it.name.lowercase()}.distinct().size==configs.size)
     val rows=JSONArray()
     configs.forEach{config->
-        validateTerminalRunConfig(config)
+        // Preserve legacy local profiles made before new connected-command recognition.
+        // They remain readable/editable but cannot pass current save/readiness/run validation.
+        validateTerminalRunConfig(config,enforceConnection=false)
         val steps=JSONArray()
         config.steps.forEach{step->
             val argv=JSONArray()
@@ -115,7 +124,9 @@ internal fun encodeTerminalRunConfigs(configs:List<TerminalRunConfig>):String{
             steps.put(JSONObject().put("label",step.label).put("program",step.executable).put("argv",argv)
                 .put("cwd",step.directory).put("seconds",step.timeoutSeconds))
         }
-        rows.put(JSONObject().put("id",config.id).put("name",config.name).put("connected",config.connected).put("steps",steps))
+        val row=JSONObject().put("id",config.id).put("name",config.name).put("connected",config.connected).put("steps",steps)
+        config.origin?.let{row.put("origin",JSONObject().put("path",it.path).put("sha256",it.sha256))}
+        rows.put(row)
     }
     return JSONObject().put("schema",1).put("configs",rows).toString().also{require(it.length<=350_000)}
 }
@@ -129,7 +140,7 @@ internal fun decodeTerminalRunConfigs(raw:String):List<TerminalRunConfig>{
             val step=steps.getJSONObject(j);val argv=step.getJSONArray("argv");require(argv.length()<=24)
             TerminalRunStep(step.getString("label"),step.getString("program"),(0 until argv.length()).map{argv.getString(it)},
                 step.getString("cwd"),step.getInt("seconds"))
-        })
+        },if(row.has("origin"))row.getJSONObject("origin").let{TerminalTaskOrigin(it.getString("path"),it.getString("sha256"))} else null)
     }
     // Revalidate all values and uniqueness on import, without executing or resolving any tool.
     encodeTerminalRunConfigs(result)
@@ -216,6 +227,7 @@ internal class TerminalRunStore(context:Context,private val root:File){
     fun upsert(config:TerminalRunConfig,expected:TerminalRunConfig?){
         synchronized(lock){
             validateTerminalRunConfig(config)
+            verifyTerminalTaskOrigin(config,root)
             val current=configs()
             require(current.firstOrNull{it.id==config.id}==expected){"Configuration changed. Reopen it before saving."}
             set("configs",encodeTerminalRunConfigs(current.filterNot{it.id==config.id}+config))
@@ -338,6 +350,7 @@ internal class TerminalTaskRunner(private val root:File,
                 checkInterrupt()
                 active=i;stepAt=System.nanoTime()
                 // Recheck executable and directory just before running each previously reviewed step.
+                verifyTerminalTaskOrigin(config,root)
                 require(available(step.executable)){"Tool no longer available: "+step.executable}
                 val cwd=terminalLocalDirectory(root,step.directory)
                 val command=terminalRunCommand(step)

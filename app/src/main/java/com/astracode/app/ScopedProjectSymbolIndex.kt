@@ -14,10 +14,134 @@ private val jsMethod=Regex("""^\s*(?:(?:public|private|protected|static|async|re
 private val pythonDeclaration=Regex("""^\s*(?:async\s+)?(class|def)\s+([A-Za-z_]\w*)""")
 private val excludedMethods=setOf("if","else","for","while","switch","when","catch","return","throw","new","super","this","try","with","synchronized")
 internal fun scopedLanguage(path:String)=path.substringAfterLast('.',"").lowercase()
+/** Masks comments and literal regions without moving UTF-16 columns. Script
+ * interpolation and escaped/quoted identifiers are deliberately omitted:
+ * this remains candidate scanning, not a full language lexer. */
 internal fun scopedMasked(path:String,body:String):String{
     val lang=scopedLanguage(path)
-    val masked=maskJvmSource(body,lang=="kt")
-    return if(lang=="py")masked.lineSequence().joinToString("\n"){line->val hash=line.indexOf('#');if(hash<0)line else line.substring(0,hash)+" ".repeat(line.length-hash)} else masked
+    if(lang in setOf("kt","java")){
+        val chars=maskJvmSource(body,lang=="kt").toCharArray()
+        body.forEachIndexed{index,ch->if(ch=='\r')chars[index]=ch}
+        if(lang!="kt")return String(chars)
+        var at=0
+        while(at<chars.size){
+            if(chars[at].code!=96){at++;continue}
+            var next=at+1
+            while(next<chars.size&&chars[next].code!=96&&chars[next]!='\r'&&chars[next]!='\n')next++
+            if(next<chars.size&&chars[next].code==96)next++
+            for(i in at until next)chars[i]=' '
+            at=next
+        }
+        return String(chars)
+    }
+    if(lang !in setOf("py","js","mjs","cjs","ts","tsx","jsx"))return body
+    val python=lang=="py"
+    val output=body.toCharArray()
+    fun mask(from:Int,to:Int){for(i in from until to)if(output[i]!='\n'&&output[i]!='\r')output[i]=' '}
+    fun lineEnd(start:Int):Int{
+        var at=start
+        while(at<body.length&&body[at]!='\n'&&body[at]!='\r')at++
+        return at
+    }
+    fun blockEnd(start:Int)=body.indexOf("*/",start+2).let{if(it<0)body.length else it+2}
+    fun quoted(start:Int):Int{
+        val quote=body[start]
+        val triple=python&&start+2<body.length&&body[start+1]==quote&&body[start+2]==quote
+        var at=start+if(triple)3 else 1
+        while(at<body.length){
+            if(body[at]=='\\'){at=(at+2).coerceAtMost(body.length);continue}
+            if(body[at]==quote){
+                if(!triple)return at+1
+                if(at+2<body.length&&body[at+1]==quote&&body[at+2]==quote)return at+3
+            }
+            if(!triple&&body[at] in "\r\n")return at
+            at++
+        }
+        return body.length
+    }
+    fun regexEnd(start:Int):Int?{
+        var at=start+1;var bracket=false
+        while(at<body.length&&body[at] !in "\r\n"){
+            when(body[at]){
+                '\\'->{at+=2;continue}
+                '['->bracket=true
+                ']'->bracket=false
+                '/'->if(!bracket){
+                    at++
+                    while(at<body.length&&body[at] in 'a'..'z')at++
+                    return at
+                }
+            }
+            at++
+        }
+        return null
+    }
+    fun likelyRegex(start:Int):Boolean{
+        var previous=start-1
+        while(previous>=0&&output[previous].isWhitespace())previous--
+        if(previous<0||output[previous] in "=([{,:;!?&|")return true
+        if(output[previous].isLetter()){
+            var first=previous
+            while(first>0&&(output[first-1].isLetterOrDigit()||output[first-1]=='_'))first--
+            return String(output,first,previous-first+1) in setOf("return","throw","case","yield","await","else","do","void","typeof","delete")
+        }
+        return false
+    }
+    // Mask entire template literals, including balanced interpolations and
+    // nested templates. Ambiguous/unclosed input is conservatively hidden.
+    lateinit var templateEnd:(Int,Int)->Int
+    fun interpolation(start:Int,depth:Int):Int{
+        if(depth>32)return body.length
+        var at=start;var braces=1
+        while(at<body.length){
+            val ch=body[at]
+            when{
+                ch.code==96->at=templateEnd(at,depth+1)
+                ch=='"'||ch=='\''->at=quoted(at)
+                body.startsWith("//",at)->at=lineEnd(at)
+                body.startsWith("/*",at)->at=blockEnd(at)
+                ch=='/'->at=regexEnd(at)?:at+1
+                ch=='{'->{braces++;if(braces>128)return body.length;at++}
+                ch=='}'->{braces--;at++;if(braces==0)return at}
+                else->at++
+            }
+        }
+        return body.length
+    }
+    templateEnd={start,depth->
+        if(depth>32)body.length else {
+            var at=start+1;var finished=false
+            while(at<body.length&&!finished){
+                when{
+                    body[at]=='\\'->at=(at+2).coerceAtMost(body.length)
+                    body[at].code==96->{at++;finished=true}
+                    body[at]=='$'&&body.getOrNull(at+1)=='{'->at=interpolation(at+2,depth+1)
+                    else->at++
+                }
+            }
+            at
+        }
+    }
+    fun pythonPrefix(start:Int):Int{
+        var first=start
+        while(first>0&&start-first<2&&body[first-1].lowercaseChar() in "rbfut")first--
+        if(first==start||first>0&&(body[first-1].isLetterOrDigit()||body[first-1]=='_'))return start
+        return if(body.substring(first,start).lowercase() in setOf("r","b","f","u","t","br","rb","fr","rf","tr","rt"))first else start
+    }
+    var at=0
+    while(at<body.length){
+        val ch=body[at]
+        when{
+            python&&ch=='#'->{val end=lineEnd(at);mask(at,end);at=end}
+            !python&&body.startsWith("//",at)->{val end=lineEnd(at);mask(at,end);at=end}
+            !python&&body.startsWith("/*",at)->{val end=blockEnd(at);mask(at,end);at=end}
+            ch=='"'||ch=='\''->{val end=quoted(at);mask(if(python)pythonPrefix(at) else at,end);at=end}
+            !python&&ch.code==96->{val end=templateEnd(at,0);mask(at,end);at=end}
+            !python&&ch=='/'&&likelyRegex(at)->{val end=regexEnd(at);if(end==null)at++ else {mask(at,end);at=end}}
+            else->at++
+        }
+    }
+    return String(output)
 }
 internal class ScopedProjectSymbolIndex(files:Map<String,String>){
     private val source=files.toSortedMap().filterKeys{scopedLanguage(it) in setOf("kt","java","js","mjs","cjs","ts","tsx","jsx","py")}.entries.take(1000)
@@ -97,8 +221,8 @@ internal class ScopedProjectSymbolIndex(files:Map<String,String>){
         var truncated=false
         for((path,body) in source){
             body.lineSequence().forEachIndexed{index,line->
-                if(index+1==symbol.line && path==symbol.path)return@forEachIndexed
                 pattern.findAll(line).forEach{hit->
+                    if(index+1==symbol.line && path==symbol.path && hit.range.first+1==symbol.column)return@forEach
                     if(hits.size>=limit){truncated=true;return@forEach}
                     val prefix=line.substring(0,hit.range.first).trimEnd()
                     val confidence=when{

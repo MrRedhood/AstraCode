@@ -17,6 +17,7 @@ internal fun Bench.localStructurePanel(jump:(String,Int)->Unit) {
     androidx.compose.material3.OutlinedTextField(get("astPath"),{set("astPath",it.take(300))},
         label={Text("Saved source path")}, enabled=idle,modifier=androidx.compose.ui.Modifier.fillMaxWidth().testTag("local-ast-path"))
     task("Analyze selected source") {
+        authorize(ChatTool.READ,"Analyze the selected saved source")
         val path=get("astPath").trim()
         val source=withContext(Dispatchers.IO){requireNotNull(projectText(storage,path)){"No eligible saved source"}}
         val parsed=withContext(Dispatchers.Default){LocalStructure.parse(path,source)}
@@ -54,10 +55,14 @@ internal fun Bench.localStructurePanel(jump:(String,Int)->Unit) {
         }
         if(hits.size>60)Note("First 60 displayed; narrow the filter.")
     }
-    input("astOldName","Direct immutable local identifier",64)
-    input("astNewName","New identifier / extracted constant name",64)
+    val activePath=get("astPath").trim()
+    checkedLocalRenamePanel(current,activePath,{tree=it},jump)
+    val legacyRename=!activePath.endsWith(".kt")
+    if(legacyRename)input("astOldName","Direct immutable local identifier",64)
+    input("astNewName",if(legacyRename)"New identifier / extracted constant name" else "Extracted constant name",64)
     input("astExtractLine","Return line for literal extraction",8)
-    task("Preview scoped local rename"){
+    if(legacyRename)task("Preview scoped local rename"){
+        authorize(ChatTool.READ,"Preview local source identifier edit")
         check(preview.isEmpty()){"Review or discard the existing source preview first"}
         check(!dirty()){"Save all drafts first"}
         val path=get("astPath").trim()
@@ -67,6 +72,7 @@ internal fun Bench.localStructurePanel(jump:(String,Int)->Unit) {
         "Open Source tools to review the exact scoped rename and apply through the existing checked transaction. No edit has been made."
     }
     task("Preview literal extraction"){
+        authorize(ChatTool.READ,"Inspect the selected saved source for literal extraction")
         check(preview.isEmpty()){"Review or discard the existing source preview first"}
         check(!dirty()){"Save all drafts first"}
         val path=get("astPath").trim()
@@ -78,6 +84,7 @@ internal fun Bench.localStructurePanel(jump:(String,Int)->Unit) {
     }
     input("astImportType","Unresolved public project type",64)
     task("Preview unique local type import"){
+        authorize(ChatTool.READ,"Inspect eligible saved source declarations for unique type import")
         check(preview.isEmpty()){"Review or discard the existing source preview first"}
         check(!dirty()){"Save all drafts first"}
         val path=get("astPath").trim();val name=get("astImportType").trim()
@@ -87,6 +94,7 @@ internal fun Bench.localStructurePanel(jump:(String,Int)->Unit) {
         "Unique eligible project declaration: ${proposed.target}. Open Source tools to review, then compile to verify. No automatic source edit."
     }
     task("Preview organize explicit imports"){
+        authorize(ChatTool.READ,"Inspect the selected saved explicit imports")
         check(preview.isEmpty()){"Review or discard the existing source preview first"}
         check(!dirty()){"Save all drafts first"}
         val path=get("astPath").trim()
