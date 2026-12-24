@@ -142,6 +142,11 @@ import com.astracode.connectors.AiConversationMessage
 import com.astracode.connectors.AiConversationRole
 import com.astracode.connectors.AiConversationStore
 import com.astracode.connectors.AiConversationThread
+import com.astracode.connectors.AiConversationFilter
+import com.astracode.connectors.AiOrganizedThread
+import com.astracode.connectors.AiReviewEntry
+import com.astracode.connectors.AiReviewInbox
+import com.astracode.connectors.AiRecoveredDraftSlot
 import com.astracode.connectors.AiRequestCancelledException
 import com.astracode.connectors.AiModelCapabilities
 import com.astracode.connectors.AiProvider
@@ -231,6 +236,29 @@ internal class ChatDrafts(thread: String? = null, initial: String = "") {
         parked.remove(thread)
         attachments.remove(thread)
         if (thread == current) text.value = ""
+    }
+
+    /** Private live draft metadata; no prompt or attachment data is written by listing slots. */
+    fun slotSnapshot(thread:String?):Pair<String,List<ChatFile>> =
+        (if(thread==current)text.value else parked[thread].orEmpty()) to attachments[thread].orEmpty().toList()
+
+    fun liveSlots():List<ChatLiveDraftSlot> = (parked.keys.toList()+attachments.keys.toList()+listOf(current)).distinct().mapNotNull{thread->
+        val (value,files)=slotSnapshot(thread)
+        if(value.isBlank()&&files.isEmpty())null else ChatLiveDraftSlot(thread,value.length,files.size)
+    }
+
+    fun discardSlot(thread:String?){
+        touched.add(thread)
+        parked.remove(thread)
+        attachments.remove(thread)
+        if(thread==current)text.value=""
+    }
+
+    /** An explicit saved-draft resume is allowed to restore a blank slot but never overwrite a live edit. */
+    fun resumeRetained(thread:String?,recovered:String){
+        if(current==thread&&text.value.isBlank()&&recovered.isNotBlank()){
+            text.value=recovered;touched.add(thread)
+        }
     }
 }
 
@@ -385,9 +413,10 @@ internal fun AiChatScreen(
     var taskRevision by remember(activeWorkspaceId) { mutableStateOf(0) }
     val memory = remember(activeWorkspaceId, currentThread?.id) { currentThread?.let { ThreadMemory(it.id) } }
     var messages by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationMessage>()) }
-    var history by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiConversationThread>()) }
+    var history by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiOrganizedThread>()) }
     var historySearch by remember(activeWorkspaceId) { mutableStateOf("") }
-    var historyLoading by remember { mutableStateOf(false) }
+    var historyLoading by remember(activeWorkspaceId) { mutableStateOf(false) }
+    val inboxes=remember(activeWorkspaceId){ChatInboxUiState()}
     val drafts = draftStore ?: remember(activeWorkspaceId) {
         ChatDrafts(preferences.getString("active_ai_thread_" + activeWorkspaceId, null), initialPrompt)
     }
@@ -467,6 +496,7 @@ internal fun AiChatScreen(
 
     suspend fun openThread(thread: AiConversationThread) {
         if (isSending) return
+        if(thread.id!=currentThread?.id)explicitlyPickedSkillIds=emptySet()
         voiceConversation = false
         queuedVoice = null
         offlineVoice.stop()
@@ -507,16 +537,39 @@ internal fun AiChatScreen(
     }
 
     fun refreshHistory(query: String = historySearch) {
+        val filter=inboxes.historyFilter
+        val generation=++inboxes.historyGeneration
         historyLoading = true
+        history=emptyList()
         scope.launch {
             val result = runCatching {
-                withContext(Dispatchers.IO) { conversationStore.listThreads(activeWorkspaceId, query) }
+                withContext(Dispatchers.IO) { conversationStore.listOrganizedThreads(activeWorkspaceId, query, filter) }
             }
-            if (query == historySearch) {
+            if (generation==inboxes.historyGeneration&&query == historySearch&&filter==inboxes.historyFilter) {
                 result.onSuccess { history = it }
-                    .onFailure { chatError = it.message ?: "Conversation history could not be loaded." }
+                    .onFailure { inboxes.historyNotice="Conversation history could not be loaded." }
                 historyLoading = false
             }
+        }
+    }
+
+    fun organizeThread(item:AiOrganizedThread,pin:Boolean?=null,archive:Boolean?=null){
+        if(inboxes.historyMutating||isSending||opening)return
+        inboxes.historyMutating=true
+        inboxes.historyNotice=""
+        scope.launch{
+            try{
+                check(withContext(Dispatchers.IO){conversationStore.setConversationOrganization(activeWorkspaceId,item.thread.id,pin,archive)})
+                inboxes.historyNotice=when{
+                    archive==true->"Archived. Conversation, open chat and drafts were kept."
+                    archive==false->"Conversation restored to active history."
+                    pin==true->"Conversation pinned in this project."
+                    else->"Conversation unpinned."
+                }
+                refreshHistory()
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){inboxes.historyNotice="Conversation organization could not be updated."}
+            finally{inboxes.historyMutating=false}
         }
     }
 
@@ -545,6 +598,7 @@ internal fun AiChatScreen(
 
     fun createNewConversation() {
         if (isSending) return
+        explicitlyPickedSkillIds=emptySet()
         voiceConversation = false
         queuedVoice = null
         offlineVoice.stop()
@@ -572,6 +626,126 @@ internal fun AiChatScreen(
         agentProgress = emptyList()
         preferences.edit().remove("active_ai_thread_" + activeWorkspaceId).apply()
         scope.launch { drawerState.close() }
+    }
+
+
+    suspend fun readDraftInbox():ChatDraftInboxState{
+        val live=drafts.liveSlots().associateBy{it.threadId}
+        var unavailable=false
+        val saved=try{disk.retainedSlots().associateBy{it.threadId}}
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){unavailable=true;emptyMap<String?,AiRecoveredDraftSlot>()}
+        val ids=(live.keys+saved.keys).distinct()
+        val titles=withContext(Dispatchers.IO){
+            ids.filterNotNull().mapNotNull{id->conversationStore.getThread(id)?.takeIf{it.workspaceId==activeWorkspaceId}?.let{id to it.title}}.toMap()
+        }
+        return ChatDraftInboxState(ids.mapNotNull{slot->
+            val title=if(slot==null)"New unsent conversation"else titles[slot]?:return@mapNotNull null
+            ChatDraftInboxEntry(slot,title,live[slot]?.chars?:0,live[slot]?.attachments?:0,saved[slot]?.savedAtEpochMillis,drafts.current==slot)
+        }.sortedWith(compareByDescending<ChatDraftInboxEntry>{it.active}.thenByDescending{it.retainedAt?:0L}.thenBy{it.title}),unavailable)
+    }
+
+    LaunchedEffect(activeWorkspaceId,inboxes.showDraftInbox,inboxes.draftInboxRevision,disk.enabled){
+        if(!inboxes.showDraftInbox)return@LaunchedEffect
+        inboxes.draftInboxLoading=true
+        try{inboxes.draftInboxState=readDraftInbox()}
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:Exception){inboxes.draftInboxState=null;inboxes.draftInboxNotice="Could not read this project's draft list."}
+        finally{inboxes.draftInboxLoading=false}
+    }
+
+    fun resumeInboxDraft(entry:ChatDraftInboxEntry){
+        if(inboxes.draftInboxLoading||inboxes.draftInboxMutating||isSending||opening)return
+        inboxes.draftInboxMutating=true;inboxes.draftInboxNotice=""
+        scope.launch{
+            try{
+                val slot=entry.threadId
+                val live=drafts.slotSnapshot(slot)
+                val recovered=if(live.first.isBlank()&&entry.retainedAt!=null)disk.load(slot)else null
+                if(live.first.isBlank()&&live.second.isEmpty()&&recovered.isNullOrBlank()){
+                    inboxes.draftInboxNotice="This draft is no longer available or its encrypted copy could not be opened."
+                    inboxes.draftInboxRevision++;return@launch
+                }
+                if(slot==null){
+                    if(currentThread!=null)createNewConversation() else drawerState.close()
+                }else{
+                    val thread=withContext(Dispatchers.IO){conversationStore.getThread(slot)?.takeIf{it.workspaceId==activeWorkspaceId}}
+                        ?:error("The original conversation is no longer available.")
+                    if(currentThread?.id!=slot)openThread(thread)else drawerState.close()
+                }
+                check(drafts.current==slot&&currentThread?.id==slot){"The original draft slot could not be opened."}
+                recovered?.let{drafts.resumeRetained(slot,it)}
+                inboxes.showDraftInbox=false
+                chatError="Draft reopened. Nothing was sent."
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){inboxes.draftInboxNotice="Could not reopen that draft. Existing drafts were kept."}
+            finally{inboxes.draftInboxMutating=false}
+        }
+    }
+
+    fun discardInboxDraft(entry:ChatDraftInboxEntry){
+        if(inboxes.draftInboxLoading||inboxes.draftInboxMutating||isSending||opening)return
+        inboxes.draftInboxMutating=true;inboxes.draftInboxNotice=""
+        val expected=drafts.slotSnapshot(entry.threadId)
+        scope.launch{
+            try{
+                check(disk.discard(entry.threadId)){"Saved draft was not cleared."}
+                val current=drafts.slotSnapshot(entry.threadId)
+                if(current==expected){
+                    drafts.discardSlot(entry.threadId)
+                    inboxes.draftInboxNotice="That unsent draft was discarded. Conversation and source files were kept."
+                }else{
+                    // A newly edited draft must win over an old asynchronous discard.
+                    disk.save(entry.threadId,current.first)
+                    inboxes.draftInboxNotice="The draft changed during removal. Its current text and selections were kept."
+                }
+                inboxes.draftInboxRevision++
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){inboxes.draftInboxNotice="Could not discard this draft. Its live contents were kept."}
+            finally{inboxes.draftInboxMutating=false}
+        }
+    }
+
+    LaunchedEffect(activeWorkspaceId,inboxes.showReviewInbox,inboxes.reviewInboxRevision){
+        if(!inboxes.showReviewInbox)return@LaunchedEffect
+        inboxes.reviewInboxLoading=true
+        try{inboxes.reviewInboxState=withContext(Dispatchers.IO){conversationStore.listReviewInbox(activeWorkspaceId)}}
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:Exception){inboxes.reviewInboxState=null;inboxes.reviewInboxNotice="Could not read this project's recorded action receipts."}
+        finally{inboxes.reviewInboxLoading=false}
+    }
+
+    fun openInboxReview(entry:AiReviewEntry){
+        if(inboxes.reviewInboxLoading||inboxes.reviewInboxMutating||isSending||opening)return
+        inboxes.reviewInboxMutating=true;inboxes.reviewInboxNotice=""
+        scope.launch{
+            try{
+                val thread=withContext(Dispatchers.IO){conversationStore.getThread(entry.threadId)?.takeIf{it.workspaceId==activeWorkspaceId}}
+                    ?:error("Conversation no longer available.")
+                inboxes.pendingReviewJump=entry.threadId to entry.messageId
+                if(currentThread?.id!=thread.id)openThread(thread)else drawerState.close()
+                if(currentThread?.id==thread.id)inboxes.showReviewInbox=false
+                else{inboxes.pendingReviewJump=null;inboxes.reviewInboxNotice="The original conversation could not be opened."}
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){inboxes.pendingReviewJump=null;inboxes.reviewInboxNotice="Could not open that recorded reply."}
+            finally{inboxes.reviewInboxMutating=false}
+        }
+    }
+
+    fun acknowledgeInboxReview(entry:AiReviewEntry,acknowledged:Boolean){
+        val fingerprint=entry.fingerprint?:return
+        if(inboxes.reviewInboxLoading||inboxes.reviewInboxMutating)return
+        inboxes.reviewInboxMutating=true;inboxes.reviewInboxNotice=""
+        scope.launch{
+            try{
+                val saved=withContext(Dispatchers.IO){conversationStore.setReviewAcknowledged(activeWorkspaceId,entry.messageId,fingerprint,acknowledged)}
+                inboxes.reviewInboxNotice=if(!saved)"The recorded evidence changed. Inspect the new receipt before acknowledging."
+                    else if(acknowledged)"Acknowledgment saved. No repair was performed." else "Marked for review again."
+                inboxes.reviewInboxRevision++
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){inboxes.reviewInboxNotice="Could not save the review acknowledgment."}
+            finally{inboxes.reviewInboxMutating=false}
+        }
     }
 
 
@@ -616,7 +790,7 @@ internal fun AiChatScreen(
         }
     }
 
-    LaunchedEffect(historySearch, activeWorkspaceId, drawerState.currentValue) {
+    LaunchedEffect(historySearch,inboxes.historyFilter, activeWorkspaceId, drawerState.currentValue) {
         if (drawerState.isOpen) {
             delay(180)
             refreshHistory(historySearch)
@@ -638,8 +812,17 @@ internal fun AiChatScreen(
     val renderedCount=renderedMessages.size+(if(renderedWelcome)1 else 0)+(if(renderedStream)1 else 0)+
         (if(renderedTimeline)2 else 0)+(if(renderedMetrics)1 else 0)+1
     LaunchedEffect(renderedMessages.size, streamedText.length / 128, typing.shown / 128, typing.finalParsed,
-        renderedStream, renderedTimeline, renderedMetrics, followReplies) {
-        if(followReplies&&renderedCount>1&&!renderedWelcome)listState.requestScrollToItem(renderedCount-1)
+        renderedStream, renderedTimeline, renderedMetrics, followReplies,inboxes.pendingReviewJump) {
+        if(followReplies&&inboxes.pendingReviewJump==null&&renderedCount>1&&!renderedWelcome)listState.requestScrollToItem(renderedCount-1)
+    }
+    LaunchedEffect(inboxes.pendingReviewJump,currentThread?.id,renderedMessages.size,opening){
+        val target=inboxes.pendingReviewJump?:return@LaunchedEffect
+        if(currentThread?.id==target.first&&!opening){
+            val index=renderedMessages.indexOfFirst{it.id==target.second}
+            followReplies=false
+            if(index>=0)listState.requestScrollToItem(index)else chatError="The recorded reply is no longer retained."
+            inboxes.pendingReviewJump=null
+        }
     }
 
     // Handle local commands before preparing provider context. Separate suspend state machine.
@@ -1034,6 +1217,20 @@ internal fun AiChatScreen(
                 comparisonRole: String? = null,requiredTask:String=requiredQuestion): String {
                 val label = destination.label + " · " + destination.modelLabel
                 val tools = toolsForTurn(enabledTools,readOnly,comparison = comparisonRole != null)
+                val startingPermissions=permissions
+                val startingDirectory=latestAccess?.directory
+                val startingOffline=com.astracode.connectors.AstraOfflineNetwork.enabled
+                fun resultScopeCurrent(tool:ChatTool):Boolean=
+                    latestComparisonWorkspace==workspaceId&&currentThread?.id==thread.id&&
+                    latestAccess?.directory==startingDirectory&&startingDirectory!=null&&
+                    permissions==startingPermissions&&ChatPermissions.read(preferences,workspaceId)==startingPermissions&&
+                    planning==readOnly&&preferences.getBoolean(planKey,false)==readOnly&&
+                    com.astracode.connectors.AstraOfflineNetwork.enabled==startingOffline&&tool in tools&&
+                    toolsForTurn(enabledTools,readOnly,comparison=comparisonRole!=null)==tools&&
+                    toolsForTurn(availableTools(preferences,workspaceId,options),readOnly,comparison=comparisonRole!=null)==tools&&
+                    (!com.astracode.connectors.AstraOfflineNetwork.enabled||tool !in setOf(ChatTool.SEARCH,ChatTool.WEB,ChatTool.INSTALL,ChatTool.DELEGATE,ChatTool.IMPORT_SKILLS))&&
+                    customEndpointStillMatches(destination,endpoint)&&customCredentialStillMatches(destination,endpoint)&&
+                    (comparisonRole!=null||!chatRouteEndpointReviewRequired(preferences,thread.id,destination))
                 val host = latestAccess?.let { original ->
                     fun current(): ChatAccess {
                         val active = requireNotNull(latestAccess)
@@ -1055,16 +1252,23 @@ internal fun AiChatScreen(
                 val ask:suspend(String)->String = { prompt ->
                     check(customEndpointStillMatches(destination,endpoint)&&customCredentialStillMatches(destination,endpoint)&&(comparisonRole!=null||
                         !chatRouteEndpointReviewRequired(preferences,thread.id,destination))){"Custom provider destination or credential binding changed; review before retrying."}
+                    val followUp=!firstCall
+                    fun requireCurrentResultScope(){
+                        if(followUp&&host!=null&&ChatTool.RECALL in tools)
+                            check(resultScopeCurrent(ChatTool.RECALL)){"Workspace or tool scope changed. Review permissions before resuming retained results."}
+                    }
+                    requireCurrentResultScope()
                     if(destination.cli==null||destination.model.isNotBlank())check(withContext(Dispatchers.IO){
                         assistant.providerModelIdIsSafe(destination.provider,destination.model,if(destination.cli==null)endpoint else "")
                     }){"Selected model ID is not safe to send. Review the route."}
-                    if (!firstCall) includedFollowUp = true
+                    if (followUp) includedFollowUp = true
                     val history = if (firstCall) historyContext else continuation
                     firstCall = false
                     val inputEstimate = withContext(Dispatchers.Default) {
                         (history.toByteArray().size + prompt.toByteArray().size + 3L) / 4L
                     }
                     estimatedIn += inputEstimate
+                    requireCurrentResultScope()
                     val cli = destination.cli
                     if (cli != null) {
                         activityStatus = "Waiting for " + cli.title
@@ -1107,6 +1311,7 @@ internal fun AiChatScreen(
                         var returned=false
                         try {
                             withContext(Dispatchers.IO) {
+                                requireCurrentResultScope()
                                 val callback: (AiStreamEvent) -> Unit = { event ->
                                     if(event is AiStreamEvent.Usage) reported=event.usage
                                     ensureActive()
@@ -1148,7 +1353,7 @@ internal fun AiChatScreen(
                     typing.reset()
                     streamedText = ""
                     activityStatus = status
-                }, requiredCurrentRequest=requiredTask,ask=ask)
+                }, requiredCurrentRequest=requiredTask,resultScopeCurrent=::resultScopeCurrent,ask=ask)
             }
             val teamReplies = mutableMapOf<ChatAgent,String>()
             val comparison = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
@@ -1319,7 +1524,13 @@ internal fun AiChatScreen(
                     currentThreadId = currentThread?.id,
                     search = historySearch,
                     loading = historyLoading,
-                    onSearch = { historySearch = it },
+                    filter=inboxes.historyFilter,mutating=inboxes.historyMutating,notice=inboxes.historyNotice,
+                    onFilter={choice->if(inboxes.historyFilter!=choice){inboxes.historyFilter=choice;inboxes.historyNotice="";history=emptyList();historyLoading=true}},
+                    onPin={item->organizeThread(item,pin=!item.pinned)},
+                    onArchive={item->organizeThread(item,archive=!item.archived)},
+                    onDraftInbox={inboxes.showDraftInbox=true;inboxes.draftInboxNotice="";inboxes.draftInboxRevision++},
+                    onReviewInbox={inboxes.showReviewInbox=true;inboxes.reviewInboxNotice="";inboxes.reviewInboxRevision++},
+                    onSearch = { value -> val next=value.take(200);if(historySearch!=next){historySearch=next;inboxes.historyNotice="";history=emptyList();historyLoading=true} },
                     onNew = { createNewConversation() },
                     onClose = { scope.launch { drawerState.close() } },
                     onOpen = { thread -> scope.launch { openThread(thread) } },
@@ -1635,6 +1846,10 @@ internal fun AiChatScreen(
         } }
     }
 
+    if(inboxes.showDraftInbox)ChatDraftInboxDialog(inboxes.draftInboxState,inboxes.draftInboxLoading||inboxes.draftInboxMutating,inboxes.draftInboxNotice,
+        close={inboxes.showDraftInbox=false},refresh={inboxes.draftInboxRevision++},resume=::resumeInboxDraft,discard=::discardInboxDraft)
+    if(inboxes.showReviewInbox)ChatReviewInboxDialog(inboxes.reviewInboxState,inboxes.reviewInboxLoading||inboxes.reviewInboxMutating,inboxes.reviewInboxNotice,
+        close={inboxes.showReviewInbox=false},refresh={inboxes.reviewInboxRevision++},open=::openInboxReview,acknowledge=::acknowledgeInboxReview)
     if (showDesigner) AstraUiDesigner(designs) { showDesigner = false }
     gate.pending?.let { androidx.compose.runtime.key(it) { ReviewTool(it) } }
     LaunchedEffect(activeWorkspaceId, currentThread?.id, messages.lastOrNull()?.id) {
@@ -2062,10 +2277,18 @@ internal fun AiChatScreen(
 
 @Composable
 private fun HistoryDrawer(
-    threads: List<AiConversationThread>,
+    threads: List<AiOrganizedThread>,
     currentThreadId: String?,
     search: String,
     loading: Boolean,
+    filter:AiConversationFilter,
+    mutating:Boolean,
+    notice:String,
+    onFilter:(AiConversationFilter)->Unit,
+    onPin:(AiOrganizedThread)->Unit,
+    onArchive:(AiOrganizedThread)->Unit,
+    onDraftInbox:()->Unit,
+    onReviewInbox:()->Unit,
     onSearch: (String) -> Unit,
     onNew: () -> Unit,
     onClose: () -> Unit,
@@ -2077,89 +2300,126 @@ private fun HistoryDrawer(
     recoveryError: Boolean,
     onDraftRecovery: (Boolean) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
+    val colors=MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxSize().background(colors.surface).statusBarsPadding().navigationBarsPadding()) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 14.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min=60.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Surface(shape = CircleShape, color = colors.surfaceContainerHigh) {
                 Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.ChatBubbleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.ChatBubbleOutline, contentDescription = null, tint = colors.onSurface, modifier = Modifier.size(18.dp))
                 }
             }
-            Spacer(Modifier.width(9.dp))
-            Text("Conversations", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Text("Conversations", color = colors.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Button(
                 onClick = onNew,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface, contentColor = MaterialTheme.colorScheme.background),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.onSurface, contentColor = colors.background),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 6.dp),
+                modifier=Modifier.heightIn(min=48.dp)
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("New", fontSize = 12.sp)
             }
-            IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.Filled.Close, contentDescription = "Close history", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.Close, contentDescription = "Close history", tint = colors.onSurfaceVariant)
             }
         }
-        Divider(color = MaterialTheme.colorScheme.outlineVariant)
+        Divider(color = colors.outlineVariant)
         OutlinedTextField(
             value = search,
             onValueChange = onSearch,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("chat-history-search"),
             singleLine = true,
-            placeholder = { Text("Search chats & code…", color = MaterialTheme.colorScheme.outline) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            placeholder = { Text("Search chats & code…", color = colors.onSurfaceVariant) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = colors.onSurfaceVariant) },
             colors = darkChatFieldColors(),
         )
-        if (loading) {
-            CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally).size(20.dp), color = MaterialTheme.colorScheme.onSurface, strokeWidth = 2.dp)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp),
+            horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            AiConversationFilter.entries.forEach{choice->
+                val title=when(choice){
+                    AiConversationFilter.ACTIVE->"Active";AiConversationFilter.PINNED->"Pinned"
+                    AiConversationFilter.ARCHIVED->"Archived";AiConversationFilter.ALL->"All"
+                }
+                FilterChip(filter==choice,{onFilter(choice)},{Text(title)},enabled=!mutating,
+                    modifier=Modifier.heightIn(min=48.dp).testTag("chat-history-filter-"+choice.name.lowercase(Locale.ROOT)))
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            OutlinedButton(onDraftInbox,Modifier.weight(1f).heightIn(min=48.dp).testTag("chat-history-drafts"),
+                contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=7.dp,vertical=7.dp),enabled=!mutating){
+                Icon(Icons.Outlined.EditNote,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Drafts")
+            }
+            OutlinedButton(onReviewInbox,Modifier.weight(1f).heightIn(min=48.dp).testTag("chat-history-review"),
+                contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=7.dp,vertical=7.dp),enabled=!mutating){
+                Icon(Icons.Outlined.AssignmentLate,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Review")
+            }
+        }
+        if(notice.isNotBlank())Text(notice,Modifier.padding(horizontal=13.dp,vertical=3.dp),
+            style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+        if (loading||mutating) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=12.dp))
         }
         if (!loading && threads.isEmpty()) {
-            Text("No conversations yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(18.dp))
+            Text(if(filter==AiConversationFilter.ACTIVE&&search.isBlank())"No conversations yet."else"No matching conversations.",
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(18.dp))
         }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            val grouped = threads.groupBy { historyGroup(it.updatedAtEpochMillis) }
-            val order = listOf("Today", "Yesterday", "Previous 7 Days", "Earlier")
+            val grouped = (if(loading)emptyList()else threads).groupBy { item ->
+                if(item.pinned&&!item.archived)"Pinned"else historyGroup(item.thread.updatedAtEpochMillis)
+            }
+            val order = listOf("Pinned","Today", "Yesterday", "Previous 7 Days", "Earlier")
             order.forEach { group ->
                 val values = grouped[group].orEmpty()
                 if (values.isNotEmpty()) {
                     item(key = "group-" + group) {
-                        Text(group.uppercase(Locale.getDefault()), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 4.dp))
+                        Text(group.uppercase(Locale.getDefault()), color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,letterSpacing=1.sp,
+                            modifier=Modifier.padding(start=10.dp,top=8.dp,bottom=4.dp))
                     }
-                    items(values, key = { it.id }) { thread ->
+                    items(values,key={it.thread.id}) { item ->
+                        val thread=item.thread
                         var menuExpanded by remember(thread.id) { mutableStateOf(false) }
                         Row(
-                            modifier = Modifier.fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .background(if (thread.id == currentThreadId) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-                                .combinedClickable(onClick = { onOpen(thread) }, onLongClick = { menuExpanded = true })
-                                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            modifier = Modifier.fillMaxWidth().glass(active=thread.id==currentThreadId,radius=14)
+                                .combinedClickable(enabled=!mutating,onClick = { onOpen(thread) }, onLongClick = { menuExpanded = true })
+                                .heightIn(min=56.dp).testTag("chat-history-thread-"+thread.id)
+                                .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (thread.id == currentThreadId) {
-                                Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface))
-                            } else {
-                                Icon(Icons.Filled.ChatBubbleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(thread.title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(thread.messageCount.toString() + " messages · " + formatTime(thread.updatedAtEpochMillis), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Icon(when{item.archived->Icons.Outlined.Archive;item.pinned->Icons.Outlined.PushPin;else->Icons.Outlined.ChatBubbleOutline},
+                                null,tint=if(thread.id==currentThreadId||item.pinned)colors.secondary else colors.onSurfaceVariant,modifier=Modifier.size(22.dp))
+                            Spacer(Modifier.width(9.dp))
+                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                                Text(thread.title, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                val prefix=buildList{if(thread.id==currentThreadId)add("Open");if(item.pinned)add("Pinned");if(item.archived)add("Archived")}
+                                    .joinToString(" · ").let{if(it.isEmpty())""else"$it · "}
+                                Text(prefix+thread.messageCount.toString()+" messages · "+formatTime(thread.updatedAtEpochMillis),
+                                    color=colors.onSurfaceVariant,style=MaterialTheme.typography.labelSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
                             }
                             Box {
-                                IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Filled.MoreVert, contentDescription = "Conversation options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                IconButton(onClick={menuExpanded=true},modifier=Modifier.size(48.dp).testTag("chat-history-options-"+thread.id),enabled=!mutating){
+                                    Icon(Icons.Filled.MoreVert,contentDescription="Conversation options",tint=colors.onSurfaceVariant,modifier=Modifier.size(20.dp))
                                 }
-                                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                    if (onExport != null) DropdownMenuItem(text = { Text("Export") },
-                                        onClick = { menuExpanded = false; onExport(thread) })
-                                    DropdownMenuItem(text = { Text("Rename") }, onClick = { menuExpanded = false; onRename(thread) })
-                                    DropdownMenuItem(text = { Text("Delete") }, onClick = { menuExpanded = false; onDelete(thread) })
+                                DropdownMenu(expanded=menuExpanded,onDismissRequest={menuExpanded=false}){
+                                    DropdownMenuItem(text={Text(if(item.pinned)"Unpin conversation"else"Pin conversation")},
+                                        leadingIcon={Icon(Icons.Outlined.PushPin,null)},enabled=!mutating,
+                                        modifier=Modifier.testTag("chat-history-pin-"+thread.id),
+                                        onClick={menuExpanded=false;onPin(item)})
+                                    DropdownMenuItem(text={Text(if(item.archived)"Restore conversation"else"Archive conversation")},
+                                        leadingIcon={Icon(Icons.Outlined.Archive,null)},enabled=!mutating,
+                                        modifier=Modifier.testTag("chat-history-archive-"+thread.id),
+                                        onClick={menuExpanded=false;onArchive(item)})
+                                    if(onExport!=null)DropdownMenuItem(text={Text("Export")},onClick={menuExpanded=false;onExport(thread)})
+                                    DropdownMenuItem(text={Text("Rename")},onClick={menuExpanded=false;onRename(thread)})
+                                    DropdownMenuItem(text={Text("Delete")},onClick={menuExpanded=false;onDelete(thread)})
                                 }
                             }
                         }
@@ -2167,7 +2427,7 @@ private fun HistoryDrawer(
                 }
             }
         }
-        Divider(color = MaterialTheme.colorScheme.outlineVariant)
+        Divider(color = colors.outlineVariant)
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -2175,10 +2435,8 @@ private fun HistoryDrawer(
                     if (recoveryError) Note("Couldn’t update saved drafts")
                     else if (draftRecovery) Note("Encrypted for 7 days · Turn off to clear")
                 }
-                androidx.compose.material3.Switch(draftRecovery, onDraftRecovery,
-                    modifier = Modifier.testTag("chat-draft-recovery"))
+                androidx.compose.material3.Switch(draftRecovery,onDraftRecovery,modifier=Modifier.testTag("chat-draft-recovery"))
             }
-
         }
     }
 }

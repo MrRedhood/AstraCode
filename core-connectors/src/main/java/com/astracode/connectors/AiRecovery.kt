@@ -10,6 +10,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** Metadata only: the payload remains encrypted until the exact draft is opened. */
+data class AiRecoveredDraftSlot(val threadId:String?,val savedAtEpochMillis:Long)
+
 /** Private, expiring local recovery. Conversation export never reads this table. */
 class AiRecovery(private val store: AiConversationStore) {
     companion object {
@@ -122,6 +125,27 @@ class AiRecovery(private val store: AiConversationStore) {
     }
 
     fun draft(workspace: String, thread: String?): String? = read(workspace, "draft", thread.orEmpty())
+
+    /** Discover only live, exact-workspace draft slots without decrypting any text. */
+    fun listDraftSlots(workspace:String):List<AiRecoveredDraftSlot>{
+        require(workspace.isNotBlank()&&workspace.length<=256)
+        val cutoff=(System.currentTimeMillis()-LIFETIME_MS).toString()
+        return store.readableDatabase.rawQuery("""
+            SELECT r.thread_id,r.saved_at
+            FROM ai_recovery r LEFT JOIN conversations c ON c.id=r.thread_id
+            WHERE r.workspace_id=? AND r.kind='draft' AND r.saved_at>=?
+                AND ((r.thread_id IS NULL AND r.slot='') OR (r.thread_id=r.slot AND c.workspace_id=?))
+            ORDER BY r.saved_at DESC LIMIT 24
+        """.trimIndent(),arrayOf(workspace,cutoff,workspace)).use{rows->
+            buildList{while(rows.moveToNext())add(AiRecoveredDraftSlot(if(rows.isNull(0))null else rows.getString(0),rows.getLong(1)))}
+        }
+    }
+
+    /** Remove one unsent encrypted draft slot, never a message, agent checkpoint or another workspace. */
+    fun discardDraft(workspace:String,thread:String?){
+        require(workspace.isNotBlank()&&workspace.length<=256)
+        store.writableDatabase.delete("ai_recovery","workspace_id=? AND kind='draft' AND slot=?",arrayOf(workspace,thread.orEmpty()))
+    }
 
     fun clearDrafts(workspace: String) {
         store.writableDatabase.delete("ai_recovery", "workspace_id=? AND kind='draft'", arrayOf(workspace))

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.astracode.connectors.AiConversationStore
 import com.astracode.connectors.AiRecovery
+import com.astracode.connectors.AiRecoveredDraftSlot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ScheduledFuture
@@ -71,4 +72,26 @@ internal class DraftRecovery(context: Context, private val prefs: SharedPreferen
         try { AiConversationStore(app).use { AiRecovery(it).draft(workspace, thread) } }
         catch (_: Exception) { failed = true; null }
     }
+
+    /** Only committed encrypted slots are listed; pending exact clears are hidden immediately. */
+    suspend fun retainedSlots():List<AiRecoveredDraftSlot> = withContext(Dispatchers.IO) {
+        if(!prefs.getBoolean(key,false))return@withContext emptyList()
+        val saved=AiConversationStore(app).use{AiRecovery(it).listDraftSlots(workspace)}
+        synchronized(pending){saved.filterNot{pending[Slot(workspace,it.threadId)]?.value?.isBlank()==true}}
+    }
+
+    /** Serialize the exact removal after earlier saves, then await the real database result. */
+    suspend fun discard(thread:String?):Boolean=withContext(Dispatchers.IO){
+        try{
+            val slot=Slot(workspace,thread)
+            val future=synchronized(pending){
+                pending.remove(slot)?.job?.cancel(false)
+                queue.submit<Unit>{AiConversationStore(app).use{AiRecovery(it).discardDraft(workspace,thread)}}
+            }
+            future.get()
+            true
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:Exception){failed=true;false}
+    }
+
 }

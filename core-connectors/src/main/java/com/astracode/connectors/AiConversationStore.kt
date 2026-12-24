@@ -86,6 +86,16 @@ data class AiSavedContextReceipt(val messageId: Long, val receipt: AiContextRece
 
 data class AiWorkspaceTask(val id: String, val body: String, val completed: Boolean)
 
+/** Organization is local metadata, not part of provider history or forked transcripts. */
+enum class AiConversationFilter { ACTIVE, PINNED, ARCHIVED, ALL }
+data class AiOrganizedThread(val thread:AiConversationThread,val pinned:Boolean,val archived:Boolean)
+data class AiReviewEntry(
+    val threadId:String,val threadTitle:String,val messageId:Long,val createdAtEpochMillis:Long,
+    val failed:Int,val blocked:Int,val interrupted:Boolean,val examples:List<MessageActivity>,
+    val fingerprint:String?,val acknowledged:Boolean,
+)
+data class AiReviewInbox(val entries:List<AiReviewEntry>,val clipped:Boolean)
+
 /**
  * Workspace-scoped local conversation storage.
  *
@@ -152,6 +162,19 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
         createAgentUsage(db)
         createPrunedUserMemory(db)
         createComparisonReviews(db)
+        createChatOrganization(db)
+    }
+
+    private fun createChatOrganization(db:SQLiteDatabase){
+        db.execSQL("""CREATE TABLE IF NOT EXISTS conversation_organization (
+            thread_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+            pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+            archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
+        )""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS chat_review_acknowledgments (
+            message_id INTEGER PRIMARY KEY NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+            fingerprint TEXT NOT NULL, acknowledged_at INTEGER NOT NULL
+        )""")
     }
 
     private fun createForks(db: SQLiteDatabase) {
@@ -522,7 +545,9 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..10 && newVersion == 11)
+        require(oldVersion in 1..11 && newVersion == 12)
+        createChatOrganization(db)
+        if(oldVersion==11)return
         createComparisonReviews(db)
         if (oldVersion == 10) return
         createPrunedUserMemory(db)
@@ -681,6 +706,157 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
             while (cursor.moveToNext()) results += cursor.toThread(5)
         }
         return results
+    }
+
+    /** Active, pinned and archived project views; legacy listThreads remains unchanged for export/recovery. */
+    fun listOrganizedThreads(workspaceId:String,searchQuery:String="",filter:AiConversationFilter=AiConversationFilter.ACTIVE):List<AiOrganizedThread>{
+        validateWorkspaceId(workspaceId)
+        val search=searchQuery.trim().take(200)
+        val scope=when(filter){
+            AiConversationFilter.ACTIVE->" AND COALESCE(o.archived,0)=0"
+            AiConversationFilter.PINNED->" AND COALESCE(o.archived,0)=0 AND COALESCE(o.pinned,0)=1"
+            AiConversationFilter.ARCHIVED->" AND COALESCE(o.archived,0)=1"
+            AiConversationFilter.ALL->""
+        }
+        val matching=if(search.isBlank())""else
+            " AND (instr(lower(c.title),lower(?))>0 OR EXISTS(SELECT 1 FROM messages m WHERE m.thread_id=c.id AND instr(lower(m.content),lower(?))>0))"
+        val args=if(search.isBlank())arrayOf(workspaceId,MAX_LISTED_THREADS.toString())
+            else arrayOf(workspaceId,search,search,MAX_LISTED_THREADS.toString())
+        return readableDatabase.rawQuery("""
+            SELECT c.id,c.workspace_id,c.title,c.created_at,c.updated_at,
+                (SELECT COUNT(*) FROM messages m WHERE m.thread_id=c.id) AS message_count,
+                COALESCE(o.pinned,0),COALESCE(o.archived,0)
+            FROM conversations c LEFT JOIN conversation_organization o ON o.thread_id=c.id
+            WHERE c.workspace_id=?$scope$matching
+            ORDER BY COALESCE(o.archived,0),COALESCE(o.pinned,0) DESC,c.updated_at DESC,c.id
+            LIMIT ?
+        """.trimIndent(),args).use{rows->
+            buildList{while(rows.moveToNext())add(AiOrganizedThread(rows.toThread(5),rows.getInt(6)!=0,rows.getInt(7)!=0))}
+        }
+    }
+
+    /** Preserve an archived conversation and its pinned flag; restoring does not alter messages or drafts. */
+    fun setConversationOrganization(workspaceId:String,threadId:String,pinned:Boolean?=null,archived:Boolean?=null):Boolean{
+        validateWorkspaceId(workspaceId)
+        require(pinned!=null||archived!=null)
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            if(!db.rawQuery("SELECT 1 FROM conversations WHERE id=? AND workspace_id=?",arrayOf(threadId,workspaceId)).use{it.moveToFirst()})return false
+            val old=db.query("conversation_organization",arrayOf("pinned","archived"),"thread_id=?",arrayOf(threadId),null,null,null).use{rows->
+                if(rows.moveToFirst())(rows.getInt(0)!=0) to (rows.getInt(1)!=0) else false to false
+            }
+            val pin=pinned?:old.first
+            val archive=archived?:old.second
+            if(!pin&&!archive)db.delete("conversation_organization","thread_id=?",arrayOf(threadId))
+            else check(db.insertWithOnConflict("conversation_organization",null,ContentValues().apply{
+                put("thread_id",threadId);put("pinned",if(pin)1 else 0);put("archived",if(archive)1 else 0)
+            },SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
+            db.setTransactionSuccessful()
+            return true
+        }finally{db.endTransaction()}
+    }
+
+    private data class ReviewEvidence(val failed:Int,val blocked:Int,val examples:List<MessageActivity>,val fingerprint:String?)
+
+    /** Count only encoded failed/policy actions. Oversized paged evidence stays reviewable, but cannot be acknowledged as complete. */
+    private fun reviewEvidence(db:SQLiteDatabase,messageId:Long,activity:String?,interrupted:Boolean):ReviewEvidence{
+        var failed=0
+        var blocked=0
+        var complete=true
+        val examples=ArrayList<MessageActivity>(3)
+        val fingerprintParts=ArrayList<String>()
+        fun consume(raw:String?){
+            val decoded=MessageActivity.decode(raw)
+            if(!raw.isNullOrBlank()&&raw.trim()!="[]"&&decoded.isEmpty())complete=false
+            decoded.forEach{event->
+                if(event.kind==ActivityKind.SUMMARY)return@forEach
+                if(event.policyDecision!=null)blocked++
+                else if(!event.succeeded)failed++
+                else return@forEach
+                if(examples.size<3)examples+=event
+                fingerprintParts+=MessageActivity.encode(listOf(event))
+            }
+        }
+        if(activity==PAGED){
+            // Query only pages with encoded unsuccessful outcomes; avoid loading source transcripts or command logs.
+            db.rawQuery("""SELECT events FROM activity_pages WHERE message_id=? AND instr(events,?)>0 ORDER BY page LIMIT ?""",
+                arrayOf(messageId.toString(),"\"ok\":false",(MAX_REVIEW_PAGES+1).toString())).use{pages->
+                var count=0
+                while(pages.moveToNext()){
+                    if(count++>=MAX_REVIEW_PAGES){complete=false;break}
+                    consume(pages.getString(0))
+                }
+            }
+        }else consume(activity)
+        val digest=if(complete)SavedAgentRun.fingerprint(sequenceOf("chat-review-v1",messageId.toString(),interrupted.toString())+fingerprintParts.asSequence())else null
+        return ReviewEvidence(failed,blocked,examples,digest)
+    }
+
+    /**
+     * A bounded, project-local view of real saved failures, policy decisions and interrupted responses.
+     * Inherited fork entries are not new executions. No message bodies are retrieved for this index.
+     */
+    fun listReviewInbox(workspaceId:String):AiReviewInbox{
+        validateWorkspaceId(workspaceId)
+        val db=readableDatabase
+        val result=ArrayList<AiReviewEntry>()
+        var clipped=false
+        db.rawQuery("""
+            SELECT m.id,m.thread_id,c.title,m.created_at,m.activity,CASE WHEN m.content=? THEN 1 ELSE 0 END,
+                a.fingerprint
+            FROM messages m JOIN conversations c ON c.id=m.thread_id
+            LEFT JOIN conversation_forks f ON f.thread_id=m.thread_id
+            LEFT JOIN chat_review_acknowledgments a ON a.message_id=m.id
+            WHERE c.workspace_id=? AND m.role='assistant'
+                AND (f.last_inherited_id IS NULL OR m.id>f.last_inherited_id)
+                AND (m.content=? OR instr(COALESCE(m.activity,''),?)>0 OR
+                    (m.activity=? AND EXISTS(SELECT 1 FROM activity_pages p WHERE p.message_id=m.id AND instr(p.events,?)>0)))
+            ORDER BY m.created_at DESC,m.id DESC LIMIT ?
+        """.trimIndent(),arrayOf(INTERRUPTED_USAGE_NOTICE,workspaceId,INTERRUPTED_USAGE_NOTICE,"\"ok\":false",PAGED,"\"ok\":false",(MAX_REVIEW_MESSAGES+1).toString())).use{rows->
+            var examined=0
+            while(rows.moveToNext()){
+                if(examined++>=MAX_REVIEW_MESSAGES){clipped=true;break}
+                val messageId=rows.getLong(0)
+                val interrupted=rows.getInt(5)!=0
+                val evidence=reviewEvidence(db,messageId,if(rows.isNull(4))null else rows.getString(4),interrupted)
+                if(evidence.failed==0&&evidence.blocked==0&&!interrupted)continue
+                val acknowledged=evidence.fingerprint!=null&&!rows.isNull(6)&&rows.getString(6)==evidence.fingerprint
+                result+=AiReviewEntry(rows.getString(1),rows.getString(2),messageId,rows.getLong(3),
+                    evidence.failed,evidence.blocked,interrupted,evidence.examples,evidence.fingerprint,acknowledged)
+            }
+        }
+        return AiReviewInbox(result,clipped)
+    }
+
+    /** Acknowledge only the exact currently retained evidence, never mark a fix or alter the conversation. */
+    fun setReviewAcknowledged(workspaceId:String,messageId:Long,fingerprint:String,acknowledged:Boolean):Boolean{
+        validateWorkspaceId(workspaceId)
+        require(messageId>0&&fingerprint.matches(Regex("[0-9a-f]{64}")))
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            val evidence=db.rawQuery("""
+                SELECT m.activity,CASE WHEN m.content=? THEN 1 ELSE 0 END
+                FROM messages m JOIN conversations c ON c.id=m.thread_id
+                LEFT JOIN conversation_forks f ON f.thread_id=m.thread_id
+                WHERE c.workspace_id=? AND m.id=? AND m.role='assistant'
+                  AND (f.last_inherited_id IS NULL OR m.id>f.last_inherited_id)
+            """.trimIndent(),arrayOf(INTERRUPTED_USAGE_NOTICE,workspaceId,messageId.toString())).use{rows->
+                if(!rows.moveToFirst())return false
+                val interrupted=rows.getInt(1)!=0
+                val current=reviewEvidence(db,messageId,if(rows.isNull(0))null else rows.getString(0),interrupted)
+                if(current.failed==0&&current.blocked==0&&!interrupted)return false
+                current
+            }
+            if(evidence.fingerprint!=fingerprint)return false
+            if(acknowledged)check(db.insertWithOnConflict("chat_review_acknowledgments",null,ContentValues().apply{
+                put("message_id",messageId);put("fingerprint",fingerprint);put("acknowledged_at",System.currentTimeMillis())
+            },SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
+            else db.delete("chat_review_acknowledgments","message_id=? AND fingerprint=?",arrayOf(messageId.toString(),fingerprint))
+            db.setTransactionSuccessful()
+            return true
+        }finally{db.endTransaction()}
     }
 
     fun renameThread(threadId: String, title: String, nowEpochMillis: Long = System.currentTimeMillis()) {
@@ -1177,7 +1353,9 @@ class AiConversationStore(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DATABASE_NAME = "astracode_ai_conversations.db"
-        const val DATABASE_VERSION = 11
+        const val DATABASE_VERSION = 12
+        const val MAX_REVIEW_MESSAGES = 100
+        const val MAX_REVIEW_PAGES = 12
         const val PAGED = "pages"
         const val PAGE_SIZE = 80
         const val DEFAULT_TITLE = "New conversation"

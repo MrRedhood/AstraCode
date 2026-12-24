@@ -24,6 +24,7 @@ import org.junit.runners.Suite
     DesktopQualityUiTest::class,
     TaskContextEfficiencyUiTest::class,
     ChatWorkbenchUiTest::class,
+    ChatConversationInboxUiTest::class,
     ProviderEvidenceAndroidTest::class,
     ProviderEvidenceUiTest::class,
     LegacyPlannerRouteGuardUiTest::class,

@@ -166,7 +166,7 @@ class AiConversationStoreTest {
         store.writableDatabase.version = 10
         store.close()
         store = AiConversationStore(context)
-        assertEquals(11,store.readableDatabase.version)
+        assertEquals(12,store.readableDatabase.version)
         assertEquals("Existing note",store.loadMessages(old.id).single().content)
         assertNull(store.latestComparisonReview("migration-ten",old.id))
         assertFalse(store.keepsContextReceipts("migration-ten"))
@@ -221,7 +221,7 @@ class AiConversationStoreTest {
         store.writableDatabase.version = 9
         store.close()
         store = AiConversationStore(context)
-        assertEquals(11,store.readableDatabase.version)
+        assertEquals(12,store.readableDatabase.version)
         assertFalse(store.keepsOlderUserExcerpts("migration-nine"))
         assertEquals("Existing note",store.loadMessages(old.id).single().content)
     }
@@ -479,7 +479,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(11, store.readableDatabase.version)
+        assertEquals(12, store.readableDatabase.version)
         assertEquals(original,store.loadMessages(thread.id).single())
         val usage = AiTokenUsage(inputTokens = 41L,outputTokens = 23L)
         store.writableDatabase.execSQL("UPDATE messages SET input_tokens=41, output_tokens=23")
@@ -532,7 +532,7 @@ class AiConversationStoreTest {
         }
         store.close()
         store = AiConversationStore(context)
-        assertEquals(11, store.readableDatabase.version)
+        assertEquals(12, store.readableDatabase.version)
         assertEquals(original, store.loadMessages(thread.id).single())
         assertEquals("old", store.getThread(thread.id)?.workspaceId)
         assertNull(AiRecovery(store).load("old"))

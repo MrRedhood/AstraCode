@@ -76,6 +76,61 @@ class TaskContextEfficiencyUiTest{
         }
     }
 
+    @Test fun realChatPagesPreviousSourceWithoutReReadingIt(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="task-result-"+java.util.UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val thread=store.createThread(workspace,"Exact previous result")
+        store.appendMessage(thread.id,AiConversationRole.USER,"Existing exact-result conversation")
+        val mandatory="Preserve the existing public interface."
+        val rules=ProjectAiRuleMemory(context,workspace)
+        rules.save(ProjectAiRules(coding=mandatory,share=true))
+        prefs.edit().putString("active_ai_thread_"+workspace,thread.id)
+            .putString("chat_route","openai").putString("model_openai","fixture-model")
+            .putStringSet("chat-tools-"+workspace,setOf(ChatTool.READ.name,ChatTool.RECALL.name)).commit()
+        ChatPermissions(AccessLevel.FULL).save(prefs,workspace)
+        val captured=CopyOnWriteArrayList<Captured>()
+        val reads=AtomicInteger()
+        val marker="private exact saved result excerpt"
+        val raw="class FileSource\n"+"ordinary line\n".repeat(450)+marker+"\n"+"another line\n".repeat(1500)
+        val offset=raw.indexOf(marker)
+        val source=object:ChatReplySource{
+            override fun configured(provider:AiProvider)=true
+            override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,media:List<ChatMedia>,
+                cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                captured+=Captured(history,prompt,literalOnly)
+                val reply=when(captured.size){
+                    1->"""ASTRA_TOOL {"name":"READ","input":"Fixture.kt"}"""
+                    2->"""ASTRA_TOOL {"name":"RECALL","input":"#step1@$offset"}"""
+                    else->"Reviewed retained source."
+                }
+                onEvent(AiStreamEvent.TextDelta(reply));return reply
+            }
+        }
+        try{
+            compose.setContent{AstraCodeTheme{AiChatScreen(workspace,assistant=WorkspaceAiAssistant(context),
+                conversationStore=store,preferences=prefs,replySource=source,
+                access=ChatAccess("Fixture.kt","project",{call->require(call.tool==ChatTool.READ);reads.incrementAndGet();raw},{}))}}
+            compose.waitUntil(10000){compose.onAllNodesWithText("Existing exact-result conversation").fetchSemanticsNodes().isNotEmpty()}
+            val task="Review the existing source without changing it"
+            compose.onNodeWithTag("ai-chat-composer").performTextInput(task)
+            compose.onNodeWithContentDescription("Send message").performClick()
+            compose.waitUntil(15000){store.loadMessages(thread.id).any{it.content=="Reviewed retained source."}}
+            assertEquals(1,reads.get());assertEquals(3,captured.size)
+            assertFalse(captured[1].prompt.contains(marker))
+            assertTrue(captured[1].prompt.contains("#step1@0"))
+            assertTrue(captured[2].prompt.contains(marker))
+            assertTrue(captured[2].prompt.contains("bytes [$offset,"))
+            assertTrue(captured[2].history.contains(mandatory))
+            assertTrue(captured[2].prompt.contains(task))
+            assertFalse(store.loadMessages(thread.id).any{it.content.contains(marker)})
+        }finally{
+            store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+            rules.save(ProjectAiRules());store.close();prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun changedCustomEndpointBlocksBeforeProviderOrHistoryAndPreservesDraft()=assertCustomEndpointBlocked(true)
     @Test fun oldUnreviewedCustomEndpointIsBlockedBeforeProviderOrHistory()=assertCustomEndpointBlocked(false)
     @Test fun approvedCustomRouteWithMissingCredentialBindingIsBlockedBeforeHistory()=assertCustomEndpointBlocked(false,credentialOnly=true)

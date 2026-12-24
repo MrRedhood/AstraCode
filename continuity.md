@@ -20,7 +20,10 @@ Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five Git
 - Skill context deduplication: preserve all explicit selected skill IDs as compact mandatory aliases while sending identical instruction body once. Count actual UTF-8 header/alias/body bytes against hard cap; distinct oversized explicit skills fail clearly without silently dropping them. Regression covers identical-body dedup and genuinely distinct oversized skills.
 
 
-- Compiler integration repair: imported coroutine launch for the asynchronous exact team route selection. Existing scope, model checks and all tests remain unchanged.
+- Compiler method-size repair: split oversized chat send state machine into separate local slash, request preparation and actual reply dispatch phases; preserve original ordering, exact permission/route guards, streaming, context, persistent recording, draft recovery and finally cleanup. No tests removed.
+
+
+- Compiler integration repair: imported coroutine launch for asynchronous exact team selection; existing scope guards and tests retained.
 
 
 - API36 Explorer review reliability: actual copy plan must be enabled and complete before review, dedicated same-window frozen review with full-width Confirm/Cancel and cleared IME focus. Tests retain denied-lease no writes/no journal and real successful copy, exact source/receipt and lease release. API26 A3 confirmed 213 passed/1 compatibility skip; all five rerun on this combined revision.
@@ -36,6 +39,10 @@ Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five Git
 
 
 - Integration repair: Wave A APK builds exposed JVM method-size overflow in the already large FileManagementScreen compositor. Workspace-management, explorer context, file-operation, and build/safety dialogs are isolated as composable lambdas with the same ordering and callbacks; native refresh helper moved to common local scope. All five gates must pass again; no regression checks removed.
+
+
+- **Exact retained tool result paging:** per-turn, bounded sanitized result receipts preserve head/tail and explicit missing ranges. A supported RECALL page uses the original verified retained data instead of repeating a command or read; original/RECALL approval, workspace, endpoint and live tool permission are checked again. No saved cross-thread raw output or unauthorized page access.
+- **Conversation organization:** reversible per-project pin/archive and filtered history; encrypted local unsent draft inbox with exact resume and confirmed discard; actual recorded cross-chat failures/interruption review queue with original message jump and evidence-bound acknowledgment (does not repair or erase errors).
 
 
 - **AI context efficiency:** optional context is bounded, whole relevant records prioritized and deduplicated; real source excerpts, recent tool evidence and selected skills are selected by task scope. Preserve exact user request and mandatory permission/Plan/rule instructions for tool follow-ups. Explicit project evidence scan and exact provider/credential binding; ordinary greeting/chat remains lightweight. Local checks show estimated bytes, not provider token charges or model reasoning.
