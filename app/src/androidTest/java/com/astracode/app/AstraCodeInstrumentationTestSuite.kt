@@ -84,6 +84,8 @@ import org.junit.runners.Suite
     OfflineExperiencePersistenceAndroidTest::class,
     AstraQuickActionsAndroidTest::class,
     AstraTouchUiTest::class,
+    AstraExperienceModulesUiTest::class,
+    PtyScreenActualSessionTest::class,
     DroidHeapArtFixtureTest::class,
     ProductionTaskUiTest::class,
     SandboxPluginEngineUiTest::class,

@@ -17,12 +17,13 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,modifier:Modifier=Modifier,
-    options:AstraWorkspaceOptions=AstraWorkspaceOptions()){
+    options:AstraWorkspaceOptions=AstraWorkspaceOptions(),records:ProjectRecords?=null){
     val workspace=primary.workspaceSessions
     var renaming by remember{mutableStateOf<Int?>(null)}
     var closing by remember{mutableStateOf<Int?>(null)}
     var name by remember{mutableStateOf("")}
     var error by remember{mutableStateOf("")}
+    var captureShell by remember{mutableStateOf<NamedTerminalSession?>(null)}
     val active=workspace.sessions.firstOrNull{it.id==workspace.active}?:workspace.sessions.first()
     val secondary=workspace.sessions.firstOrNull{it.id==workspace.secondary&&it.id!=active.id}
     Column(modifier){
@@ -34,6 +35,7 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
             TextButton({renaming=active.id;name=active.label}){Text("Rename")}
+            if(records!=null)TextButton({captureShell=active},modifier=Modifier.testTag("pty-capture-open")){Text("Session recorder")}
             if(active.id!=1)TextButton({if(active.terminal.session?.isRunning==true&&!active.terminal.ended)closing=active.id else workspace.remove(active.id)}){Text("Close named shell")}
             if(secondary!=null)TextButton({workspace.split(null)}){Text("Single pane")}
             else workspace.sessions.filter{it.id!=active.id}.forEach{s->
@@ -63,6 +65,7 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
             }
         }
     }
+    if(records!=null)captureShell?.let{selected->PtyCaptureDialog(selected,records){captureShell=null}}
     closing?.let{id->AlertDialog(onDismissRequest={closing=null},title={Text("End active named shell?")},text={Text("Its running command may be interrupted. Other sessions are unaffected.")},confirmButton={TextButton({workspace.remove(id);closing=null}){Text("End shell")}},dismissButton={TextButton({closing=null}){Text("Cancel")}})}
     renaming?.let{id->
         AlertDialog(onDismissRequest={renaming=null},title={Text("Rename shell")},text={

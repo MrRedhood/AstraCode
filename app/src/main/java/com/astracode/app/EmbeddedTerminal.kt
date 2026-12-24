@@ -47,6 +47,21 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
         private set
     fun noteActivity(){val now=android.os.SystemClock.elapsedRealtime();if(now-activityStamp>=180)activityStamp=now}
 
+    var captureRunId:String?=null
+        private set
+    /** Main-thread explicit review of already-rendered terminal text. No input listener or PTY tap. */
+    fun captureReviewedScreen(label:String):PtyScreenCapture{
+        check(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())
+        val actual=requireNotNull(session){"Start a shell first"}
+        val runId=requireNotNull(captureRunId){"No actual shell session"}
+        val emu=requireNotNull(actual.emulator){"Screen is not initialized"}
+        require(emu.mRows in 1..120&&emu.mColumns in 1..400){"Resize the terminal to capture a bounded screen"}
+        val buffer=emu.screen
+        val scrollback=minOf(buffer.activeTranscriptRows,120-emu.mRows)
+        val raw=buffer.getSelectedText(0,-scrollback,emu.mColumns-1,emu.mRows-1,true)
+        check(session===actual&&captureRunId==runId){"PTY changed during review"}
+        return PtyScreenCapture(runId,label,System.currentTimeMillis(),reviewedPtyLines(raw))
+    }
     fun start(directory: String, scrollback: Int = 3_000) {
         if (session?.isRunning == true) return
         failure = null
@@ -61,6 +76,7 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
                 arrayOf("bash","--noprofile","--rcfile",runtime.init,"-i"),env.toTypedArray(),scrollback.coerceIn(1_000,5_000),this)
             next.updateSize(80,24,9,18)
             session = next
+            captureRunId=java.util.UUID.randomUUID().toString()
         } catch (e: Exception) { failure = e.message ?: "Could not prepare terminal" }
     }
 
@@ -84,6 +100,7 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
         detach()
         session?.takeIf { it.pid > 0 }?.finishIfRunning()
         session = null
+        captureRunId=null
     }
     override fun onTextChanged(changed: TerminalSession) {
         if (changed === session){noteActivity();view?.onScreenUpdated()}

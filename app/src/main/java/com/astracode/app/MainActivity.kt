@@ -7287,7 +7287,7 @@ private fun FileManagementScreen(
                 terminalOutput, { terminalOutput = "";terminalBotReceipt=null;terminalBlocks.clear() }, terminalBusy, terminalSource != null,
                 ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
                 design = designStore[DesignScreen.Terminal], options = uiOptions,botReceipt=terminalBotReceipt,
-                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}}) }
+                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}},ptyRecords=if(storage is FileManagementSystem)development.records else null) }
         }
 
     }

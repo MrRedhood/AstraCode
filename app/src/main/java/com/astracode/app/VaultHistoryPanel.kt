@@ -133,11 +133,17 @@ internal fun Bench.vaultHistoryPanel(){
             }
         }
     }
-    operatingTask(AstraSystem.CORE,"Find duplicate eligible text files"){
-        authorize(ChatTool.READ,"Compare saved eligible file hashes and exact text locally")
-        check(!dirty())
-        duplicates=withContext(Dispatchers.Default){vaultDuplicates(readSources())}
-        if(duplicates.isEmpty())"No non-empty exact matches among eligible files." else duplicates.take(50).joinToString("\n"){it.paths.joinToString(" ↔ ")+" · candidate "+it.candidateBytes+" bytes"}
+    operatingTask(AstraSystem.CORE,"Find exact duplicate text and asset files"){
+        require(latest?.invoke()?.privateProject==true&&!dirty()&&!pending)
+        authorize(ChatTool.READ,"Compare eligible saved file bytes locally")
+        val result=withContext(Dispatchers.IO){
+            val operation=currentCoroutineContext()
+            scanVaultDuplicateAssets(projectRoot()){operation.ensureActive()}
+        }
+        check(latest?.invoke()?.privateProject==true&&!dirty()&&!pending&&ChatTool.READ in enabled())
+        duplicates=result.groups
+        "Inspected "+result.inspected+" eligible files"+(if(result.bounded)" · scan limit reached; report incomplete" else "")+
+            "\n"+(if(duplicates.isEmpty())"No non-empty exact matches found." else duplicates.take(50).joinToString("\n"){it.paths.joinToString(" ↔ ")+" · candidate "+it.candidateBytes+" bytes"})
     }
-    if(duplicates.isNotEmpty())Note("Exact matching content can still be needed under multiple paths. Review manually; no automatic merge or deletion.")
+    if(duplicates.isNotEmpty())Note("Exact bytes can still be needed under multiple paths. Known image/audio/font signatures and bounded eligible text only; not a complete binary secret scan. Hidden, cache and signing paths skipped. Review manually; no automatic merge or deletion.")
 }

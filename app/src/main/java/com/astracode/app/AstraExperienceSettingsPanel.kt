@@ -92,6 +92,11 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
         ExperienceShape.entries.forEach{shape->FilterChip(current.shape==shape,{save(current.copy(shape=shape))},{Text(shape.label)})}
     }
+    Text("Navigation icon style",style=MaterialTheme.typography.bodySmall)
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        ExperienceNavigationIcons.entries.forEach{style->FilterChip(current.navigationIcons==style,{save(current.copy(navigationIcons=style))},{Text(style.label)})}
+    }
+    Note("Applies to the actual bottom navigation and one-handed reach shortcuts. Icon color comes from the validated custom icon tint (selected navigation uses the accent).")
     SectionHeading("Feature control center")
     Note("Select optional module access in Studio and Workbench. Turning off a panel never deletes its data, cancels an operation, disables core recovery/security or replaces the app's actual permission system.")
     ExperienceModule.entries.forEach{module->
@@ -142,7 +147,7 @@ private fun PortableExperienceControls(workspace:AstraWorkspaceSettings,designs:
     pending?.let{candidate->
         AlertDialog(onDismissRequest={pending=null},title={Text("Apply reviewed experience preferences?")},
             text={Text(candidate.experience.profile.label+" · "+candidate.experience.motion.label+" · "+candidate.designs.size+" native layouts\n"+
-                "Reach controls "+candidate.experience.reach.label+" · touch haptics "+candidate.experience.touchHaptic+"\n"+
+                "Reach controls "+candidate.experience.reach.label+" · touch haptics "+candidate.experience.touchHaptic+" · navigation icons "+candidate.experience.navigationIcons.label+"\n"+
                 "Robot visibility "+candidate.robot.visible+" · sound "+candidate.robot.sound+" · haptics "+candidate.robot.haptic+
                 "\n"+candidate.experience.disabled.size+" optional modules hidden/disabled. Existing privacy/permission settings stay unchanged. Previous presentation preferences saved for recovery.")},
             confirmButton={TextButton({

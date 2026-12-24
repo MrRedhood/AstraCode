@@ -132,7 +132,9 @@ internal fun StudioPanel(
                             { Text(target.title) }, enabled = job == null, modifier = Modifier.testTag("studio-${target.name}"))
                     }
                 }
-                if (page == StudioPage.PREVIEW) {
+                if (!experienceStudioAllowed(page,experience)) {
+                    Note("Optional studio disabled in Experience settings.")
+                } else if (page == StudioPage.PREVIEW) {
                     var android by remember { mutableStateOf(false) }
                     Row(Modifier.padding(horizontal = 16.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(!android,{ android = false },{ Text("Web") })

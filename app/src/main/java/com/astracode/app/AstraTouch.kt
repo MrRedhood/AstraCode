@@ -3,11 +3,8 @@ package com.astracode.app
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.Save
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,11 +47,12 @@ internal fun AstraTouchReachRow(settings:AstraExperiencePrefs,editorOpen:Boolean
         Row(Modifier.fillMaxWidth().testTag("astra-touch-reach-row"),
             horizontalArrangement=if(settings.reach==ExperienceReach.LEFT)Arrangement.Start else Arrangement.End,
             verticalAlignment=Alignment.CenterVertically){
-            ReachControl("astra-reach-menu","Reach menu",Icons.Outlined.Menu,true,settings.touchHaptic,menu)
-            ReachControl("astra-reach-tree","Reach workspace tree",Icons.Outlined.AccountTree,true,settings.touchHaptic,tree)
-            ReachControl("astra-reach-search","Reach search",Icons.Outlined.Search,true,settings.touchHaptic,search)
-            if(editorOpen)ReachControl("astra-reach-save","Reach save",Icons.Outlined.Save,canSave,settings.touchHaptic,save)
-            else ReachControl("astra-reach-home","Reach home",Icons.Outlined.Home,true,settings.touchHaptic,home)
+            val filled=settings.navigationIcons==ExperienceNavigationIcons.FILLED
+            ReachControl("astra-reach-menu","Reach menu",if(filled)Icons.Filled.Menu else Icons.Outlined.Menu,true,settings.touchHaptic,menu)
+            ReachControl("astra-reach-tree","Reach workspace tree",if(filled)Icons.Filled.AccountTree else Icons.Outlined.AccountTree,true,settings.touchHaptic,tree)
+            ReachControl("astra-reach-search","Reach search",if(filled)Icons.Filled.Search else Icons.Outlined.Search,true,settings.touchHaptic,search)
+            if(editorOpen)ReachControl("astra-reach-save","Reach save",if(filled)Icons.Filled.Save else Icons.Outlined.Save,canSave,settings.touchHaptic,save)
+            else ReachControl("astra-reach-home","Reach home",if(filled)Icons.Filled.Home else Icons.Outlined.Home,true,settings.touchHaptic,home)
         }
     }
 }

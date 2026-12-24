@@ -14,6 +14,7 @@ import kotlin.math.pow
 
 internal enum class ExperienceProfile(val label:String){CODING("Coding"),DEBUGGING("Debugging"),PERFORMANCE("Performance"),BATTERY("Battery saving")}
 internal enum class ExperienceMotion(val label:String){ADAPTIVE("Adaptive"),REDUCED("Reduced"),NONE("Minimal motion")}
+internal enum class ExperienceNavigationIcons(val label:String){OUTLINED("Outlined"),FILLED("Filled")}
 internal enum class ExperienceReach(val label:String){OFF("Off"),LEFT("Left-handed"),RIGHT("Right-handed")}
 internal enum class ExperienceFont(val label:String){SYSTEM("System"),SERIF("Serif"),MONOSPACE("Monospace")}
 internal enum class ExperienceShape(val label:String,val radius:Int){SHARP("Sharp",3),STANDARD("Standard",14),ROUND("Round",24)}
@@ -23,8 +24,12 @@ internal enum class ExperienceModule(val label:String,val description:String){
     EXTENSIONS("Extensions","Extension shelf and categorized integration tasks"),
     DEVICES("Device lab","Workbench device tools; manual core build remains available"),
     SERVICES("Services & deployment","Workbench deployment/service panel and categorized deployment tasks"),
-    QUALITY("Quality & maintenance panels","Hide optional panels; does not switch off security checks"),
-    SNAPSHOTS("Snapshot panel","Hide optional history panel; source recovery stays available"),
+    QUALITY("Quality panel","Hide optional quality panel; security checks are unchanged"),
+    MAINTENANCE("Maintenance panel","Hide optional engineering maintenance tools; core security and recovery remain"),
+    SNAPSHOTS("Snapshot history","Hide optional snapshot history; protection and recovery controls stay visible"),
+    AUTOMATION("Automation panel","Hide the local workflow editor; does not cancel authorized workflows"),
+    PREVIEW("Preview studio","Hide the optional preview studio"),
+    ANALYZE("Analyze studio","Hide the optional analysis studio"),
     OPERATING("Activity overview panel","Hide optional Operating dashboard; actual audit records retained")
 }
 internal data class AstraExperiencePrefs(
@@ -34,26 +39,28 @@ internal data class AstraExperiencePrefs(
     val foreground:String="#F5F2FF",val icon:String="#C3BDD9",
     val font:ExperienceFont=ExperienceFont.SYSTEM,val uiScale:Int=100,val shape:ExperienceShape=ExperienceShape.STANDARD,
     val disabled:Set<ExperienceModule> = emptySet(),
-    val reach:ExperienceReach=ExperienceReach.OFF,val touchHaptic:Boolean=false,val nativePointer:Boolean=true
+    val reach:ExperienceReach=ExperienceReach.OFF,val touchHaptic:Boolean=false,val nativePointer:Boolean=true,
+    val navigationIcons:ExperienceNavigationIcons=ExperienceNavigationIcons.OUTLINED
 ){
     init {
         require(uiScale in 90..120)
         require(listOf(accent,surface,foreground,icon).all{it.matches(Regex("#[0-9A-F]{6}"))})
         require(!customColors||experienceContrastValid(accent,surface,foreground,icon)){"Core text, icon and accent contrast must be at least 4.5:1."}
     }
-    fun encode():String=JSONObject().put("version",2).put("profile",profile.name).put("focus",focus).put("motion",motion.name)
+    fun encode():String=JSONObject().put("version",3).put("profile",profile.name).put("focus",focus).put("motion",motion.name)
         .put("customColors",customColors).put("accent",accent).put("surface",surface).put("foreground",foreground)
         .put("icon",icon).put("font",font.name).put("uiScale",uiScale).put("shape",shape.name)
         .put("disabled",JSONArray(disabled.map{it.name}.sorted())).put("reach",reach.name)
-        .put("touchHaptic",touchHaptic).put("nativePointer",nativePointer).toString()
+        .put("touchHaptic",touchHaptic).put("nativePointer",nativePointer).put("navigationIcons",navigationIcons.name).toString()
     companion object{
         fun decode(raw:String):AstraExperiencePrefs{
             require(raw.length in 1..8192&&ContractJson(raw,8192).parse() is Map<*,*>)
             val o=JSONObject(raw)
             val version=o.get("version")
-            require(version==1||version==2)
+            require(version==1||version==2||version==3)
             val original=setOf("version","profile","focus","motion","customColors","accent","surface","foreground","icon","font","uiScale","shape","disabled")
-            require(o.keys().asSequence().toSet()==(if(version==1)original else original+setOf("reach","touchHaptic","nativePointer")))
+            val touchFields=setOf("reach","touchHaptic","nativePointer")
+            require(o.keys().asSequence().toSet()==when(version){1->original;2->original+touchFields;else->original+touchFields+"navigationIcons"})
             val modules=o.getJSONArray("disabled")
             require(modules.length()<=ExperienceModule.entries.size)
             val values=(0 until modules.length()).map{ExperienceModule.valueOf(modules.getString(it))}
@@ -61,10 +68,13 @@ internal data class AstraExperiencePrefs(
             return AstraExperiencePrefs(ExperienceProfile.valueOf(o.getString("profile")),o.get("focus") as Boolean,
                 ExperienceMotion.valueOf(o.getString("motion")),o.get("customColors") as Boolean,
                 o.getString("accent"),o.getString("surface"),o.getString("foreground"),o.getString("icon"),
-                ExperienceFont.valueOf(o.getString("font")),o.get("uiScale") as Int,ExperienceShape.valueOf(o.getString("shape")),values.toSet(),
+                ExperienceFont.valueOf(o.getString("font")),o.get("uiScale") as Int,ExperienceShape.valueOf(o.getString("shape")),values.toSet().let{
+                    if(version!=3&&ExperienceModule.QUALITY in it)it+ExperienceModule.MAINTENANCE else it
+                },
                 if(version==1)ExperienceReach.OFF else ExperienceReach.valueOf(o.getString("reach")),
                 if(version==1)false else o.get("touchHaptic") as Boolean,
-                if(version==1)true else o.get("nativePointer") as Boolean)
+                if(version==1)true else o.get("nativePointer") as Boolean,
+                if(version!=3)ExperienceNavigationIcons.OUTLINED else ExperienceNavigationIcons.valueOf(o.getString("navigationIcons")))
         }
     }
 }
@@ -146,12 +156,15 @@ internal fun experienceStudioAllowed(page:StudioPage,settings:AstraExperiencePre
     StudioPage.VISUAL->ExperienceModule.VISUAL !in settings.disabled
     StudioPage.AGENTS->ExperienceModule.AGENTS !in settings.disabled
     StudioPage.EXTENSIONS->ExperienceModule.EXTENSIONS !in settings.disabled
+    StudioPage.PREVIEW->ExperienceModule.PREVIEW !in settings.disabled
+    StudioPage.INSPECT->ExperienceModule.ANALYZE !in settings.disabled
     else->true
 }
 internal fun experienceWorkbenchAllowed(page:String,settings:AstraExperiencePrefs):Boolean{
     val module=when(page){
         "Agents"->ExperienceModule.AGENTS;"Devices"->ExperienceModule.DEVICES;"Services"->ExperienceModule.SERVICES
-        "Quality","Maintenance"->ExperienceModule.QUALITY;"Snapshots"->ExperienceModule.SNAPSHOTS;"Operating"->ExperienceModule.OPERATING
+        "Quality"->ExperienceModule.QUALITY;"Maintenance"->ExperienceModule.MAINTENANCE
+        "Automation"->ExperienceModule.AUTOMATION;"Operating"->ExperienceModule.OPERATING
         else->null
     }
     return module==null||module !in settings.disabled

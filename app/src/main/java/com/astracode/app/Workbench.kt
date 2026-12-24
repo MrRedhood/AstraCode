@@ -117,7 +117,9 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             "Quality" -> b.qualityPage()
             "Maintenance" -> b.engineering(access)
             "Automation" -> b.offlineAutomationPanel()
-            "Snapshots" -> { ActionRow("Project recovery center","Interrupted transactions, drafts and multi-file undo",{open(StudioPage.SOURCE)}); b.credentialVaultPanel(); b.protectedTextWorkspacePanel(); b.protectedLeasePanel(); b.vaultHistoryPanel(); b.revisions() }
+            "Snapshots" -> { ActionRow("Project recovery center","Interrupted transactions, drafts and multi-file undo",{open(StudioPage.SOURCE)}); b.credentialVaultPanel(); b.protectedTextWorkspacePanel(); b.protectedLeasePanel(); b.vaultHistoryPanel()
+                if(ExperienceModule.SNAPSHOTS !in experience.disabled)b.revisions()
+                else Note("Optional snapshot history hidden in Experience settings. Protection and recovery remain available.") }
             "Operating" -> { b.operatingLayerPage{page=it};b.unlimitedWorkflowPage() }
         }
     }
