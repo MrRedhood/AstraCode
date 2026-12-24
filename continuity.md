@@ -18,6 +18,9 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 
 ### Additional overnight desktop-class candidate workflows
 
+- Compiler integration repair: imported outlined action button and linear progress component used by the conversation inbox. No test or feature removed.
+
+
 - Android UI regression repair: delayed streaming fixture observes actual second wire callback while paused, resumes and proves tail marker before final latch release, then exact persisted response and send-ready. Wait for real request/disposal before closing SQLite; production follow behavior unchanged absent crash evidence. Both Android test workflows capture bounded crash-buffer diagnostics before the emulator shuts down on failure and retain exact original exit status.
 
 
