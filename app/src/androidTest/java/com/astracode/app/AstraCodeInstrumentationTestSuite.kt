@@ -53,6 +53,7 @@ import org.junit.runners.Suite
     RuntimeWorkbenchReachabilityUiTest::class,
     LocalAgentsUiTest::class,
     DevelopmentUiTest::class,
+    DevelopmentLocalLeaseUiTest::class,
     BuiltAppPreviewUiTest::class,
     CodeMinimapUiTest::class,
     ScreenRegressionUiTest::class,

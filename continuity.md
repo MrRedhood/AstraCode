@@ -18,6 +18,10 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 
 ### Additional overnight desktop-class candidate workflows
 
+- Android recipe directory: finish the initial encrypted library read before mounting builtin lazy rows, so newly loaded custom recipes cannot be hidden above a retained builtin anchor. Actual UI scrolls to exact custom/builtin IDs and verifies encryption, insertion, variable reset and stale-write safeguards.
+- Local development regression coverage: confirmed ordinary offline source analysis requires an actual scoped READ approval (old integration fixture lacked approval modal/grant); real no-provider local sequential/cancel/restart task test checks foreground lease completion without manual reset. Preserve production permission gate, actual local previews and no writes.
+
+
 - Android test compile repair: use SemanticsNodeInteraction.assertDoesNotExist as its existing member method, not a nonexistent import. Actual screenshot save/reopen/compare assertions remain intact.
 
 

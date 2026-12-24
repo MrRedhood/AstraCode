@@ -143,20 +143,27 @@ private fun RecipeDirectoryView(
             trailingIcon={if(query.isNotEmpty())IconButton({query=""}){Icon(Icons.Outlined.Close,"Clear search")}})
         if(notice.isNotBlank())Note(notice)
         if(loadError)TextButton(retry,Modifier.testTag("chat-recipe-retry"),enabled=!busy){Text("Retry custom library")}
-        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth().testTag("chat-recipe-directory-loading"))
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("chat-recipe-list"),
             contentPadding=PaddingValues(bottom=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            if(local.isNotEmpty()){
-                item(key="custom-heading"){SectionHeading("Project recipes")}
-                items(local,key=ChatPromptRecipe::id){recipe->RecipeTile(recipe){open(recipe)}}
-            }else if(library!=null&&term.isBlank()){
-                item(key="custom-empty"){Note("No custom recipes yet. Create one or use a built-in starting point.")}
+            // Do not mount the builtin rows before the initial encrypted library
+            // arrives: inserting custom keys above an already-visible builtin key
+            // would preserve that old lazy scroll anchor and hide new project recipes.
+            if(library==null&&busy&&!loadError){
+                item(key="reading-custom"){Note("Reading encrypted project recipes…")}
+            }else{
+                if(local.isNotEmpty()){
+                    item(key="custom-heading"){SectionHeading("Project recipes")}
+                    items(local,key=ChatPromptRecipe::id){recipe->RecipeTile(recipe){open(recipe)}}
+                }else if(library!=null&&term.isBlank()){
+                    item(key="custom-empty"){Note("No custom recipes yet. Create one or use a built-in starting point.")}
+                }
+                if(builtins.isNotEmpty()){
+                    item(key="builtin-heading"){SectionHeading("Built-in starting points")}
+                    items(builtins,key=ChatPromptRecipe::id){recipe->RecipeTile(recipe){open(recipe)}}
+                }
+                if(local.isEmpty()&&builtins.isEmpty())item(key="none"){Note("No recipes match this search.")}
             }
-            if(builtins.isNotEmpty()){
-                item(key="builtin-heading"){SectionHeading("Built-in starting points")}
-                items(builtins,key=ChatPromptRecipe::id){recipe->RecipeTile(recipe){open(recipe)}}
-            }
-            if(local.isEmpty()&&builtins.isEmpty())item(key="none"){Note("No recipes match this search.")}
         }
     }
 }

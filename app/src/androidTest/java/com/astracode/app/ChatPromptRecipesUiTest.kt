@@ -21,6 +21,19 @@ import java.util.UUID
 class ChatPromptRecipesUiTest {
     @get:Rule val compose=createComposeRule()
 
+    private fun openRecipe(id:String){
+        compose.waitUntil(5_000){
+            runCatching{compose.onNodeWithTag("chat-recipe-list").assertIsDisplayed()}.isSuccess&&
+                compose.onAllNodesWithTag("chat-recipe-directory-loading").fetchSemanticsNodes().isEmpty()
+        }
+        val tag="chat-recipe-"+id
+        // A lazy recipe tile can exist in the loaded directory without being composed
+        // at the current scroll position; locate through the actual list, not a wait
+        // for off-screen semantics.
+        compose.onNodeWithTag("chat-recipe-list").performScrollToNode(hasTestTag(tag))
+        compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().performClick()
+    }
+
     @Test fun chatRecipeIsAnExplicitAppendOnlyDraftAndDoesNotCallProvider(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val workspace="recipe-chat-"+UUID.randomUUID()
@@ -40,8 +53,7 @@ class ChatPromptRecipesUiTest {
             compose.setContent{AstraCodeTheme{AiChatScreen(workspace,initialPrompt="Keep existing draft",
                 assistant=WorkspaceAiAssistant(context),conversationStore=conversations,preferences=prefs,replySource=transport)}}
             compose.onNodeWithTag("chat-prompt-recipes-open").performScrollTo().performClick()
-            compose.onNodeWithTag("chat-recipe-list").performScrollToNode(hasTestTag("chat-recipe-builtin-diagnose"))
-            compose.onNodeWithTag("chat-recipe-builtin-diagnose").performClick()
+            openRecipe("builtin-diagnose")
             compose.onNodeWithTag("chat-recipe-variable-failure").performScrollTo().performTextInput("Compilation error")
             compose.onNodeWithTag("chat-recipe-variable-scope").performScrollTo().performTextInput("Main.kt")
             compose.waitUntil(5_000){runCatching{compose.onNodeWithTag("chat-recipe-insert").assertIsEnabled()}.isSuccess}
@@ -74,25 +86,23 @@ class ChatPromptRecipesUiTest {
                 if(shown)ChatPromptRecipesDialog(store,"",true,{shown=false}){value->inserted=value;shown=false;true}
                 else Button({shown=true},Modifier.testTag("reopen-recipe-library")){Text("Reopen library")}
             }}
-            compose.waitUntil(5_000){compose.onAllNodesWithTag("chat-recipe-"+saved.id).fetchSemanticsNodes().isNotEmpty()}
-            compose.onNodeWithTag("chat-recipe-"+saved.id).performClick()
-            compose.onNodeWithTag("chat-recipe-variable-target").performTextInput("src/Parser.kt")
+            openRecipe(saved.id)
+            compose.onNodeWithTag("chat-recipe-variable-target").performScrollTo().performTextInput("src/Parser.kt")
             compose.waitUntil(5_000){runCatching{compose.onNodeWithTag("chat-recipe-insert").assertIsEnabled()}.isSuccess}
             compose.onNodeWithTag("chat-recipe-insert").performClick()
             compose.runOnIdle{assertEquals("Inspect src/Parser.kt exactly.",inserted)}
             assertEquals("Inspect {{target}} exactly.",store.list().single().body)
             compose.onNodeWithTag("reopen-recipe-library").performClick()
-            compose.waitUntil(5_000){compose.onAllNodesWithTag("chat-recipe-"+saved.id).fetchSemanticsNodes().isNotEmpty()}
-            compose.onNodeWithTag("chat-recipe-"+saved.id).performClick()
+            openRecipe(saved.id)
             compose.onNodeWithTag("chat-recipe-insert").assertIsNotEnabled()
-            compose.onNodeWithTag("chat-recipe-edit").performClick()
+            compose.onNodeWithTag("chat-recipe-edit").performScrollTo().assertIsDisplayed().performClick()
             compose.onNodeWithTag("chat-recipe-title").performTextReplacement("Parser review")
             compose.onNodeWithTag("chat-recipe-save").performClick()
             compose.waitUntil(5_000){store.list().single().title=="Parser review"}
             compose.waitUntil(5_000){compose.onAllNodesWithTag("chat-recipe-delete").fetchSemanticsNodes().isNotEmpty()}
             try{store.save(saved,"Stale edit","Old source");fail("Expected optimistic conflict")}
             catch(_:IllegalArgumentException){}
-            compose.onNodeWithTag("chat-recipe-delete").performClick()
+            compose.onNodeWithTag("chat-recipe-delete").performScrollTo().assertIsDisplayed().performClick()
             compose.onNodeWithTag("chat-recipe-confirm-delete").performClick()
             compose.waitUntil(5_000){store.list().isEmpty()}
             assertTrue(ChatPromptRecipeStore(foreignRecords).list().isEmpty())
