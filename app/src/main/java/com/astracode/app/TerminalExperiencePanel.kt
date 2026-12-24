@@ -18,7 +18,7 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,modifier:Modifier=Modifier,
-    options:AstraWorkspaceOptions=AstraWorkspaceOptions(),records:ProjectRecords?=null,initialPro:Boolean=false){
+    options:AstraWorkspaceOptions=AstraWorkspaceOptions(),records:ProjectRecords?=null,initialPro:Boolean=false,taskGate:TerminalProjectTaskGate?=null){
     val workspace=primary.workspaceSessions
     var renaming by remember{mutableStateOf<Int?>(null)}
     var closing by remember{mutableStateOf<Int?>(null)}
@@ -68,7 +68,7 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
             }
         }
     }
-    if(proOpen)TerminalProDialog(primary,{proOpen=false})
+    if(proOpen)TerminalProDialog(primary,{proOpen=false},taskGate=taskGate)
     if(records!=null)captureShell?.let{selected->PtyCaptureDialog(selected,records){captureShell=null}}
     closing?.let{id->AlertDialog(onDismissRequest={closing=null},title={Text("End active named shell?")},text={Text("Its running command may be interrupted. Other sessions are unaffected.")},confirmButton={TextButton({workspace.remove(id);closing=null}){Text("End shell")}},dismissButton={TextButton({closing=null}){Text("Cancel")}})}
     renaming?.let{id->
@@ -80,7 +80,7 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
     }
 }
 @Composable
-internal fun TerminalCompletionRow(terminal:EmbeddedTerminal,directory:String,command:String,edit:(String)->Unit,busy:Boolean){
+internal fun TerminalCompletionRow(terminal:EmbeddedTerminal,directory:String,command:String,edit:(String)->Unit,busy:Boolean,taskGate:TerminalProjectTaskGate?=null){
     var paths by remember(directory){mutableStateOf(emptyList<String>())}
     var commandTools by remember{mutableStateOf(false)}
     LaunchedEffect(directory,command.substringBefore(' ')){
@@ -91,7 +91,7 @@ internal fun TerminalCompletionRow(terminal:EmbeddedTerminal,directory:String,co
         FilledTonalButton({commandTools=true},enabled=!busy,modifier=Modifier.testTag("terminal-pro-command-tools")){Text("Command tools")}
         options.forEach{text->TextButton({edit(text)},enabled=!busy){Text(text)}}
     }
-    if(commandTools)TerminalProDialog(terminal,{commandTools=false},command,edit)
+    if(commandTools)TerminalProDialog(terminal,{commandTools=false},command,edit,taskGate)
 }
 
 @Composable

@@ -1,0 +1,112 @@
+package com.astracode.app
+
+import com.astracode.terminal.TerminalCommandRunner
+import org.junit.Assert.*
+import org.junit.Assume
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class TerminalRunConfigTest {
+    @Test fun configRoundTripLiteralArgvAndConservativeConnectedClassification(){
+        val config=TerminalRunConfig(newTerminalRunId(),"Build check",false,listOf(
+            TerminalRunStep("Inspect","printf",listOf("%s","x'; touch sentinel",""),"",30),
+            TerminalRunStep("Gradle","bash",listOf("./gradlew","assembleDebug","--offline"),"app",600)))
+        assertEquals(listOf(config),decodeTerminalRunConfigs(encodeTerminalRunConfigs(listOf(config))))
+        assertEquals("'printf' '%s' 'x'\\''; touch sentinel' ''",terminalRunCommand(config.steps.first()))
+        assertFalse(terminalStepNeedsNetwork(config.steps.last()))
+        assertTrue(terminalStepNeedsNetwork(TerminalRunStep("Download","curl",listOf("https://example.invalid"))))
+        assertTrue(terminalStepNeedsNetwork(TerminalRunStep("Gradle","bash",listOf("./gradlew","assembleDebug"))))
+        assertTrue(runCatching{validateTerminalRunConfig(config.copy(steps=listOf(TerminalRunStep("Fetch","git",listOf("fetch")))))}.isFailure)
+        validateTerminalRunConfig(config.copy(connected=true,steps=listOf(TerminalRunStep("Fetch","git",listOf("fetch")))))
+        assertTrue(runCatching{terminalRunCommand(TerminalRunStep("Secret","git",listOf("--token", "abc")))}.isFailure)
+        assertTrue(runCatching{validateTerminalRunConfig(config.copy(steps=listOf(config.steps[0].copy(directory="../other"))))}.isFailure)
+        assertTrue(runCatching{validateTerminalRunConfig(config.copy(steps=List(6){config.steps[1].copy(timeoutSeconds=900)}))}.isFailure)
+    }
+
+    @Test fun actualRunUsesLiteralArgvStopsOnFailedStepAndStoresOnlyMetadata()=fixture{root, runner->
+        File(root,"src").mkdir()
+        File(root,"src/Main.kt").writeText("fun demo() = Unit\n")
+        val config=TerminalRunConfig(newTerminalRunId(),"Actual sequence",false,listOf(
+            TerminalRunStep("Literal","printf",listOf("%s","hello; touch injected"),"",30),
+            TerminalRunStep("Failed test","sh",listOf("-c","printf '%s\\n' 'src/Main.kt:3: error: example' >&2; exit 7"),"",30),
+            TerminalRunStep("Never run","touch",listOf("must-not-exist"),"",30)))
+        val receipts=mutableListOf<TerminalRunReceipt>()
+        val observed=mutableListOf<TerminalRunProgress>()
+        val engine=TerminalTaskRunner(root,{true}){step,command,cwd,line->
+            runner.execute(command,cwd,timeoutMillis=step.timeoutSeconds*1000L,onOutputLine=line)
+        }
+        val result=engine.run(config,{receipts+=it},{synchronized(observed){observed+=it}})
+        assertEquals(TerminalRunPhase.FAILED,result.receipt.phase)
+        assertEquals(listOf(TerminalRunPhase.SUCCEEDED,TerminalRunPhase.FAILED,TerminalRunPhase.SKIPPED),result.receipt.steps.map{it.phase})
+        assertEquals(listOf(0,7,null),result.receipt.steps.map{it.exit})
+        assertTrue(result.outputs.first().text.contains("hello; touch injected"))
+        assertEquals(listOf(TerminalFileLink("src/Main.kt",3)),result.outputs.last().links)
+        val compilerOutput=File(root,"src/Main.kt").absolutePath+":3:1: error: example\n/outside/Other.kt:2:1: error: private\nsrc/Missing.kt:1:1: error: absent"
+        assertEquals(listOf(TerminalFileLink("src/Main.kt",3)),terminalRunSourceLinks(root,root,compilerOutput,""))
+        assertFalse(File(root,"injected").exists())
+        assertFalse(File(root,"must-not-exist").exists())
+        assertTrue(receipts.any{it.phase==TerminalRunPhase.RUNNING&&it.steps[1].phase==TerminalRunPhase.RUNNING})
+        val encoded=encodeTerminalRunReceipts(listOf(receipts.last()))
+        assertEquals(listOf(result.receipt),decodeTerminalRunReceipts(encoded))
+        assertFalse(encoded.contains("hello; touch injected"))
+        assertFalse(encoded.contains("src/Main.kt"))
+        assertFalse(encoded.contains("error: example"))
+    }
+
+    @Test fun actualInterruptCancelsStepAndNeverReplaysRemainingSequence()=fixture{root,runner->
+        val config=TerminalRunConfig(newTerminalRunId(),"Cancel sequence",false,listOf(
+            TerminalRunStep("Wait","sh",listOf("-c","printf started > started-marker; (sleep 1; printf orphan > orphan-marker) & wait"),"",30),
+            TerminalRunStep("Never run","touch",listOf("must-not-exist"),"",30)))
+        val receipts=java.util.Collections.synchronizedList(mutableListOf<TerminalRunReceipt>())
+        val interrupted=java.util.concurrent.atomic.AtomicBoolean(false)
+        val engine=TerminalTaskRunner(root,{true}){step,command,cwd,line->
+            runner.execute(command,cwd,timeoutMillis=step.timeoutSeconds*1000L,onOutputLine=line)
+        }
+        val worker=Thread{try{engine.run(config,{receipts+=it})}catch(cancel:InterruptedException){interrupted.set(true)}}
+        worker.start()
+        try{
+            val deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(4)
+            while(!File(root,"started-marker").isFile&&System.nanoTime()<deadline)Thread.sleep(10)
+            assertTrue(File(root,"started-marker").isFile)
+            worker.interrupt()
+            worker.join(5000)
+            assertFalse(worker.isAlive)
+            assertTrue(interrupted.get())
+            assertEquals(TerminalRunPhase.CANCELLED,receipts.last().phase)
+            assertEquals(listOf(TerminalRunPhase.CANCELLED,TerminalRunPhase.SKIPPED),receipts.last().steps.map{it.phase})
+            Thread.sleep(1200)
+            assertFalse(File(root,"orphan-marker").exists())
+            assertFalse(File(root,"must-not-exist").exists())
+        }finally{if(worker.isAlive){worker.interrupt();worker.join(5000)}}
+    }
+
+    @Test fun preflightAndInterruptedMetadataRecoveryDoNotExecute(){
+        val root=Files.createTempDirectory("terminal-run-preflight").toFile().canonicalFile
+        val outside=Files.createTempDirectory("terminal-run-outside").toFile().canonicalFile
+        try{
+            val config=TerminalRunConfig(newTerminalRunId(),"Recovered sequence",false,listOf(
+                TerminalRunStep("OK","printf",listOf("fixture"),"",30),
+                TerminalRunStep("Missing","missingtool",emptyList(),"missing",30),
+                TerminalRunStep("Symlink","printf",listOf("fixture"),"link",30)))
+            Files.createSymbolicLink(File(root,"link").toPath(),outside.toPath())
+            val status=terminalRunPreflight(config,root){it=="printf"}
+            assertEquals(listOf(true,false,false),status.map{it.ready})
+            val receipt=TerminalRunReceipt(newTerminalRunId(),config.id,config.name,1000,400,TerminalRunPhase.RUNNING,listOf(
+                TerminalRunStepReceipt("OK",TerminalRunPhase.SUCCEEDED,0,400),
+                TerminalRunStepReceipt("Missing",TerminalRunPhase.RUNNING),
+                TerminalRunStepReceipt("Symlink")))
+            val recovered=terminalInterruptedReceipt(decodeTerminalRunReceipts(encodeTerminalRunReceipts(listOf(receipt))).single())
+            assertEquals(TerminalRunPhase.INTERRUPTED,recovered.phase)
+            assertEquals(listOf(TerminalRunPhase.SUCCEEDED,TerminalRunPhase.INTERRUPTED,TerminalRunPhase.SKIPPED),recovered.steps.map{it.phase})
+            assertEquals(400L,recovered.elapsedMillis)
+        }finally{Files.deleteIfExists(File(root,"link").toPath());root.deleteRecursively();outside.deleteRecursively()}
+    }
+
+    private fun fixture(block:(File,TerminalCommandRunner)->Unit){
+        Assume.assumeTrue(File("/bin/sh").canExecute()&&File("/usr/bin/setsid").canExecute())
+        val root=Files.createTempDirectory("terminal-runs-fixture").toFile().canonicalFile
+        try{block(root,TerminalCommandRunner(root,shellOverride="/bin/sh",maxOutputCharacters=32000,maximumTimeoutMillis=900000L))}
+        finally{root.deleteRecursively()}
+    }
+}

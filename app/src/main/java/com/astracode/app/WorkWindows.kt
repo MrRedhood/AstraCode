@@ -250,7 +250,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
     command: String, edit: (String) -> Unit, output: String, clear: () -> Unit,
     busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit, terminal: EmbeddedTerminal, interactive: Boolean,
     design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions(),
-    blocks:TerminalRecordBook?=null,openTerminalLink:((String,Int)->Unit)?=null,openTerminalLocal:((String)->Unit)?=null,ptyRecords:ProjectRecords?=null,initialPro:Boolean=false,cancelQuick:(()->Unit)?=null) {
+    blocks:TerminalRecordBook?=null,openTerminalLink:((String,Int)->Unit)?=null,openTerminalLocal:((String)->Unit)?=null,ptyRecords:ProjectRecords?=null,initialPro:Boolean=false,cancelQuick:(()->Unit)?=null,taskGate:TerminalProjectTaskGate?=null) {
     val shortcutContext=LocalContext.current
     var page by remember { mutableIntStateOf(if (interactive) 3 else 0) }
     var history by remember { mutableStateOf(emptyList<String>()) }
@@ -311,13 +311,13 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                     blocks?.let { TerminalBlocksPanel(it,busy,openTerminalLink,openTerminalLocal) }
                 }
                 3 -> {
-                    TerminalMultiplexerPane(terminal, directory, Modifier.fillMaxWidth().weight(1f), options,ptyRecords,initialPro=initialPro)
+                    TerminalMultiplexerPane(terminal, directory, Modifier.fillMaxWidth().weight(1f), options,ptyRecords,initialPro=initialPro,taskGate=taskGate)
                 }
                 2 -> ConsoleText(buildLog.ifBlank { "No build output yet" },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                 else -> {
                     ConsoleText(output.ifEmpty { "$ " },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                     BlueprintActivityStrip(busy && page==0,"Running command…",tag="quick-run-activity")
-                    TerminalCompletionRow(terminal,directory,command,edit,busy || reviewing)
+                    TerminalCompletionRow(terminal,directory,command,edit,busy || reviewing,taskGate=taskGate)
                     if (!typing || !reviewing) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (label in listOf("ls -la","pwd","git status","npm run dev","npm run build","npm test","./gradlew tasks")) {

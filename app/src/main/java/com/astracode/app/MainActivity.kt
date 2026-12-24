@@ -1531,6 +1531,7 @@ private fun FileManagementScreen(
     val terminalBlocks = remember(storage) { TerminalRecordBook() }
     var terminalBusy by remember(storage) { mutableStateOf(false) }
     var terminalQuickJob by remember(storage){mutableStateOf<kotlinx.coroutines.Job?>(null)}
+    var terminalTaskLease by remember(storage){mutableStateOf(false)}
     var firstDirtyAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var lastEditedAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var autosaveRetryAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
@@ -7384,7 +7385,16 @@ private fun FileManagementScreen(
                 terminalOutput, { terminalOutput = "";terminalBlocks.clear() }, terminalBusy, terminalSource != null,
                 ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
                 design = designStore[DesignScreen.Terminal], options = uiOptions,
-                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}},ptyRecords=if(storage is FileManagementSystem)development.records else null,initialPro=terminalProRequested,cancelQuick={terminalQuickJob?.cancel()}) }
+                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}},ptyRecords=if(storage is FileManagementSystem)development.records else null,initialPro=terminalProRequested,cancelQuick=terminalQuickJob?.takeIf{it.isActive}?.let{job->{job.cancel()}},
+                taskGate=TerminalProjectTaskGate(tryBegin={
+                    val allowed=storage is FileManagementSystem&&!terminalBusy&&!terminalTaskLease&&!buildBusy&&!development.active&&!development.pending&&!development.dirty()&&!bulkActionInProgress&&!aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false)
+                    if(allowed){terminalTaskLease=true;terminalBusy=true}
+                    allowed
+                },finish={
+                    if(terminalTaskLease){terminalTaskLease=false;terminalBusy=false;refreshKey++}
+                },openSource={path,line->
+                    if(!terminalBusy&&astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}
+                })) }
         }
 
     }

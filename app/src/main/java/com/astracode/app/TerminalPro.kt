@@ -23,7 +23,8 @@ import java.security.MessageDigest
 import kotlinx.coroutines.*
 
 @Composable
-internal fun TerminalProDialog(primary:EmbeddedTerminal,close:()->Unit,quickCommand:String="",edit:((String)->Unit)?=null){
+internal fun TerminalProDialog(primary:EmbeddedTerminal,close:()->Unit,quickCommand:String="",edit:((String)->Unit)?=null,
+    taskGate:TerminalProjectTaskGate?=null){
     val context=LocalContext.current
     val store=primary.proStore
     val group=primary.workspaceSessions
@@ -31,19 +32,20 @@ internal fun TerminalProDialog(primary:EmbeddedTerminal,close:()->Unit,quickComm
     var runtime by remember{mutableStateOf<TermuxShell?>(null)}
     var runtimeError by remember{mutableStateOf("")}
     var tick by remember{mutableIntStateOf(0)}
+    var taskRunning by remember{mutableStateOf(false)}
     LaunchedEffect(primary,tick){
         try{runtime=withContext(Dispatchers.IO){TermuxShell.get(context)};runtimeError=""}
         catch(e:CancellationException){throw e}catch(e:Exception){runtimeError="Local shell runtime is unavailable."}
     }
-    AlertDialog(onDismissRequest=close,modifier=Modifier.testTag("terminal-pro-dialog"),
+    AlertDialog(onDismissRequest={if(!taskRunning)close()},modifier=Modifier.testTag("terminal-pro-dialog"),
         title={Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
             Icon(Icons.Outlined.Terminal,null,tint=MaterialTheme.colorScheme.primary)
             Column{Text("Terminal Pro");Text("Local shell workstation",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         }},
         text={Column(Modifier.heightIn(max=540.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("Sessions","Profiles","Commands","Debugger").forEach{section->
-                    FilterChip(page==section,{page=section},{Text(section)},modifier=Modifier.testTag("terminal-pro-tab-"+section.lowercase()))
+                listOf("Sessions","Runs","Profiles","Commands","Debugger").forEach{section->
+                    FilterChip(page==section,{page=section},{Text(section)},enabled=!taskRunning,modifier=Modifier.testTag("terminal-pro-tab-"+section.lowercase()))
                 }
             }
             if(runtimeError.isNotBlank()){Note(runtimeError);TextButton({tick++}){Text("Retry runtime")}}
@@ -53,9 +55,10 @@ internal fun TerminalProDialog(primary:EmbeddedTerminal,close:()->Unit,quickComm
                 "Profiles"->TerminalProProfiles(store,runtime)
                 "Commands"->TerminalProCommands(store,runtime,quickCommand,edit)
                 "Debugger"->TerminalProDebugger(primary.projectDirectory(),store,runtime)
+                "Runs"->TerminalRunConfigsPanel(primary,runtime,taskGate){taskRunning=it}
             }
         }},
-        confirmButton={TextButton(close){Text("Close")}})
+        confirmButton={TextButton(close,enabled=!taskRunning){Text("Close")}})
 }
 
 @Composable

@@ -16,6 +16,7 @@ import org.junit.runners.Suite
     AdvancedBuildVisualUiTest::class,
     BuildProcessSessionUiTest::class,
     ManualBuildJournalUiTest::class,
+    TerminalRunConfigUiTest::class,
     AdvancedAssetsArchitectUiTest::class,
     AdvancedPreviewEditorAndroidTest::class,
     AdvancedNetworkUiTest::class,

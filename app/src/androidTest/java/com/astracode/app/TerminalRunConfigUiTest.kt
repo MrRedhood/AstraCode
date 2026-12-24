@@ -1,0 +1,64 @@
+package com.astracode.app
+
+import android.content.Context
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import com.astracode.ui.theme.AstraCodeTheme
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
+
+class TerminalRunConfigUiTest {
+    @get:Rule val compose=createComposeRule()
+
+    @Test fun focusedRunLibraryReviewsExecutesAndPersistsAnActualLocalSequence(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"terminal-run-ui").toFile()
+        val terminal=EmbeddedTerminal(context,root)
+        val store=TerminalRunStore(context,root)
+        val config=TerminalRunConfig(newTerminalRunId(),"Actual Android run",false,listOf(
+            TerminalRunStep("Literal","printf",listOf("%s","hello; touch injected"),"",30),
+            TerminalRunStep("Done","true",emptyList(),"",30)))
+        val begins=AtomicInteger(0);val finishes=AtomicInteger(0)
+        try{
+            store.upsert(config,null)
+            val visible=mutableStateOf(true)
+            compose.setContent{
+                AstraCodeTheme {
+                    if(visible.value)TerminalProDialog(terminal,{visible.value=false},taskGate=TerminalProjectTaskGate(
+                        tryBegin={begins.incrementAndGet();true},finish={finishes.incrementAndGet()}))
+                }
+            }
+            try{
+                compose.onNodeWithTag("terminal-pro-tab-runs").performScrollTo().performClick()
+                val review="terminal-run-review-"+config.id
+                compose.waitUntil(25_000){runCatching{compose.onNodeWithTag(review).assertIsEnabled()}.isSuccess}
+                compose.onNodeWithTag(review).performScrollTo().performClick()
+                // Reviewing or merely opening the workstation must not execute anything.
+                assertEquals(0,begins.get())
+                compose.onNodeWithTag("terminal-run-confirm").performClick()
+                compose.waitUntil(25_000){finishes.get()==1}
+                val receipt=TerminalRunStore(context,root).receipts().single()
+                assertEquals(TerminalRunPhase.SUCCEEDED,receipt.phase)
+                assertEquals(listOf(0,0),receipt.steps.map{it.exit})
+                assertEquals(1,begins.get())
+                assertFalse(File(root,"injected").exists())
+                compose.waitUntil(10_000){
+                    compose.onAllNodesWithText("All reviewed steps completed with exit 0.").fetchSemanticsNodes().isNotEmpty()
+                }
+            }finally{compose.runOnIdle{visible.value=false};compose.waitForIdle()}
+        }finally{
+            runCatching{store.clearHistory();store.remove(config)}
+            terminal.closeWorkspace();root.deleteRecursively()
+        }
+    }
+}
