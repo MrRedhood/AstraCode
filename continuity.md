@@ -18,6 +18,9 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 
 ### Additional overnight desktop-class candidate workflows
 
+- **Mobile multi-document grammar import:** select 1–6 distinct individual local grammar JSON files, exact offline document-provider authority/lease, strict bounded raw/aggregate UTF-8 and all-or-nothing read. Missing fileTypes require explicit suffix association or embedded-only selection. Assemble a bounded visible bundle preview without installing; explicit existing Validate/Install performs the same safe graph/regex checks and atomic persistence. Single-file/paste retained; no remote fetch. Exact 12/12 scoped JVM engine/assembly fixtures pass, native Android loader/panel persistence and actual highlight fixtures await CI.
+
+
 - Exact local test authorization and cleanup: old AST fixture explicitly grants only READ because the new source analysis action requires it; reviewed rename fixtures use scoped READ/WRITE plus actual separate affirmative confirmation. Actual displayed enabled task actions, source preview/no-write and secret-path-only assertions preserved; await real task completion/foreground owner release before closing storage. No production permission relaxation.
 
 
