@@ -4829,6 +4829,19 @@ private fun FileManagementScreen(
             (selectedDocument==null||standaloneEditorText==standaloneSavedText) &&
             (!bulkActionInProgress||explorerPlannerLease) &&
             !aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false)
+    fun refreshChatFiles(changes: Map<String, ActivityKind>) {
+        refreshKey++
+        if (changes.isEmpty()) return
+        editorTabs = editorTabs.mapNotNull { tab ->
+            val change = changes[tab.path] ?: return@mapNotNull tab
+            if (tab.text != tab.savedText || tab.path == savingEditorPath) return@mapNotNull tab
+            clearEditorAutosaveSchedule(tab.path)
+            editorBuffers.remove(tab.path)
+            if (change == ActivityKind.DELETED) null else EditorTab(path = tab.path, isLoading = true)
+        }
+        if (editorTabs.none { it.path == openedFile }) openedFile = null
+    }
+
     val renderTree: @Composable (Boolean) -> Unit = { embedded ->
         WorkspaceTreeDrawer(
             embedded = embedded,
@@ -5312,18 +5325,6 @@ private fun FileManagementScreen(
             }
         }
 
-        fun refreshChatFiles(changes: Map<String, ActivityKind>) {
-            refreshKey++
-            if (changes.isEmpty()) return
-            editorTabs = editorTabs.mapNotNull { tab ->
-                val change = changes[tab.path] ?: return@mapNotNull tab
-                if (tab.text != tab.savedText || tab.path == savingEditorPath) return@mapNotNull tab
-                clearEditorAutosaveSchedule(tab.path)
-                editorBuffers.remove(tab.path)
-                if (change == ActivityKind.DELETED) null else EditorTab(path = tab.path, isLoading = true)
-            }
-            if (editorTabs.none { it.path == openedFile }) openedFile = null
-        }
 
         suspend fun runChatCommand(script: String, record: (MessageActivity) -> Unit, privateOutput: Boolean = false): String = commandQueue.withLock {
             check(!terminalBusy && !aiBusy && !bulkActionInProgress && !buildBusy) { "Workspace is busy" }
@@ -6112,1281 +6113,1301 @@ private fun FileManagementScreen(
     }
     editorDialogs()
 
-    if (showWorkspaceTree) renderTree(false)
+    // Isolate workspaceManagementDialogs from the large workspace compositor.
+    val workspaceManagementDialogs: @Composable () -> Unit = {
+        if (showWorkspaceTree) renderTree(false)
 
-    treeWorkspaceContextEntry?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { treeWorkspaceContextEntry = null },
-            title = { Text(entry.name + " options") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(
-                        onClick = {
-                            treeWorkspaceContextEntry = null
-                            showWorkspaceTree = false
-                            renameWorkspaceEntry = entry
-                            renameWorkspaceName = entry.name
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("workspace-tree-workspace-rename"),
-                    ) { Text("Rename") }
-                    TextButton(
-                        onClick = {
-                            treeWorkspaceContextEntry = null
-                            showWorkspaceTree = false
-                            pendingDeleteWorkspaceEntry = entry
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("workspace-tree-workspace-delete"),
-                    ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { treeWorkspaceContextEntry = null },
-                    modifier = Modifier.testTag("workspace-tree-workspace-cancel"),
-                ) { Text("Cancel") }
-            },
-        )
-    }
-
-    if (creatingProject) {
-        AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text("Creating project…") })
-    }
-    if (showCreateWorkspaceDialog) {
-        ProjectWindow(newWorkspaceName, { newWorkspaceName = it }, projectStarter, { projectStarter = it },
-            listOf(privateWorkspaceName) + managedWorkspaceFolders.map { it.name } + savedWorkspaceFolders.map { it.name },
-            openFolder = {
-                showCreateWorkspaceDialog = false
-                requestWorkspaceSwitch(onAddWorkspace)
-            }, close = { showCreateWorkspaceDialog = false }) { readme, ignore, remote, useChat ->
-            val name = newWorkspaceName.trim()
-            val selectedStarter = projectStarter
-            showCreateWorkspaceDialog = false
-            requestWorkspaceSwitch {
-                scope.launch {
-                    creatingProject = true
-                    try {
-                        if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore, remote)) {
-                            if (useChat) chatAfterCreate = name
-                            newWorkspaceName = ""
-                        }
-                        else showCreateWorkspaceDialog = true
-                    } finally { creatingProject = false }
-                }
-            }
-        }
-    }
-
-    renameWorkspaceEntry?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { renameWorkspaceEntry = null },
-            title = { Text("Rename workspace") },
-            text = {
-                OutlinedTextField(
-                    value = renameWorkspaceName,
-                    onValueChange = { renameWorkspaceName = it },
-                    label = { Text("Workspace name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("workspace-rename-name"),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (onRenameWorkspaceEntry(entry, renameWorkspaceName)) {
-                            renameWorkspaceEntry = null
-                            renameWorkspaceName = ""
-                        }
-                    },
-                    modifier = Modifier.testTag("workspace-rename-confirm"),
-                ) { Text("Rename") }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameWorkspaceEntry = null }) { Text("Cancel") }
-            },
-        )
-    }
-
-    pendingDeleteWorkspaceEntry?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteWorkspaceEntry = null },
-            title = { Text("Delete workspace?") },
-            text = {
-                Text(
-                    when (entry.kind) {
-                        WorkspaceTreeWorkspaceKind.EXTERNAL ->
-                            "Remove " + entry.name + " from AstraCode? The original folder and its files will not be deleted."
-                        WorkspaceTreeWorkspaceKind.PRIVATE ->
-                            "Delete all files in " + entry.name +
-                                "? The Private workspace will remain available as an empty fallback."
-                        WorkspaceTreeWorkspaceKind.MANAGED ->
-                            "Delete " + entry.name +
-                                " and all files stored inside this AstraCode workspace? This cannot be undone."
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeleteWorkspaceEntry = null
-                        val removeAction = { onDeleteWorkspaceEntry(entry) }
-                        if (entry.id == activeWorkspaceId) requestWorkspaceSwitch(removeAction)
-                        else removeAction()
-                    },
-                    modifier = Modifier.testTag("workspace-tree-workspace-delete-confirm"),
-                ) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteWorkspaceEntry = null }) { Text("Cancel") }
-            },
-        )
-    }
-
-    if (showSavedDocuments) {
-        SavedDocumentsDialog(
-            savedDocuments = savedDocuments,
-            onDismiss = { showSavedDocuments = false },
-            onChooseFile = {
-                showSavedDocuments = false
-                requestNavigation(onOpenStandaloneFile)
-            },
-            onSelectDocument = { bookmark ->
-                showSavedDocuments = false
-                onOpenSavedDocument(bookmark)
-            },
-            onRemoveDocument = onRemoveSavedDocument,
-        )
-    }
-
-    if (showWorkspaceManager) {
-        WorkspaceManagerDialog(
-            savedFolders = savedWorkspaceFolders,
-            activeWorkspaceId = activeWorkspaceId,
-            onDismiss = { showWorkspaceManager = false },
-            onAddFolder = {
-                showWorkspaceManager = false
-                requestWorkspaceSwitch(onAddWorkspace)
-            },
-            onSelectPrivate = {
-                showWorkspaceManager = false
-                if (activeWorkspaceId == PRIVATE_WORKSPACE_ID) {
-                    onSelectPrivateWorkspace()
-                } else {
-                    requestWorkspaceSwitch(onSelectPrivateWorkspace)
-                }
-            },
-            onSelectFolder = { bookmark ->
-                showWorkspaceManager = false
-                if (bookmark.id == activeWorkspaceId) {
-                    onSelectSavedWorkspace(bookmark)
-                } else {
-                    requestWorkspaceSwitch { onSelectSavedWorkspace(bookmark) }
-                }
-            },
-            onRemoveFolder = { bookmark ->
-                if (bookmark.id == activeWorkspaceId) {
-                    requestWorkspaceSwitch { onRemoveSavedWorkspace(bookmark) }
-                } else {
-                    onRemoveSavedWorkspace(bookmark)
-                }
-            },
-        )
-    }
-
-    if (showWorkspaceSafety) {
-        WorkspaceSafetyDialog(
-            recoveryOnly = recoveryOnly || openedFile != null || selectedDocument != null,
-            storage = storage,
-            currentDirectory = currentDirectory,
-            onDismiss = { showWorkspaceSafety = false },
-            onStorageChanged = { refreshKey++ },
-            onRestored = { restoredPath ->
-                scope.launch {
-                    val syncResult = runCatchingCancellable { propagateChangedPath(restoredPath) }
-                    syncResult.onSuccess { updatedLinks ->
-                        syncLinks = updatedLinks
-                    }.onFailure { error ->
-                        notify(
-                            "Restored locally, but the linked copy could not be updated: " +
-                                (error.message ?: "unknown error"),
-                        )
-                    }
-                }
-            },
-        )
-    }
-
-    contextMenuEntry?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { contextMenuEntry = null },
-            title = { Text(entry.name + " options") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (entry.type == FileEntryType.DIRECTORY) {
+        treeWorkspaceContextEntry?.let { entry ->
+            AlertDialog(
+                onDismissRequest = { treeWorkspaceContextEntry = null },
+                title = { Text(entry.name + " options") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         TextButton(
                             onClick = {
-                                contextMenuEntry = null
-                                newItemParentDirectory = entry.path
-                                newFileName = ""
-                                showNewFileDialog = true
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("workspace-context-new-file"),
-                        ) { Text("New file") }
-                        TextButton(
-                            onClick = {
-                                contextMenuEntry = null
-                                newItemParentDirectory = entry.path
-                                newFolderName = ""
-                                showNewFolderDialog = true
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("workspace-context-new-folder"),
-                        ) { Text("New folder") }
-                    }
-                    TextButton(
-                        onClick = {
-                            contextMenuEntry = null
-                            showOperationDialog(entry, "rename")
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("workspace-context-rename"),
-                    ) { Text("Rename") }
-                    TextButton(
-                        onClick = {
-                            contextMenuEntry = null
-                            pendingDeletePath = entry.path
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("workspace-context-delete"),
-                    ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                    TextButton(
-                        onClick = { openChangePathPicker(entry) },
-                        modifier = Modifier.fillMaxWidth().testTag("workspace-context-change-path"),
-                    ) { Text("Change path") }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { contextMenuEntry = null },
-                    modifier = Modifier.testTag("workspace-context-close"),
-                ) { Text("Close") }
-            },
-        )
-    }
-
-    treeContextEntry?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { treeContextEntry = null },
-            title = { Text(entry.name + " options") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (entry.type == FileEntryType.DIRECTORY) {
-                        TextButton(
-                            onClick = {
-                                treeContextEntry = null
+                                treeWorkspaceContextEntry = null
                                 showWorkspaceTree = false
-                                newItemParentDirectory = entry.path
-                                newFileName = ""
-                                showNewFileDialog = true
+                                renameWorkspaceEntry = entry
+                                renameWorkspaceName = entry.name
                             },
-                            modifier = Modifier.fillMaxWidth().testTag("workspace-tree-context-new-file"),
-                        ) { Text("New file") }
-                        TextButton(
-                            onClick = {
-                                treeContextEntry = null
-                                showWorkspaceTree = false
-                                newItemParentDirectory = entry.path
-                                newFolderName = ""
-                                showNewFolderDialog = true
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("workspace-tree-context-new-folder"),
-                        ) { Text("New folder") }
-                    }
-                    if (entry.path.isNotBlank()) {
-                        TextButton(
-                            onClick = {
-                                treeContextEntry = null
-                                showWorkspaceTree = false
-                                showOperationDialog(entry, "rename")
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("workspace-tree-context-rename"),
+                            modifier = Modifier.fillMaxWidth().testTag("workspace-tree-workspace-rename"),
                         ) { Text("Rename") }
                         TextButton(
                             onClick = {
-                                treeContextEntry = null
+                                treeWorkspaceContextEntry = null
                                 showWorkspaceTree = false
-                                pendingDeletePath = entry.path
+                                pendingDeleteWorkspaceEntry = entry
                             },
-                            modifier = Modifier.fillMaxWidth().testTag("workspace-tree-context-delete"),
+                            modifier = Modifier.fillMaxWidth().testTag("workspace-tree-workspace-delete"),
                         ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                        TextButton(
-                            onClick = {
-                                treeContextEntry = null
-                                showWorkspaceTree = false
-                                openChangePathPicker(entry)
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("workspace-tree-context-change-path"),
-                        ) { Text("Change path") }
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { treeContextEntry = null },
-                    modifier = Modifier.testTag("workspace-tree-context-cancel"),
-                ) { Text("Cancel") }
-            },
-        )
-    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { treeWorkspaceContextEntry = null },
+                        modifier = Modifier.testTag("workspace-tree-workspace-cancel"),
+                    ) { Text("Cancel") }
+                },
+            )
+        }
 
-    changePathEntry?.let { entry ->
-        AlertDialog(
-            onDismissRequest = {
-                if (!changingWorkspacePath && !destinationDirectoriesLoading) {
-                    changePathEntry = null
-                    creatingDestinationFolder = false
-                    destinationFolderName = ""
-                }
-            },
-            title = {
-                Text(if (creatingDestinationFolder) "Create folder and move item" else "Change path for " + entry.name)
-            },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (creatingDestinationFolder) {
-                        Text("A new folder will be created beside this item. The item will be moved into it automatically.")
-                        OutlinedTextField(
-                            value = destinationFolderName,
-                            onValueChange = { destinationFolderName = it },
-                            label = { Text("New folder name") },
-                            singleLine = true,
-                            enabled = !changingWorkspacePath,
-                            modifier = Modifier.fillMaxWidth().testTag("change-path-new-folder-name"),
-                        )
-                    } else {
-                        Text("Tap a destination folder to move this item immediately. No extra confirmation is needed.")
-                        if (destinationDirectoriesLoading) {
-                            Text("Loading folders…")
-                        } else {
-                            TextButton(
-                                onClick = { moveWorkspaceEntryToDirectory(entry, "") },
-                                enabled = !changingWorkspacePath,
-                                modifier = Modifier.fillMaxWidth().testTag("change-path-destination-root"),
-                            ) { Text("Workspace root") }
-                            destinationDirectories
-                                .filterNot { folder ->
-                                    folder == entry.path ||
-                                        (entry.type == FileEntryType.DIRECTORY && folder.startsWith(entry.path + "/"))
-                                }
-                                .forEach { folder ->
-                                    val tagPath = folder.replace("/", "_")
-                                    TextButton(
-                                        onClick = { moveWorkspaceEntryToDirectory(entry, folder) },
-                                        enabled = !changingWorkspacePath,
-                                        modifier = Modifier.fillMaxWidth().testTag("change-path-destination-" + tagPath),
-                                    ) { Text(folder) }
-                                }
-                        }
+        if (creatingProject) {
+            AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text("Creating project…") })
+        }
+        if (showCreateWorkspaceDialog) {
+            ProjectWindow(newWorkspaceName, { newWorkspaceName = it }, projectStarter, { projectStarter = it },
+                listOf(privateWorkspaceName) + managedWorkspaceFolders.map { it.name } + savedWorkspaceFolders.map { it.name },
+                openFolder = {
+                    showCreateWorkspaceDialog = false
+                    requestWorkspaceSwitch(onAddWorkspace)
+                }, close = { showCreateWorkspaceDialog = false }) { readme, ignore, remote, useChat ->
+                val name = newWorkspaceName.trim()
+                val selectedStarter = projectStarter
+                showCreateWorkspaceDialog = false
+                requestWorkspaceSwitch {
+                    scope.launch {
+                        creatingProject = true
+                        try {
+                            if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore, remote)) {
+                                if (useChat) chatAfterCreate = name
+                                newWorkspaceName = ""
+                            }
+                            else showCreateWorkspaceDialog = true
+                        } finally { creatingProject = false }
                     }
                 }
-            },
-            confirmButton = {
-                if (creatingDestinationFolder) {
-                    TextButton(
-                        onClick = { createDestinationFolderAndMove(entry) },
-                        enabled = !changingWorkspacePath && !destinationDirectoriesLoading,
-                        modifier = Modifier.testTag("change-path-create-folder-and-move"),
-                    ) { Text("Create folder and move") }
-                } else {
-                    TextButton(
-                        onClick = { changePathEntry = null },
-                        enabled = !changingWorkspacePath,
-                        modifier = Modifier.testTag("change-path-close"),
-                    ) { Text("Close") }
-                }
-            },
-            dismissButton = {
-                if (creatingDestinationFolder) {
+            }
+        }
+
+        renameWorkspaceEntry?.let { entry ->
+            AlertDialog(
+                onDismissRequest = { renameWorkspaceEntry = null },
+                title = { Text("Rename workspace") },
+                text = {
+                    OutlinedTextField(
+                        value = renameWorkspaceName,
+                        onValueChange = { renameWorkspaceName = it },
+                        label = { Text("Workspace name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("workspace-rename-name"),
+                    )
+                },
+                confirmButton = {
                     TextButton(
                         onClick = {
-                            if (!changingWorkspacePath) {
-                                creatingDestinationFolder = false
-                                destinationFolderName = ""
+                            if (onRenameWorkspaceEntry(entry, renameWorkspaceName)) {
+                                renameWorkspaceEntry = null
+                                renameWorkspaceName = ""
                             }
                         },
-                        enabled = !changingWorkspacePath,
-                        modifier = Modifier.testTag("change-path-cancel-new-folder"),
-                    ) { Text("Back") }
-                } else {
+                        modifier = Modifier.testTag("workspace-rename-confirm"),
+                    ) { Text("Rename") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renameWorkspaceEntry = null }) { Text("Cancel") }
+                },
+            )
+        }
+
+        pendingDeleteWorkspaceEntry?.let { entry ->
+            AlertDialog(
+                onDismissRequest = { pendingDeleteWorkspaceEntry = null },
+                title = { Text("Delete workspace?") },
+                text = {
+                    Text(
+                        when (entry.kind) {
+                            WorkspaceTreeWorkspaceKind.EXTERNAL ->
+                                "Remove " + entry.name + " from AstraCode? The original folder and its files will not be deleted."
+                            WorkspaceTreeWorkspaceKind.PRIVATE ->
+                                "Delete all files in " + entry.name +
+                                    "? The Private workspace will remain available as an empty fallback."
+                            WorkspaceTreeWorkspaceKind.MANAGED ->
+                                "Delete " + entry.name +
+                                    " and all files stored inside this AstraCode workspace? This cannot be undone."
+                        },
+                    )
+                },
+                confirmButton = {
                     TextButton(
                         onClick = {
-                            if (!changingWorkspacePath && !destinationDirectoriesLoading) {
-                                creatingDestinationFolder = true
-                                destinationFolderName = ""
-                            }
+                            pendingDeleteWorkspaceEntry = null
+                            val removeAction = { onDeleteWorkspaceEntry(entry) }
+                            if (entry.id == activeWorkspaceId) requestWorkspaceSwitch(removeAction)
+                            else removeAction()
                         },
-                        enabled = !changingWorkspacePath && !destinationDirectoriesLoading,
-                        modifier = Modifier.testTag("change-path-new-folder"),
-                    ) { Text("Create new folder") }
-                }
-            },
-        )
-    }
+                        modifier = Modifier.testTag("workspace-tree-workspace-delete-confirm"),
+                    ) { Text("Delete") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteWorkspaceEntry = null }) { Text("Cancel") }
+                },
+            )
+        }
 
-    if (showNewFileDialog) {
-        NameEntryDialog(
-            title = "Create file",
-            label = "File name",
-            value = newFileName,
-            testTag = "new-file-name-input",
-            confirmLabel = "Create file",
-            confirmTestTag = "confirm-create-file",
-            onValueChange = { newFileName = it },
-            onDismiss = { showNewFileDialog = false; newItemParentDirectory = null },
-            onConfirm = {
-                val name = normalizeNewTextFileName(newFileName)
-                if (!isSimpleName(name)) {
-                    notify("Enter a file name without folders or path segments.")
-                } else {
-                    val path = joinPath(newItemParentDirectory ?: currentDirectory, name)
-                    scope.launch {
-                        val result = runCatchingCancellable {
-                            withContext(Dispatchers.IO) {
-                                if (storage.exists(path)) {
-                                    throw java.io.IOException("A file with that name already exists.")
-                                }
-                                storage.writeText(path, "")
-                            }
-                        }
-                        result.onSuccess { saved ->
-                            showNewFileDialog = false
-                            newItemParentDirectory = null
-                            openFile(saved.path, 0L)
-                            refreshKey++
-                            scope.launch {
-                                val synced = runCatchingCancellable { propagateChangedPath(saved.path) }
-                                synced.onSuccess { updatedLinks -> syncLinks = updatedLinks }
-                                    .onFailure { error ->
-                                        notify("Created the file, but its synced copy could not be updated: " +
-                                            (error.message ?: "unknown error"))
-                                    }
-                            }
-                        }.onFailure { error ->
-                            notify("Could not create file: " + (error.message ?: "unknown error"))
-                        }
-                    }
-                }
-            },
-        )
-    }
+        if (showSavedDocuments) {
+            SavedDocumentsDialog(
+                savedDocuments = savedDocuments,
+                onDismiss = { showSavedDocuments = false },
+                onChooseFile = {
+                    showSavedDocuments = false
+                    requestNavigation(onOpenStandaloneFile)
+                },
+                onSelectDocument = { bookmark ->
+                    showSavedDocuments = false
+                    onOpenSavedDocument(bookmark)
+                },
+                onRemoveDocument = onRemoveSavedDocument,
+            )
+        }
 
-    if (showNewFolderDialog) {
-        NameEntryDialog(
-            title = "Create folder",
-            label = "Folder name",
-            value = newFolderName,
-            testTag = "new-folder-name-input",
-            confirmLabel = "Create folder",
-            confirmTestTag = "confirm-create-folder",
-            onValueChange = { newFolderName = it },
-            onDismiss = { showNewFolderDialog = false; newItemParentDirectory = null },
-            onConfirm = {
-                val name = newFolderName.trim()
-                if (!isSimpleName(name)) {
-                    notify("Enter a folder name without path segments.")
-                } else {
-                    val path = joinPath(newItemParentDirectory ?: currentDirectory, name)
-                    scope.launch {
-                        val result = runCatchingCancellable {
-                            withContext(Dispatchers.IO) { storage.createDirectory(path) }
-                        }
-                        result.onSuccess {
-                            showNewFolderDialog = false
-                            newItemParentDirectory = null
-                            refreshKey++
-                            notify("Created folder " + name)
-                            scope.launch {
-                                val synced = runCatchingCancellable { propagateChangedPath(path) }
-                                synced.onSuccess { updatedLinks -> syncLinks = updatedLinks }
-                                    .onFailure { error ->
-                                        notify("Created the folder, but its synced copy could not be updated: " +
-                                            (error.message ?: "unknown error"))
-                                    }
-                            }
-                        }.onFailure { error ->
-                            notify("Could not create folder: " + (error.message ?: "unknown error"))
-                        }
-                    }
-                }
-            },
-        )
-    }
-
-
-    syncEntry?.let { entry ->
-        val externalUri = if (activeWorkspaceId == PRIVATE_WORKSPACE_ID) syncExternalUri else activeWorkspaceId
-        AlertDialog(
-            onDismissRequest = { syncEntry = null },
-            title = { Text("Sync " + entry.name) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (showWorkspaceManager) {
+            WorkspaceManagerDialog(
+                savedFolders = savedWorkspaceFolders,
+                activeWorkspaceId = activeWorkspaceId,
+                onDismiss = { showWorkspaceManager = false },
+                onAddFolder = {
+                    showWorkspaceManager = false
+                    requestWorkspaceSwitch(onAddWorkspace)
+                },
+                onSelectPrivate = {
+                    showWorkspaceManager = false
                     if (activeWorkspaceId == PRIVATE_WORKSPACE_ID) {
-                        Text("Choose an external folder, then choose which side should replace the other.")
-                        if (savedWorkspaceFolders.isEmpty()) {
-                            Text("Add an external folder before syncing.")
+                        onSelectPrivateWorkspace()
+                    } else {
+                        requestWorkspaceSwitch(onSelectPrivateWorkspace)
+                    }
+                },
+                onSelectFolder = { bookmark ->
+                    showWorkspaceManager = false
+                    if (bookmark.id == activeWorkspaceId) {
+                        onSelectSavedWorkspace(bookmark)
+                    } else {
+                        requestWorkspaceSwitch { onSelectSavedWorkspace(bookmark) }
+                    }
+                },
+                onRemoveFolder = { bookmark ->
+                    if (bookmark.id == activeWorkspaceId) {
+                        requestWorkspaceSwitch { onRemoveSavedWorkspace(bookmark) }
+                    } else {
+                        onRemoveSavedWorkspace(bookmark)
+                    }
+                },
+            )
+        }
+
+        if (showWorkspaceSafety) {
+            WorkspaceSafetyDialog(
+                recoveryOnly = recoveryOnly || openedFile != null || selectedDocument != null,
+                storage = storage,
+                currentDirectory = currentDirectory,
+                onDismiss = { showWorkspaceSafety = false },
+                onStorageChanged = { refreshKey++ },
+                onRestored = { restoredPath ->
+                    scope.launch {
+                        val syncResult = runCatchingCancellable { propagateChangedPath(restoredPath) }
+                        syncResult.onSuccess { updatedLinks ->
+                            syncLinks = updatedLinks
+                        }.onFailure { error ->
+                            notify(
+                                "Restored locally, but the linked copy could not be updated: " +
+                                    (error.message ?: "unknown error"),
+                            )
+                        }
+                    }
+                },
+            )
+        }
+
+    }
+    workspaceManagementDialogs()
+
+    // Isolate explorerContextDialogs from the large workspace compositor.
+    val explorerContextDialogs: @Composable () -> Unit = {
+        contextMenuEntry?.let { entry ->
+            AlertDialog(
+                onDismissRequest = { contextMenuEntry = null },
+                title = { Text(entry.name + " options") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (entry.type == FileEntryType.DIRECTORY) {
                             TextButton(
                                 onClick = {
-                                    syncEntry = null
-                                    requestNavigation(onAddWorkspace)
+                                    contextMenuEntry = null
+                                    newItemParentDirectory = entry.path
+                                    newFileName = ""
+                                    showNewFileDialog = true
                                 },
-                                modifier = Modifier.fillMaxWidth().testTag("sync-add-external-folder"),
-                            ) { Text("Add external folder") }
-                        } else {
-                            savedWorkspaceFolders.forEach { bookmark ->
-                                TextButton(
-                                    onClick = { syncExternalUri = bookmark.id },
-                                    modifier = Modifier.fillMaxWidth().testTag("sync-target-" + bookmark.name),
-                                ) {
-                                    Text((if (externalUri == bookmark.id) "✓ " else "") + bookmark.name)
-                                }
-                            }
+                                modifier = Modifier.fillMaxWidth().testTag("workspace-context-new-file"),
+                            ) { Text("New file") }
+                            TextButton(
+                                onClick = {
+                                    contextMenuEntry = null
+                                    newItemParentDirectory = entry.path
+                                    newFolderName = ""
+                                    showNewFolderDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("workspace-context-new-folder"),
+                            ) { Text("New folder") }
                         }
-                    } else {
-                        Text("External folder: " + storage.displayName)
+                        TextButton(
+                            onClick = {
+                                contextMenuEntry = null
+                                showOperationDialog(entry, "rename")
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("workspace-context-rename"),
+                        ) { Text("Rename") }
+                        TextButton(
+                            onClick = {
+                                contextMenuEntry = null
+                                pendingDeletePath = entry.path
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("workspace-context-delete"),
+                        ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                        TextButton(
+                            onClick = { openChangePathPicker(entry) },
+                            modifier = Modifier.fillMaxWidth().testTag("workspace-context-change-path"),
+                        ) { Text("Change path") }
                     }
-                    Button(
-                        onClick = {
-                            val selectedEntry = syncEntry ?: return@Button
-                            if (externalUri.isBlank()) {
-                                notify("Choose or add an external folder first.")
-                                return@Button
-                            }
-                            val usePrivateActive = activeWorkspaceId == PRIVATE_WORKSPACE_ID
-                            val matching = if (usePrivateActive) {
-                                syncLinks.filter { it.externalTreeUri == externalUri }
-                                    .filter { selectedEntry.path == it.privatePath ||
-                                        selectedEntry.path.startsWith(it.privatePath + "/") }
-                                    .maxByOrNull { it.privatePath.length }
-                            } else {
-                                syncLinks.filter { it.externalTreeUri == externalUri }
-                                    .filter { selectedEntry.path == it.externalPath ||
-                                        selectedEntry.path.startsWith(it.externalPath + "/") }
-                                    .maxByOrNull { it.externalPath.length }
-                            }
-                            val privatePath = if (usePrivateActive) selectedEntry.path else {
-                                matching?.let {
-                                    mapBetweenWorkspacePaths(it.externalPath, it.privatePath, selectedEntry.path)
-                                } ?: selectedEntry.path
-                            }
-                            val externalPath = if (usePrivateActive) {
-                                matching?.let {
-                                    mapBetweenWorkspacePaths(it.privatePath, it.externalPath, selectedEntry.path)
-                                } ?: selectedEntry.path
-                            } else selectedEntry.path
-                            val linksSnapshot = syncLinks
-                            scope.launch {
-                                val result = runCatchingCancellable {
-                                    withContext(Dispatchers.IO) {
-                                        val temporaryPrivate = !usePrivateActive
-                                        val temporaryExternal = usePrivateActive
-                                        val privateStorage: WorkspaceStorage = if (usePrivateActive) storage
-                                            else FileManagementSystem(context.filesDir.toPath().resolve("workspace"))
-                                        val externalStorage: WorkspaceStorage = if (!usePrivateActive) storage
-                                            else SafWorkspaceStorage(context, Uri.parse(externalUri))
-                                        try {
-                                            syncWorkspaceEntry(
-                                                sourceStorage = privateStorage,
-                                                sourcePath = privatePath,
-                                                targetStorage = externalStorage,
-                                                targetPath = externalPath,
-                                                overwriteExisting = true,
-                                            )
-                                            val existingParent = linksSnapshot.any {
-                                                it.externalTreeUri == externalUri &&
-                                                    (privatePath == it.privatePath || privatePath.startsWith(it.privatePath + "/")) &&
-                                                    (externalPath == it.externalPath || externalPath.startsWith(it.externalPath + "/"))
-                                            }
-                                            val updatedLinks = if (existingParent) {
-                                                linksSnapshot
-                                            } else {
-                                                val rest = linksSnapshot.filterNot {
-                                                    it.externalTreeUri == externalUri &&
-                                                        (it.privatePath == privatePath ||
-                                                            it.privatePath.startsWith(privatePath + "/") ||
-                                                            it.externalPath == externalPath ||
-                                                            it.externalPath.startsWith(externalPath + "/"))
-                                                }
-                                                rest + WorkspaceSyncLink(privatePath, externalUri, externalPath)
-                                            }
-                                            saveWorkspaceSyncLinks(context, updatedLinks)
-                                            updatedLinks
-                                        } finally {
-                                            if (temporaryPrivate) privateStorage.close()
-                                            if (temporaryExternal) externalStorage.close()
-                                        }
-                                    }
-                                }
-                                result.onSuccess { updatedLinks ->
-                                    syncLinks = updatedLinks
-                                    syncEntry = null
-                                    refreshKey++
-                                    notify("Synced app copy to external storage.")
-                                }.onFailure { error ->
-                                    notify("Sync failed: " + (error.message ?: "unknown error"))
-                                }
-                            }
-                        },
-                        enabled = externalUri.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().testTag("sync-app-to-external"),
-                    ) { Text("App → external storage") }
-                    Button(
-                        onClick = {
-                            // The same pair of copies is used; the direction is shown explicitly.
-                            val selectedEntry = syncEntry ?: return@Button
-                            if (externalUri.isBlank()) {
-                                notify("Choose or add an external folder first.")
-                                return@Button
-                            }
-                            val usePrivateActive = activeWorkspaceId == PRIVATE_WORKSPACE_ID
-                            val matching = if (usePrivateActive) {
-                                syncLinks.filter { it.externalTreeUri == externalUri }
-                                    .filter { selectedEntry.path == it.privatePath ||
-                                        selectedEntry.path.startsWith(it.privatePath + "/") }
-                                    .maxByOrNull { it.privatePath.length }
-                            } else {
-                                syncLinks.filter { it.externalTreeUri == externalUri }
-                                    .filter { selectedEntry.path == it.externalPath ||
-                                        selectedEntry.path.startsWith(it.externalPath + "/") }
-                                    .maxByOrNull { it.externalPath.length }
-                            }
-                            val privatePath = if (usePrivateActive) selectedEntry.path else {
-                                matching?.let { mapBetweenWorkspacePaths(it.externalPath, it.privatePath, selectedEntry.path) }
-                                    ?: selectedEntry.path
-                            }
-                            val externalPath = if (usePrivateActive) {
-                                matching?.let { mapBetweenWorkspacePaths(it.privatePath, it.externalPath, selectedEntry.path) }
-                                    ?: selectedEntry.path
-                            } else selectedEntry.path
-                            val linksSnapshot = syncLinks
-                            scope.launch {
-                                val result = runCatchingCancellable {
-                                    withContext(Dispatchers.IO) {
-                                        val temporaryPrivate = !usePrivateActive
-                                        val temporaryExternal = usePrivateActive
-                                        val privateStorage: WorkspaceStorage = if (usePrivateActive) storage
-                                            else FileManagementSystem(context.filesDir.toPath().resolve("workspace"))
-                                        val externalStorage: WorkspaceStorage = if (!usePrivateActive) storage
-                                            else SafWorkspaceStorage(context, Uri.parse(externalUri))
-                                        try {
-                                            syncWorkspaceEntry(
-                                                sourceStorage = externalStorage,
-                                                sourcePath = externalPath,
-                                                targetStorage = privateStorage,
-                                                targetPath = privatePath,
-                                                overwriteExisting = true,
-                                            )
-                                            val existingParent = linksSnapshot.any {
-                                                it.externalTreeUri == externalUri &&
-                                                    (privatePath == it.privatePath || privatePath.startsWith(it.privatePath + "/")) &&
-                                                    (externalPath == it.externalPath || externalPath.startsWith(it.externalPath + "/"))
-                                            }
-                                            val updatedLinks = if (existingParent) linksSnapshot else {
-                                                val rest = linksSnapshot.filterNot {
-                                                    it.externalTreeUri == externalUri &&
-                                                        (it.privatePath == privatePath ||
-                                                            it.privatePath.startsWith(privatePath + "/") ||
-                                                            it.externalPath == externalPath ||
-                                                            it.externalPath.startsWith(externalPath + "/"))
-                                                }
-                                                rest + WorkspaceSyncLink(privatePath, externalUri, externalPath)
-                                            }
-                                            saveWorkspaceSyncLinks(context, updatedLinks)
-                                            updatedLinks
-                                        } finally {
-                                            if (temporaryPrivate) privateStorage.close()
-                                            if (temporaryExternal) externalStorage.close()
-                                        }
-                                    }
-                                }
-                                result.onSuccess { updatedLinks ->
-                                    syncLinks = updatedLinks
-                                    syncEntry = null
-                                    refreshKey++
-                                    notify("Synced external storage to app copy.")
-                                }.onFailure { error ->
-                                    notify("Sync failed: " + (error.message ?: "unknown error"))
-                                }
-                            }
-                        },
-                        enabled = externalUri.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().testTag("sync-external-to-app"),
-                    ) { Text("External storage → app") }
-                }
-            },
-            confirmButton = { TextButton(onClick = { syncEntry = null }) { Text("Cancel") } },
-        )
-    }
-
-
-    LaunchedEffect(showAdvancedFiles,storage,refreshKey){
-        if(showAdvancedFiles)renameRecovery=withContext(Dispatchers.IO){runCatching{pendingBatchRename(development.records)}.getOrElse{emptyList()}}
-    }
-    if(showRenameRecovery)AlertDialog(onDismissRequest={showRenameRecovery=false},title={Text("Review pending rename rollback")},
-        text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
-            renameRecovery.forEach{Text(it.to+" → "+it.from)}
-            Text("Restores only unchanged verified bytes, never overwrites conflicting files. Linked copies are not restored automatically.")
-        }},confirmButton={TextButton({
-            showRenameRecovery=false
-            if(storage is FileManagementSystem&&dirtyWorkspaceBufferCount==0&&!bulkActionInProgress){
-                val requested=storage
-                val expected=renameRecovery
-                scope.launch{
-                    bulkActionInProgress=true
-                    try{
-                        val result=withContext(Dispatchers.IO){
-                            require(pendingBatchRename(development.records)==expected){"Rename plan changed"}
-                            rollbackReviewedBatchRename(requested,development.records)
-                        }
-                        if(requested===storage){
-                            result.moved.forEach{(old,new)->updateWorkspacePathReferences(old,new)}
-                            if(result.success){
-                                expected.forEach{updateWorkspacePathReferences(it.to,it.from)}
-                                withContext(Dispatchers.IO){acknowledgeBatchRename(development.records)}
-                            }
-                            notify(result.message);refreshKey++
-                        }
-                    }catch(e:CancellationException){throw e}catch(e:Exception){notify(e.message.orEmpty())}
-                    finally{bulkActionInProgress=false}
-                }
-            }else notify("Save dirty edits before reviewing recovery")
-        }){Text("Restore unchanged originals")}},dismissButton={TextButton({showRenameRecovery=false}){Text("Cancel")}})
-    if(showAdvancedFiles) AdvancedWorkspaceFiles(storage,currentDirectory,fileAssociations,uiOptions.explorerDotfiles,
-        onOpen={path->showAdvancedFiles=false;openWorkspaceEntry(path)},
-        onProperties={path->showAdvancedFiles=false;inspectExplorerItem(path,false)},
-        onBrowse={path->showAdvancedFiles=false;archiveBrowsePath=path},
-        onBatch={paths,dest,kind->showAdvancedFiles=false;selectedPaths=paths;selectionMode=true;bulkInput=dest;bulkActionKind=kind},
-        onDismiss={showAdvancedFiles=false},pendingRename=renameRecovery,onRollback={showAdvancedFiles=false;showRenameRecovery=true})
-    associationPreviewPath?.let{path->AssociatedOfflinePreview(storage,path){associationPreviewPath=null}}
-    archiveBrowsePath?.let{path->VirtualArchiveBrowser(storage,path){archiveBrowsePath=null}}
-
-    bulkActionKind?.let { kind ->
-        if (kind == "zip") {
-            CreateZipModal(
-                selectedCount = selectedPaths.size,
-                fileName = bulkInput,
-                onFileNameChange = { bulkInput = it },
-                isBusy = bulkActionInProgress,
-                onDismiss = { if (!bulkActionInProgress) bulkActionKind = null },
-                onCreate = { startBulkAction(kind) },
-            )
-        } else {
-            val selected = selectedPaths.size
-            AlertDialog(
-                onDismissRequest = { if (!bulkActionInProgress) bulkActionKind = null },
-                title = {
-                    Text(when (kind) {
-                        "copy" -> "Copy $selected item(s)"
-                        "move" -> "Move $selected item(s)"
-                        "rename" -> "Rename $selected item(s)"
-                        else -> "Move $selected item(s) to Trash?"
-                    })
                 },
+                confirmButton = {
+                    TextButton(
+                        onClick = { contextMenuEntry = null },
+                        modifier = Modifier.testTag("workspace-context-close"),
+                    ) { Text("Close") }
+                },
+            )
+        }
+
+        treeContextEntry?.let { entry ->
+            AlertDialog(
+                onDismissRequest = { treeContextEntry = null },
+                title = { Text(entry.name + " options") },
                 text = {
-                    Column {
-                        Text(when (kind) {
-                            "copy" -> "Copy all selected items into a destination folder that already exists."
-                            "move" -> "Move all selected items into a destination folder that already exists. Synced copies are moved too."
-                            "rename" -> "Add a prefix to selected regular files. Linked copies are moved only after local success."
-                            else -> "Move selected items and their contents to Trash. Linked copies are not changed by this bulk action."
-                        })
-                        if(kind=="rename")Column(Modifier.heightIn(max=160.dp).verticalScroll(rememberScrollState())){runCatching{reviewBatchPrefixRename(selectedPaths,bulkInput)}.getOrNull()?.forEach{Text(it.first+" → "+it.second)}}
-                        if (kind != "delete") {
-                            OutlinedTextField(
-                                value = bulkInput,
-                                onValueChange = { bulkInput = it },
-                                label = { Text(if(kind=="rename")"Prefix" else "Destination folder path") },
-                                modifier = Modifier.fillMaxWidth().testTag("workspace-bulk-input"),
-                                enabled = !bulkActionInProgress,
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (entry.type == FileEntryType.DIRECTORY) {
+                            TextButton(
+                                onClick = {
+                                    treeContextEntry = null
+                                    showWorkspaceTree = false
+                                    newItemParentDirectory = entry.path
+                                    newFileName = ""
+                                    showNewFileDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("workspace-tree-context-new-file"),
+                            ) { Text("New file") }
+                            TextButton(
+                                onClick = {
+                                    treeContextEntry = null
+                                    showWorkspaceTree = false
+                                    newItemParentDirectory = entry.path
+                                    newFolderName = ""
+                                    showNewFolderDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("workspace-tree-context-new-folder"),
+                            ) { Text("New folder") }
+                        }
+                        if (entry.path.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    treeContextEntry = null
+                                    showWorkspaceTree = false
+                                    showOperationDialog(entry, "rename")
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("workspace-tree-context-rename"),
+                            ) { Text("Rename") }
+                            TextButton(
+                                onClick = {
+                                    treeContextEntry = null
+                                    showWorkspaceTree = false
+                                    pendingDeletePath = entry.path
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("workspace-tree-context-delete"),
+                            ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                            TextButton(
+                                onClick = {
+                                    treeContextEntry = null
+                                    showWorkspaceTree = false
+                                    openChangePathPicker(entry)
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("workspace-tree-context-change-path"),
+                            ) { Text("Change path") }
                         }
                     }
                 },
                 confirmButton = {
                     TextButton(
-                        onClick = { startBulkAction(kind) },
-                        enabled = !bulkActionInProgress&&(kind!="rename"||runCatching{reviewBatchPrefixRename(selectedPaths,bulkInput)}.isSuccess),
-                        modifier = Modifier.testTag("confirm-workspace-bulk-action"),
-                    ) {
-                        Text(when (kind) {
-                            "copy" -> "Copy"
-                            "move" -> "Move"
-                            "rename" -> "Rename"
-                            else -> "Move to Trash"
-                        })
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { bulkActionKind = null }, enabled = !bulkActionInProgress) { Text("Cancel") }
+                        onClick = { treeContextEntry = null },
+                        modifier = Modifier.testTag("workspace-tree-context-cancel"),
+                    ) { Text("Cancel") }
                 },
             )
         }
-    }
 
-    operationEntry?.let { entry ->
-        val kind = operationKind.orEmpty()
-        AlertDialog(
-            onDismissRequest = { operationEntry = null; operationKind = null },
-            title = {
-                Text(when (kind) {
-                    "rename" -> "Rename " + entry.name
-                    "copy" -> "Copy " + entry.name
-                    "extract" -> "Extract " + entry.name
-                    else -> "Move " + entry.name
-                })
-            },
-            text = {
-                Column {
-                    Text(
-                        when (kind) {
-                            "rename" -> "Enter a new name for this item."
-                            "copy" -> "Enter a name for the copy in this folder."
-                            "extract" -> "ZIP files cannot be edited directly. Extract the contents first, then open the extracted files to edit them. Choose a destination folder; existing folders will not be overwritten."
-                            else -> "Enter a destination path relative to the workspace root."
-                        },
-                        modifier = if (kind == "extract") Modifier.testTag("workspace-extract-explanation") else Modifier,
-                    )
-                    OutlinedTextField(
-                        value = operationInput,
-                        onValueChange = { operationInput = it },
-                        label = { Text(if (kind == "move" || kind == "extract") "Destination path" else "Name") },
-                        modifier = Modifier.fillMaxWidth().testTag("workspace-operation-input"),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val raw = operationInput.trim()
-                        if (kind != "move" && kind != "extract" && !isSimpleName(raw)) {
-                            notify("Enter a valid name without folders or path segments.")
-                            return@TextButton
+        changePathEntry?.let { entry ->
+            AlertDialog(
+                onDismissRequest = {
+                    if (!changingWorkspacePath && !destinationDirectoriesLoading) {
+                        changePathEntry = null
+                        creatingDestinationFolder = false
+                        destinationFolderName = ""
+                    }
+                },
+                title = {
+                    Text(if (creatingDestinationFolder) "Create folder and move item" else "Change path for " + entry.name)
+                },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (creatingDestinationFolder) {
+                            Text("A new folder will be created beside this item. The item will be moved into it automatically.")
+                            OutlinedTextField(
+                                value = destinationFolderName,
+                                onValueChange = { destinationFolderName = it },
+                                label = { Text("New folder name") },
+                                singleLine = true,
+                                enabled = !changingWorkspacePath,
+                                modifier = Modifier.fillMaxWidth().testTag("change-path-new-folder-name"),
+                            )
+                        } else {
+                            Text("Tap a destination folder to move this item immediately. No extra confirmation is needed.")
+                            if (destinationDirectoriesLoading) {
+                                Text("Loading folders…")
+                            } else {
+                                TextButton(
+                                    onClick = { moveWorkspaceEntryToDirectory(entry, "") },
+                                    enabled = !changingWorkspacePath,
+                                    modifier = Modifier.fillMaxWidth().testTag("change-path-destination-root"),
+                                ) { Text("Workspace root") }
+                                destinationDirectories
+                                    .filterNot { folder ->
+                                        folder == entry.path ||
+                                            (entry.type == FileEntryType.DIRECTORY && folder.startsWith(entry.path + "/"))
+                                    }
+                                    .forEach { folder ->
+                                        val tagPath = folder.replace("/", "_")
+                                        TextButton(
+                                            onClick = { moveWorkspaceEntryToDirectory(entry, folder) },
+                                            enabled = !changingWorkspacePath,
+                                            modifier = Modifier.fillMaxWidth().testTag("change-path-destination-" + tagPath),
+                                        ) { Text(folder) }
+                                    }
+                            }
                         }
-                        if ((kind == "move" || kind == "extract") &&
-                            !isSafeWorkspaceRelativePath(raw, allowEmpty = false)) {
-                            notify("Enter a valid workspace-relative destination path.")
-                            return@TextButton
-                        }
-                        val destinationPath = if (kind == "move" || kind == "extract") raw
-                            else joinPath(parentPath(entry.path), raw)
-                        if (destinationPath.isBlank() || destinationPath.startsWith("/") ||
-                            destinationPath.contains('\\') ||
-                            destinationPath.split('/').any { it.isBlank() || it == "." || it == ".." }) {
-                            notify("Enter a valid workspace-relative destination path.")
-                            return@TextButton
-                        }
-                        if (destinationPath == entry.path) {
-                            notify("The destination is the same as the original path.")
-                            return@TextButton
-                        }
-                        if (entry.type == FileEntryType.DIRECTORY &&
-                            destinationPath.startsWith(entry.path + "/")) {
-                            notify("A folder cannot be copied or moved into itself.")
-                            return@TextButton
-                        }
-                        val requestedStorage = storage
-                        val requestedWorkspaceId = activeWorkspaceId
-                        val linksSnapshot = syncLinks
+                    }
+                },
+                confirmButton = {
+                    if (creatingDestinationFolder) {
+                        TextButton(
+                            onClick = { createDestinationFolderAndMove(entry) },
+                            enabled = !changingWorkspacePath && !destinationDirectoriesLoading,
+                            modifier = Modifier.testTag("change-path-create-folder-and-move"),
+                        ) { Text("Create folder and move") }
+                    } else {
+                        TextButton(
+                            onClick = { changePathEntry = null },
+                            enabled = !changingWorkspacePath,
+                            modifier = Modifier.testTag("change-path-close"),
+                        ) { Text("Close") }
+                    }
+                },
+                dismissButton = {
+                    if (creatingDestinationFolder) {
+                        TextButton(
+                            onClick = {
+                                if (!changingWorkspacePath) {
+                                    creatingDestinationFolder = false
+                                    destinationFolderName = ""
+                                }
+                            },
+                            enabled = !changingWorkspacePath,
+                            modifier = Modifier.testTag("change-path-cancel-new-folder"),
+                        ) { Text("Back") }
+                    } else {
+                        TextButton(
+                            onClick = {
+                                if (!changingWorkspacePath && !destinationDirectoriesLoading) {
+                                    creatingDestinationFolder = true
+                                    destinationFolderName = ""
+                                }
+                            },
+                            enabled = !changingWorkspacePath && !destinationDirectoriesLoading,
+                            modifier = Modifier.testTag("change-path-new-folder"),
+                        ) { Text("Create new folder") }
+                    }
+                },
+            )
+        }
+
+        if (showNewFileDialog) {
+            NameEntryDialog(
+                title = "Create file",
+                label = "File name",
+                value = newFileName,
+                testTag = "new-file-name-input",
+                confirmLabel = "Create file",
+                confirmTestTag = "confirm-create-file",
+                onValueChange = { newFileName = it },
+                onDismiss = { showNewFileDialog = false; newItemParentDirectory = null },
+                onConfirm = {
+                    val name = normalizeNewTextFileName(newFileName)
+                    if (!isSimpleName(name)) {
+                        notify("Enter a file name without folders or path segments.")
+                    } else {
+                        val path = joinPath(newItemParentDirectory ?: currentDirectory, name)
                         scope.launch {
-                            if (kind == "rename" || kind == "move") {
-                                // Save drafts first; otherwise autosave could recreate the old path
-                                // after the rename/move has completed.
+                            val result = runCatchingCancellable {
+                                withContext(Dispatchers.IO) {
+                                    if (storage.exists(path)) {
+                                        throw java.io.IOException("A file with that name already exists.")
+                                    }
+                                    storage.writeText(path, "")
+                                }
+                            }
+                            result.onSuccess { saved ->
+                                showNewFileDialog = false
+                                newItemParentDirectory = null
+                                openFile(saved.path, 0L)
+                                refreshKey++
+                                scope.launch {
+                                    val synced = runCatchingCancellable { propagateChangedPath(saved.path) }
+                                    synced.onSuccess { updatedLinks -> syncLinks = updatedLinks }
+                                        .onFailure { error ->
+                                            notify("Created the file, but its synced copy could not be updated: " +
+                                                (error.message ?: "unknown error"))
+                                        }
+                                }
+                            }.onFailure { error ->
+                                notify("Could not create file: " + (error.message ?: "unknown error"))
+                            }
+                        }
+                    }
+                },
+            )
+        }
+
+        if (showNewFolderDialog) {
+            NameEntryDialog(
+                title = "Create folder",
+                label = "Folder name",
+                value = newFolderName,
+                testTag = "new-folder-name-input",
+                confirmLabel = "Create folder",
+                confirmTestTag = "confirm-create-folder",
+                onValueChange = { newFolderName = it },
+                onDismiss = { showNewFolderDialog = false; newItemParentDirectory = null },
+                onConfirm = {
+                    val name = newFolderName.trim()
+                    if (!isSimpleName(name)) {
+                        notify("Enter a folder name without path segments.")
+                    } else {
+                        val path = joinPath(newItemParentDirectory ?: currentDirectory, name)
+                        scope.launch {
+                            val result = runCatchingCancellable {
+                                withContext(Dispatchers.IO) { storage.createDirectory(path) }
+                            }
+                            result.onSuccess {
+                                showNewFolderDialog = false
+                                newItemParentDirectory = null
+                                refreshKey++
+                                notify("Created folder " + name)
+                                scope.launch {
+                                    val synced = runCatchingCancellable { propagateChangedPath(path) }
+                                    synced.onSuccess { updatedLinks -> syncLinks = updatedLinks }
+                                        .onFailure { error ->
+                                            notify("Created the folder, but its synced copy could not be updated: " +
+                                                (error.message ?: "unknown error"))
+                                        }
+                                }
+                            }.onFailure { error ->
+                                notify("Could not create folder: " + (error.message ?: "unknown error"))
+                            }
+                        }
+                    }
+                },
+            )
+        }
+
+
+        syncEntry?.let { entry ->
+            val externalUri = if (activeWorkspaceId == PRIVATE_WORKSPACE_ID) syncExternalUri else activeWorkspaceId
+            AlertDialog(
+                onDismissRequest = { syncEntry = null },
+                title = { Text("Sync " + entry.name) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (activeWorkspaceId == PRIVATE_WORKSPACE_ID) {
+                            Text("Choose an external folder, then choose which side should replace the other.")
+                            if (savedWorkspaceFolders.isEmpty()) {
+                                Text("Add an external folder before syncing.")
+                                TextButton(
+                                    onClick = {
+                                        syncEntry = null
+                                        requestNavigation(onAddWorkspace)
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("sync-add-external-folder"),
+                                ) { Text("Add external folder") }
+                            } else {
+                                savedWorkspaceFolders.forEach { bookmark ->
+                                    TextButton(
+                                        onClick = { syncExternalUri = bookmark.id },
+                                        modifier = Modifier.fillMaxWidth().testTag("sync-target-" + bookmark.name),
+                                    ) {
+                                        Text((if (externalUri == bookmark.id) "✓ " else "") + bookmark.name)
+                                    }
+                                }
+                            }
+                        } else {
+                            Text("External folder: " + storage.displayName)
+                        }
+                        Button(
+                            onClick = {
+                                val selectedEntry = syncEntry ?: return@Button
+                                if (externalUri.isBlank()) {
+                                    notify("Choose or add an external folder first.")
+                                    return@Button
+                                }
+                                val usePrivateActive = activeWorkspaceId == PRIVATE_WORKSPACE_ID
+                                val matching = if (usePrivateActive) {
+                                    syncLinks.filter { it.externalTreeUri == externalUri }
+                                        .filter { selectedEntry.path == it.privatePath ||
+                                            selectedEntry.path.startsWith(it.privatePath + "/") }
+                                        .maxByOrNull { it.privatePath.length }
+                                } else {
+                                    syncLinks.filter { it.externalTreeUri == externalUri }
+                                        .filter { selectedEntry.path == it.externalPath ||
+                                            selectedEntry.path.startsWith(it.externalPath + "/") }
+                                        .maxByOrNull { it.externalPath.length }
+                                }
+                                val privatePath = if (usePrivateActive) selectedEntry.path else {
+                                    matching?.let {
+                                        mapBetweenWorkspacePaths(it.externalPath, it.privatePath, selectedEntry.path)
+                                    } ?: selectedEntry.path
+                                }
+                                val externalPath = if (usePrivateActive) {
+                                    matching?.let {
+                                        mapBetweenWorkspacePaths(it.privatePath, it.externalPath, selectedEntry.path)
+                                    } ?: selectedEntry.path
+                                } else selectedEntry.path
+                                val linksSnapshot = syncLinks
+                                scope.launch {
+                                    val result = runCatchingCancellable {
+                                        withContext(Dispatchers.IO) {
+                                            val temporaryPrivate = !usePrivateActive
+                                            val temporaryExternal = usePrivateActive
+                                            val privateStorage: WorkspaceStorage = if (usePrivateActive) storage
+                                                else FileManagementSystem(context.filesDir.toPath().resolve("workspace"))
+                                            val externalStorage: WorkspaceStorage = if (!usePrivateActive) storage
+                                                else SafWorkspaceStorage(context, Uri.parse(externalUri))
+                                            try {
+                                                syncWorkspaceEntry(
+                                                    sourceStorage = privateStorage,
+                                                    sourcePath = privatePath,
+                                                    targetStorage = externalStorage,
+                                                    targetPath = externalPath,
+                                                    overwriteExisting = true,
+                                                )
+                                                val existingParent = linksSnapshot.any {
+                                                    it.externalTreeUri == externalUri &&
+                                                        (privatePath == it.privatePath || privatePath.startsWith(it.privatePath + "/")) &&
+                                                        (externalPath == it.externalPath || externalPath.startsWith(it.externalPath + "/"))
+                                                }
+                                                val updatedLinks = if (existingParent) {
+                                                    linksSnapshot
+                                                } else {
+                                                    val rest = linksSnapshot.filterNot {
+                                                        it.externalTreeUri == externalUri &&
+                                                            (it.privatePath == privatePath ||
+                                                                it.privatePath.startsWith(privatePath + "/") ||
+                                                                it.externalPath == externalPath ||
+                                                                it.externalPath.startsWith(externalPath + "/"))
+                                                    }
+                                                    rest + WorkspaceSyncLink(privatePath, externalUri, externalPath)
+                                                }
+                                                saveWorkspaceSyncLinks(context, updatedLinks)
+                                                updatedLinks
+                                            } finally {
+                                                if (temporaryPrivate) privateStorage.close()
+                                                if (temporaryExternal) externalStorage.close()
+                                            }
+                                        }
+                                    }
+                                    result.onSuccess { updatedLinks ->
+                                        syncLinks = updatedLinks
+                                        syncEntry = null
+                                        refreshKey++
+                                        notify("Synced app copy to external storage.")
+                                    }.onFailure { error ->
+                                        notify("Sync failed: " + (error.message ?: "unknown error"))
+                                    }
+                                }
+                            },
+                            enabled = externalUri.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth().testTag("sync-app-to-external"),
+                        ) { Text("App → external storage") }
+                        Button(
+                            onClick = {
+                                // The same pair of copies is used; the direction is shown explicitly.
+                                val selectedEntry = syncEntry ?: return@Button
+                                if (externalUri.isBlank()) {
+                                    notify("Choose or add an external folder first.")
+                                    return@Button
+                                }
+                                val usePrivateActive = activeWorkspaceId == PRIVATE_WORKSPACE_ID
+                                val matching = if (usePrivateActive) {
+                                    syncLinks.filter { it.externalTreeUri == externalUri }
+                                        .filter { selectedEntry.path == it.privatePath ||
+                                            selectedEntry.path.startsWith(it.privatePath + "/") }
+                                        .maxByOrNull { it.privatePath.length }
+                                } else {
+                                    syncLinks.filter { it.externalTreeUri == externalUri }
+                                        .filter { selectedEntry.path == it.externalPath ||
+                                            selectedEntry.path.startsWith(it.externalPath + "/") }
+                                        .maxByOrNull { it.externalPath.length }
+                                }
+                                val privatePath = if (usePrivateActive) selectedEntry.path else {
+                                    matching?.let { mapBetweenWorkspacePaths(it.externalPath, it.privatePath, selectedEntry.path) }
+                                        ?: selectedEntry.path
+                                }
+                                val externalPath = if (usePrivateActive) {
+                                    matching?.let { mapBetweenWorkspacePaths(it.privatePath, it.externalPath, selectedEntry.path) }
+                                        ?: selectedEntry.path
+                                } else selectedEntry.path
+                                val linksSnapshot = syncLinks
+                                scope.launch {
+                                    val result = runCatchingCancellable {
+                                        withContext(Dispatchers.IO) {
+                                            val temporaryPrivate = !usePrivateActive
+                                            val temporaryExternal = usePrivateActive
+                                            val privateStorage: WorkspaceStorage = if (usePrivateActive) storage
+                                                else FileManagementSystem(context.filesDir.toPath().resolve("workspace"))
+                                            val externalStorage: WorkspaceStorage = if (!usePrivateActive) storage
+                                                else SafWorkspaceStorage(context, Uri.parse(externalUri))
+                                            try {
+                                                syncWorkspaceEntry(
+                                                    sourceStorage = externalStorage,
+                                                    sourcePath = externalPath,
+                                                    targetStorage = privateStorage,
+                                                    targetPath = privatePath,
+                                                    overwriteExisting = true,
+                                                )
+                                                val existingParent = linksSnapshot.any {
+                                                    it.externalTreeUri == externalUri &&
+                                                        (privatePath == it.privatePath || privatePath.startsWith(it.privatePath + "/")) &&
+                                                        (externalPath == it.externalPath || externalPath.startsWith(it.externalPath + "/"))
+                                                }
+                                                val updatedLinks = if (existingParent) linksSnapshot else {
+                                                    val rest = linksSnapshot.filterNot {
+                                                        it.externalTreeUri == externalUri &&
+                                                            (it.privatePath == privatePath ||
+                                                                it.privatePath.startsWith(privatePath + "/") ||
+                                                                it.externalPath == externalPath ||
+                                                                it.externalPath.startsWith(externalPath + "/"))
+                                                    }
+                                                    rest + WorkspaceSyncLink(privatePath, externalUri, externalPath)
+                                                }
+                                                saveWorkspaceSyncLinks(context, updatedLinks)
+                                                updatedLinks
+                                            } finally {
+                                                if (temporaryPrivate) privateStorage.close()
+                                                if (temporaryExternal) externalStorage.close()
+                                            }
+                                        }
+                                    }
+                                    result.onSuccess { updatedLinks ->
+                                        syncLinks = updatedLinks
+                                        syncEntry = null
+                                        refreshKey++
+                                        notify("Synced external storage to app copy.")
+                                    }.onFailure { error ->
+                                        notify("Sync failed: " + (error.message ?: "unknown error"))
+                                    }
+                                }
+                            },
+                            enabled = externalUri.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth().testTag("sync-external-to-app"),
+                        ) { Text("External storage → app") }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { syncEntry = null }) { Text("Cancel") } },
+            )
+        }
+
+
+    }
+    explorerContextDialogs()
+
+    // Isolate fileOperationDialogs from the large workspace compositor.
+    val fileOperationDialogs: @Composable () -> Unit = {
+        LaunchedEffect(showAdvancedFiles,storage,refreshKey){
+            if(showAdvancedFiles)renameRecovery=withContext(Dispatchers.IO){runCatching{pendingBatchRename(development.records)}.getOrElse{emptyList()}}
+        }
+        if(showRenameRecovery)AlertDialog(onDismissRequest={showRenameRecovery=false},title={Text("Review pending rename rollback")},
+            text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
+                renameRecovery.forEach{Text(it.to+" → "+it.from)}
+                Text("Restores only unchanged verified bytes, never overwrites conflicting files. Linked copies are not restored automatically.")
+            }},confirmButton={TextButton({
+                showRenameRecovery=false
+                if(storage is FileManagementSystem&&dirtyWorkspaceBufferCount==0&&!bulkActionInProgress){
+                    val requested=storage
+                    val expected=renameRecovery
+                    scope.launch{
+                        bulkActionInProgress=true
+                        try{
+                            val result=withContext(Dispatchers.IO){
+                                require(pendingBatchRename(development.records)==expected){"Rename plan changed"}
+                                rollbackReviewedBatchRename(requested,development.records)
+                            }
+                            if(requested===storage){
+                                result.moved.forEach{(old,new)->updateWorkspacePathReferences(old,new)}
+                                if(result.success){
+                                    expected.forEach{updateWorkspacePathReferences(it.to,it.from)}
+                                    withContext(Dispatchers.IO){acknowledgeBatchRename(development.records)}
+                                }
+                                notify(result.message);refreshKey++
+                            }
+                        }catch(e:CancellationException){throw e}catch(e:Exception){notify(e.message.orEmpty())}
+                        finally{bulkActionInProgress=false}
+                    }
+                }else notify("Save dirty edits before reviewing recovery")
+            }){Text("Restore unchanged originals")}},dismissButton={TextButton({showRenameRecovery=false}){Text("Cancel")}})
+        if(showAdvancedFiles) AdvancedWorkspaceFiles(storage,currentDirectory,fileAssociations,uiOptions.explorerDotfiles,
+            onOpen={path->showAdvancedFiles=false;openWorkspaceEntry(path)},
+            onProperties={path->showAdvancedFiles=false;inspectExplorerItem(path,false)},
+            onBrowse={path->showAdvancedFiles=false;archiveBrowsePath=path},
+            onBatch={paths,dest,kind->showAdvancedFiles=false;selectedPaths=paths;selectionMode=true;bulkInput=dest;bulkActionKind=kind},
+            onDismiss={showAdvancedFiles=false},pendingRename=renameRecovery,onRollback={showAdvancedFiles=false;showRenameRecovery=true})
+        associationPreviewPath?.let{path->AssociatedOfflinePreview(storage,path){associationPreviewPath=null}}
+        archiveBrowsePath?.let{path->VirtualArchiveBrowser(storage,path){archiveBrowsePath=null}}
+
+        bulkActionKind?.let { kind ->
+            if (kind == "zip") {
+                CreateZipModal(
+                    selectedCount = selectedPaths.size,
+                    fileName = bulkInput,
+                    onFileNameChange = { bulkInput = it },
+                    isBusy = bulkActionInProgress,
+                    onDismiss = { if (!bulkActionInProgress) bulkActionKind = null },
+                    onCreate = { startBulkAction(kind) },
+                )
+            } else {
+                val selected = selectedPaths.size
+                AlertDialog(
+                    onDismissRequest = { if (!bulkActionInProgress) bulkActionKind = null },
+                    title = {
+                        Text(when (kind) {
+                            "copy" -> "Copy $selected item(s)"
+                            "move" -> "Move $selected item(s)"
+                            "rename" -> "Rename $selected item(s)"
+                            else -> "Move $selected item(s) to Trash?"
+                        })
+                    },
+                    text = {
+                        Column {
+                            Text(when (kind) {
+                                "copy" -> "Copy all selected items into a destination folder that already exists."
+                                "move" -> "Move all selected items into a destination folder that already exists. Synced copies are moved too."
+                                "rename" -> "Add a prefix to selected regular files. Linked copies are moved only after local success."
+                                else -> "Move selected items and their contents to Trash. Linked copies are not changed by this bulk action."
+                            })
+                            if(kind=="rename")Column(Modifier.heightIn(max=160.dp).verticalScroll(rememberScrollState())){runCatching{reviewBatchPrefixRename(selectedPaths,bulkInput)}.getOrNull()?.forEach{Text(it.first+" → "+it.second)}}
+                            if (kind != "delete") {
+                                OutlinedTextField(
+                                    value = bulkInput,
+                                    onValueChange = { bulkInput = it },
+                                    label = { Text(if(kind=="rename")"Prefix" else "Destination folder path") },
+                                    modifier = Modifier.fillMaxWidth().testTag("workspace-bulk-input"),
+                                    enabled = !bulkActionInProgress,
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = { startBulkAction(kind) },
+                            enabled = !bulkActionInProgress&&(kind!="rename"||runCatching{reviewBatchPrefixRename(selectedPaths,bulkInput)}.isSuccess),
+                            modifier = Modifier.testTag("confirm-workspace-bulk-action"),
+                        ) {
+                            Text(when (kind) {
+                                "copy" -> "Copy"
+                                "move" -> "Move"
+                                "rename" -> "Rename"
+                                else -> "Move to Trash"
+                            })
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { bulkActionKind = null }, enabled = !bulkActionInProgress) { Text("Cancel") }
+                    },
+                )
+            }
+        }
+
+        operationEntry?.let { entry ->
+            val kind = operationKind.orEmpty()
+            AlertDialog(
+                onDismissRequest = { operationEntry = null; operationKind = null },
+                title = {
+                    Text(when (kind) {
+                        "rename" -> "Rename " + entry.name
+                        "copy" -> "Copy " + entry.name
+                        "extract" -> "Extract " + entry.name
+                        else -> "Move " + entry.name
+                    })
+                },
+                text = {
+                    Column {
+                        Text(
+                            when (kind) {
+                                "rename" -> "Enter a new name for this item."
+                                "copy" -> "Enter a name for the copy in this folder."
+                                "extract" -> "ZIP files cannot be edited directly. Extract the contents first, then open the extracted files to edit them. Choose a destination folder; existing folders will not be overwritten."
+                                else -> "Enter a destination path relative to the workspace root."
+                            },
+                            modifier = if (kind == "extract") Modifier.testTag("workspace-extract-explanation") else Modifier,
+                        )
+                        OutlinedTextField(
+                            value = operationInput,
+                            onValueChange = { operationInput = it },
+                            label = { Text(if (kind == "move" || kind == "extract") "Destination path" else "Name") },
+                            modifier = Modifier.fillMaxWidth().testTag("workspace-operation-input"),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val raw = operationInput.trim()
+                            if (kind != "move" && kind != "extract" && !isSimpleName(raw)) {
+                                notify("Enter a valid name without folders or path segments.")
+                                return@TextButton
+                            }
+                            if ((kind == "move" || kind == "extract") &&
+                                !isSafeWorkspaceRelativePath(raw, allowEmpty = false)) {
+                                notify("Enter a valid workspace-relative destination path.")
+                                return@TextButton
+                            }
+                            val destinationPath = if (kind == "move" || kind == "extract") raw
+                                else joinPath(parentPath(entry.path), raw)
+                            if (destinationPath.isBlank() || destinationPath.startsWith("/") ||
+                                destinationPath.contains('\\') ||
+                                destinationPath.split('/').any { it.isBlank() || it == "." || it == ".." }) {
+                                notify("Enter a valid workspace-relative destination path.")
+                                return@TextButton
+                            }
+                            if (destinationPath == entry.path) {
+                                notify("The destination is the same as the original path.")
+                                return@TextButton
+                            }
+                            if (entry.type == FileEntryType.DIRECTORY &&
+                                destinationPath.startsWith(entry.path + "/")) {
+                                notify("A folder cannot be copied or moved into itself.")
+                                return@TextButton
+                            }
+                            val requestedStorage = storage
+                            val requestedWorkspaceId = activeWorkspaceId
+                            val linksSnapshot = syncLinks
+                            scope.launch {
+                                if (kind == "rename" || kind == "move") {
+                                    // Save drafts first; otherwise autosave could recreate the old path
+                                    // after the rename/move has completed.
+                                    val affectedTabs = editorTabs.filter {
+                                        it.path == entry.path ||
+                                            (entry.type == FileEntryType.DIRECTORY &&
+                                                it.path.startsWith(entry.path + "/"))
+                                    }
+                                    if (affectedTabs.any { it.isLoading }) {
+                                        notify("Wait for the file to finish opening before changing its path.")
+                                        return@launch
+                                    }
+                                    for (tab in affectedTabs.filter { it.text != it.savedText }) {
+                                        val saved = saveWorkspaceEditorTab(tab.path, tab.text)
+                                        if (saved.isFailure) {
+                                            notify(
+                                                "Could not save " + fileName(tab.path) +
+                                                    " before changing its path: " +
+                                                    (saved.exceptionOrNull()?.message ?: "unknown save error"),
+                                            )
+                                            return@launch
+                                        }
+                                    }
+                                }
+                                if (storage !== requestedStorage || activeWorkspaceId != requestedWorkspaceId) {
+                                    notify("The active workspace changed. Try the file action again.")
+                                    return@launch
+                                }
+                                val operation = runCatchingCancellable {
+                                    withContext(Dispatchers.IO) {
+                                        when (kind) {
+                                            "copy" -> syncWorkspaceEntry(
+                                                requestedStorage, entry.path, requestedStorage, destinationPath, overwriteExisting = false,
+                                            )
+                                            "extract" -> WorkspaceArchive.extractZip(requestedStorage, entry.path, destinationPath)
+                                            else -> requestedStorage.move(entry.path, destinationPath, replaceExisting = false)
+                                        }
+                                    }
+                                }
+                                operation.onSuccess {
+                                    if (kind == "rename" || kind == "move") {
+                                        updateWorkspacePathReferences(entry.path, destinationPath)
+                                    }
+                                    operationEntry = null
+                                    operationKind = null
+                                    refreshKey++
+                                    if (kind == "rename" || kind == "move") {
+                                        val synced = runCatchingCancellable {
+                                            withContext(Dispatchers.IO) {
+                                                propagateWorkspaceChange(
+                                                    context, requestedWorkspaceId, requestedStorage, linksSnapshot,
+                                                    entry.path, deleted = false, movedTo = destinationPath,
+                                                )
+                                            }
+                                        }
+                                        synced.onSuccess { updatedLinks ->
+                                            syncLinks = updatedLinks
+                                            notify((if (kind == "rename") "Renamed " else "Moved ") + entry.name)
+                                        }.onFailure { error ->
+                                            notify("The item was moved, but the synced copy could not be updated: " +
+                                                (error.message ?: "unknown error"))
+                                        }
+                                    } else {
+                                        val synced = runCatchingCancellable {
+                                            withContext(Dispatchers.IO) {
+                                                propagateWorkspaceChange(
+                                                    context, requestedWorkspaceId, requestedStorage, linksSnapshot,
+                                                    destinationPath,
+                                                )
+                                            }
+                                        }
+                                        synced.onSuccess { updatedLinks ->
+                                            syncLinks = updatedLinks
+                                            notify((if (kind == "extract") "Extracted " else "Copied ") + entry.name)
+                                        }.onFailure { error ->
+                                            notify("The item was created locally, but the synced copy could not be updated: " +
+                                                (error.message ?: "unknown error"))
+                                        }
+                                    }
+                                }.onFailure { error ->
+                                    notify("Could not " + kind + " item: " + (error.message ?: "unknown error"))
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("confirm-workspace-operation"),
+                    ) { Text(when (kind) { "rename" -> "Rename"; "copy" -> "Copy"; "extract" -> "Extract"; else -> "Move" }) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { operationEntry = null; operationKind = null }) { Text("Cancel") }
+                },
+            )
+        }
+
+        pendingDeletePath?.let { path ->
+            AlertDialog(
+                onDismissRequest = { pendingDeletePath = null },
+                title = { Text("Delete " + fileName(path) + "?") },
+                text = { Text("This moves the item and its contents to Trash in this workspace. A linked copy is left unchanged.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val requestedStorage = storage
+                            val wasDirectory = runCatching {
+                                findWorkspaceEntry(requestedStorage, path)?.type == FileEntryType.DIRECTORY
+                            }.getOrDefault(false)
+                            scope.launch {
                                 val affectedTabs = editorTabs.filter {
-                                    it.path == entry.path ||
-                                        (entry.type == FileEntryType.DIRECTORY &&
-                                            it.path.startsWith(entry.path + "/"))
+                                    it.path == path || (wasDirectory && it.path.startsWith(path + "/"))
                                 }
                                 if (affectedTabs.any { it.isLoading }) {
-                                    notify("Wait for the file to finish opening before changing its path.")
+                                    notify("Wait for the file to finish opening before deleting it.")
                                     return@launch
                                 }
                                 for (tab in affectedTabs.filter { it.text != it.savedText }) {
                                     val saved = saveWorkspaceEditorTab(tab.path, tab.text)
                                     if (saved.isFailure) {
-                                        notify(
-                                            "Could not save " + fileName(tab.path) +
-                                                " before changing its path: " +
-                                                (saved.exceptionOrNull()?.message ?: "unknown save error"),
-                                        )
+                                        notify("The item was not deleted because " + fileName(tab.path) +
+                                            " could not be saved: " +
+                                            (saved.exceptionOrNull()?.message ?: "unknown save error"))
                                         return@launch
                                     }
                                 }
-                            }
-                            if (storage !== requestedStorage || activeWorkspaceId != requestedWorkspaceId) {
-                                notify("The active workspace changed. Try the file action again.")
-                                return@launch
-                            }
-                            val operation = runCatchingCancellable {
-                                withContext(Dispatchers.IO) {
-                                    when (kind) {
-                                        "copy" -> syncWorkspaceEntry(
-                                            requestedStorage, entry.path, requestedStorage, destinationPath, overwriteExisting = false,
+                                val result = runCatchingCancellable {
+                                    withContext(Dispatchers.IO) { WorkspaceSafety.moveToTrash(requestedStorage, path) }
+                                }
+                                result.onSuccess { trashRecord ->
+                                    pendingDeletePath = null
+                                    removeWorkspacePathReferences(path, wasDirectory)
+                                    refreshKey++
+                                    scope.launch {
+                                        val snackbarResult = snackbarHostState.showSnackbar(
+                                            message = "Moved " + fileName(path) +
+                                                " to Trash. The linked copy has not been changed.",
+                                            actionLabel = "Undo",
+                                            withDismissAction = true,
+                                            duration = SnackbarDuration.Long,
                                         )
-                                        "extract" -> WorkspaceArchive.extractZip(requestedStorage, entry.path, destinationPath)
-                                        else -> requestedStorage.move(entry.path, destinationPath, replaceExisting = false)
-                                    }
-                                }
-                            }
-                            operation.onSuccess {
-                                if (kind == "rename" || kind == "move") {
-                                    updateWorkspacePathReferences(entry.path, destinationPath)
-                                }
-                                operationEntry = null
-                                operationKind = null
-                                refreshKey++
-                                if (kind == "rename" || kind == "move") {
-                                    val synced = runCatchingCancellable {
-                                        withContext(Dispatchers.IO) {
-                                            propagateWorkspaceChange(
-                                                context, requestedWorkspaceId, requestedStorage, linksSnapshot,
-                                                entry.path, deleted = false, movedTo = destinationPath,
-                                            )
-                                        }
-                                    }
-                                    synced.onSuccess { updatedLinks ->
-                                        syncLinks = updatedLinks
-                                        notify((if (kind == "rename") "Renamed " else "Moved ") + entry.name)
-                                    }.onFailure { error ->
-                                        notify("The item was moved, but the synced copy could not be updated: " +
-                                            (error.message ?: "unknown error"))
-                                    }
-                                } else {
-                                    val synced = runCatchingCancellable {
-                                        withContext(Dispatchers.IO) {
-                                            propagateWorkspaceChange(
-                                                context, requestedWorkspaceId, requestedStorage, linksSnapshot,
-                                                destinationPath,
-                                            )
-                                        }
-                                    }
-                                    synced.onSuccess { updatedLinks ->
-                                        syncLinks = updatedLinks
-                                        notify((if (kind == "extract") "Extracted " else "Copied ") + entry.name)
-                                    }.onFailure { error ->
-                                        notify("The item was created locally, but the synced copy could not be updated: " +
-                                            (error.message ?: "unknown error"))
-                                    }
-                                }
-                            }.onFailure { error ->
-                                notify("Could not " + kind + " item: " + (error.message ?: "unknown error"))
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("confirm-workspace-operation"),
-                ) { Text(when (kind) { "rename" -> "Rename"; "copy" -> "Copy"; "extract" -> "Extract"; else -> "Move" }) }
-            },
-            dismissButton = {
-                TextButton(onClick = { operationEntry = null; operationKind = null }) { Text("Cancel") }
-            },
-        )
-    }
-
-    pendingDeletePath?.let { path ->
-        AlertDialog(
-            onDismissRequest = { pendingDeletePath = null },
-            title = { Text("Delete " + fileName(path) + "?") },
-            text = { Text("This moves the item and its contents to Trash in this workspace. A linked copy is left unchanged.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val requestedStorage = storage
-                        val wasDirectory = runCatching {
-                            findWorkspaceEntry(requestedStorage, path)?.type == FileEntryType.DIRECTORY
-                        }.getOrDefault(false)
-                        scope.launch {
-                            val affectedTabs = editorTabs.filter {
-                                it.path == path || (wasDirectory && it.path.startsWith(path + "/"))
-                            }
-                            if (affectedTabs.any { it.isLoading }) {
-                                notify("Wait for the file to finish opening before deleting it.")
-                                return@launch
-                            }
-                            for (tab in affectedTabs.filter { it.text != it.savedText }) {
-                                val saved = saveWorkspaceEditorTab(tab.path, tab.text)
-                                if (saved.isFailure) {
-                                    notify("The item was not deleted because " + fileName(tab.path) +
-                                        " could not be saved: " +
-                                        (saved.exceptionOrNull()?.message ?: "unknown save error"))
-                                    return@launch
-                                }
-                            }
-                            val result = runCatchingCancellable {
-                                withContext(Dispatchers.IO) { WorkspaceSafety.moveToTrash(requestedStorage, path) }
-                            }
-                            result.onSuccess { trashRecord ->
-                                pendingDeletePath = null
-                                removeWorkspacePathReferences(path, wasDirectory)
-                                refreshKey++
-                                scope.launch {
-                                    val snackbarResult = snackbarHostState.showSnackbar(
-                                        message = "Moved " + fileName(path) +
-                                            " to Trash. The linked copy has not been changed.",
-                                        actionLabel = "Undo",
-                                        withDismissAction = true,
-                                        duration = SnackbarDuration.Long,
-                                    )
-                                    if (snackbarResult == SnackbarResult.ActionPerformed) {
-                                        val restored = runCatchingCancellable {
-                                            withContext(Dispatchers.IO) {
-                                                WorkspaceSafety.restoreFromTrash(storage, trashRecord.id)
+                                        if (snackbarResult == SnackbarResult.ActionPerformed) {
+                                            val restored = runCatchingCancellable {
+                                                withContext(Dispatchers.IO) {
+                                                    WorkspaceSafety.restoreFromTrash(storage, trashRecord.id)
+                                                }
                                             }
-                                        }
-                                        restored.onSuccess { restoredPath ->
-                                            refreshKey++
-                                            val syncResult = runCatchingCancellable {
-                                                propagateChangedPath(restoredPath)
-                                            }
-                                            syncResult.onSuccess { updatedLinks ->
-                                                syncLinks = updatedLinks
-                                                notify("Restored " + fileName(restoredPath))
+                                            restored.onSuccess { restoredPath ->
+                                                refreshKey++
+                                                val syncResult = runCatchingCancellable {
+                                                    propagateChangedPath(restoredPath)
+                                                }
+                                                syncResult.onSuccess { updatedLinks ->
+                                                    syncLinks = updatedLinks
+                                                    notify("Restored " + fileName(restoredPath))
+                                                }.onFailure { error ->
+                                                    notify(
+                                                        "Restored locally, but the linked copy could not be updated: " +
+                                                            (error.message ?: "unknown error"),
+                                                    )
+                                                }
                                             }.onFailure { error ->
-                                                notify(
-                                                    "Restored locally, but the linked copy could not be updated: " +
-                                                        (error.message ?: "unknown error"),
-                                                )
+                                                notify("Could not undo Trash move: " + (error.message ?: "unknown error"))
                                             }
-                                        }.onFailure { error ->
-                                            notify("Could not undo Trash move: " + (error.message ?: "unknown error"))
                                         }
                                     }
+                                }.onFailure { error ->
+                                    pendingDeletePath = null
+                                    notify("Could not move item to Trash: " + (error.message ?: "unknown error"))
                                 }
-                            }.onFailure { error ->
-                                pendingDeletePath = null
-                                notify("Could not move item to Trash: " + (error.message ?: "unknown error"))
                             }
-                        }
-                    },
-                    modifier = Modifier.testTag("confirm-workspace-delete"),
-                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeletePath = null }) { Text("Cancel") }
-            },
-        )
-    }
+                        },
+                        modifier = Modifier.testTag("confirm-workspace-delete"),
+                    ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeletePath = null }) { Text("Cancel") }
+                },
+            )
+        }
 
-    if (showEditorTabDiscardDialog) {
-        val pathToClose = pendingEditorTabClosePath
-        val tabToClose = editorTabs.firstOrNull { it.path == pathToClose }
-        val hasUnsavedChanges = tabToClose != null && tabToClose.text != tabToClose.savedText
-        val saveStillRunning = pathToClose != null && savingEditorPath == pathToClose
-        AlertDialog(
-            onDismissRequest = { dismissEditorTabClosePrompt() },
-            title = {
-                Text(if (hasUnsavedChanges) "Discard unsaved changes?" else "File saved automatically")
-            },
-            text = {
-                val name = pathToClose?.let(::fileName) ?: "this file"
-                Text(
-                    if (hasUnsavedChanges) {
-                        "Close $name and discard edits that have not been saved?"
-                    } else {
-                        "The latest changes to $name have been saved. Close the tab?"
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val path = pendingEditorTabClosePath
-                        if (path != null && path != savingEditorPath) {
-                            // If autosave completed while the dialog was open, close the clean tab.
-                            // Otherwise this is the user's explicit discard decision.
-                            closeEditorTab(path)
-                        }
-                    },
-                    enabled = !saveStillRunning,
-                    modifier = Modifier.testTag("editor-tab-discard-confirm"),
-                ) { Text(if (hasUnsavedChanges) "Discard changes" else "Close tab") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { dismissEditorTabClosePrompt() },
-                    modifier = Modifier.testTag("editor-tab-discard-cancel"),
-                ) { Text("Keep editing") }
-            },
-        )
     }
+    fileOperationDialogs()
 
-    if (showDiscardDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                showDiscardDialog = false
-                pendingNavigation = null
-            },
-            title = { Text("Discard unsaved changes?") },
-            text = { Text("Your latest edits have not been saved.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val action = pendingNavigation
-                        showDiscardDialog = false
-                        pendingNavigation = null
-                        action?.invoke()
-                    },
-                ) { Text("Discard changes") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showDiscardDialog = false
-                        pendingNavigation = null
-                    },
-                ) { Text("Keep editing") }
-            },
-        )
-    }
-
-    inspectorEntry?.let { entry ->
-        QuickInspectorSheet(
-            item = entry.toAtelierFileItem(folderCounts[entry.path]),
-            onDismiss = { inspectorEntry = null },
-            onOpen = {
-                inspectorEntry = null
-                openWorkspaceEntry(entry.path)
-            },
-            onCreateZip = {
-                inspectorEntry = null
-                selectedPaths = setOf(entry.path)
-                selectionMode = true
-                bulkActionKind = "zip"
-                bulkInput = entry.name.removeSuffix(".zip").removeSuffix(".ZIP") + "-archive.zip"
-            },
-            onRename = {
-                inspectorEntry = null
-                showOperationDialog(entry, "rename")
-            },
-            onCopy = {
-                inspectorEntry = null
-                showOperationDialog(entry, "copy")
-            },
-            onMove = {
-                inspectorEntry = null
-                showOperationDialog(entry, "move")
-            },
-            onMoveToTrash = {
-                inspectorEntry = null
-                pendingDeletePath = entry.path
-            },
-            onSync = {
-                inspectorEntry = null
-                prepareWorkspaceSync(entry)
-            },
-        )
-    }
-
-    if (showBuildPanel) {
-        AlertDialog(
-            onDismissRequest = {
-                if (!buildBusy) showBuildPanel = false
-            },
-            title = { Text("Build and test") },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+    // Isolate buildAndSafetyDialogs from the large workspace compositor.
+    val buildAndSafetyDialogs: @Composable () -> Unit = {
+        if (showEditorTabDiscardDialog) {
+            val pathToClose = pendingEditorTabClosePath
+            val tabToClose = editorTabs.firstOrNull { it.path == pathToClose }
+            val hasUnsavedChanges = tabToClose != null && tabToClose.text != tabToClose.savedText
+            val saveStillRunning = pathToClose != null && savingEditorPath == pathToClose
+            AlertDialog(
+                onDismissRequest = { dismissEditorTabClosePrompt() },
+                title = {
+                    Text(if (hasUnsavedChanges) "Discard unsaved changes?" else "File saved automatically")
+                },
+                text = {
+                    val name = pathToClose?.let(::fileName) ?: "this file"
                     Text(
-                        "Private workspaces only. Requires a compatible JDK in the app runtime folder.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
+                        if (hasUnsavedChanges) {
+                            "Close $name and discard edits that have not been saved?"
+                        } else {
+                            "The latest changes to $name have been saved. Close the tab?"
+                        },
                     )
-                    OutlinedTextField(
-                        value = buildTaskInput,
-                        onValueChange = { buildTaskInput = it },
-                        modifier = Modifier.fillMaxWidth().testTag("build-task-input"),
-                        label = { Text("Gradle tasks") },
-                        placeholder = { Text(":app:assembleDebug") },
-                        singleLine = true,
-                        enabled = !buildBusy,
-                    )
-                    VisualBuildReceipt(buildBusy,buildVerifiedAt!=null,buildArtifacts.count{it.valid},buildDiagnostics.size,buildMessage!=null)
-                    ManualBuildJournalPanel(manualBuildJournal,manualBuildHistoryRevision,buildBusy){task->
-                        if(!buildBusy){
-                            buildTaskInput=task;buildMessage="Prepared tasks from local history. Review and press Run."
-                            buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
-                        }
-                    }
-                    BlueprintActivityStrip(buildBusy,"Running Gradle build…",tag="gradle-build-activity")
-                    buildMessage?.let { message ->
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val path = pendingEditorTabClosePath
+                            if (path != null && path != savingEditorPath) {
+                                // If autosave completed while the dialog was open, close the clean tab.
+                                // Otherwise this is the user's explicit discard decision.
+                                closeEditorTab(path)
+                            }
+                        },
+                        enabled = !saveStillRunning,
+                        modifier = Modifier.testTag("editor-tab-discard-confirm"),
+                    ) { Text(if (hasUnsavedChanges) "Discard changes" else "Close tab") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { dismissEditorTabClosePrompt() },
+                        modifier = Modifier.testTag("editor-tab-discard-cancel"),
+                    ) { Text("Keep editing") }
+                },
+            )
+        }
+
+        if (showDiscardDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showDiscardDialog = false
+                    pendingNavigation = null
+                },
+                title = { Text("Discard unsaved changes?") },
+                text = { Text("Your latest edits have not been saved.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val action = pendingNavigation
+                            showDiscardDialog = false
+                            pendingNavigation = null
+                            action?.invoke()
+                        },
+                    ) { Text("Discard changes") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showDiscardDialog = false
+                            pendingNavigation = null
+                        },
+                    ) { Text("Keep editing") }
+                },
+            )
+        }
+
+        inspectorEntry?.let { entry ->
+            QuickInspectorSheet(
+                item = entry.toAtelierFileItem(folderCounts[entry.path]),
+                onDismiss = { inspectorEntry = null },
+                onOpen = {
+                    inspectorEntry = null
+                    openWorkspaceEntry(entry.path)
+                },
+                onCreateZip = {
+                    inspectorEntry = null
+                    selectedPaths = setOf(entry.path)
+                    selectionMode = true
+                    bulkActionKind = "zip"
+                    bulkInput = entry.name.removeSuffix(".zip").removeSuffix(".ZIP") + "-archive.zip"
+                },
+                onRename = {
+                    inspectorEntry = null
+                    showOperationDialog(entry, "rename")
+                },
+                onCopy = {
+                    inspectorEntry = null
+                    showOperationDialog(entry, "copy")
+                },
+                onMove = {
+                    inspectorEntry = null
+                    showOperationDialog(entry, "move")
+                },
+                onMoveToTrash = {
+                    inspectorEntry = null
+                    pendingDeletePath = entry.path
+                },
+                onSync = {
+                    inspectorEntry = null
+                    prepareWorkspaceSync(entry)
+                },
+            )
+        }
+
+        if (showBuildPanel) {
+            AlertDialog(
+                onDismissRequest = {
+                    if (!buildBusy) showBuildPanel = false
+                },
+                title = { Text("Build and test") },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
-                            message,
-                            color = if (message.contains("failed", true) ||
-                                message.contains("not found", true) ||
-                                message.contains("require", true)
-                            ) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            "Private workspaces only. Requires a compatible JDK in the app runtime folder.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
-                    }
-                    buildVerifiedAt?.let { at ->
-                        VerifiedOperationBadge("Gradle completed successfully")
-                    }
-                    BuildProblems(buildDiagnostics, ::openBuildProblem)
-                    val repairBrief=remember(buildDiagnosticTasks,buildDiagnostics){compactBuildRepairBrief(buildDiagnosticTasks,buildDiagnostics)}
-                    if(!buildBusy&&repairBrief!=null){
-                        OutlinedButton({
-                            homeText=listOf(homeText,repairBrief).filter{it.isNotBlank()}.joinToString("\n\n").take(96000)
-                            showBuildPanel=false;returnToChat=false
-                            continueInChat("Debug")
-                        },modifier=Modifier.fillMaxWidth().testTag("draft-build-repair")){
-                            Icon(Icons.Outlined.PlayArrow,null);Spacer(Modifier.width(8.dp));Text("Draft compact repair in chat")
-                        }
-                        Note("Opens an editable draft with observed diagnostics only. No model request is sent.")
-                    }
-                    if (buildArtifacts.isNotEmpty()) {
-                        BuiltAppPreview(storage,null)
-                        Text("Artifacts", style = MaterialTheme.typography.labelLarge)
-                        buildArtifacts.take(12).forEach { artifact ->
-                            Row(Modifier.fillMaxWidth().glass(radius=12).padding(10.dp),verticalAlignment=Alignment.CenterVertically){
-                                Icon(if(artifact.valid)Icons.Outlined.CheckCircle else Icons.Outlined.Warning,null,tint=if(artifact.valid)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
-                                Column(Modifier.weight(1f).padding(start=10.dp)){
-                                    Text(artifact.kind.name+" · "+artifact.file.name,style=MaterialTheme.typography.titleSmall)
-                                    Note((artifact.sizeBytes/1024).toString()+" KiB · "+if(artifact.valid)"ZIP integrity verified" else (artifact.validationMessage?:"invalid"))
-                                }
+                        OutlinedTextField(
+                            value = buildTaskInput,
+                            onValueChange = { buildTaskInput = it },
+                            modifier = Modifier.fillMaxWidth().testTag("build-task-input"),
+                            label = { Text("Gradle tasks") },
+                            placeholder = { Text(":app:assembleDebug") },
+                            singleLine = true,
+                            enabled = !buildBusy,
+                        )
+                        VisualBuildReceipt(buildBusy,buildVerifiedAt!=null,buildArtifacts.count{it.valid},buildDiagnostics.size,buildMessage!=null)
+                        ManualBuildJournalPanel(manualBuildJournal,manualBuildHistoryRevision,buildBusy){task->
+                            if(!buildBusy){
+                                buildTaskInput=task;buildMessage="Prepared tasks from local history. Review and press Run."
+                                buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
                             }
                         }
-                        Text(
-                            "Archive validation does not verify APK signing, device compatibility, or Play Store readiness.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                        BlueprintActivityStrip(buildBusy,"Running Gradle build…",tag="gradle-build-activity")
+                        buildMessage?.let { message ->
+                            Text(
+                                message,
+                                color = if (message.contains("failed", true) ||
+                                    message.contains("not found", true) ||
+                                    message.contains("require", true)
+                                ) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        buildVerifiedAt?.let { at ->
+                            VerifiedOperationBadge("Gradle completed successfully")
+                        }
+                        BuildProblems(buildDiagnostics, ::openBuildProblem)
+                        val repairBrief=remember(buildDiagnosticTasks,buildDiagnostics){compactBuildRepairBrief(buildDiagnosticTasks,buildDiagnostics)}
+                        if(!buildBusy&&repairBrief!=null){
+                            OutlinedButton({
+                                homeText=listOf(homeText,repairBrief).filter{it.isNotBlank()}.joinToString("\n\n").take(96000)
+                                showBuildPanel=false;returnToChat=false
+                                continueInChat("Debug")
+                            },modifier=Modifier.fillMaxWidth().testTag("draft-build-repair")){
+                                Icon(Icons.Outlined.PlayArrow,null);Spacer(Modifier.width(8.dp));Text("Draft compact repair in chat")
+                            }
+                            Note("Opens an editable draft with observed diagnostics only. No model request is sent.")
+                        }
+                        if (buildArtifacts.isNotEmpty()) {
+                            BuiltAppPreview(storage,null)
+                            Text("Artifacts", style = MaterialTheme.typography.labelLarge)
+                            buildArtifacts.take(12).forEach { artifact ->
+                                Row(Modifier.fillMaxWidth().glass(radius=12).padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Icon(if(artifact.valid)Icons.Outlined.CheckCircle else Icons.Outlined.Warning,null,tint=if(artifact.valid)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
+                                    Column(Modifier.weight(1f).padding(start=10.dp)){
+                                        Text(artifact.kind.name+" · "+artifact.file.name,style=MaterialTheme.typography.titleSmall)
+                                        Note((artifact.sizeBytes/1024).toString()+" KiB · "+if(artifact.valid)"ZIP integrity verified" else (artifact.validationMessage?:"invalid"))
+                                    }
+                                }
+                            }
+                            Text(
+                                "Archive validation does not verify APK signing, device compatibility, or Play Store readiness.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        if (buildOutput.isNotBlank()) {
+                            Text("Build output", style = MaterialTheme.typography.labelLarge)
+                            ConsoleText(buildOutput,Modifier.fillMaxWidth().height(260.dp).glass(radius=12).padding(6.dp),textTag="build-output")
+                        }
                     }
-                    if (buildOutput.isNotBlank()) {
-                        Text("Build output", style = MaterialTheme.typography.labelLarge)
-                        ConsoleText(buildOutput,Modifier.fillMaxWidth().height(260.dp).glass(radius=12).padding(6.dp),textTag="build-output")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { executeBuildTasks() },
-                    enabled = !buildBusy && buildTaskInput.isNotBlank(),
-                ) { Text(if (buildBusy) "Building…" else "Run") }
-            },
-            dismissButton = {
-                Row {
-                    if (buildBusy) {
-                        TextButton(
-                            onClick = { buildCancellation?.cancel() },
-                        ) { Text("Cancel build") }
-                    }
+                },
+                confirmButton = {
                     TextButton(
-                        onClick = { if (!buildBusy) showBuildPanel = false },
-                        enabled = !buildBusy,
-                    ) { Text("Close") }
-                }
-            },
-        )
+                        onClick = { executeBuildTasks() },
+                        enabled = !buildBusy && buildTaskInput.isNotBlank(),
+                    ) { Text(if (buildBusy) "Building…" else "Run") }
+                },
+                dismissButton = {
+                    Row {
+                        if (buildBusy) {
+                            TextButton(
+                                onClick = { buildCancellation?.cancel() },
+                            ) { Text("Cancel build") }
+                        }
+                        TextButton(
+                            onClick = { if (!buildBusy) showBuildPanel = false },
+                            enabled = !buildBusy,
+                        ) { Text("Close") }
+                    }
+                },
+            )
+        }
+
     }
+    buildAndSafetyDialogs()
 
     val terminalOverlay: @Composable () -> Unit = {
         if (showTerminalPanel) {

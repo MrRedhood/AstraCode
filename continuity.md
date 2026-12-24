@@ -14,6 +14,9 @@ Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five Git
 
 ### Additional overnight desktop-class candidate workflows
 
+- Integration repair: Wave A APK builds exposed JVM method-size overflow in the already large FileManagementScreen compositor. Workspace-management, explorer context, file-operation, and build/safety dialogs are isolated as composable lambdas with the same ordering and callbacks; native refresh helper moved to common local scope. All five gates must pass again; no regression checks removed.
+
+
 - **Manual Gradle run journal:** encrypted bounded local receipts with task names, actual elapsed/exit/outcome, diagnostic count, matching eligible saved-source before/after fingerprints and newly inspected artifact hashes. Interrupted runs are explicitly recovered without replay; compare prior matching tasks and prepare a reviewed rerun, no automatic execution or original raw logs.
 - **Compact AI repair draft from actual diagnostics:** an explicit Build action composes a short editable Chat draft of up to eight distinct allowed source locations and sanitized parsed diagnostic descriptions, actual recorded task names only, no raw output or unsolicited provider call.
 #### Terminal Project Runs
