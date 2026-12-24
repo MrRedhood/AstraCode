@@ -104,6 +104,7 @@ internal fun StudioPanel(
     var pending by remember { mutableStateOf<PhoneBuild?>(null) }
     var installing by remember { mutableStateOf<PackageGroup?>(null) }
     var externalInstall by remember { mutableStateOf<PackageGroup?>(null) }
+    var externalStarted by remember{mutableLongStateOf(0)}
     var packages by remember { mutableStateOf<Set<String>?>(null) }
     var status by remember { mutableStateOf("") }
     var logs by remember { mutableStateOf("") }
@@ -237,7 +238,7 @@ internal fun StudioPanel(
                             }
                             StudioPage.TOOLS -> {
                                 BuildWorkspace(run,owner,true)
-                                BundledTools()
+                                BundledTools(!run.active&&job==null)
                                 if (granted) {
                                     SectionHeading("Optional external toolchains")
                                     Note("The interactive terminal above works offline. Third-party runtimes and vendor CLIs below require the separate Termux package service.")
@@ -252,7 +253,7 @@ internal fun StudioPanel(
                                         }
                                     }) { Text("Check installed packages") }
                                     SectionHeading("Packages")
-                                    externalInstall?.let{OpaqueToolProgress("Installing "+it.label)}
+                                    externalInstall?.let{OpaqueToolProgress("Installing "+it.label,startedAt=externalStarted)}
                                     Note("Uses your configured package repositories. Android SDK and Flutter need compatible ARM64 packages. For code-server, install the Termux User Repository first.")
                                     PhoneRuntime.packages.forEach { group ->
                                         val present = packages?.containsAll(group.packages.split(' ')) == true
@@ -309,6 +310,7 @@ internal fun StudioPanel(
                 installing = null
                 packages = null
                 externalInstall = group
+                externalStarted=android.os.SystemClock.elapsedRealtime()
                 job = scope.launch {
                     status = "Installing " + group.label
                     logs = ""
@@ -494,7 +496,7 @@ internal fun CliAccounts(prefs: SharedPreferences, selected: LocalAgent? = null,
 }
 
 @Composable
-private fun BundledTools() {
+private fun BundledTools(allowInstall:Boolean) {
     val context = LocalContext.current
     val runtime = remember { runCatching { TermuxShell.get(context) } }
     val shell = runtime.getOrNull()
@@ -502,7 +504,7 @@ private fun BundledTools() {
         Note(runtime.exceptionOrNull()?.message ?: "Bundled tools unavailable")
         return
     }
-    if (shell.developer) DeveloperPackages(shell) else Note("For OpenJDK and online packages, use the direct release in the primary Android profile.")
+    if (shell.developer) DeveloperPackages(shell,allowInstall) else Note("For OpenJDK and online packages, use the direct release in the primary Android profile.")
     val catalog = remember(shell) { shell.catalog().filter { it.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9._+-]*")) } }
     var selected by remember { mutableStateOf(catalog.filter(shell::installed).toSet()) }
     var search by remember { mutableStateOf("") }
@@ -544,7 +546,7 @@ private fun BundledTools() {
 }
 
 @Composable
-private fun DeveloperPackages(shell:TermuxShell){
+private fun DeveloperPackages(shell:TermuxShell,allowInstall:Boolean){
     val context=LocalContext.current
     var name by remember{mutableStateOf("openjdk-17")}
     var confirm by remember{mutableStateOf<ToolTransferSpec?>(null)}
@@ -560,7 +562,7 @@ private fun DeveloperPackages(shell:TermuxShell){
         ToolIcon(name)
         OutlinedTextField(name,{name=it.trim().take(66)},Modifier.weight(1f),singleLine=true,label={Text("Package name")})
         Button({confirm=ToolTransferSpec.apt(listOf(name))},
-            enabled=shell.developer&&ToolTransfers.canStart()&&ToolTransferSpec.validPackage(name)){Text("Install")}
+            enabled=allowInstall&&shell.developer&&ToolTransfers.canStart()&&ToolTransferSpec.validPackage(name)){Text("Install")}
     }
     Note("Acquire from the configured authenticated APT repository before installing. Pause and cancel are available during the download stage only. Returning to Chat does not automatically cancel the download.")
     SectionHeading("Toolchains")
@@ -568,7 +570,7 @@ private fun DeveloperPackages(shell:TermuxShell){
         Row(Modifier.fillMaxWidth().glass(radius=8).padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             ToolIcon(group.label)
             Column(Modifier.weight(1f)){Text(group.label,fontWeight=FontWeight.Medium);Note(group.packages)}
-            IconButton({confirm=ToolTransferSpec.apt(group.packages.split(' '))},enabled=shell.developer&&ToolTransfers.canStart()){
+            IconButton({confirm=ToolTransferSpec.apt(group.packages.split(' '))},enabled=allowInstall&&shell.developer&&ToolTransfers.canStart()){
                 Icon(Icons.Filled.Download,"Download "+group.label)
             }
         }

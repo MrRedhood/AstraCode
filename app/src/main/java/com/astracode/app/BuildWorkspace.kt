@@ -45,6 +45,7 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
     var confirm by remember { mutableStateOf<String?>(null) }
     var cache by remember { mutableStateOf(true) }
     var activeSetup by remember(run.workspace){ mutableStateOf<String?>(null) }
+    var setupStarted by remember(run.workspace){mutableLongStateOf(0)}
     LaunchedEffect(run.active){if(!run.active)activeSetup=null}
     val label = if (tools) "Local environments" else "GitHub Actions fallback"
     OutlinedButton({ expanded = !expanded },Modifier.fillMaxWidth()) { Text(label) }
@@ -67,11 +68,12 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
         Note("Offline JDK selection changes the shared local runtime preference, not project source. Install actions may need internet.")
         Note("The commands below are compatibility setup scripts and may include installations. For resumable managed package downloads, use Install packages in Toolchains. For pinned SDK archive downloads, use Local compiler & SDK manager.")
         environments.keys.forEach { name ->
-            TextButton({confirm=name},enabled=idle&&(name=="Check environment"||run.latest?.invoke()?.developer==true)){
+            TextButton({confirm=name},enabled=idle&&(name=="Check environment"||run.latest?.invoke()?.developer==true)&&
+                (environments[name]?.startsWith("pkg install")!=true||ToolTransfers.state?.active!=true)){
                 ToolIcon(name);Spacer(Modifier.width(10.dp));Text(name)
             }
         }
-        if(run.active)activeSetup?.let{OpaqueToolProgress("Running "+it,"This setup script does not expose aggregate download totals. An installation cannot be paused safely; managed Toolchains downloads provide pause and resume.")}
+        if(run.active)activeSetup?.let{OpaqueToolProgress("Running "+it,"This setup script does not expose aggregate download totals. An installation cannot be paused safely; managed Toolchains downloads provide pause and resume.",setupStarted)}
         Row {
             Checkbox(cache,{ cache = it },enabled = idle)
             Text("Gradle build cache",Modifier.padding(top = 12.dp))
@@ -118,7 +120,7 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
             },confirmButton = {
                 TextButton({
                     confirm = null
-                    if(tools&&script!=null)activeSetup=choice
+                    if(tools&&script!=null){activeSetup=choice;setupStarted=android.os.SystemClock.elapsedRealtime()}
                     run.launch(owner,choice) {
                         if (script != null) {
                             val result = if(choice=="Check environment"||choice.startsWith("Use installed JDK"))command(script) else commandOnline(script)

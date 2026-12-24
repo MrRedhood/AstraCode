@@ -22,3 +22,7 @@ These small PNG files identify installed tools, not AstraCode itself. They are b
   Source SHA-256: 6d6e0fd29e2015bec5ca9bdbdc11ede1e84fb792c560599b58e564346825a229
 
 APT status protocol: https://github.com/Debian/apt/blob/main/doc/progress-reporting.md ; https://manpages.debian.org/bookworm/apt/apt-get.8 . Native APT authentication and partial-cache resume continue to apply; no fabricated bytes or progress.
+
+- tool_logo_kotlin.png: Kotlin logo icon from the primary Kotlin ecosystem asset collection, used only among programming language icons to refer to Kotlin; Kotlin Foundation usage guidelines explicitly permit that context: https://kotlinlang.org/foundation/guidelines.html ; https://kotlinlang.org/docs/kotlin-brand-assets.html .
+  Source: https://resources.jetbrains.com/storage/products/kotlin/docs/kotlin_logos.zip :: Kotlin Ecosystem Logos/Kotlin/Primary/Kotlin icon.png
+  Source asset SHA-256: d5e4ed438d66eecb4c99acedef93660cfa733cd2e119591b6edff913f19e4d0f

@@ -39,7 +39,7 @@ internal data class ToolTransferSpec private constructor(
     companion object{
         fun validPackage(name:String)=name.matches(Regex("[a-z0-9][a-z0-9+.-]{0,65}"))
         fun apt(names:List<String>):ToolTransferSpec{
-            require(names.size in 1..12&&names.distinct().size==names.size&&names.all(::validPackage))
+            require(names.size in 1..12&&names.distinct().size==names.size&&names.all{validPackage(it)})
             val group=PhoneRuntime.packages.firstOrNull{it.packages.split(' ')==names}
             return ToolTransferSpec("apt:"+names.joinToString(" "),group?.label?:names.joinToString(" · "),names.toList(),null)
         }
@@ -74,7 +74,7 @@ internal fun aptToolInstallScript(packages:List<String>):String{
         "dpkg -s "+name+" | grep -qx 'Status: install ok installed' || exit 1\ndpkg-query -W "+name+compiler+" || exit 1"
     }
     // Call the activated binary directly. Do not refresh or download between review and cached install.
-    return "set -eo pipefail\nexport LC_ALL=C\n_astra_bootstrap && _astra_activate\n\"\$PREFIX/bin/apt-get\" install -y --no-download --no-remove -o APT::Status-Fd=3 "+names+" 3>&1 1>&2\n"+check
+    return "set -eo pipefail\nexport LC_ALL=C\n_astra_bootstrap && _astra_activate || exit 1\n\"\$PREFIX/bin/apt-get\" install -y --no-download --no-remove -o APT::Status-Fd=3 "+names+" 3>&1 1>&2\n"+check
 }
 
 internal data class ToolTransferState(
@@ -197,6 +197,7 @@ internal object ToolTransfers{
                             shell.runner(shell.tmp).execute(aptToolInstallScript(spec.packages),timeoutMillis=900_000L,
                                 onOutputLine={line->aptTransferProgress(line,true)?.let(progress::set)})
                         }
+                        check(!verified.timedOut){"Package-manager transaction timed out. Check installed package status; installation may have changed the runtime."}
                         check(verified.succeeded){transferError(verified.standardError,verified.standardOutput,"Installation not verified; inspect package-manager status")}
                     }
                 }
@@ -212,11 +213,27 @@ internal object ToolTransfers{
                 finish(ToolTransferPhase.FAILED,AiSecretRedactor.redact(failure.message.orEmpty()).content.take(500)
                     .ifBlank{"Could not complete the tool operation"},!installing)
             }finally{
-                progress.set(null)
-                job=null
+                try{
+                    if(state?.active==true)finish(ToolTransferPhase.FAILED,
+                        if(installing)"Installation outcome unavailable. Inspect package-manager status before retrying." else "Download interrupted; resume rechecks the cache.",!installing)
+                }finally{progress.set(null);job=null}
             }
         }
         job=next
+        // A cancelled LAZY job may never enter its body/finally. Keep the controller recoverable
+        // even if the cancel tap races dispatch before the first instruction.
+        next.invokeOnCompletion{
+            scope.launch{
+                if(job===next){
+                    if(state?.active==true){
+                        finish(if(pauseRequested)ToolTransferPhase.PAUSED else ToolTransferPhase.CANCELLED,
+                            if(pauseRequested)"Download paused before starting." else "Download cancelled before starting.",pauseRequested)
+                    }
+                    progress.set(null)
+                    job=null
+                }
+            }
+        }
         next.start()
     }
     private fun finish(phase:ToolTransferPhase,message:String,resume:Boolean){

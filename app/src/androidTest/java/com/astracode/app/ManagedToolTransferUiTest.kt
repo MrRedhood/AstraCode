@@ -26,7 +26,7 @@ class ManagedToolTransferUiTest{
                     {cancelled++;phase.value=ToolTransferPhase.CANCELLED})
             }
         }
-        compose.onNodeWithTag("tool-transfer-elapsed").assertTextEquals("01:01")
+        compose.onNodeWithTag("tool-transfer-elapsed").assertTextEquals("Elapsed 01:01")
         compose.onNodeWithTag("tool-transfer-percentage").assertTextContains("35.5%",substring=true)
         compose.onNodeWithTag("pause-tool-transfer").performClick()
         compose.onNodeWithTag("resume-tool-transfer").assertExists()

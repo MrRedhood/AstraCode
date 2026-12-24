@@ -6,6 +6,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +39,7 @@ internal fun ToolIcon(name:String,modifier:Modifier=Modifier){
         words=="go"||"golang" in words||words=="go version"->R.drawable.tool_logo_go
         words=="git"||"git &" in words||words.startsWith("git and ")->R.drawable.tool_logo_git
         "rust" in words||words=="cargo"->R.drawable.tool_logo_rust
+        "kotlin" in words||words=="kotlinc"->R.drawable.tool_logo_kotlin
         else->null
     }
     val glyph=when{
@@ -95,7 +98,7 @@ internal fun ToolTransferCard(state:ToolTransferState,progress:ToolTransferProgr
                 Text(state.spec.label,fontWeight=FontWeight.SemiBold)
                 Text(state.phase.label,style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
             }
-            Text(elapsedLabel(elapsed),Modifier.testTag("tool-transfer-elapsed"),style=MaterialTheme.typography.labelLarge)
+            Text("Elapsed "+elapsedLabel(elapsed),Modifier.testTag("tool-transfer-elapsed"),style=MaterialTheme.typography.labelLarge)
         }
         if(state.active)ToolTransferMeter(progress,state.active)
         if(state.active){
@@ -145,15 +148,15 @@ internal fun ManagedToolTransferPanel(){
 
 /** External terminal/service progress cannot be observed. Show elapsed and honest indeterminate activity. */
 @Composable
-internal fun OpaqueToolProgress(label:String,detail:String="The external tool does not expose download totals or safe pause/resume controls."){
-    val start=remember(label){SystemClock.elapsedRealtime()}
+internal fun OpaqueToolProgress(label:String,detail:String="The external tool does not expose download totals or safe pause/resume controls.",startedAt:Long=0){
+    val start=remember(label,startedAt){startedAt.takeIf{it>0}?:SystemClock.elapsedRealtime()}
     var duration by remember(label){mutableLongStateOf(0)}
     LaunchedEffect(label){while(true){duration=SystemClock.elapsedRealtime()-start;delay(1000)}}
     Column(Modifier.fillMaxWidth().glass(radius=8).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             ToolIcon(label)
             Text(label,Modifier.weight(1f),fontWeight=FontWeight.Medium)
-            Text(elapsedLabel(duration),style=MaterialTheme.typography.labelLarge)
+            Text("Elapsed "+elapsedLabel(duration),style=MaterialTheme.typography.labelLarge)
         }
         ToolTransferMeter(null,true)
         Note(detail)
@@ -166,7 +169,7 @@ internal fun ToolArtworkCredits(){
     var visible by remember{mutableStateOf(false)}
     TextButton({visible=true}){Text("Tool icon sources")}
     if(visible)AlertDialog(onDismissRequest={visible=false},title={Text("Tool icon sources")},
-        text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+        text={Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Note("Project marks identify the corresponding installed tool; they do not imply endorsement. Marks without an available compatible official asset use local generic symbols.")
             Note("Python Software Foundation · unaltered logo device; Python trademark policy. Node.js project · official green JS icon. Go project · official blue wordmark. Git Logo by Jason Long · CC BY 3.0. Android robot reproduced or modified from work created and shared by Google and used according to terms described in Creative Commons 3.0 Attribution License.")
             TextButton({context.openBrowser("https://www.python.org/community/logos/")}){Text("Python logo")}
@@ -176,5 +179,7 @@ internal fun ToolArtworkCredits(){
             TextButton({context.openBrowser("https://developer.android.com/distribute/marketing-tools/brand-guidelines")}){Text("Android branding")}
             Note("Rust and the Rust logo are Rust Foundation marks. Artwork: Creative Commons Attribution; rasterized and resized from original official SVG.")
             TextButton({context.openBrowser("https://rust-lang.org/policies/media-guide/")}){Text("Rust project logo")}
+            Note("Kotlin icon from the Kotlin Foundation's official assets, shown only to identify the Kotlin language alongside other languages.")
+            TextButton({context.openBrowser("https://kotlinlang.org/docs/kotlin-brand-assets.html")}){Text("Kotlin brand assets")}
         }},confirmButton={TextButton({visible=false}){Text("Close")}})
 }

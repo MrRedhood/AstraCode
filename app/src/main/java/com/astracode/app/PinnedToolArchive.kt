@@ -90,9 +90,12 @@ internal fun downloadPinnedToolArchive(
                 toolDownloadInterrupted()
                 listOf(target,part,validator).forEach(::noFollowFile)
                 val tag=if(!retryFresh&&validator.isFile&&validator.length() in 2..256)
-                    strongToolTag(Files.newInputStream(validator.toPath(),LinkOption.NOFOLLOW_LINKS).use{
-                        String(it.readBytes(),Charsets.US_ASCII)
-                    }) else null
+                    Files.newInputStream(validator.toPath(),LinkOption.NOFOLLOW_LINKS).use{input->
+                        val bounded=ByteArray(257)
+                        var n=0
+                        while(n<bounded.size){val read=input.read(bounded,n,bounded.size-n);if(read<=0)break;n+=read}
+                        if(n in 2..256)strongToolTag(String(bounded,0,n,Charsets.US_ASCII)) else null
+                    } else null
                 val offset=part.length().takeIf{tag!=null&&it in 1 until toolDownloadLimit}?:0L
                 if(offset==0L){
                     check(!part.exists()||part.delete()){"Could not reset the private partial archive."}
