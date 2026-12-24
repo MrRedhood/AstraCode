@@ -6,6 +6,9 @@ import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -101,10 +104,16 @@ class BuildProcessRunner {
         val startedAt = System.nanoTime()
         val output = BoundedBuildOutput(profile.maximumOutputCharacters)
         var process: Process? = null
+        var session: BuildProcessSession? = null
         var readers: List<Future<*>> = emptyList()
         val readerPool = Executors.newFixedThreadPool(2) { runnable ->
             Thread(runnable, "astracode-build-output").apply { isDaemon = true }
         }
+        var exitCode: Int? = null
+        var timedOut = false
+        var cancelled = false
+        var failure: String? = null
+        var interrupted = false
 
         fun emit(event: BuildExecutionEvent) {
             runCatching { onEvent(event) }
@@ -127,112 +136,93 @@ class BuildProcessRunner {
                     "The selected JDK does not contain an executable bin/java"
                 }
             }
-
-            val builder = ProcessBuilder(profile.command).directory(workingDirectory)
-            val environment = builder.environment()
-            profile.environment.forEach { (key, value) -> environment[key] = value }
-            if (javaHome != null) {
-                environment["JAVA_HOME"] = javaHome.absolutePath
-                environment["PATH"] = File(javaHome, "bin").absolutePath +
-                    File.pathSeparator + environment["PATH"].orEmpty()
-            }
-
-            emit(BuildExecutionEvent.Started(profile.taskName, redactCommand(profile.command)))
-            process = builder.start()
-            val activeProcess = process
-            // Builds are non-interactive. EOF prevents a hidden prompt from hanging a task.
-            activeProcess.outputStream.close()
-            val secrets = collectSensitiveValues(profile)
-            readers = listOf(
-                readerPool.submit(Callable {
-                    copyOutput(
-                        activeProcess.inputStream,
-                        BuildOutputStream.STDOUT,
-                        output,
-                        BuildOutputRedactor(secrets),
-                        ::emit,
-                    )
-                }),
-                readerPool.submit(Callable {
-                    copyOutput(
-                        activeProcess.errorStream,
-                        BuildOutputStream.STDERR,
-                        output,
-                        BuildOutputRedactor(secrets),
-                        ::emit,
-                    )
-                }),
-            )
-
-            val deadline = System.nanoTime() +
-                TimeUnit.MILLISECONDS.toNanos(profile.timeoutMillis)
-            var timedOut = false
-            while (activeProcess.isAlive) {
-                if (cancellation.isCancelled) {
-                    activeProcess.destroyForcibly()
-                    break
+            if(cancellation.isCancelled){
+                cancelled=true
+            }else{
+                // Fail closed before running project commands if a verified owned local process group is unavailable.
+                val owned=BuildProcessSession()
+                session=owned
+                val builder=ProcessBuilder(owned.command(profile.command)).directory(workingDirectory)
+                val environment=builder.environment()
+                profile.environment.forEach { (key, value) -> environment[key] = value }
+                if(javaHome!=null){
+                    environment["JAVA_HOME"]=javaHome.absolutePath
+                    environment["PATH"]=File(javaHome,"bin").absolutePath+File.pathSeparator+environment["PATH"].orEmpty()
                 }
-                if (System.nanoTime() >= deadline) {
-                    timedOut = true
-                    activeProcess.destroyForcibly()
-                    break
-                }
-                activeProcess.waitFor(100, TimeUnit.MILLISECONDS)
-            }
-
-            activeProcess.waitFor(PROCESS_EXIT_GRACE_MS, TimeUnit.MILLISECONDS)
-            val cancelled = cancellation.isCancelled
-            val exitCode = if (activeProcess.isAlive) {
-                activeProcess.destroyForcibly()
-                null
-            } else {
-                activeProcess.exitValue()
-            }
-            awaitReaders(readers)
-            val duration = elapsedMillis(startedAt)
-            val snapshot = output.snapshot()
-
-            when {
-                cancelled -> emit(BuildExecutionEvent.Cancelled)
-                timedOut -> emit(BuildExecutionEvent.TimedOut(profile.timeoutMillis))
-                exitCode != null -> emit(
-                    BuildExecutionEvent.Finished(exitCode, duration, snapshot.truncated),
+                owned.configure(environment)
+                val activeProcess=builder.start()
+                process=activeProcess
+                val secrets=collectSensitiveValues(profile)
+                readers=listOf(
+                    readerPool.submit(Callable {
+                        copyOutput(activeProcess.inputStream,BuildOutputStream.STDOUT,output,BuildOutputRedactor(secrets),::emit)
+                    }),
+                    readerPool.submit(Callable {
+                        copyOutput(activeProcess.errorStream,BuildOutputStream.STDERR,output,BuildOutputRedactor(secrets),::emit)
+                    })
                 )
+                val verified=owned.awaitIdentity(activeProcess,cancellation)
+                if(cancellation.isCancelled){
+                    cancelled=true
+                }else{
+                    check(verified){"Could not verify a local isolated build process group. No project command was started."}
+                    // The trusted session shell remains alive until cleanup; the task itself never receives the control pipe.
+                    owned.activate(activeProcess)
+                    emit(BuildExecutionEvent.Started(profile.taskName,redactCommand(profile.command)))
+                    val deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(profile.timeoutMillis)
+                    while(true){
+                        if(cancellation.isCancelled){cancelled=true;break}
+                        if(System.nanoTime()>=deadline){timedOut=true;break}
+                        exitCode=owned.readExit()
+                        if(exitCode!=null)break
+                        check(activeProcess.isAlive){"The isolated build session exited without a verified task receipt"}
+                        activeProcess.waitFor(30,TimeUnit.MILLISECONDS)
+                    }
+                }
             }
-
-            return BuildExecutionResult(
-                taskName = profile.taskName,
-                exitCode = exitCode,
-                timedOut = timedOut,
-                cancelled = cancelled,
-                durationMillis = duration,
-                output = snapshot.text,
-                outputTruncated = snapshot.truncated,
-            )
-        } catch (error: Exception) {
-            process?.destroyForcibly()
-            awaitReaders(readers)
-            val message = error.message ?: error.javaClass.simpleName
-            emit(BuildExecutionEvent.Failed(message))
-            val snapshot = output.snapshot()
-            return BuildExecutionResult(
-                taskName = profile.taskName,
-                exitCode = process?.takeIf { !it.isAlive }
-                    ?.let { runCatching { it.exitValue() }.getOrNull() },
-                timedOut = false,
-                cancelled = cancellation.isCancelled,
-                durationMillis = elapsedMillis(startedAt),
-                output = snapshot.text,
-                outputTruncated = snapshot.truncated,
-                failureMessage = message,
-            )
+        } catch(error:Exception){
+            interrupted=error is InterruptedException||Thread.currentThread().isInterrupted
+            if(interrupted){
+                // Complete cleanup before restoring interruption; Process.waitFor would otherwise abort it immediately.
+                Thread.interrupted()
+                cancelled=true
+            }else{
+                failure=error.message?:error.javaClass.simpleName
+            }
         } finally {
-            readerPool.shutdownNow()
-            process?.let {
-                runCatching { it.inputStream.close() }
-                runCatching { it.errorStream.close() }
+            val owned=session
+            val active=process
+            if(owned!=null&&active!=null){
+                // Keep the control pipe open until group identity is checked and the group has been signaled.
+                // Closing it first would allow the trusted anchor shell to exit, defeating PID-reuse protection.
+                val cleaned=runCatching{owned.finish(active)}.getOrDefault(false)
+                if(!cleaned&&owned.wasActivated){
+                    failure=(failure?.let{it+"; "}.orEmpty())+"Build process-group cleanup could not be verified."
+                }
+            }else if(active!=null){
+                runCatching{active.destroyForcibly()}
             }
+            if(cancellation.isCancelled)cancelled=true
+            awaitReaders(readers)
+            readerPool.shutdownNow()
+            active?.let{
+                runCatching{it.outputStream.close()}
+                runCatching{it.inputStream.close()}
+                runCatching{it.errorStream.close()}
+            }
+            owned?.close()
+            if(interrupted)Thread.currentThread().interrupt()
         }
+
+        val duration=elapsedMillis(startedAt)
+        val snapshot=output.snapshot()
+        when{
+            cancelled->emit(BuildExecutionEvent.Cancelled)
+            timedOut->emit(BuildExecutionEvent.TimedOut(profile.timeoutMillis))
+            failure!=null->emit(BuildExecutionEvent.Failed(failure.orEmpty()))
+            exitCode!=null->emit(BuildExecutionEvent.Finished(exitCode,duration,snapshot.truncated))
+        }
+        return BuildExecutionResult(profile.taskName,exitCode,timedOut,cancelled,duration,snapshot.text,snapshot.truncated,failure)
     }
 
     private fun copyOutput(
@@ -335,11 +325,215 @@ class BuildProcessRunner {
         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos)
 
     private companion object {
-        const val PROCESS_EXIT_GRACE_MS = 2_000L
         const val READER_JOIN_TIMEOUT_MS = 3_000L
         val SENSITIVE_NAME = Regex(
             "(?i)(password|passphrase|token|secret|credential|api[-_]?key|signing.*key)",
         )
+    }
+}
+
+
+/** A trusted session leader remains alive on its private control pipe until the parent
+ * verifies and terminates the whole owned POSIX process group. No project command runs
+ * before both the outer wrapper and the new session have a verified /proc identity.
+ * Android API 26 and JVM hosts use existing OS sh/setsid/kill utilities rather than
+ * unavailable Java ProcessHandle APIs. A script that deliberately creates a *new*
+ * session can escape this normal process-group boundary; this is not an OS sandbox. */
+private class BuildProcessSession : Closeable {
+    private data class ProcIdentity(val pid:Int,val parent:Int,val group:Int,val session:Int,val startTicks:Long)
+    private data class Identity(val outer:ProcIdentity,val leader:ProcIdentity)
+
+    private val shell=listOf("/system/bin/sh","/bin/sh").firstOrNull{File(it).canExecute()}
+        ?:error("No compatible shell for an isolated build session")
+    private val launcher=utility("setsid")
+    private val signal=utility("kill")
+    private val directory=Files.createTempDirectory(File(System.getProperty("java.io.tmpdir")).canonicalFile.toPath(),"astra-build-session-")
+    private val outerReceipt=directory.resolve("outer.pid")
+    private val leaderReceipt=directory.resolve("leader.pid")
+    private val exitReceipt=directory.resolve("exit.status")
+    val activation=UUID.randomUUID().toString()
+    private var identity:Identity?=null
+    var wasActivated=false
+        private set
+
+    init{
+        try{
+            Files.createFile(outerReceipt);Files.createFile(leaderReceipt);Files.createFile(exitReceipt)
+        }catch(error:Exception){close();throw error}
+    }
+
+    fun command(original:List<String>):List<String> =
+        listOf(shell,"-c",OUTER_SCRIPT,"astracode-build-supervisor")+launcher+
+            listOf(shell,"-c",LEADER_SCRIPT,"astracode-build-session")+original
+
+    fun configure(environment:MutableMap<String,String>){
+        // Overwrite any caller-supplied values for these internal channels. The scripts unset
+        // them before executing the user command and never pass control tokens via its stdin.
+        environment["ASTRACODE_BUILD_OUTER_PID"]=outerReceipt.toString()
+        environment["ASTRACODE_BUILD_LEADER_PID"]=leaderReceipt.toString()
+        environment["ASTRACODE_BUILD_EXIT_STATUS"]=exitReceipt.toString()
+        environment["ASTRACODE_BUILD_ACTIVATE"]=activation
+    }
+
+    fun awaitIdentity(process:Process,cancellation:BuildCancellationToken):Boolean{
+        val deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(3_000)
+        while(process.isAlive&&!cancellation.isCancelled&&System.nanoTime()<deadline){
+            val outer=readPid(outerReceipt)?.let(::procIdentity)
+            val leader=readPid(leaderReceipt)?.let(::procIdentity)
+            if(outer!=null&&leader!=null&&leader.parent==outer.pid&&leader.pid!=outer.pid&&
+                leader.group==leader.pid&&leader.session==leader.pid){
+                identity=Identity(outer,leader);return true
+            }
+            Thread.sleep(10L)
+        }
+        return false
+    }
+
+    fun activate(process:Process){
+        val reviewed=requireNotNull(identity){"Missing isolated build identity"}
+        check(process.isAlive&&sameGroup(reviewed)){"Build session changed before activation"}
+        // Mark conservatively before writing: if flushing fails after a complete token was
+        // received, cleanup still treats the group as potentially running.
+        wasActivated=true
+        process.outputStream.write((activation+"\n").toByteArray(StandardCharsets.UTF_8))
+        process.outputStream.flush()
+    }
+
+    fun readExit():Int? {
+        val raw=readReceipt(exitReceipt)?:return null
+        if(!raw.matches(Regex("[0-9]{1,3}\\n")))return null
+        return raw.trim().toIntOrNull()?.takeIf{it in 0..255}
+    }
+
+    /** Do not issue a negative-PID signal unless the anchored leader is the exact
+     * process whose parent, session, group and start ticks were checked at activation.
+     * The leader waits on its still-open control pipe even after the task writes its exit
+     * receipt, so normal completion and cancellation both clean ordinary descendants. */
+    fun finish(process:Process):Boolean{
+        var signaled=!wasActivated
+        try{
+            val reviewed=identity
+            if(reviewed!=null&&sameGroup(reviewed)){
+                signaled=killGroup(reviewed.leader.pid)
+            }
+        }finally{
+            // If identity was not established, the command never received activation.
+            // If identity is no longer verifiable, only terminate the actual wrapper handle.
+            runCatching{process.outputStream.close()}
+            if(process.isAlive&&!waitBounded(process,1_000)){
+                runCatching{process.destroyForcibly()}
+                waitBounded(process,1_000)
+            }
+        }
+        return signaled&&!process.isAlive
+    }
+
+    private fun sameGroup(reviewed:Identity):Boolean{
+        val nowOuter=procIdentity(reviewed.outer.pid)?:return false
+        val nowLeader=procIdentity(reviewed.leader.pid)?:return false
+        return nowOuter.startTicks==reviewed.outer.startTicks&&nowLeader.startTicks==reviewed.leader.startTicks&&
+            nowLeader.parent==nowOuter.pid&&nowLeader.group==nowLeader.pid&&nowLeader.session==nowLeader.pid
+    }
+
+    private fun killGroup(id:Int):Boolean{
+        require(id>1)
+        val process=ProcessBuilder(signal+listOf("-KILL","--","-"+id))
+            .redirectOutput(File("/dev/null")).redirectError(File("/dev/null")).start()
+        return try{
+            if(!waitBounded(process,1_000)){
+                process.destroyForcibly();waitBounded(process,250);false
+            }else process.exitValue()==0
+        }finally{
+            runCatching{process.outputStream.close()}
+            runCatching{process.inputStream.close()}
+            runCatching{process.errorStream.close()}
+        }
+    }
+
+    private fun waitBounded(process:Process,millis:Long):Boolean{
+        val deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(millis)
+        var interrupted=false
+        try{
+            while(process.isAlive){
+                val remaining=deadline-System.nanoTime()
+                if(remaining<=0L)return false
+                try{if(process.waitFor(remaining,TimeUnit.NANOSECONDS))return true}
+                catch(cancel:InterruptedException){interrupted=true}
+            }
+            return true
+        }finally{if(interrupted)Thread.currentThread().interrupt()}
+    }
+
+    private fun readReceipt(path:java.nio.file.Path):String?=runCatching{
+        require(Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)&&Files.size(path)<=64)
+        Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS).use{input->
+            val bytes=ByteArray(64);val count=input.read(bytes)
+            if(count<=0||input.read()!=-1)null else String(bytes,0,count,StandardCharsets.US_ASCII)
+        }
+    }.getOrNull()
+    private fun readPid(path:java.nio.file.Path):Int?{
+        val raw=readReceipt(path)?:return null
+        if(!raw.matches(Regex("[0-9]{1,10}\\n")))return null
+        return raw.trim().toIntOrNull()?.takeIf{it>1}
+    }
+    private fun procIdentity(pid:Int):ProcIdentity?=runCatching{
+        require(pid>1)
+        val raw=File("/proc/"+pid+"/stat").readText()
+        require(raw.startsWith(pid.toString()+" ("))
+        val end=raw.lastIndexOf(')')
+        require(end>0)
+        // /proc/<pid>/stat's comm field can contain spaces or ')' characters.
+        val fields=raw.substring(end+1).trim().split(Regex("\\s+"))
+        require(fields.size>19)
+        ProcIdentity(pid,fields[1].toInt(),fields[2].toInt(),fields[3].toInt(),fields[19].toLong()).also{require(it.startTicks>0)}
+    }.getOrNull()
+
+    override fun close(){
+        listOf(outerReceipt,leaderReceipt,exitReceipt,directory).forEach{runCatching{Files.deleteIfExists(it)}}
+    }
+
+    private companion object {
+        fun utility(name:String):List<String>{
+            val candidates=listOf(
+                listOf("/system/bin/"+name),listOf("/system/bin/toybox",name),
+                listOf("/usr/bin/"+name),listOf("/bin/"+name),
+                listOf("/usr/bin/toybox",name),listOf("/bin/toybox",name)
+            )
+            return candidates.firstOrNull{File(it.first()).canExecute()}
+                ?:error("Required isolated build utility is not available: "+name)
+        }
+        // Positional arguments only: no project command or path is interpolated into shell source.
+        // Noninteractive shell job control is off; explicit stdin redirection preserves the parent
+        // pipe for the trusted session leader. Its actual worker receives /dev/null instead.
+        val OUTER_SCRIPT=listOf(
+            "printf '%s\\n' \"\$\$\" > \"\$ASTRACODE_BUILD_OUTER_PID\" || exit 125",
+            "unset ASTRACODE_BUILD_OUTER_PID",
+            "exec 3<&0",
+            "\"\$@\" <&3 3<&- &",
+            "launcher=\$!",
+            "exec 3<&-",
+            "wait \"\$launcher\" 2>/dev/null",
+            "exit \$?"
+        ).joinToString("\n")
+        val LEADER_SCRIPT=listOf(
+            "pidfile=\$ASTRACODE_BUILD_LEADER_PID",
+            "receipt=\$ASTRACODE_BUILD_EXIT_STATUS",
+            "expected=\$ASTRACODE_BUILD_ACTIVATE",
+            "unset ASTRACODE_BUILD_LEADER_PID ASTRACODE_BUILD_EXIT_STATUS ASTRACODE_BUILD_ACTIVATE",
+            "printf '%s\\n' \"\$\$\" > \"\$pidfile\" || exit 125",
+            "IFS= read -r approval || exit 125",
+            "[ \"\$approval\" = \"\$expected\" ] || exit 125",
+            "unset approval expected pidfile",
+            "\"\$@\" </dev/null &",
+            "worker=\$!",
+            "wait \"\$worker\"",
+            "code=\$?",
+            "printf '%s\\n' \"\$code\" > \"\$receipt\" || exit 125",
+            // Stay in the group until the verified parent terminates it. EOF is a fail-safe
+            // if the parent dies before sending activation/cleanup.
+            "IFS= read -r keep || :",
+            "exit \"\$code\""
+        ).joinToString("\n")
     }
 }
 
@@ -381,7 +575,7 @@ internal class BuildOutputRedactor(secrets: List<String>) {
         val result = StringBuilder()
         var position = 0
         while (position < limit) {
-            val secret = values.firstOrNull { pending.indexOf(it, position) == position }
+            val secret = values.firstOrNull { pending.startsWith(it, position) }
             if (secret != null) {
                 if (position + secret.length > limit) break
                 result.append("<redacted>")

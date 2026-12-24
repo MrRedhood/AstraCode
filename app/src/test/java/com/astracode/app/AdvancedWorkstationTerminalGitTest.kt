@@ -99,6 +99,17 @@ class AdvancedWorkstationTerminalGitTest {
         assertTrue(runCatching{gitProPath(repo,"secrets/signing.jks")}.isFailure)
         native("config","filter.unsafe.clean","echo surprise")
         assertTrue(runCatching{client.modifiedFiles()}.isFailure)
+        native("config","--unset","filter.unsafe.clean")
+        // A configured custom merge driver can invoke arbitrary shell during rebase/stash.
+        // Refuse the entire operation before the driver can create even a local sentinel.
+        native("config","merge.unsafe.driver","printf executed > sentinel")
+        assertTrue(runCatching{client.snapshot()}.isFailure)
+        assertTrue(runCatching{client.rebasePlan(native("rev-parse","HEAD").trim())}.isFailure)
+        assertFalse(File(repo,"sentinel").exists())
+        native("config","--unset","merge.unsafe.driver")
+        native("config","diff.unsafe.textconv","printf executed > sentinel")
+        assertTrue(runCatching{client.reviewDiff("tracked.txt",false)}.isFailure)
+        assertFalse(File(repo,"sentinel").exists())
     }
 
     private class LocalGitCommand(private val execute:(Array<out String>)->String){operator fun invoke(vararg args:String)=execute(args)}

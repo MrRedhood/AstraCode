@@ -14,6 +14,7 @@ import org.junit.runners.Suite
     AiChatScreenUiTest::class,
     BlueprintHomeUiTest::class,
     AdvancedBuildVisualUiTest::class,
+    BuildProcessSessionUiTest::class,
     AdvancedAssetsArchitectUiTest::class,
     AdvancedPreviewEditorAndroidTest::class,
     AdvancedNetworkUiTest::class,

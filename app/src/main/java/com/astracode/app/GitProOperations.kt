@@ -100,7 +100,8 @@ internal class GitProClient(private val root:File,private val scratch:File,priva
         require(worktreesDirectory.isDirectory&&worktreesDirectory.canonicalFile==worktreesDirectory.absoluteFile)
     }
     private val settings=listOf("-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","gc.auto=0",
-        "-c","maintenance.auto=false","-c","rebase.updateRefs=false","-c","rebase.autoStash=false","-c","rebase.autoSquash=false")
+        "-c","maintenance.auto=false","-c","rebase.updateRefs=false","-c","rebase.autoStash=false","-c","rebase.autoSquash=false",
+        "-c","submodule.recurse=false","-c","fetch.recurseSubmodules=false")
     private val fixedEnvironment=mapOf(
         "GIT_TERMINAL_PROMPT" to "0","GIT_CONFIG_GLOBAL" to "/dev/null","GIT_CONFIG_NOSYSTEM" to "1","GIT_PAGER" to "cat",
         "GIT_ALLOW_PROTOCOL" to "file","GIT_LFS_SKIP_SMUDGE" to "1","GIT_NO_REPLACE_OBJECTS" to "1","GIT_EDITOR" to "true",
@@ -111,8 +112,9 @@ internal class GitProClient(private val root:File,private val scratch:File,priva
         val prefix=listOf("-C",base.path)+settings
         val actual=executor(prefix+listOf("rev-parse","--show-toplevel"),fixedEnvironment)
         require(actual.exit==0&&!actual.truncated&&actual.stdout.trim()==base.path){"Git working tree moved or is not this workspace"}
-        val filters=executor(prefix+listOf("config","--get-regexp","^filter\\..*\\.(clean|smudge|process)$"),fixedEnvironment)
-        require(filters.exit==1&&!filters.truncated){"Configured external Git filters are not supported in this offline station"}
+        val executableConfig=executor(prefix+listOf("config","--get-regexp",
+            "^(filter\\..*\\.(clean|smudge|process)|merge\\..*\\.driver|diff\\..*\\.(command|textconv)|diff\\.external)$"),fixedEnvironment)
+        require(executableConfig.exit==1&&!executableConfig.truncated){"Configured executable Git filters, merge drivers or diff helpers are not supported in this offline station"}
         val result=executor(prefix+args,fixedEnvironment+extra)
         require(!result.truncated){"Git output exceeded its safety limit; narrow the selection"}
         if(!acceptFailure&&result.exit!=0)error("Git failed ("+(result.exit?.toString()?:"timeout")+") · "+safeTerminalDisplay(result.stderr).take(1200))

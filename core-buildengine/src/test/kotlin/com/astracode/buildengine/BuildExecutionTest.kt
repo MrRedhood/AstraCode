@@ -196,6 +196,64 @@ class BuildExecutionTest {
         assertTrue(snapshot.truncated)
     }
 
+
+    @Test
+    fun timeoutStopsAnOrdinaryDescendantBeforeItCanWrite(){
+        val root=java.nio.file.Files.createTempDirectory("astra-build-group-timeout").toFile()
+        try{
+            assumeShellAvailable()
+            val result=BuildProcessRunner().run(profile(root,listOf("/bin/sh","-c",
+                "(sleep 1; printf orphan > orphan-marker) & wait"),timeoutMillis=150))
+            assertTrue(result.timedOut)
+            assertEquals(null,result.failureMessage)
+            Thread.sleep(1200)
+            assertFalse(File(root,"orphan-marker").exists(),"Timed-out build must not leave its ordinary child running")
+        }finally{root.deleteRecursively()}
+    }
+
+    @Test
+    fun explicitCancellationStopsAnOwnedDescendant(){
+        val root=java.nio.file.Files.createTempDirectory("astra-build-group-cancel").toFile()
+        val token=BuildCancellationToken()
+        val started=File(root,"started-marker")
+        val waiter=Thread{
+            val deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(4)
+            while(!started.exists()&&System.nanoTime()<deadline)Thread.sleep(10)
+            token.cancel()
+        }
+        try{
+            assumeShellAvailable()
+            waiter.start()
+            val result=BuildProcessRunner().run(profile(root,listOf("/bin/sh","-c",
+                "printf started > started-marker; (sleep 1; printf orphan > orphan-marker) & wait")),token)
+            waiter.join(4500)
+            assertTrue(started.exists(),"The fixture command must actually start before cancellation")
+            assertTrue(result.cancelled)
+            assertEquals(null,result.failureMessage)
+            Thread.sleep(1200)
+            assertFalse(File(root,"orphan-marker").exists(),"Cancelled build must not leave its ordinary child running")
+        }finally{
+            token.cancel();if(waiter.isAlive)waiter.join(4500)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun successfulWrapperReceiptAlsoCleansOrdinaryBackgroundChildAndPreservesExit(){
+        val root=java.nio.file.Files.createTempDirectory("astra-build-group-done").toFile()
+        try{
+            assumeShellAvailable()
+            val result=BuildProcessRunner().run(profile(root,listOf("/bin/sh","-c",
+                "(sleep 1; printf orphan > orphan-marker) & printf done; exit 7")))
+            assertEquals(7,result.exitCode)
+            assertEquals(null,result.failureMessage)
+            assertTrue(result.output.contains("done"))
+            assertFalse(result.output.contains("Killed"),"Trusted session cleanup must not look like a compiler error")
+            Thread.sleep(1200)
+            assertFalse(File(root,"orphan-marker").exists(),"Task completion must clean ordinary descendants")
+        }finally{root.deleteRecursively()}
+    }
+
     private fun profile(
         root: File,
         command: List<String>,
