@@ -106,35 +106,78 @@ class ChatWorkbenchUiTest {
         prefs.edit().putString("chat_route","openai").putString("model_openai","fixture").commit()
         val more=java.util.concurrent.CountDownLatch(1)
         val finish=java.util.concurrent.CountDownLatch(1)
+        val entered=java.util.concurrent.CountDownLatch(1)
+        val secondDelivered=java.util.concurrent.CountDownLatch(1)
+        val exited=java.util.concurrent.CountDownLatch(1)
+        val firstChunk="First actual chunk."
+        // Distinct paragraphs make the tail a genuinely later lazy-layout position,
+        // without depending on one giant Text node's clipped semantics.
+        val secondChunk="\n\n"+(1..18).joinToString("\n\n"){"Response paragraph $it: concrete output from the same wire request."}+
+            "\n\nLatest actual marker."
+        val full=firstChunk+secondChunk
+        var shown by mutableStateOf(true)
         val transport=object:ChatReplySource {
             override fun configured(provider:AiProvider)=true
             override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,
                 media:List<ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String {
-                onEvent(AiStreamEvent.TextDelta("First actual chunk."))
-                check(more.await(25,java.util.concurrent.TimeUnit.SECONDS))
-                onEvent(AiStreamEvent.TextDelta("\n\n"+"line ".repeat(600)+"Latest actual marker."))
-                check(finish.await(25,java.util.concurrent.TimeUnit.SECONDS))
-                return "First actual chunk.\n\n"+"line ".repeat(600)+"Latest actual marker."
+                entered.countDown()
+                try{
+                    onEvent(AiStreamEvent.TextDelta(firstChunk))
+                    check(more.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                    onEvent(AiStreamEvent.TextDelta(secondChunk))
+                    secondDelivered.countDown()
+                    check(finish.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                    return full
+                }finally{exited.countDown()}
             }
         }
         try{
-            compose.setContent{AstraCodeTheme{AiChatScreen(workspace,initialPrompt="Review a project",assistant=WorkspaceAiAssistant(context),
+            compose.setContent{AstraCodeTheme{if(shown)AiChatScreen(workspace,initialPrompt="Review a project",assistant=WorkspaceAiAssistant(context),
                 preferences=prefs,conversationStore=store,replySource=transport)}}
             compose.onNodeWithContentDescription("Send message").performClick()
-            compose.waitUntil(10_000){compose.onAllNodesWithText("First actual chunk.",substring=true).fetchSemanticsNodes().isNotEmpty()}
+            compose.waitUntil(10_000){compose.onAllNodesWithText(firstChunk,substring=true).fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithTag("chat-follow-toggle").assertTextContains("Pause follow").performClick()
+            compose.onNodeWithText("Reading earlier messages").assertIsDisplayed()
             more.countDown()
-            compose.waitUntil(10_000){compose.onAllNodesWithText("Latest actual marker.",substring=true).fetchSemanticsNodes().isNotEmpty()}
+            // The reader intentionally stopped following. The tail may be outside the
+            // visible lazy viewport, so wait for the real delayed wire callback, not
+            // off-screen semantics that can change with screen size/density.
+            compose.waitUntil(10_000){secondDelivered.count==0L}
+            compose.waitForIdle()
+            compose.onNodeWithText("Reading earlier messages").assertIsDisplayed()
             compose.onNodeWithTag("chat-follow-toggle").assertTextContains("Jump to latest").performClick()
+            compose.waitUntil(10_000){runCatching{compose.onNodeWithText("Latest actual marker.",substring=true).assertIsDisplayed()}.isSuccess}
+            compose.onNodeWithText("Latest actual marker.",substring=true).assertIsDisplayed()
             compose.onNodeWithTag("chat-follow-toggle").assertTextContains("Pause follow")
+            // This is genuinely live: the fake transport has not returned its final body.
+            assertEquals(1L,exited.count)
+            assertTrue(store.listThreads(workspace).all{thread->
+                store.loadMessages(thread.id).none{it.role==AiConversationRole.ASSISTANT}
+            })
             finish.countDown()
             compose.waitUntil(10_000){store.listThreads(workspace).any{thread->
-                store.loadMessages(thread.id).any{it.role==AiConversationRole.ASSISTANT&&it.content.endsWith("Latest actual marker.")}
+                store.loadMessages(thread.id).any{it.role==AiConversationRole.ASSISTANT&&it.content==full}
             }}
+            compose.waitUntil(10_000){exited.count==0L&&compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()}
+            compose.onNodeWithContentDescription("Send message").assertExists()
         }finally{
             more.countDown();finish.countDown()
-            store.listThreads(workspace).forEach{store.deleteThread(it.id)}
-            store.close();prefs.edit().clear().commit()
+            // An assertion can fail while the provider or non-cancellable commit is active.
+            // Release it, wait for the streaming state to settle, then dispose the screen
+            // before deleting/closing its shared SQLite store. On a timeout, leave the
+            // uniquely named fixture alone rather than racing an unfinished coroutine.
+            val quiet=runCatching{
+                compose.waitUntil(15_000){
+                    (entered.count!=0L||exited.count==0L)&&
+                        compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()
+                }
+                compose.waitForIdle()
+            }.isSuccess
+            val disposed=runCatching{compose.runOnIdle{shown=false};compose.waitForIdle()}.isSuccess
+            if(quiet&&disposed){
+                store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+                store.close();prefs.edit().clear().commit()
+            }
         }
     }
 }

@@ -81,7 +81,8 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace "-Pandroid.testInstrumentationRunnerArguments.class=com.astracode.app.AstraCodeInstrumentationTestSuite"
+          script: >-
+            bash -c 'status=0; ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace "-Pandroid.testInstrumentationRunnerArguments.class=com.astracode.app.AstraCodeInstrumentationTestSuite" || status=$?; if [ "$status" -ne 0 ]; then mkdir -p app/build/outputs/androidTest-results/diagnostics; timeout 15s adb logcat -b crash -d -v threadtime > app/build/outputs/androidTest-results/diagnostics/instrumentation-crash.log 2>&1 || true; fi; exit "$status"'
 
       - name: Upload instrumentation reports
         if: ${{ always() }}
@@ -91,6 +92,7 @@ jobs:
           path: |
             **/build/outputs/androidTest-results/connected/**/*.xml
             **/build/reports/androidTests/connected/**
+            app/build/outputs/androidTest-results/diagnostics/*.log
           if-no-files-found: ignore
           retention-days: 14
 

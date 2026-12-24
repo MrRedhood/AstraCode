@@ -14,6 +14,9 @@ Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five Git
 
 ### Additional overnight desktop-class candidate workflows
 
+- Android UI regression repair: delayed streaming fixture observes actual second wire callback while paused, resumes and proves tail marker before final latch release, then exact persisted response and send-ready. Wait for real request/disposal before closing SQLite; production follow behavior unchanged absent crash evidence. Both Android test workflows capture bounded crash-buffer diagnostics before the emulator shuts down on failure and retain exact original exit status.
+
+
 - Skill context deduplication: preserve all explicit selected skill IDs as compact mandatory aliases while sending identical instruction body once. Count actual UTF-8 header/alias/body bytes against hard cap; distinct oversized explicit skills fail clearly without silently dropping them. Regression covers identical-body dedup and genuinely distinct oversized skills.
 
 
