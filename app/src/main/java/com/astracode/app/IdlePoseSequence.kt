@@ -7,19 +7,20 @@ internal data class IdlePoseBeat(val pose: MascotPose, val milliseconds: Int = 3
     }
 }
 
+internal const val MAX_IDLE_POSE_BEATS=16
 internal val IdlePoseDurations = listOf(1900,3300,4700)
 internal val defaultIdlePoseSequence by lazy { mascotIdlePoses.map { IdlePoseBeat(it) } }
 
 internal fun idlePoseSequenceEncode(beats: List<IdlePoseBeat>): String {
-    require(beats.size in 1..10)
+    require(beats.size in 1..MAX_IDLE_POSE_BEATS)
     return beats.joinToString(";") { it.pose.name + ":" + it.milliseconds }
 }
 
 internal fun idlePoseSequenceDecode(raw: String?): List<IdlePoseBeat> {
-    if (raw.isNullOrBlank() || raw.length > 200) return defaultIdlePoseSequence
+    if (raw.isNullOrBlank() || raw.length > 400) return defaultIdlePoseSequence
     return runCatching {
         val records = raw.split(';')
-        require(records.size in 1..10)
+        require(records.size in 1..MAX_IDLE_POSE_BEATS)
         records.map { record ->
             val (name,millis) = record.split(':').also { require(it.size == 2) }
             IdlePoseBeat(MascotPose.valueOf(name),millis.toInt())

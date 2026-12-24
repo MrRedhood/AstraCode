@@ -85,13 +85,13 @@ private fun IdlePoseBuilder(beats: List<IdlePoseBeat>, update: (List<IdlePoseBea
     var adding by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Column {
-            TextButton(onClick = { adding = true },enabled = beats.size < 10,
+            TextButton(onClick = { adding = true },enabled = beats.size < MAX_IDLE_POSE_BEATS,
                 modifier = Modifier.testTag("idle-sequence-add")) { Text("Add pose") }
             DropdownMenu(adding,{ adding = false }) {
                 mascotIdlePoses.forEach { pose ->
                     DropdownMenuItem(text = { Text(pose.label) }, onClick = {
                         adding = false
-                        update(beats + IdlePoseBeat(pose))
+                        if(beats.size<MAX_IDLE_POSE_BEATS)update(beats + IdlePoseBeat(pose))
                     }, modifier = Modifier.testTag("idle-sequence-add-" + pose.name))
                 }
             }
