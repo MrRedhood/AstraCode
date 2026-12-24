@@ -195,9 +195,8 @@ internal fun MissionPanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
     }
     Note("Each run uses the limits below. Model calls may cost money. Source excerpts and diagnostics go to ${run.route.label}.")
     Button({ run.launch(owner,"Mission") { startMission() } },Modifier.fillMaxWidth().testTag("mission-start"),
-        enabled = idle && run.goal.isNotBlank() && access.privateProject && run.route.web == null) { Text("Start mission") }
+        enabled = idle && run.goal.isNotBlank() && access.privateProject) { Text("Start mission") }
     if (!access.privateProject) Note("Open a private project to run a mission.")
-    if (run.route.web != null) Note("Choose an API model or configured CLI in Chat to run a mission.")
 }
 
 @Composable

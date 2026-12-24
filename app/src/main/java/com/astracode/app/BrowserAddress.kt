@@ -3,22 +3,6 @@ package com.astracode.app
 import java.net.URI
 import java.net.URLEncoder
 
-internal enum class WebChat(val host: String, val title: String) {
-    QWEN("chat.qwen.ai","Qwen Web"),
-    DEEPSEEK("chat.deepseek.com","DeepSeek Web");
-
-    val id get() = "web-" + name.lowercase()
-    val url get() = "https://$host/"
-    fun allowed(url: String): Boolean {
-        val address = BrowserAddress.parse(url) ?: return false
-        if (address.scheme != "https" || address.port !in listOf(-1,443)) return false
-        return when (this) {
-            QWEN -> address.host.lowercase() in setOf(host,"qwen.ai","www.qwen.ai","account.qwen.ai","auth.qwen.ai")
-            DEEPSEEK -> address.host.lowercase() in setOf(host,"accounts.deepseek.com","auth.deepseek.com")
-        }
-    }
-}
-
 internal object BrowserAddress {
     private val scheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
     fun parse(value: String): URI? {

@@ -92,7 +92,7 @@ internal suspend fun DevelopmentRun.removeFactoryPlan(name:String){
     withContext(Dispatchers.IO){records.save(factoryPlanSlot,records.read(factoryPlanSlot)-name)}
 }
 internal suspend fun DevelopmentRun.proposeFactoryPlan(description:String):FactoryPlan{
-    require(route.cli==null&&route.web==null&&description.length in 1..4000&&cleaned(description)==description&&ExternalInstructionGuard.detect(description).isEmpty())
+    require(route.cli==null&&description.length in 1..4000&&cleaned(description)==description&&ExternalInstructionGuard.detect(description).isEmpty())
     val selected=route;val url=prefs.getString("base_url_"+selected.id,"").orEmpty()
     val prompt="Propose 2 to 6 independent Android product instances using only these reusable templates: "+factoryTemplates.joinToString{it.name+" ("+it.hint+")"}+
         ". Return ONLY JSON {products:[{slug:string,title:string,template:exact enum}]} with distinct lowercase slugs; no code, tools, commands or external URLs. Supported templates only. User description:\n"+description

@@ -165,7 +165,7 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("ai-manual-model-toggle").performClick()
             composeRule.onNodeWithTag("ai-provider-openai").performClick()
             for (provider in listOf("qwen", "deepseek")) {
-                composeRule.onNodeWithTag("provider-option-web-$provider").assertExists()
+                composeRule.onNodeWithTag("provider-option-web-$provider").assertDoesNotExist()
                 composeRule.onNodeWithTag("provider-option-$provider-local").assertDoesNotExist()
                 composeRule.onNodeWithTag("provider-option-$provider").assertExists()
             }
@@ -362,32 +362,39 @@ class AiChatScreenUiTest {
     }
 
     @Test
-    fun chatOpensBothWebProvidersWithoutClipboardOrModelSetup() {
+    fun retiredWebRoutesRestoreMatchingApiWithoutOpeningWebChat() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = context.getSharedPreferences("ui-web-routes",Context.MODE_PRIVATE)
-        prefs.edit().clear().putString("chat_route","qwen-local").commit()
-        assertEquals(WebChat.QWEN,ChatRoute.read(prefs).web)
-        prefs.edit().clear().putString("chat_route","deepseek-local").commit()
-        assertEquals(WebChat.DEEPSEEK,ChatRoute.read(prefs).web)
-        prefs.edit().clear().commit()
+        val prefs = context.getSharedPreferences("ui-retired-web-routes", Context.MODE_PRIVATE)
         val store = AiConversationStore(context)
         val assistant = WorkspaceAiAssistant(context)
         try {
-            composeRule.setContent {
-                AstraCodeTheme {
-                    AiChatScreen("web-chat-test", assistant = assistant, conversationStore = store, preferences = prefs)
+            for (provider in listOf("qwen", "deepseek")) {
+                for (alias in listOf("web-$provider", "$provider-local")) {
+                    prefs.edit().clear()
+                        .putString("chat_route",alias)
+                        .putString("model_$alias","obsolete-web-model")
+                        .putString("model_$provider","saved-api-model")
+                        .putString("chat_route_previous",alias)
+                        .putString("chat_model_previous","old-web-model").commit()
+                    assertEquals(provider,ChatRoute.read(prefs).provider.id)
+                    assertEquals("saved-api-model",ChatRoute.read(prefs).model)
+                    assertEquals(provider,ChatRoute.read(prefs,"previous").id)
+                    assertEquals("saved-api-model",ChatRoute.read(prefs,"previous").model)
                 }
             }
-            composeRule.onNodeWithTag("open-web-qwen").performClick()
-            composeRule.onNodeWithTag("web-chat-web-qwen").assertIsDisplayed()
-            composeRule.onNodeWithTag("ai-chat-composer").assertDoesNotExist()
-            composeRule.onNodeWithTag("chat-active-provider").performClick()
-            composeRule.onNodeWithTag("provider-option-web-deepseek").performScrollTo().performClick()
-            composeRule.onNodeWithTag("web-chat-web-deepseek").assertIsDisplayed()
-            composeRule.onNodeWithText("Use reply").assertDoesNotExist()
-            composeRule.onNodeWithText("Workspace plan").assertDoesNotExist()
-            composeRule.onNodeWithContentDescription("Chat menu").performClick()
-            composeRule.onNodeWithText("Browser").assertExists()
+            prefs.edit().clear().putString("chat_route","web-qwen").commit()
+            assertEquals("",ChatRoute.read(prefs).model)
+            composeRule.setContent {
+                AstraCodeTheme {
+                    AiChatScreen("retired-web-route-test", assistant = assistant, conversationStore = store, preferences = prefs)
+                }
+            }
+            composeRule.onNodeWithTag("ai-chat-composer").assertExists()
+            composeRule.onNodeWithTag("open-web-qwen").assertDoesNotExist()
+            composeRule.onNodeWithTag("open-web-deepseek").assertDoesNotExist()
+            composeRule.onNodeWithTag("manual-web-bridge").assertDoesNotExist()
+            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
+            composeRule.onNodeWithText("Manual Qwen / DeepSeek local tools").assertDoesNotExist()
         } finally {
             store.close()
             prefs.edit().clear().commit()

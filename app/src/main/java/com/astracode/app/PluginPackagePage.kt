@@ -45,9 +45,9 @@ internal fun Bench.pluginPackagePage() {
     }
     input("pluginDescription","Describe a plugin you want",1500,lines=3)
     task("Review API-generated plugin proposal",get("pluginDescription").isNotBlank() &&
-        run.route.cli==null && run.route.web==null && run.route.model.isNotBlank()) {
+        run.route.cli==null && run.route.model.isNotBlank()) {
         val selected=route
-        require(selected.cli==null && selected.web==null && ai.isConfigured(selected.provider)) { "Choose a connected API model." }
+        require(selected.cli==null && ai.isConfigured(selected.provider)) { "Choose a connected API model." }
         val prompt=pluginDesignPrompt(get("pluginDescription"))
         check(gate.review("Generate a plugin proposal with "+selected.label+"?",
             "The following description and SDK example go to ${selected.modelLabel}; model charges may apply. No project source or selected skills are attached.\n\n"+prompt,"Generate proposal"))

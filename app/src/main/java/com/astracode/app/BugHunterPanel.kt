@@ -40,7 +40,7 @@ internal fun Bench.bugHunterPanel(openSource:(String,Int)->Unit){
         OutlinedTextField(commandDraft,{commandDraft=it.take(800);patch=null;base="";receipt=null},label={Text("Trusted reproduction test command")},modifier=Modifier.fillMaxWidth(),enabled=idle)
         task("Review model fix proposal",commandDraft.isNotBlank()){
             require(ChatTool.READ in enabled() && ChatTool.TERMINAL in enabled())
-            require(route.web==null && route.cli==null){"Select authorized API model."}
+            require(route.cli==null){"Select authorized API model."}
             check(!dirty() && !pending)
             val source=requireNotNull(withContext(Dispatchers.IO){projectSources(storage)[issue.path]})
             require(source.length<=14000 && cleaned(source)==source && contentId(source.toByteArray())==issue.sourceHash){"Issue is stale or source too large/sensitive."}

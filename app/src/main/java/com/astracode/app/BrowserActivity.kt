@@ -90,7 +90,7 @@ private class Page(val view: WebView) {
     }
 }
 
-private class BrowserSession(val context: Context, val site: WebChat?) {
+private class BrowserSession(val context: Context) {
     private var onlineLease:java.io.Closeable?=null
     @Synchronized private fun holdOnlineLease():Boolean{
         if(onlineLease!=null)return true
@@ -102,15 +102,6 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
     var main by mutableStateOf<Page?>(null)
     var popup by mutableStateOf<Page?>(null)
     var startupError by mutableStateOf(false)
-    var signInCookies by mutableStateOf(false)
-        private set
-    fun toggleCookies() {
-        signInCookies = !signInCookies
-        listOfNotNull(main, popup).filterNot { it.dead }.forEach {
-            CookieManager.getInstance().setAcceptThirdPartyCookies(it.view,signInCookies)
-        }
-        notice = if (signInCookies) "Third-party cookies enabled for this chat view. Retry sign-in." else "Third-party cookies disabled."
-    }
     var notice by mutableStateOf<String?>(null)
     val current get() = popup ?: main
 
@@ -129,7 +120,6 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
         close()
         notice = null
         startupError = false
-        if (site != null) open(site.url)
     }
     fun open(url: String) {
         val address=BrowserAddress.parse(url)
@@ -164,7 +154,7 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
             displayZoomControls = false
             safeBrowsingEnabled = true
         }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view,signInCookies)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view,false)
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(v: WebView,r: WebResourceRequest): WebResourceResponse? {
                 if(page.dead)return blockedResponse()
@@ -180,7 +170,7 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
                 if (!r.isForMainFrame) return false
                 val next = BrowserAddress.parse(r.url.toString())
                 if (next != null && (next.scheme == "https" ||
-                        site == null && BrowserAddress.parse(page.url)?.scheme == "http")) return false
+                        BrowserAddress.parse(page.url)?.scheme == "http")) return false
                 notice = "This link needs an external app or an unsupported connection."
                 return true
             }
@@ -260,17 +250,14 @@ private class BrowserSession(val context: Context, val site: WebChat?) {
 @Composable
 internal fun BrowserPane(
     initial: String? = null,
-    site: WebChat? = null,
     close: () -> Unit,
-    providers: (() -> Unit)? = null,
-    history: (() -> Unit)? = null,
     backEnabled: Boolean = true,
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
-    val session = remember(context,site,initial) { BrowserSession(context,site) }
+    val session = remember(context,initial) { BrowserSession(context) }
     DisposableEffect(session) {
-        (site?.url ?: initial)?.let(session::open)
+        initial?.let(session::open)
         onDispose { session.close() }
     }
     val page = session.current
@@ -302,7 +289,7 @@ internal fun BrowserPane(
             editing -> editing = false
             page?.back == true -> page.view.goBack()
             popup -> session.closeWindow()
-            site == null && page != null -> session.home()
+            page != null -> session.home()
             else -> close()
         }
     }
@@ -320,56 +307,27 @@ internal fun BrowserPane(
         else page?.view?.reload()
     }
     BackHandler(enabled = backEnabled) { back() }
-    Column(Modifier.fillMaxSize().testTag(if (site == null) "browser" else "web-chat-" + site.id)) {
+    Column(Modifier.fillMaxSize().testTag("browser")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (site != null && !popup && history != null) {
-                IconButton(history) { Icon(Icons.Outlined.Menu,"History") }
-            } else IconButton(::back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
-            if (site != null && !popup && providers != null) {
-                Column(Modifier.weight(1f).clickable(onClick = providers).testTag("chat-active-provider")) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(site.title,style = MaterialTheme.typography.titleMedium)
-                        Icon(Icons.Outlined.ExpandMore,"Switch provider",Modifier.size(18.dp))
-                    }
-                    Text(origin ?: site.host,style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,overflow = TextOverflow.Ellipsis)
-                }
-            } else {
-                Text(origin ?: if (popup) "Opening window…" else "Browser",
-                    Modifier.weight(1f).clickable(enabled = !popup) { text = address; editing = true },
-                    maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.titleSmall)
-            }
-            if (site == null && !popup) {
+            IconButton(::back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
+            Text(origin ?: if (popup) "Opening window…" else "Browser",
+                Modifier.weight(1f).clickable(enabled = !popup) { text = address; editing = true },
+                maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.titleSmall)
+            if (!popup) {
                 IconButton({ page?.view?.goForward() },enabled = page?.forward == true) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowForward,"Forward")
                 }
             }
-            if (site == null && !popup && page != null) {
+            if (!popup && page != null) {
                 IconButton({ dev = !dev }) { Icon(Icons.Outlined.Code,"Developer tools") }
                 IconButton({ text = ""; editing = false; session.home() }) { Icon(Icons.Outlined.Home,"Browser home") }
             }
             if (page != null) IconButton(::reload) { Icon(Icons.Outlined.Refresh,"Reload") }
-            if (site != null && !popup) {
-                var menu by remember { mutableStateOf(false) }
-                Box {
-                    IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert,"Chat menu") }
-                    DropdownMenu(menu,{ menu = false }) {
-                        DropdownMenuItem({ Text("Switch provider") },{ menu = false; providers?.invoke() })
-                        DropdownMenuItem({ Text("Return to " + site.title) },{ menu = false; session.home() })
-                        DropdownMenuItem({ Text("Browser") },{ menu = false; context.openBrowser() })
-                        DropdownMenuItem({ Text(if (session.signInCookies) "Disable third-party cookies" else "Allow third-party cookies") },
-                            { menu = false; session.toggleCookies() })
-                        DropdownMenuItem({ Text("Sign-in help") },{ menu = false
-                            session.notice = "Try email sign-in if available. If sign-in loops, allow third-party cookies in this menu. Some accounts block sign-in inside apps. For a blank page update Android System WebView, then reload."
-                        })
-                    }
-                }
-            }
             IconButton({ if (popup) session.closeWindow() else close() }) {
-                Icon(Icons.Outlined.Close,if (popup) "Close window" else if (site != null) "Close AI chat" else "Close browser")
+                Icon(Icons.Outlined.Close,if (popup) "Close window" else "Close browser")
             }
         }
-        if (site == null && !popup && (page == null || editing)) {
+        if (!popup && (page == null || editing)) {
             OutlinedTextField(text,{ text = it.take(4096) },Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("browser-address"),
                 singleLine = true, placeholder = { Text("Search Google or enter URL") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
@@ -378,15 +336,6 @@ internal fun BrowserPane(
         }
         if (dev && page != null) WebLog(page.log) { page.log = emptyList() }
         if (page?.busy == true) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (site != null && address.isNotBlank() && !site.allowed(address)) {
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),verticalAlignment = Alignment.CenterVertically) {
-                    Text("Outside " + site.title + "\n" + (origin ?: "Unknown site"), Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelMedium)
-                    TextButton({ if (popup) session.closeWindow() else session.home() }) { Text("Return") }
-                }
-            }
-        }
         session.notice?.let { note ->
             Row(Modifier.fillMaxWidth().padding(start = 12.dp),verticalAlignment = Alignment.CenterVertically) {
                 Text(note,Modifier.weight(1f),style = MaterialTheme.typography.bodySmall)
@@ -407,14 +356,13 @@ internal fun BrowserPane(
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
                         Text("Couldn’t open the page",style = MaterialTheme.typography.titleLarge)
                         Text(page?.error ?: "Check that Android System WebView is installed and up to date.")
-                        TextButton({ session.open(address.ifBlank { site?.url ?: initial ?: BrowserAddress.input(text).orEmpty() }) }) { Text("Retry") }
+                        TextButton({ session.open(address.ifBlank { initial ?: BrowserAddress.input(text).orEmpty() }) }) { Text("Retry") }
                         TextButton({ session.home() }) { Text("Home") }
                     }
                 }
-            } else if (page == null && site == null) {
+            } else if (page == null) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
                     Text("Quick links",style = MaterialTheme.typography.titleMedium)
-                    for (chat in WebChat.entries) TextButton({ session.open(chat.url) }) { Text(chat.title) }
                     TextButton({ session.open("https://github.com/") }) { Text("GitHub") }
                     TextButton({ session.open("https://developer.android.com/") }) { Text("Android Developers") }
                 }

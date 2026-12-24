@@ -6,7 +6,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.astracode.connectors.*
@@ -121,8 +120,6 @@ internal data class ChatAccess(
     val commandProtection: (suspend ()->Boolean)? = null,
     val mcpRuntime:(()->McpWorkspaceRuntime?)?=null,
     val operationLedger:AstraOperationLedger?=null,
-    val webBridgeSnapshot:(suspend (String)->ManualWebBaseline)?=null,
-    val webBridgeExecute:(suspend (ToolCall,ManualWebBaseline?)->String)?=null,
 )
 
 internal data class ToolReview(val title: String, val body: String, val action: String,
@@ -155,7 +152,7 @@ internal fun ReviewTool(item: ToolReview) {
         text = { Text(item.body, Modifier.verticalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.bodySmall) },
         confirmButton = {
-            TextButton({ item.decision.complete(true) },Modifier.testTag("astra-tool-confirm")) { Text(item.action) }
+            TextButton({ item.decision.complete(true) }) { Text(item.action) }
         },
         dismissButton = { TextButton({ item.decision.complete(false) }) { Text("Decline") } })
 }

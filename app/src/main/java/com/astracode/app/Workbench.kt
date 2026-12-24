@@ -333,7 +333,7 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         build=envScript(options)+get("compile")
         tests=envScript(options)+get("verify")
         missionSpec=MissionSpec(profile.target)
-        autoRoute = configuredWorkers(prefs).isNotEmpty() && route.cli==null && route.web==null
+        autoRoute = configuredWorkers(prefs).isNotEmpty() && route.cli==null
         persist()
         "Saved ${profile.title} · ${skills.size} matching skills"
     }

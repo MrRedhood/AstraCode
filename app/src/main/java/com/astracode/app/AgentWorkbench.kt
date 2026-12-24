@@ -130,7 +130,7 @@ internal suspend fun DevelopmentRun.executeFlow(steps:List<FlowNode>,retainStrat
     },permissions,{ status=it },
         recordPolicy = { event("Tool policy · " + it.operationLabel + " · " + it.detail) })
     if (steps.any { it.review }) {
-        require(route.cli==null && route.web==null && ChatTool.DELEGATE in enabled()) { "Choose an API model and enable delegation" }
+        require(route.cli==null && ChatTool.DELEGATE in enabled()) { "Choose an API model and enable delegation" }
         authorize(ChatTool.READ,"Read agent results for review")
         check(gate.review("Send workflow results to "+route.label+"?",
             "Selected steps will send tool output and prerequisite results with selected skills to "+route.modelLabel+". Model charges may apply.","Run and review"))
@@ -308,7 +308,7 @@ internal fun scoreProbe(raw:String):List<String> {
 
 internal suspend fun DevelopmentRun.benchmark():String {
     val candidates = configuredWorkers(prefs).map { Triple(it.provider,it.model,it.baseUrl) }.toMutableList()
-    if (route.web==null && route.cli==null && route.model.isNotBlank())
+    if (route.cli==null && route.model.isNotBlank())
         candidates.add(Triple(route.provider,route.model,prefs.getString("base_url_"+route.id,"").orEmpty()))
     val models = candidates.distinct()
     require(models.isNotEmpty()) { "Configure an API model first" }

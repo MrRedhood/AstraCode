@@ -24,8 +24,8 @@ android {
         minSdk = 26
         // Direct-distribution runtime for native Termux packages.
         targetSdk = if (providers.gradleProperty("astraOnlinePackages").orElse(providers.gradleProperty("astraDeveloper")).orNull == "true") 28 else 36
-        versionCode = 15
-        versionName = "1.0.0"
+        versionCode = 16
+        versionName = "1.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

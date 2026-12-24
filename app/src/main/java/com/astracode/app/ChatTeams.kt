@@ -56,7 +56,7 @@ internal fun ChatTeamPicker(
 ) {
     val external = PhoneRuntime.granted(androidx.compose.ui.platform.LocalContext.current)
     val choices = remember(route, external) { teamChoices(prefs, route).filter { external || it.route.cli == null } }
-    val canSynthesize = route.cli == null && route.web == null && route.model.isNotBlank()
+    val canSynthesize = route.cli == null && route.model.isNotBlank()
     var synthesize by remember(route) { mutableStateOf(requestSynthesis && canSynthesize) }
     var saveRoom by remember { mutableStateOf(rememberRoom) }
     var pending by remember {
@@ -88,7 +88,7 @@ internal fun ChatTeamPicker(
                     }
                     if (synthesize) Note("After comparing, review what would be sent to the current API model. It is a separate request and may cost tokens.")
                 }
-                val apiTeam = pending.size in 2..4 && pending.all { it.route.cli == null && it.route.web == null }
+                val apiTeam = pending.size in 2..4 && pending.all { it.route.cli == null }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = saveRoom && apiTeam,enabled=apiTeam) { saveRoom=it },verticalAlignment=Alignment.CenterVertically) {
                     Checkbox(saveRoom && apiTeam,null,enabled=apiTeam)
                     Text("Remember API team in this conversation")
@@ -98,7 +98,7 @@ internal fun ChatTeamPicker(
                 if (manage != null) TextButton(manage) { Text("Manage team") }
             }
         },
-        confirmButton = { TextButton({ onSelect(pending,synthesize && canSynthesize,saveRoom && pending.all { it.route.cli == null && it.route.web == null }) }, enabled = pending.size in 2..4) { Text("Use team") } },
+        confirmButton = { TextButton({ onSelect(pending,synthesize && canSynthesize,saveRoom && pending.all { it.route.cli == null }) }, enabled = pending.size in 2..4) { Text("Use team") } },
         dismissButton = {
             if (selected.isNotEmpty()) TextButton({ onSelect(emptyList(),false,false) }) { Text("Use one model") }
             else TextButton(onDismiss) { Text("Cancel") }

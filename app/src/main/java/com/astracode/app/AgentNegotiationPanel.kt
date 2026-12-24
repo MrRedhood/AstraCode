@@ -40,7 +40,7 @@ internal fun Bench.negotiationPage(){
     OutlinedTextField(commandDraft,{commandDraft=it.take(800);evidence=null;decision=null;critiques=emptyList();mergeProof=null},label={Text("Trusted local test command")},modifier=Modifier.fillMaxWidth(),enabled=idle)
     task("Review two independent proposals",path.isNotBlank() && goal.isNotBlank()){
         require(ChatTool.READ in enabled() && ChatTool.DELEGATE in enabled() && ChatTool.TERMINAL in enabled())
-        require(route.web==null && route.cli==null)
+        require(route.cli==null)
         require(!contextTestPath(path) && isAiWorkspaceTextFile(path))
         check(!dirty() && !pending)
         val source=requireNotNull(withContext(Dispatchers.IO){projectText(storage,path)})

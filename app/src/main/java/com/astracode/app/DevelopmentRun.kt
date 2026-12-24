@@ -163,7 +163,7 @@ internal class DevelopmentRun(
     var activeReasoningPlan by mutableStateOf<ReasoningAllowance?>(null)
     private var missionRouteCatalog=emptyList<MissionRouteCandidate>()
     private suspend fun prepareMissionRouting(workers:List<AiWorker>) {
-        require(route.cli==null && route.web==null) { "Choose an API model for verified capability routing." }
+        require(route.cli==null) { "Choose an API model for verified capability routing." }
         val primary=AiWorker("Selected route",route.provider,route.model,endpoint)
         val destinations=(listOf(primary)+workers).distinctBy { Triple(it.provider.id,it.model,it.baseUrl) }
         missionRouteCatalog=cancellableProviderRequest(ai::cancelActiveRequests) {
@@ -449,7 +449,7 @@ internal class DevelopmentRun(
         val specialty=currentCoroutineContext()[SpecialistRouting]?.specialty
         val team=if(missionRunning)dynamicTeamForSettings(benchSettings)else null
         val chosenMember=specialty?.let{team?.roster?.get(it)}
-        var worker = if (!strictRouting && autoRoute && route.web == null && route.cli == null && media.isEmpty())
+        var worker = if (!strictRouting && autoRoute && route.cli == null && media.isEmpty())
             if(chosenMember!=null){
                 if(chosenMember=="primary")null else requireNotNull(approvedWorkers.singleOrNull{dynamicWorkerKey(it)==chosenMember}){"Pinned team worker unavailable."}
             }else chooseWorker(prompt,approvedWorkers.filterNot { worker -> missionRunning && ((mission?.spec?.consensusReview==true && dedicatedReviewRole(worker)) || (mission?.spec?.allowFailover==true && fallbackRole(worker))) },specialty) else null
@@ -522,7 +522,6 @@ internal class DevelopmentRun(
             calls++
             if(missionRunning)missionAuthorRoutes+=reviewerRouteKey(requestModel.id,requestModel.model)
             budget.account(message,allowance?.tokenLimit ?: tokenLimit)
-            require(requestModel.web == null) { "Open Chat to use web chat. Select an API or CLI model for automated tasks." }
             if (requestModel.cli != null) require(media.isEmpty()) { "Choose an image-capable API model" }
             val usageLabel = cleaned((requestModel.label + " / " + requestModel.model + " · " + (requestWorker?.role ?: "Selected route")).replace('\n',' ')).take(240)
             suspend fun usage(estimate: Long,reply: Boolean): Boolean {
@@ -670,7 +669,7 @@ internal class DevelopmentRun(
         require(ChatTool.TERMINAL in enabled()) { "Enable terminal requests first" }
         authorize(ChatTool.READ,"Send relevant project sources and build diagnostics to " + route.label + " · " + route.modelLabel)
         val strictRouter=missionRunning && mission?.spec?.capabilityRouter==true
-        val configured=if ((autoRoute || strictRouter) && route.web == null && route.cli == null) configuredWorkers(prefs) else emptyList()
+        val configured=if ((autoRoute || strictRouter) && route.cli == null) configuredWorkers(prefs) else emptyList()
         val team=if(missionRunning)dynamicTeamForSettings(benchSettings)else null
         val workers=if(team==null)configured else (team.selectedWorkers(configured)+configured.filter{(mission?.spec?.consensusReview==true && dedicatedReviewRole(it)) || (mission?.spec?.allowFailover==true && fallbackRole(it))}).distinctBy(::dynamicWorkerKey)
         if (workers.isNotEmpty() || strictRouter) check(gate.review("Route project tasks", "Share relevant source, goals, memory and diagnostics with the selected API route and these workers. "+

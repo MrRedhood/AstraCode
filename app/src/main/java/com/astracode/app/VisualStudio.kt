@@ -125,7 +125,7 @@ internal fun imageDifference(reference: Bitmap, actual: Bitmap): Int {
 internal suspend fun DevelopmentRun.visualLoop(reference: Bitmap, supplied: Bitmap?, path: String, script: String,
                                                 output: String, passes: Int, instruction: String, show: (Bitmap) -> Unit) {
     require(path.endsWith(".kt") || path.endsWith(".xml") || path.endsWith(".html"))
-    require(route.cli == null && route.web == null) { "Select an API model with image support" }
+    require(route.cli == null) { "Select an API model with image support" }
     authorize(ChatTool.READ,"Use $path and the selected screenshots with " + route.label)
     checkpoint()
     var actual = supplied

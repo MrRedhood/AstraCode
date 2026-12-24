@@ -280,7 +280,6 @@ internal fun AiChatScreen(
     }
     var commandReport by remember { mutableStateOf<String?>(null) }
     var showTools by remember { mutableStateOf(false) }
-    var manualWebSite by remember(activeWorkspaceId){mutableStateOf<WebChat?>(null)}
     var lookup by remember { mutableStateOf<Boolean?>(null) }
     var seen by remember { mutableStateOf<Long?>(null) }
     var showProviders by remember { mutableStateOf(false) }
@@ -626,14 +625,14 @@ internal fun AiChatScreen(
     val renderedMetrics=hasActivityMetrics
     val renderedCount=renderedMessages.size+(if(renderedWelcome)1 else 0)+(if(renderedStream)1 else 0)+
         (if(renderedTimeline)2 else 0)+(if(renderedMetrics)1 else 0)
-    LaunchedEffect(renderedMessages.size, streamedText.length / 128, renderedStream, renderedTimeline, renderedMetrics, route.web) {
-        if(route.web==null&&renderedCount>0&&!renderedWelcome)listState.requestScrollToItem(renderedCount-1)
+    LaunchedEffect(renderedMessages.size, streamedText.length / 128, renderedStream, renderedTimeline, renderedMetrics) {
+        if(renderedCount>0&&!renderedWelcome)listState.requestScrollToItem(renderedCount-1)
     }
 
     suspend fun sendCurrentMessage() {
         val attached = drafts.attachments[drafts.current].orEmpty()
         val raw = draft.trim().ifBlank { if (attached.isEmpty()) "" else "Describe the attached files." }
-        if (route.web != null || raw.isBlank() || isSending || opening) return
+        if (raw.isBlank() || isSending || opening) return
         val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
         if (raw.startsWith("/")) {
             when (commandName) {
@@ -714,7 +713,7 @@ internal fun AiChatScreen(
             return
         }
         val baseUrl = preferences.getString("base_url_" + provider.id, "").orEmpty()
-        if (team.isEmpty() && local == null && selected.web == null) {
+        if (team.isEmpty() && local == null) {
             if (!runCatching { assistant.isConfigured(provider) }.getOrDefault(false)) {
                 showKeyDialog = true
                 return
@@ -763,7 +762,7 @@ internal fun AiChatScreen(
 
         try {
             assistant.beginOperation()
-            val limited = if (team.isEmpty()) local != null || selected.web != null else team.any { it.route.cli != null }
+            val limited = if (team.isEmpty()) local != null else team.any { it.route.cli != null }
             val cap = excerptLimit(attached, limited)
             val budget = TextUploadBudget()
             val excerpts = StringBuilder()
@@ -919,7 +918,6 @@ internal fun AiChatScreen(
                     }
                     estimatedIn += inputEstimate
                     val cli = destination.cli
-                    check(destination.web == null) { "Use the web conversation directly" }
                     if (cli != null) {
                         activityStatus = "Waiting for " + cli.title
                         var returned=false
@@ -1000,7 +998,7 @@ internal fun AiChatScreen(
                 }
             }
 
-            val response = if (synthesize && teamReplies.size >= 2 && selected.cli == null && selected.web == null &&
+            val response = if (synthesize && teamReplies.size >= 2 && selected.cli == null &&
                 selected.model.isNotBlank() && runCatching { assistant.isConfigured(selected.provider) }.getOrDefault(false)) {
                 val excerpt = comparisonReviewExcerpt(safePrompt,team.mapNotNull { worker ->
                     teamReplies[worker]?.let { worker.role + " · " + worker.label to it }
@@ -1126,7 +1124,7 @@ internal fun AiChatScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = !isSending && route.web == null,
+        gesturesEnabled = !isSending,
         drawerContent = {
             ModalDrawerSheet(
                 modifier = Modifier.fillMaxHeight().fillMaxWidth(0.88f),
@@ -1157,19 +1155,7 @@ internal fun AiChatScreen(
             }
         },
     ) {
-        val site = route.web
-        if (site != null) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-                androidx.compose.material3.OutlinedButton({manualWebSite=site},enabled=!opening&&!isSending,modifier=Modifier.fillMaxWidth().testTag("manual-web-bridge")){Text("Manual local tools · no API key")}
-                Box(Modifier.weight(1f).fillMaxWidth()){
-                    if (!opening) androidx.compose.runtime.key(site) {
-                        BrowserPane(site = site, close = onClose, providers = { showProviders = true },
-                            history = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
-                            backEnabled = drawerState.isClosed)
-                    }
-                }
-            }
-        } else AstraScreenDesign(design) { Column(
+        AstraScreenDesign(design) { Column(
             modifier = Modifier.fillMaxSize().background(if (design.palette == DesignPalette.HighContrast) Color.Black else Color(0xFF101016)).statusBarsPadding().navigationBarsPadding().imePadding(),
         ) {
             Box {
@@ -1204,14 +1190,6 @@ internal fun AiChatScreen(
                             } else TextButton(onClick={showBotActions=true},enabled=!opening,
                                 modifier=Modifier.testTag("astrabot-quick-actions")){Text("AI actions")}
                             Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                WebChat.entries.forEach { site ->
-                                    androidx.compose.material3.OutlinedButton(
-                                        onClick = { selectRoute(ChatRoute(route.provider, "", web = site)) },
-                                        enabled = !opening, modifier = Modifier.testTag("open-" + site.id)
-                                    ) { Text(site.title) }
-                                }
-                            }
                         }
                     }
                 }
@@ -1229,7 +1207,12 @@ internal fun AiChatScreen(
                         openFile = access?.openFile?.takeUnless { isSending || opening },
                         typing = typing.takeIf { it.finalId == message.id },
                         providerName = message.providerId?.let {
-                            if (it == "team") "Team" else WebChat.entries.firstOrNull { site -> site.id == it }?.title ?: ChatRoute.cli(it)?.title ?: AiProvider.fromId(it).displayName
+                            when (it) {
+                                "team" -> "Team"
+                                "web-qwen", "qwen-local" -> "Qwen (legacy)"
+                                "web-deepseek", "deepseek-local" -> "DeepSeek (legacy)"
+                                else -> ChatRoute.cli(it)?.title ?: AiProvider.fromId(it).displayName
+                            }
                         } ?: "AstraCode",
                         onCopy = {
                             clipboard.setText(AnnotatedString(message.displayText()))
@@ -1614,7 +1597,6 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showAiRules = true }) { Text("Project AI rules") }
                 TextButton(onClick = { showBotActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
                 TextButton(onClick = { showBotActions = false; showOlderChatMemory = true }) { Text("Older chat memory") }
-                TextButton(onClick={showBotActions=false;manualWebSite=WebChat.QWEN}){Text("Manual Qwen / DeepSeek local tools")}
                 if (access?.pairedCheckpoints != null) TextButton(onClick = { showBotActions = false; showPairedCheckpoints = true }) {
                     Text("Chat and source checkpoint")
                 }
@@ -1769,12 +1751,6 @@ internal fun AiChatScreen(
             lookup = null
             if(index in messages.indices)listState.requestScrollToItem(index)
         }
-    }
-    manualWebSite?.let { site ->
-        val workspace=activeWorkspaceId
-        ManualWebBridgeDialog(site,workspace,enabledTools,planning||compare,
-            currentAccess={latestAccess.takeIf{latestComparisonWorkspace==workspace&&!isSending&&!opening}},
-            close={manualWebSite=null},configure={manualWebSite=null;showTools=true})
     }
     if (showTools) ToolSettings(options, enabledTools, { selected ->
         enabledTools = selected

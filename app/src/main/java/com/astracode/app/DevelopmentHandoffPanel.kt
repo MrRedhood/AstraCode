@@ -100,7 +100,7 @@ internal fun Bench.developmentHandoffPanel(){
             operatingTask(AstraSystem.CLOUD,"Review and stage exact worker checkpoint",matched==true){
                 require(ChatTool.READ in enabled())
                 check(!dirty() && !pending && mission==null)
-                require(run.route.cli==null && run.route.web==null && run.ai.isConfigured(run.route.provider)){"Select a configured local API model first."}
+                require(run.route.cli==null && run.ai.isConfigured(run.route.provider)){"Select a configured local API model first."}
                 require(!run.prefs.getBoolean("chat-plan-${run.workspace}",false))
                 require(AgentBudgetConfig.from(run.benchSettings)==null && dynamicTeamForSettings(run.benchSettings)==null){"Local team or per-agent accounting incompatible. Use the draft continuation instead."}
                 require(run.parallel==exact.slots && run.commandLimit>=portable.commands && run.tokenLimit>=portable.tokens){"Match the checkpoint's "+exact.slots+" parallel slots and sufficient remaining command/token limits."}

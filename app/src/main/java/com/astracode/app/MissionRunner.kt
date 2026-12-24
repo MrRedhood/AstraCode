@@ -79,7 +79,6 @@ internal suspend fun DevelopmentRun.missionSetup(root: File, spec: MissionSpec) 
 
 internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respond: suspend (String) -> String = { ask(it) }) {
     val root = projectRoot()
-    require(route.web == null) { "Choose an API or configured CLI model" }
     require(!prefs.getBoolean("chat-plan-$workspace",false)) { "Leave Plan mode before starting a mission" }
     require(!pending && !dirty()) { "Recover transactions and save open drafts first" }
     val prior = if (resume) requireNotNull(mission) else null
@@ -89,7 +88,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
     val request = prior?.request ?: goal.trim()
     require(request.isNotEmpty() && cleaned(request) == request) { "Enter a goal without secrets" }
     dynamicTeamForSettings(benchSettings)?.let{team->
-        require(route.cli==null && route.web==null && (autoRoute || spec.capabilityRouter)){"Selected temporary team requires API routing."}
+        require(route.cli==null && (autoRoute || spec.capabilityRouter)){"Selected temporary team requires API routing."}
         require(team.goalHash==contentId(request.trim().toByteArray())){"Team was assembled for another goal."}
         if(prior==null)require(team.sourceHash==withContext(Dispatchers.IO){sourceFingerprint(projectSources(storage))}){"Team source inventory changed; reassemble before starting."}
         team.selectedWorkers(configuredWorkers(prefs))
@@ -121,7 +120,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         val initial = prior ?: MissionState(spec,request,identity,build = build,tests = tests)
         val agentConfig=AgentBudgetConfig.from(benchSettings)
         if(agentConfig!=null){
-            require(route.cli==null && route.web==null){"Per-agent budget controller requires a supported API route."}
+            require(route.cli==null){"Per-agent budget controller requires a supported API route."}
             if(agentConfig.estimatedCostMicros>0)require(spec.capabilityRouter){"Enable verified capability routing with known pricing metadata for spending limits."}
             check(gate.review("Apply mission agent budget?",agentConfig.requests.toString()+" requests and "+agentConfig.tokens+" conservative reserved text envelope per worker/role; worker deadline "+agentConfig.seconds+" seconds. "+
                 (if(agentConfig.estimatedCostMicros>0)"Total estimated maximum-scale USD "+java.lang.String.format(java.util.Locale.ROOT,"%.6f",agentConfig.estimatedCostMicros/1_000_000.0)+". Unknown price stops requests. Provider actual charges may differ." else "No optional monetary estimate limit.")+
@@ -131,7 +130,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
         if (spec.target == GoalTarget.CUSTOM) require(listOf(initial.build,initial.tests).all { it.isNotBlank() && cleaned(it) == it })
         saveMission(initial.copy(running = true),if (resume) "Resumed · " + initial.phase.title else "Mission started · " + spec.target.title)
         if(spec.allowFailover) {
-            require(route.cli==null && route.web==null) { "Choose a configured API model for provider fallback." }
+            require(route.cli==null) { "Choose a configured API model for provider fallback." }
             val alternatives=configuredFallbackWorkers(route.id)
             require(alternatives.isNotEmpty()) { "Configure at least one connected worker with role Fallback or Failover on a different API provider." }
             check(gate.review("Authorize bounded provider failover?",

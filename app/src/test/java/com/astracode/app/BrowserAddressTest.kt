@@ -5,15 +5,7 @@ import org.junit.Test
 import java.nio.file.Files
 import java.io.File
 
-class WebChatTest {
-    @Test fun webOriginsAreExact() {
-        for (chat in WebChat.entries) {
-            assertTrue(chat.allowed(chat.url))
-            for (invalid in listOf("http://${chat.host}", "file:///data/data", "javascript:alert(1)",
-                "https://${chat.host}.example.org", "https://attacker@${chat.host}", "https://${chat.host}:8443"))
-                assertFalse(chat.allowed(invalid))
-        }
-    }
+class BrowserAddressTest {
     @Test fun browserSeparatesLinksSearchAndUnsafeInputs() {
         assertEquals("https://example.org/docs",BrowserAddress.input("example.org/docs"))
         assertEquals("https://www.google.com/search?q=android+sdk",BrowserAddress.input("android sdk"))
@@ -25,13 +17,6 @@ class WebChatTest {
             "https://trusted.example@attack.example", "http://example.org",
             "https://evil.example:66000", "https://example.org/\u202esite", "https://example.org\\@evil.example"))
             assertNull(invalid,BrowserAddress.input(invalid))
-    }
-    @Test fun chatDomainsAreDistinctFromOrdinaryWebNavigation() {
-        assertTrue(WebChat.QWEN.allowed("https://qwen.ai/"))
-        assertTrue(WebChat.DEEPSEEK.allowed("https://accounts.deepseek.com/"))
-        assertFalse(WebChat.QWEN.allowed(WebChat.DEEPSEEK.url))
-        assertFalse(WebChat.DEEPSEEK.allowed("https://accounts.deepseek.com.example.org"))
-        assertNotNull(BrowserAddress.parse("https://accounts.example.org/signin"))
     }
     @Test fun selectsOnlyOneRelease() {
         val root = Files.createTempDirectory("bundle").toFile()

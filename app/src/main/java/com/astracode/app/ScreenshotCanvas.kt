@@ -25,7 +25,7 @@ internal fun parseScreenshotCanvas(raw:String):List<CanvasItem> {
     return items
 }
 internal suspend fun DevelopmentRun.screenshotComponentDraft(image:Bitmap,detail:String):List<CanvasItem> {
-    require(route.cli==null && route.web==null) { "Select an image-capable API model." }
+    require(route.cli==null) { "Select an image-capable API model." }
     require(detail.length<=1200 && cleaned(detail)==detail)
     val selectedRoute=route
     require(ChatTool.READ in enabled())

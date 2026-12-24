@@ -132,7 +132,7 @@ internal fun Bench.regressionTests(access: ChatAccess) {
     input("test-framework","Framework already installed, for example JUnit 4",60)
     task("Generate test proposal",get("test-source").isNotBlank() && get("test-path").isNotBlank()) {
         pending = null
-        require(route.cli == null && route.web == null) { "Choose a configured API model for test generation." }
+        require(route.cli == null) { "Choose a configured API model for test generation." }
         val target = kind
         val selected = WorkspaceSafety.validatePath(get("test-source"))
         require(selected.endsWith(".kt") || selected.endsWith(".java")) { "Choose a Kotlin or Java source file." }

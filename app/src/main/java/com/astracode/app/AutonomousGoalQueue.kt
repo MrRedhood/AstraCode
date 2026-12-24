@@ -57,7 +57,7 @@ internal suspend fun DevelopmentRun.readAutonomousQueue():List<AutonomousGoal> =
     }
 }
 internal suspend fun DevelopmentRun.enqueueAutonomousGoal():AutonomousGoal{
-    require(route.cli==null&&route.web==null){"Autonomous queue requires an authorized API model and two independent reviewers."}
+    require(route.cli==null){"Autonomous queue requires an authorized API model and two independent reviewers."}
     check(!dirty()&&!pending)
     val spec=missionSpec.copy(consensusReview=true,adaptiveBudget=true,capabilityRouter=true)
     spec.validate()
@@ -90,7 +90,7 @@ internal suspend fun DevelopmentRun.syncAutonomousMissionReceipt(state:MissionSt
     }
 }
 internal suspend fun DevelopmentRun.dispatchAutonomousGoal(id:String):String{
-    require(route.cli==null&&route.web==null);check(!dirty()&&!pending)
+    require(route.cli==null);check(!dirty()&&!pending)
     val queue=readAutonomousQueue();val job=queue.single{it.id==id}
     require(job.phase==AutonomousQueuePhase.QUEUED||job.phase==AutonomousQueuePhase.PAUSED)
     val resume=job.phase==AutonomousQueuePhase.PAUSED

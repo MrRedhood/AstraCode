@@ -795,50 +795,6 @@ class MainActivityUiTest {
     }
 
     @Test
-    fun actualChatManualWebBridgeCreatesOnlyReviewedPrivateFile(){
-        val context=InstrumentationRegistry.getInstrumentation().targetContext
-        val preferences=context.getSharedPreferences("astracode_ai_preferences",android.content.Context.MODE_PRIVATE)
-        val priorRoute=preferences.getString("chat_route",null)
-        val offline=com.astracode.connectors.AstraOfflineNetwork.enabled
-        com.astracode.connectors.AstraOfflineNetwork.setOffline(context,true)
-        preferences.edit().putString("chat_route","openai").commit()
-        try{
-            composeRule.onNodeWithTag("bottom-nav-editor").performClick()
-            composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
-            composeRule.onNodeWithTag("workspace-create-name").performTextInput("WebBridgeFixture")
-            composeRule.onNodeWithTag("create-with-chat").performClick()
-            composeRule.onNodeWithTag("workspace-create-confirm").performClick()
-            composeRule.waitUntil(15000){
-                runCatching{composeRule.onNodeWithTag("astrabot-quick-actions").assertIsDisplayed()}.isSuccess
-            }
-            val root=File(context.filesDir,"named-workspaces").listFiles()?.singleOrNull{it.isDirectory}
-                ?:error("Expected the newly created private project")
-            val target=root.resolve("ManualBridge.kt")
-            composeRule.onNodeWithTag("astrabot-quick-actions").performClick()
-            composeRule.onNodeWithText("Manual Qwen / DeepSeek local tools").performScrollTo().performClick()
-            composeRule.onNodeWithTag("manual-web-target").performScrollTo().performTextInput("ManualBridge.kt")
-            composeRule.onNodeWithTag("manual-web-task").performScrollTo().performTextInput("Create the fixture")
-            composeRule.onNodeWithTag("manual-web-prepare").performScrollTo().performClick()
-            composeRule.waitUntil(10000){composeRule.onAllNodesWithText("Copy reviewed request").fetchSemanticsNodes().isNotEmpty()}
-            composeRule.onNodeWithTag("manual-web-proposal").performScrollTo().performTextReplacement("""{"name":"CREATE","input":"ManualBridge.kt","replacement":"val bridgeAnswer = 17\n"}""")
-            composeRule.onNodeWithTag("manual-web-preview").performScrollTo().performClick()
-            composeRule.waitUntil(10000){composeRule.onAllNodesWithTag("manual-web-execute").fetchSemanticsNodes().isNotEmpty()}
-            assertTrue(!target.exists())
-            composeRule.onNodeWithTag("manual-web-execute").performScrollTo().performClick()
-            composeRule.waitUntil(10000){composeRule.onAllNodesWithTag("astra-tool-confirm").fetchSemanticsNodes().isNotEmpty()}
-            assertTrue(!target.exists())
-            composeRule.onNodeWithTag("astra-tool-confirm").performClick()
-            composeRule.waitUntil(10000){target.isFile&&target.readText()=="val bridgeAnswer = 17\n"}
-            composeRule.waitUntil(10000){composeRule.onAllNodesWithText("Local action completed. Verify result.").fetchSemanticsNodes().isNotEmpty()}
-            assertEquals("val bridgeAnswer = 17\n",target.readText())
-            assertEquals(0,com.astracode.connectors.AstraOfflineNetwork.activeExternalCount)
-        }finally{
-            preferences.edit().apply{if(priorRoute==null)remove("chat_route") else putString("chat_route",priorRoute)}.commit()
-            com.astracode.connectors.AstraOfflineNetwork.setOffline(context,offline)
-        }
-    }
-
-    @Test
     fun projectAndConversationShareComposerAndDraft() {
         composeRule.onNodeWithTag("bottom-nav-editor").performClick()
         composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()

@@ -28,14 +28,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class ChatRoute(val provider: AiProvider, val model: String, val cli: LocalAgent? = null, val web: WebChat? = null) {
-    val id get() = web?.id ?: cli?.let { "cli-" + it.name } ?: provider.id
-    val label get() = web?.title ?: cli?.title ?: provider.displayName
-    val modelLabel get() = if (web != null) "Web chat" else model.ifBlank { if (cli != null) "Default" else "Choose model" }
+internal data class ChatRoute(val provider: AiProvider, val model: String, val cli: LocalAgent? = null) {
+    val id get() = cli?.let { "cli-" + it.name } ?: provider.id
+    val label get() = cli?.title ?: provider.displayName
+    val modelLabel get() = model.ifBlank { if (cli != null) "Default" else "Choose model" }
 
     fun persist(prefs: SharedPreferences, thread: String?) {
         val edit = prefs.edit().putString("chat_route", id).putString("model_$id", model)
-        if (cli == null && web == null) edit.putString("provider", provider.id)
+        if (cli == null) edit.putString("provider", provider.id)
         if (thread != null) {
             edit.putString("chat_route_$thread", id).putString("chat_model_$thread", model)
         }
@@ -49,13 +49,14 @@ internal data class ChatRoute(val provider: AiProvider, val model: String, val c
             val saved = if (thread == null) null else prefs.getString("chat_route_$thread", null)
             val id = saved ?: prefs.getString("chat_route", null) ?: prefs.getString("provider", "openai")
             val model = if (saved == null) null else prefs.getString("chat_model_$thread", null)
-            val webId = when (id) {
-                "qwen-local" -> WebChat.QWEN.id
-                "deepseek-local" -> WebChat.DEEPSEEK.id
-                else -> id
+            // Migrate old web/local route identifiers to the corresponding API provider.
+            val migrated = when (id) {
+                "web-qwen", "qwen-local" -> AiProvider.QWEN
+                "web-deepseek", "deepseek-local" -> AiProvider.DEEPSEEK
+                else -> null
             }
-            WebChat.entries.firstOrNull { it.id == webId }?.let {
-                return ChatRoute(AiProvider.fromId(prefs.getString("provider","openai")), "", web = it)
+            if (migrated != null) {
+                return ChatRoute(migrated, prefs.getString("model_${migrated.id}", "").orEmpty())
             }
             val local = cli(id)
             return ChatRoute(AiProvider.fromId(if (local != null) prefs.getString("provider", "openai") else id),
@@ -77,7 +78,7 @@ internal fun ChatModels(
     val scope = rememberCoroutineScope()
     var provider by remember { mutableStateOf(current.provider) }
     var cli by remember { mutableStateOf(current.cli) }
-    var providers by remember { mutableStateOf(startProviders || current.web != null) }
+    var providers by remember { mutableStateOf(startProviders) }
     var connecting by remember { mutableStateOf(startConnection) }
     var refresh by remember { mutableIntStateOf(0) }
     var query by remember(provider, cli) { mutableStateOf("") }
@@ -118,7 +119,7 @@ internal fun ChatModels(
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (providers) {
-                    ProviderPicker(prefs, provider, local, connected.orEmpty(), current.web, { onSelect(ChatRoute(provider,"",web = it)) }, onBack = { if (current.web != null) onDismiss() else providers = false }) { chosen, tool ->
+                    ProviderPicker(prefs, provider, local, connected.orEmpty(), onBack = { providers = false }) { chosen, tool ->
                         keyboard?.hide()
                         provider = chosen
                         cli = tool

@@ -40,7 +40,7 @@ private val tiles = listOf(
 
 @Composable
 internal fun EditorWelcomeScreen(
-    modifier: Modifier, displayName: String, model: String, webChat: Boolean,
+    modifier: Modifier, displayName: String, model: String,
     markPosition: (androidx.compose.ui.geometry.Rect) -> Unit,
     prompt: String, onPrompt: (String) -> Unit, onContinue: (String) -> Unit,
     navigate: (Destination) -> Unit, projects: List<WorkspaceUi>, onSelectProject: (WorkspaceUi) -> Unit,
@@ -75,12 +75,7 @@ internal fun EditorWelcomeScreen(
                 IconButton({ navigate(Destination.AGENTS) },Modifier.size(44.dp).glass()) { Icon(Icons.Outlined.Group,"Choose agents") }
             }
             Spacer(Modifier.height(10.dp))
-            if (webChat) {
-                Button({ navigate(Destination.CHAT) }, Modifier.fillMaxWidth().testTag("home-continue")) {
-                    Text("Open $model")
-                }
-                Spacer(Modifier.height(12.dp))
-            } else {
+            run {
                 Column(Modifier.fillMaxWidth().glass(radius = 17).padding(start = 10.dp, end = 9.dp, top = 11.dp, bottom = 6.dp)) {
                     Row(verticalAlignment = Alignment.Top) {
                         Icon(Icons.Outlined.AutoAwesome, null, Modifier.padding(2.dp).size(20.dp), tint = Lilac)

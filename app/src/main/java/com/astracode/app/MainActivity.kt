@@ -4995,7 +4995,7 @@ private fun FileManagementScreen(
                                 showCreateWorkspaceDialog = true
                             },
                             modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
-                            displayName = displayName, webChat = homeRoute.web != null, model = if (homeRoute.model.isBlank()) homeRoute.label else homeRoute.model,
+                            displayName = displayName, model = if (homeRoute.model.isBlank()) homeRoute.label else homeRoute.model,
                             prompt = homeText, onPrompt = { homeText = it.take(96_000) },
                             onAttach = { homeAttachment.launch(arrayOf("*/*")) },
                             onContinue = ::continueInChat,
@@ -5231,7 +5231,7 @@ private fun FileManagementScreen(
             } finally { terminalBusy = false }
         }
 
-        suspend fun executeChatTool(call:ToolCall,preview:((String)->Unit)? = null,expectedBridge:ManualWebBaseline?=null):String {
+        suspend fun executeChatTool(call:ToolCall,preview:((String)->Unit)? = null):String {
                 val path = call.input
                 if (call.tool in setOf(ChatTool.CREATE,ChatTool.WRITE,ChatTool.MOVE,ChatTool.DELETE,ChatTool.REPLACE)) {
                     val affected = when(call.tool) {
@@ -5261,12 +5261,7 @@ private fun FileManagementScreen(
                             val entry = findWorkspaceEntry(storage, path)
                             require(entry != null && entry.readable && entry.type == FileEntryType.FILE &&
                                 entry.sizeBytes in 0L..98304L) { "Choose a readable file under 96 KiB" }
-                            if(expectedBridge!=null){
-                                val text=requireNotNull(readIntegrityText(storage,path))
-                                val bytes=text.toByteArray(Charsets.UTF_8)
-                                check(contentId(bytes)==expectedBridge.digest&&bytes.size==expectedBridge.bytes){"File changed since review."}
-                                text
-                            }else storage.readText(path).text
+                            storage.readText(path).text
                         }
                     }
                     ChatTool.EDITOR, ChatTool.REPLACE -> {
@@ -5293,7 +5288,7 @@ private fun FileManagementScreen(
                         check(editorTabs.none { it.path in paths && (it.isLoading || it.text != it.savedText) } &&
                             savingEditorPath?.let { it in paths } != true) { "Save the open draft before changing this file." }
                         val response = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                            changeChatFile(storage,call,preview,expectedBridge=expectedBridge)
+                            changeChatFile(storage,call,preview)
                         }
                         val removed = call.tool == ChatTool.MOVE || call.tool == ChatTool.DELETE
                         refreshChatFiles(mapOf(path to if (removed) ActivityKind.DELETED else call.tool.kind))
@@ -5342,10 +5337,6 @@ private fun FileManagementScreen(
             },
             execute = { call -> executeChatTool(call) },
             executeTracked = { call, preview -> executeChatTool(call,preview) },
-            webBridgeSnapshot=if(storage is FileManagementSystem) ({path:String->withContext(Dispatchers.IO){manualWebFileBaseline(storage,path)}}) else null,
-            webBridgeExecute=if(storage is FileManagementSystem) ({call:ToolCall,base:ManualWebBaseline?->
-                checkManualWebBaseline(call,base);executeChatTool(call,expectedBridge=base)
-            }) else null,
             commandProtection = { withContext(Dispatchers.IO) { ProjectAiRuleMemory(context,activeWorkspaceId).read().protectedPaths.isNotEmpty() } },
         )
 
@@ -5542,7 +5533,7 @@ private fun FileManagementScreen(
                 { homeOverlay = null; recoveryOnly = true; showWorkspaceSafety = true }, { homeOverlay = null },
                 workspaceSettings = workspaceSettings, openDesigner = { showUiDesigner = true }, designStore = designStore,initialCategory=astraSettingsCategory)
             Destination.MODELS -> ChatModels(homeRoute, aiPreferences, workspaceAiAssistant, false,
-                { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null; if (chosen.web != null) showAiChat = true }, { homeOverlay = null })
+                { chosen -> chosen.persist(aiPreferences, homeThread); homeOverlay = null }, { homeOverlay = null })
             Destination.SKILLS -> ProjectSkillPicker(shelf) { homeOverlay = null }
             Destination.GUIDE -> com.astracode.app.ui.drawer.WorkspaceGuide({ homeOverlay = null }) { action ->
                 homeOverlay = null

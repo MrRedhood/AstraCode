@@ -234,7 +234,7 @@ internal fun Bench.agentPage() {
                     simulation = runCatching {
                         simulateWorkflow(nodes,library.agents,library.agents.filter { library.automatic(it) }.map { it.name }.toSet(),
                             run.enabled(),run.permissions,run.shelf.skills,run.prefs.getBoolean("chat-plan-${run.workspace}",false),
-                            run.route.cli == null && run.route.web == null,simulateFailure,apiPlan).report()
+                            run.route.cli == null,simulateFailure,apiPlan).report()
                     }.getOrElse { "Workflow simulation unavailable." }
                 }
                 if (simulation.isNotBlank()) Text(simulation)

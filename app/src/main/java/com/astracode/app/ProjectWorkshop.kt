@@ -146,7 +146,7 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
         Row { Checkbox(run.rollbackOnFailure,{ run.rollbackOnFailure = it },enabled = idle)
             Text("Restore this run’s source edits on failure or stop",Modifier.padding(top=12.dp)) }
         if (run.rollbackOnFailure) Note("Build scripts and terminal side effects cannot be rolled back. External edits block automatic recovery.")
-        if (run.route.web == null && run.route.cli == null && configuredWorkers(run.prefs).isNotEmpty()) {
+        if (run.route.cli == null && configuredWorkers(run.prefs).isNotEmpty()) {
             Row { Checkbox(run.autoRoute,{ run.autoRoute = it },enabled = idle)
                 Text("Route planning, implementation, tests and review to matching team roles",Modifier.padding(top=12.dp)) }
         }
