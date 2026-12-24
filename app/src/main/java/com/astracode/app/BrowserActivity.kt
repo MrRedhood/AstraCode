@@ -124,8 +124,7 @@ private class BrowserSession(val context: Context) {
     fun open(url: String) {
         val address=BrowserAddress.parse(url)
         if(address==null){notice="Use a valid HTTPS or explicit loopback address";return}
-        if(com.astracode.connectors.AstraOfflineNetwork.enabled&&!com.astracode.connectors.AstraOfflineNetwork.literalLoopback(address.host)){notice="AstraOffline blocks this external page.";return}
-        if(!com.astracode.connectors.AstraOfflineNetwork.enabled&&!holdOnlineLease()){notice="AstraOffline blocks this browser session.";return}
+        if(!holdOnlineLease()){notice="AstraOffline uses an inert local endpoint viewer instead of a WebView.";return}
         notice = null
         startupError = false
         val page = current?.takeUnless { it.dead } ?: runCatching { create() }.getOrNull()?.also { main = it }
@@ -254,6 +253,16 @@ internal fun BrowserPane(
     backEnabled: Boolean = true,
 ) {
     val context = LocalContext.current
+    var offline by remember{mutableStateOf(com.astracode.connectors.AstraOfflineNetwork.enabled)}
+    DisposableEffect(context){
+        val prefs=context.getSharedPreferences(com.astracode.connectors.AstraOfflineNetwork.PREFERENCES,Context.MODE_PRIVATE)
+        val listener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
+            if(key==com.astracode.connectors.AstraOfflineNetwork.KEY)offline=com.astracode.connectors.AstraOfflineNetwork.enabled
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose{prefs.unregisterOnSharedPreferenceChangeListener(listener)}
+    }
+    if(offline){OfflineBrowserPane(initial,close,backEnabled);return}
     val focus = LocalFocusManager.current
     val session = remember(context,initial) { BrowserSession(context) }
     DisposableEffect(session) {
@@ -369,4 +378,32 @@ internal fun BrowserPane(
             }
         }
     }
+}
+
+/** Strict managed offline mode must never instantiate a general networking WebView. */
+@Composable
+private fun OfflineBrowserPane(initial:String?,close:()->Unit,backEnabled:Boolean){
+    var text by remember(initial){mutableStateOf(initial.orEmpty())}
+    var selected by remember(initial){mutableStateOf(initial?.let(::astraLocalEndpoint)?.toASCIIString())}
+    var error by remember(initial){mutableStateOf(if(initial!=null&&selected==null)"Only explicit supported loopback URLs are available while offline." else "")}
+    fun open(){
+        val endpoint=astraLocalEndpoint(text.trim())
+        if(endpoint==null){error="AstraOffline blocks external navigation. Enter a local HTTP endpoint such as http://127.0.0.1:8080.";return}
+        error="";selected=endpoint.toASCIIString()
+    }
+    BackHandler(enabled=backEnabled&&selected==null){close()}
+    Column(Modifier.fillMaxSize().padding(12.dp).testTag("browser"),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            IconButton(close){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back")}
+            Column(Modifier.weight(1f)){Text("Offline browser",style=MaterialTheme.typography.titleLarge);Note("Local static text only")}
+            IconButton(close){Icon(Icons.Outlined.Close,"Close browser")}
+        }
+        Note("No general WebView, scripts, external redirects or subresources. Use a supported explicit loopback endpoint with a port.")
+        OutlinedTextField(text,{text=it.take(2000)},modifier=Modifier.fillMaxWidth().testTag("browser-address"),
+            singleLine=true,label={Text("Local endpoint")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),
+            keyboardActions=KeyboardActions(onGo={open()}),trailingIcon={IconButton(::open){Icon(Icons.AutoMirrored.Outlined.ArrowForward,"Go")}})
+        Button(::open,modifier=Modifier.fillMaxWidth().testTag("offline-browser-open")){Text("Open static local endpoint")}
+        if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+    }
+    selected?.let{url->AstraLocalEndpointPreview(url){selected=null}}
 }

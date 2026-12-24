@@ -94,7 +94,7 @@ internal fun StudioPanel(
     assistant: WorkspaceAiAssistant, preferences: SharedPreferences, dirty: Boolean,
     target: CopyTarget?, onApplyCopy: (CopyChange) -> Boolean,
     diagnostics: List<BuildDiagnostic>, onProblem: (BuildDiagnostic) -> Unit,
-    onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onLocalBuild: (String) -> Unit, onDismiss: () -> Unit, openShell: () -> Unit,initialGitDiff:AstraLink.GitDiff?=null,
+    onBuildLog: (String) -> Unit, onOpenPlanner: () -> Unit, onAdvanced: () -> Unit, onLocalBuild: (String) -> Unit, onDismiss: () -> Unit, openShell: () -> Unit,initialGitDiff:AstraLink.GitDiff?=null,openProShell:()->Unit=openShell,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -169,7 +169,8 @@ internal fun StudioPanel(
                         BuiltAppPreview(storage,artifact,true)
                     } else WorkspacePreview(storage,run,owner) { task -> run.goal = task; page = StudioPage.AUTO }
                 } else key(page) {
-                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
+                    val pageScroll=rememberScrollState()
+                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(pageScroll).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (page !in setOf(StudioPage.WORKBENCH, StudioPage.EXTENSIONS, StudioPage.GIT) && job == null) {
                             ActionRow("Built-in Termux terminal", "Interactive shell inside AstraCode", openShell)
@@ -197,7 +198,7 @@ internal fun StudioPanel(
                             }
                         }
                         if (job == null) when (page) {
-                            StudioPage.WORKBENCH -> Workbench(run,owner,access,openTerminal=openShell) { page=it }
+                            StudioPage.WORKBENCH -> Workbench(run,owner,access,openTerminal=openProShell,scrollTop={pageScroll.scrollTo(0)}) { page=it }
                             StudioPage.INSPECT -> { ApiTester(); DeviceInspection(run,owner); PackageInspector(run,access); OfflineDroidArtifactPanel(); DroidHeapAnalyzerPanel() }
                             StudioPage.VISUAL -> VisualStudio(run,owner,access)
                             StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)

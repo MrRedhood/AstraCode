@@ -88,7 +88,7 @@ internal fun DevelopmentRun.backend(folder:String):Map<String,String> {
 }
 
 @Composable
-internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,openTerminal:()->Unit=access.openTerminal,open:(StudioPage)->Unit) {
+internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,openTerminal:()->Unit=access.openTerminal,scrollTop:suspend ()->Unit={},open:(StudioPage)->Unit) {
     val experience=rememberAstraExperience()
     var category by rememberSaveable(run.workspace){mutableStateOf("All")}
     var query by rememberSaveable(run.workspace){mutableStateOf("")}
@@ -96,6 +96,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
     var legacyPage by rememberSaveable(run.workspace){mutableStateOf<String?>(null)}
     val selected=WorkbenchFeature.entries.firstOrNull{it.id==activeId}
     val page=selected?.category?:legacyPage
+    LaunchedEffect(activeId,legacyPage){scrollTop()}
     val canOpen=run.loaded&&!run.active
     fun back(){activeId=null;legacyPage=null}
     fun showLegacy(name:String){if(name !in setOf("All","Advanced") && experienceWorkbenchAllowed(name,experience)){activeId=null;legacyPage=name}}
@@ -179,7 +180,12 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             WorkbenchFeature.TOOLCHAIN_PRO->b.advancedToolchainPanel()
             WorkbenchFeature.DEVICE_PRO->b.advancedDevicePage(access)
             WorkbenchFeature.WORKSPACE_PRO->b.advancedWorkspacePage(access)
-            WorkbenchFeature.TERMINAL_PRO,WorkbenchFeature.GIT_PRO->Unit // direct terminal and source-control screens
+            WorkbenchFeature.TERMINAL_PRO->Unit // opens the actual Pro terminal overlay directly
+            WorkbenchFeature.GIT_PRO->{
+                val local=run.storage as? FileManagementSystem
+                if(local==null||!access.privateProject)Note("Git Pro needs a private project folder.")
+                else GitProPanel(local.rootDirectory.toFile(),run.dirty()||run.active)
+            }
             WorkbenchFeature.PREVIEW_PRO->b.advancedPreviewPanel(access.privateProject)
             WorkbenchFeature.EDITOR_X->b.advancedEditorXPanel(access.privateProject)
             WorkbenchFeature.ASSETS->b.advancedAssetsPanel(access)

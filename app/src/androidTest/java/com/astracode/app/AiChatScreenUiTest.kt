@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -584,12 +585,13 @@ class AiChatScreenUiTest {
             composeRule.runOnIdle { assertEquals("index.html", opened) }
             composeRule.onNodeWithTag("chat-tool-action-0").performSemanticsAction(SemanticsActions.OnClick)
 
-            composeRule.onNodeWithTag("chat-changes").performClick()
-            composeRule.onNodeWithTag("chat-changed-file-1").assertTextContains("src/theme.kt")
+            composeRule.onNodeWithTag("chat-changes").performScrollTo().assertIsDisplayed().performClick()
+            composeRule.waitUntil(5_000){composeRule.onAllNodesWithTag("chat-changed-file-1").fetchSemanticsNodes().isNotEmpty()}
+            composeRule.onNodeWithTag("chat-changed-file-1").performScrollTo().assertIsDisplayed().assertTextContains("src/theme.kt")
                 .performSemanticsAction(SemanticsActions.OnClick)
             composeRule.runOnIdle { assertEquals("src/theme.kt", opened) }
             composeRule.onNodeWithTag("chat-changes").performSemanticsAction(SemanticsActions.OnClick)
-            composeRule.onNodeWithContentDescription("Expand code").performClick()
+            composeRule.onNodeWithContentDescription("Expand code").performScrollTo().performClick()
             composeRule.onNodeWithContentDescription("Close code").performClick()
             if (InstrumentationRegistry.getArguments().getString("captureSample") == "true") {
                 // Only the fixture's Compose root, never the device or any user conversation.

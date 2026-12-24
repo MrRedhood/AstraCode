@@ -23,6 +23,8 @@ import com.astracode.ui.theme.*
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 @Composable
 internal fun AgentWindow(onDismissRequest: () -> Unit, title: @Composable () -> Unit,
@@ -190,41 +192,54 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
     }
 }
 
+private data class ConsoleDisplay(val content:AnnotatedString,val bounded:Boolean)
+
 @Composable
-internal fun ConsoleText(output: String, modifier: Modifier = Modifier) {
+internal fun ConsoleText(output: String,modifier: Modifier=Modifier,textTag:String="terminal-output"){
     val scroll=rememberScrollState()
+    val context=LocalContext.current
     val scheme=MaterialTheme.colorScheme
-    var following by remember { mutableStateOf(true) }
-    val annotated by produceState(AnnotatedString(""),output,scheme.primary,scheme.secondary,scheme.error,scheme.onSurface) {
+    var following by remember{mutableStateOf(true)}
+    val display by produceState(ConsoleDisplay(AnnotatedString(""),false),output,scheme.primary,scheme.secondary,scheme.error,scheme.onSurface){
         value=withContext(Dispatchers.Default){
-            buildAnnotatedString {
-                output.takeLast(96*1024).lineSequence().forEach { line ->
+            val ctx=currentCoroutineContext()
+            val tail=output.takeLast(96*1024)
+            var start=tail.length
+            var lines=0
+            while(start>0&&lines<2000){if(tail[--start]=='\n')lines++}
+            if(start>0)start++
+            val annotated=buildAnnotatedString{
+                tail.substring(start).lineSequence().forEachIndexed{index,line->
+                    if(index%128==0)ctx.ensureActive()
                     val tint=when{
                         line.startsWith("$ ")->scheme.primary
                         line.startsWith("[exit 0 ")->scheme.secondary
                         line.startsWith("[exit ")||line.startsWith("Terminal error")||line.startsWith("[command timed")->scheme.error
-                        else->scheme.onSurface
+                        else->null
                     }
-                    withStyle(SpanStyle(color=tint)){append(line);append("\n")}
+                    if(tint==null){append(line);append("\n")}else withStyle(SpanStyle(color=tint)){append(line);append("\n")}
                 }
             }
+            ConsoleDisplay(annotated,start>0||tail.length<output.length)
         }
     }
-    LaunchedEffect(annotated,following){
-        if(following){withFrameNanos{};scroll.scrollTo(scroll.maxValue)}
-    }
-    Column(modifier) {
+    LaunchedEffect(display,following){if(following){withFrameNanos{};scroll.scrollTo(scroll.maxValue)}}
+    Column(modifier){
         Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-            Text("Console output",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
+            Text("Output",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
             TextButton({following=!following},modifier=Modifier.heightIn(min=40.dp).testTag("console-follow-toggle")){
-                Icon(if(following)Icons.Outlined.PauseCircle else Icons.Outlined.PlayCircle,null,Modifier.size(17.dp))
-                Spacer(Modifier.width(4.dp));Text(if(following)"Pause follow" else "Follow")
+                Text(if(following)"Pause follow" else "Follow")
             }
+            TextButton({
+                val clipboard=context.getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("AstraCode retained output",cleaned(output)))
+            },enabled=output.isNotEmpty()){Icon(Icons.Outlined.ContentCopy,"Copy retained output",Modifier.size(18.dp))}
         }
-        Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)) {
-            SelectionContainer {
-                Text(if(output.isEmpty())AnnotatedString("")else annotated,Modifier.fillMaxWidth().testTag("terminal-output"),fontFamily=FontFamily.Monospace,
-                    fontSize=13.sp,lineHeight=19.sp)
+        if(display.bounded)Note("Showing latest bounded lines. Copy retains the available output.")
+        Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)){
+            SelectionContainer{
+                Text(if(output.isEmpty())AnnotatedString("")else display.content,Modifier.fillMaxWidth().testTag(textTag),
+                    fontFamily=FontFamily.Monospace,fontSize=13.sp,lineHeight=19.sp)
             }
         }
     }
@@ -235,7 +250,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
     command: String, edit: (String) -> Unit, output: String, clear: () -> Unit,
     busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit, terminal: EmbeddedTerminal, interactive: Boolean,
     design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions(),
-    blocks:TerminalRecordBook?=null,openTerminalLink:((String,Int)->Unit)?=null,openTerminalLocal:((String)->Unit)?=null,ptyRecords:ProjectRecords?=null) {
+    blocks:TerminalRecordBook?=null,openTerminalLink:((String,Int)->Unit)?=null,openTerminalLocal:((String)->Unit)?=null,ptyRecords:ProjectRecords?=null,initialPro:Boolean=false,cancelQuick:(()->Unit)?=null) {
     val shortcutContext=LocalContext.current
     var page by remember { mutableIntStateOf(if (interactive) 3 else 0) }
     var history by remember { mutableStateOf(emptyList<String>()) }
@@ -246,7 +261,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
         val availableTabs = design.visibleOrder
         val ids = design.screen.controls.keys.toList()
         val activeId = ids.getOrElse(page) { "quick" }
-        LaunchedEffect(availableTabs) { if (activeId !in availableTabs) page = 0 }
+        LaunchedEffect(availableTabs) { if (activeId !in availableTabs && !initialPro) page = 0 }
         if(!typing){
             if(availableTabs.none{it in design.screen.addedInV3})SegmentBar(availableTabs.map(design::label),availableTabs.indexOf(activeId).coerceAtLeast(0)){page=ids.indexOf(availableTabs[it])}
             else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(design.spacing.gap.dp)){
@@ -272,9 +287,10 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(if (reviewing && page==0) "Review · " else if (busy && page==0) "Running · " else "●  ",
-                    color = if (busy || reviewing) Lilac else Mint,style=MaterialTheme.typography.labelSmall)
+                    color = if (busy || reviewing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,style=MaterialTheme.typography.labelSmall)
                 Text(if (privateWorkspace) workspace else "Private terminal",Modifier.weight(1f),fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                if(busy&&cancelQuick!=null)TextButton(cancelQuick,modifier=Modifier.testTag("terminal-cancel-quick")){Text("Cancel")}
                 IconButton({ help = !help }) { Icon(Icons.Outlined.Info,"Shell details") }
                 if (page == 0) IconButton(clear,enabled = !busy) { Icon(Icons.Outlined.DeleteOutline,"Clear") }
             }
@@ -283,7 +299,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
             if (help) Text("Termux Bash · $shell\nEach command runs with app permissions in a new shell. Only cd persists in Quick Run. The Termux tab keeps an interactive session open.",
                 Modifier.padding(10.dp),style = MaterialTheme.typography.bodySmall)
             if (!privateWorkspace) Text("Linked folders use a separate private shell directory.",Modifier.padding(8.dp),
-                color = Lilac,style = MaterialTheme.typography.bodySmall)
+                color = MaterialTheme.colorScheme.secondary,style = MaterialTheme.typography.bodySmall)
             when (page) {
                 1 -> Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
                     PanelLabel(Icons.Outlined.History,"This session")
@@ -295,7 +311,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                     blocks?.let { TerminalBlocksPanel(it,busy,openTerminalLink,openTerminalLocal) }
                 }
                 3 -> {
-                    TerminalMultiplexerPane(terminal, directory, Modifier.fillMaxWidth().weight(1f), options,ptyRecords)
+                    TerminalMultiplexerPane(terminal, directory, Modifier.fillMaxWidth().weight(1f), options,ptyRecords,initialPro=initialPro)
                 }
                 2 -> ConsoleText(buildLog.ifBlank { "No build output yet" },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                 else -> {

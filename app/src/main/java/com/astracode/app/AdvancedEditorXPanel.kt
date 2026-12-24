@@ -53,11 +53,17 @@ private fun XCode(body:String,limit:Int=4000){
 private data class XByteSnapshot(val path:String,val bytes:ByteArray)
 private data class XTextSnapshot(val path:String,val text:String)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Bench.advancedEditorXPanel(privateProject:Boolean){
     var tab by remember(run.workspace){mutableStateOf("Hex")}
     Note("Inspect, compare and edit locally. Byte operations work on explicitly selected private files up to 512 KiB. Text changes use exact-base review and the existing source journal.")
-    choices(listOf("Hex","Binary diff","Unicode","Encoding","Regex","JSON tree","YAML/TOML","Structure diff","Cross-file undo","Conflicts"),tab){tab=it}
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        listOf("Hex","Binary diff","Unicode","Encoding","Regex","JSON tree","YAML/TOML","Structure diff","Cross-file undo","Conflicts").forEach{mode->
+            FilterChip(tab==mode,{tab=mode},{Text(mode)},enabled=idle,
+                modifier=Modifier.testTag("editor-x-tab-"+mode.lowercase().replace(' ','-').replace('/','-')))
+        }
+    }
     if(!privateProject){Note("Select a private project for local source and byte tools.");return}
     key(run.workspace,tab){
         when(tab){
@@ -230,7 +236,7 @@ private fun Bench.editorXAnalysisPanel(mode:String){
             XField(regex,{regex=it;invalidate()},"Regular expression",idle,limit=160,tag="editor-x-regex")
             Row(verticalAlignment=Alignment.CenterVertically){Checkbox(ignoreCase,{ignoreCase=it;invalidate()},enabled=idle);Text("Ignore case")}
         }else if(mode=="YAML/TOML")choices(listOf("YAML","TOML"),format){format=it;invalidate()}
-        XField(sample,{sample=it;invalidate()},"Sample text",idle,8,limit=if(mode=="Regex")512 else 65536)
+        XField(sample,{sample=it;invalidate()},"Sample text",idle,8,tag="editor-x-sample",limit=if(mode=="Regex")512 else 65536)
         task("Analyze sample",sample.isNotEmpty()){
             val source=sample
             when(mode){

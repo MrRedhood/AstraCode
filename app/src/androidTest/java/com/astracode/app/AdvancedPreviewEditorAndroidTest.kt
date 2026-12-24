@@ -96,7 +96,7 @@ open class AdvancedPreviewEditorAndroidTest {
                     AstraCodeTheme{
                         val scope=rememberCoroutineScope()
                         val bench=remember(run){Bench(run,scope)}
-                        Column(Modifier.verticalScroll(rememberScrollState())){bench.advancedPreviewPanel(true);bench.advancedEditorXPanel(true)}
+                        Column(Modifier.verticalScroll(rememberScrollState())){bench.advancedPreviewPanel(true)}
                     }
                 }
                 compose.onNodeWithText("Android",substring=false).performScrollTo().performClick()
@@ -107,17 +107,43 @@ open class AdvancedPreviewEditorAndroidTest {
                 compose.onNodeWithText("Base title").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("Locale qualifier, e.g. hi or en-US").performScrollTo().performTextInput("hi")
                 compose.waitUntil(10000){compose.onAllNodesWithText("Hindi title").fetchSemanticsNodes().isNotEmpty()}
-                compose.onNodeWithText("Regex",substring=false).performScrollTo().performClick()
-                compose.onNodeWithTag("editor-x-regex").performScrollTo().performTextInput("[0-9]+")
-                compose.onNodeWithText("Sample text").performScrollTo().performTextInput("x12")
-                compose.onNodeWithText("Analyze sample").performScrollTo().performClick()
-                compose.waitUntil(20000){!run.active&&run.status.startsWith("Completed")}
-                compose.onNodeWithText("[1, 3)  12").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Hindi title").performScrollTo().assertIsDisplayed()
                 run.detach()
             }
         }finally{root.deleteRecursively()}
     }
 
+
+    @Test fun regexEditorActualUserControlsInFocusedStation(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"advanced-editor-focus").toFile()
+        val prefs=context.getSharedPreferences("advanced-editor-focus-fixture",Context.MODE_PRIVATE)
+        val id=UUID.randomUUID().toString()
+        ChatPermissions(AccessLevel.FULL).save(prefs,id)
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+                val run=DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex()).apply{loaded=true}
+                run.latest={ChatAccess(null,root.path,{error("Unexpected online action")},{},shelf=run.shelf)}
+                compose.setContent{
+                    AstraCodeTheme{
+                        val scope=rememberCoroutineScope()
+                        val bench=remember(run){Bench(run,scope)}
+                        Column(Modifier.verticalScroll(rememberScrollState())){bench.advancedEditorXPanel(true)}
+                    }
+                }
+                val chip=compose.onNodeWithTag("editor-x-tab-regex").performScrollTo().assertIsDisplayed()
+                chip.performClick()
+                compose.waitUntil(10000){compose.onAllNodesWithTag("editor-x-regex").fetchSemanticsNodes().isNotEmpty()}
+                chip.assertIsSelected()
+                compose.onNodeWithTag("editor-x-regex").performScrollTo().assertIsDisplayed().performTextInput("[0-9]+")
+                compose.onNodeWithTag("editor-x-sample").performScrollTo().performTextInput("x12")
+                compose.onNodeWithText("Analyze sample").performScrollTo().performClick()
+                compose.waitUntil(20000){!run.active&&run.status=="Completed · Analyze sample"}
+                compose.onNodeWithText("[1, 3)  12").performScrollTo().assertIsDisplayed()
+                run.detach()
+            }
+        }finally{root.deleteRecursively()}
+    }
     @Test fun actualLocalWebPreviewExecutesExplicitlyEnabledScripts(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val root=Files.createTempDirectory(context.cacheDir.toPath(),"advanced-local-web").toFile()

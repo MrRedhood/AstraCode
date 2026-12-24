@@ -88,11 +88,11 @@ private suspend fun inspectLocalDesktop(context:android.content.Context):String{
     if(!owned)return "No matching owned desktop processes"
     val reachable=withContext(Dispatchers.IO){
         runCatching{
-            val rfb=java.net.Socket().use{socket->
-                socket.connect(java.net.InetSocketAddress("127.0.0.1",5909),2000);socket.soTimeout=2000
+            val rfb=java.net.Socket(java.net.Proxy.NO_PROXY).use{socket->
+                socket.connect(java.net.InetSocketAddress(java.net.InetAddress.getByAddress(byteArrayOf(127,0,0,1)),5909),2000);socket.soTimeout=2000
                 val bytes=ByteArray(4);java.io.DataInputStream(socket.getInputStream()).readFully(bytes);bytes.toString(Charsets.US_ASCII)=="RFB "
             }
-            val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).callTimeout(3,TimeUnit.SECONDS).build()
+            val client=OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).callTimeout(3,TimeUnit.SECONDS).build()
             val web=client.newCall(Request.Builder().url("http://127.0.0.1:6089/vnc.html").get().build()).execute().use{response->
                 if(!response.isSuccessful)false else{
                     val source=requireNotNull(response.body).source()

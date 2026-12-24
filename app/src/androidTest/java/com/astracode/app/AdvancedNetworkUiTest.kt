@@ -1,6 +1,7 @@
 package com.astracode.app
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,6 +15,7 @@ import com.astracode.connectors.AstraOfflineNetwork
 import com.astracode.filesystem.FileManagementSystem
 import com.astracode.ui.theme.AstraCodeTheme
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -54,6 +56,29 @@ class AdvancedNetworkUiTest{
 
 class AdvancedToolchainUiTest{
     @get:Rule val compose=createComposeRule()
+    @Test fun archiveDocumentProvidersRespectManagedOfflineGate()=runBlocking{
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val local=Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2Flocal.zip")
+        val unknown=Uri.parse("content://example.remote.documents/document/remote.zip")
+        var readUnknown=false
+        AstraOfflineNetwork.setOffline(context,true)
+        try{
+            assertEquals("local",guardedDevelopmentArchiveRead(local){"local"})
+            assertTrue(runCatching{guardedDevelopmentArchiveRead(unknown){readUnknown=true}}.exceptionOrNull() is AstraOfflineException)
+            assertFalse(readUnknown)
+            assertEquals(0,AstraOfflineNetwork.activeExternalCount)
+            assertTrue(runCatching{guardedDevelopmentArchiveRead(Uri.parse("file:///etc/hosts")){error("Unexpected read")}}.isFailure)
+        }finally{AstraOfflineNetwork.setOffline(context,false)}
+        val previous=AstraOfflineNetwork.activeExternalCount
+        assertEquals("remote",guardedDevelopmentArchiveRead(unknown){
+            assertEquals(previous+1,AstraOfflineNetwork.activeExternalCount)
+            readUnknown=true;"remote"
+        })
+        assertTrue(readUnknown)
+        assertEquals(previous,AstraOfflineNetwork.activeExternalCount)
+        assertTrue(runCatching{guardedDevelopmentArchiveRead(unknown){error("Fixture stream failure")}}.isFailure)
+        assertEquals(previous,AstraOfflineNetwork.activeExternalCount)
+    }
     @Test fun packageGraphVersionsAndJournalAreFocusedPanels(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val root=Files.createTempDirectory(context.cacheDir.toPath(),"advanced-toolchain").toFile()

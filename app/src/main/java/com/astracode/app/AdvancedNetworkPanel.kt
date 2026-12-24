@@ -91,7 +91,7 @@ internal fun Bench.advancedNetworkPanel(){
             "Local fixture listeners opened."
         }else{
             Text("● Local fixture listeners active",color=MaterialTheme.colorScheme.primary)
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 OutlinedButton({fixture?.endpoints?.get(PocketServiceKind.MOCK)?.let{choose(it+"health")}},enabled=idle){Text("Use HTTP")}
                 OutlinedButton({fixture?.endpoints?.get(PocketServiceKind.WEBSOCKET)?.let(::choose)},enabled=idle){Text("Use socket")}
                 TextButton({fixture?.close();fixture=null;fixtureLive=false},enabled=idle){Text("Stop")}
@@ -162,7 +162,7 @@ internal fun Bench.advancedNetworkPanel(){
                     Text(item.name,style=MaterialTheme.typography.titleMedium)
                     Note(item.request.method+" "+item.request.target.url)
                     Note(if(item.expectedStatus!=null)"Expected "+item.expectedStatus+" · body SHA "+item.expectedDigest?.take(12) else "No verified baseline")
-                    Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                         TextButton({val r=item.request;host=r.target.host;port=r.target.port.toString();routePath=r.target.path;scheme=r.target.scheme
                             verb=r.method;body=r.body;media=r.media;accept=r.accept;baseline=item;tab="HTTP"},enabled=idle){Text("Load")}
                         TextButton({perform("Run saved local request",{item.request});baseline=item;tab="HTTP"},enabled=idle){Text("Run")}

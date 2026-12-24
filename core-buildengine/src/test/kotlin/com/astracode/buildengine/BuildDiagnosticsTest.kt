@@ -141,6 +141,26 @@ class BuildDiagnosticsTest {
             assertFailsWith<InterruptedException>{BuildArtifactScanner(checkCancelled={throw InterruptedException()}).scan(root)}
         }finally{java.nio.file.Files.deleteIfExists(File(root,"link").toPath());root.deleteRecursively();outside.deleteRecursively()}
     }
+    @Test fun sameSizeSameTimeReplacementDuringProofCannotBecomeValidEvidence(){
+        val root=java.nio.file.Files.createTempDirectory("build-stale-proof").toFile()
+        try{
+            val target=File(root,"app.apk")
+            writeZip(target,mapOf("AndroidManifest.xml" to "verified manifest".toByteArray()))
+            val original=target.readBytes()
+            val stamp=target.lastModified()
+            var swapped=false
+            val scan=BuildArtifactScanner(inspectionDirectory=root,checkCancelled={
+                if(!swapped&&root.listFiles().orEmpty().any{it.name.startsWith("astra-artifact-proof-")&&it.length()==original.size.toLong()}){
+                    val invalid=original.copyOf();invalid[0]=(invalid[0].toInt() xor 1).toByte()
+                    target.writeBytes(invalid);check(target.setLastModified(stamp));swapped=true
+                }
+            })
+            assertTrue(scan.scan(root).isEmpty())
+            assertTrue(swapped)
+            assertTrue(root.listFiles()!!.none{it.name.startsWith("astra-artifact-proof-")})
+        }finally{root.deleteRecursively()}
+    }
+
     @Test fun rejectsCorruptCrcAndBoundsCombinedHashing(){
         val root=java.nio.file.Files.createTempDirectory("build-crc").toFile()
         try{
@@ -159,7 +179,8 @@ class BuildDiagnosticsTest {
             val other=File(root,"good.apk")
             writeZip(other,mapOf("AndroidManifest.xml" to data))
             val limit=maxOf(target.length(),other.length())
-            assertEquals(1,BuildArtifactScanner(maximumTotalBytes=limit).scan(root).size)
+            assertEquals(1,BuildArtifactScanner(maximumTotalBytes=limit*2,inspectionDirectory=root).scan(root).size)
+            assertTrue(root.listFiles()!!.none{it.name.startsWith("astra-artifact-proof-")})
         }finally{root.deleteRecursively()}
     }
 

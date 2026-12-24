@@ -14,6 +14,34 @@ import org.junit.Test
 
 class AstraOfflineModeUiTest{
     @get:Rule val compose=createComposeRule()
+    @Test fun offlineBrowserUsesInertLocalViewerAndNeverFollowsRedirect() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        AstraOfflineNetwork.setOffline(context,true)
+        val listener=java.net.ServerSocket(0,1,java.net.InetAddress.getByAddress(byteArrayOf(127,0,0,1)))
+        listener.soTimeout=10_000
+        val received=java.util.concurrent.atomic.AtomicInteger()
+        val worker=Thread{
+            runCatching{listener.accept().use{socket->
+                socket.soTimeout=5000
+                received.incrementAndGet()
+                val reader=socket.getInputStream().bufferedReader()
+                while(true){val line=reader.readLine()?:break;if(line.isEmpty())break}
+                socket.getOutputStream().write("HTTP/1.1 302 Found\r\nLocation: https://example.invalid/blocked\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                socket.getOutputStream().flush()
+            }}
+        }
+        worker.start()
+        try{
+            compose.setContent{AstraCodeTheme{BrowserPane("http://127.0.0.1:"+listener.localPort,{})}}
+            compose.waitUntil(15_000){compose.onAllNodesWithText("Local endpoint HTTP 302").fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithText("Static local text preview: no scripts, subresources or redirects.").assertExists()
+            assertEquals(1,received.get())
+            assertEquals(0,AstraOfflineNetwork.activeExternalCount)
+        }finally{
+            listener.close();worker.join(2000);AstraOfflineNetwork.setOffline(context,false)
+        }
+    }
+
     @Test fun explicitModePersistsAndBlocksManagedHttpBeforeNetwork(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         AstraOfflineNetwork.setOffline(context,false)

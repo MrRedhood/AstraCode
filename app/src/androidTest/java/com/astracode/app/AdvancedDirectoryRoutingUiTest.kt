@@ -13,9 +13,44 @@ import com.astracode.ui.theme.AstraCodeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.coroutines.sync.Mutex
+import java.nio.file.Files
+import java.util.UUID
+import com.astracode.filesystem.FileManagementSystem
 
 class AdvancedDirectoryRoutingUiTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun focusedLateStationResetsScrollAndOpensRealHeader(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"advanced-route").toFile()
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+            val id=UUID.randomUUID().toString()
+            val run=DevelopmentRun(context,id,storage,context.getSharedPreferences("advanced-route",Context.MODE_PRIVATE),ExtensionShelf(context,id),Mutex()).apply{loaded=true}
+            var terminal=false
+            val access=ChatAccess(null,root.path,{error("Unexpected command")},{},shelf=run.shelf)
+            run.latest={access}
+            compose.setContent{AstraCodeTheme{
+                val scroll=rememberScrollState()
+                Column(Modifier.verticalScroll(scroll)){
+                    Workbench(run,rememberCoroutineScope(),access,openTerminal={terminal=true},scrollTop={scroll.scrollTo(0)}){}
+                }
+            }}
+            compose.onNodeWithTag("workbench-category-advanced").performScrollTo().performClick()
+            compose.onNodeWithTag("workbench-open-zero").performScrollTo().performClick()
+            compose.onNodeWithTag("workbench-focused-header").assertIsDisplayed()
+            compose.onNodeWithTag("astra-zero-status").assertExists()
+            compose.onNodeWithTag("workbench-back-directory").performClick()
+            compose.onNodeWithTag("workbench-open-git-pro").performScrollTo().performClick()
+            compose.onNodeWithTag("workbench-focused-header").assertIsDisplayed()
+            compose.onNodeWithText("Stage").assertExists()
+            compose.onNodeWithTag("workbench-back-directory").performClick()
+            compose.onNodeWithTag("workbench-open-terminal-pro").performScrollTo().performClick()
+            compose.runOnIdle{assertEquals(true,terminal)}
+            }
+        }finally{root.deleteRecursively()}
+    }
+
     @Test fun newSystemsCanBeFilteredAndDedicatedTerminalAndGitActionsOpen() {
         var category by mutableStateOf("All")
         var query by mutableStateOf("")

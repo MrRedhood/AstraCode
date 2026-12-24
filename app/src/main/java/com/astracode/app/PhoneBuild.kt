@@ -74,6 +74,8 @@ internal suspend fun assembleOnPhone(
     context: Context, storage: WorkspaceStorage, profile: PhoneBuild,
     onExport: (String) -> Unit = {}, log: (String) -> Unit,
 ): File? = withContext(Dispatchers.IO) {
+    val lease=com.astracode.connectors.AstraOfflineNetwork.beginExternal()
+    try {
     val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
     val active = AtomicReference<Socket?>()
     val task = async(Dispatchers.IO) {
@@ -169,7 +171,9 @@ internal suspend fun assembleOnPhone(
         listener.close()
         active.get()?.close()
         task.cancel()
+        withContext(kotlinx.coroutines.NonCancellable){task.join()}
     }
+    }finally{lease.close()}
 }
 
 // This proves ZIP payload integrity only; the Android installer makes the signer/trust decision.

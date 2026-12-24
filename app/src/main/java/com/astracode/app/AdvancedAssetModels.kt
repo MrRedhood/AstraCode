@@ -248,7 +248,7 @@ internal fun advancedGradientXml(start:String,end:String,angle:Int):String {
 """
 }
 
-internal data class AdvancedAssetReference(val path:String,val line:Int,val evidence:String)
+internal data class AdvancedAssetReference(val path:String,val line:Int,val evidence:String,val column:Int=1)
 internal fun advancedAssetReferences(path:String,sources:Map<String,String>):List<AdvancedAssetReference>{
     advancedAssetPath(path)
     val name=path.substringAfterLast('/')
@@ -258,21 +258,38 @@ internal fun advancedAssetReferences(path:String,sources:Map<String,String>):Lis
         add(name)
         add(path)
         if(type!=null){add("@$type/$stem");add("R.$type.$stem");add("R.$type.${stem.replace('-','_')}")}
-    }
+    }.distinct().sortedByDescending{it.length}
+    fun boundary(c:Char?)=c==null||(!c.isLetterOrDigit()&&c!='_')
     return buildList{
-        sources.forEach{(source,body)->
-            if(source!=path)body.lineSequence().forEachIndexed{i,line->
-                val needle=needles.firstOrNull{needle->
-                    val index=line.indexOf(needle)
-                    index>=0 && (index==0 || !line[index-1].isLetterOrDigit() && line[index-1]!='_') &&
-                        line.getOrNull(index+needle.length)?.let{!it.isLetterOrDigit()&&it!='_'}!=false
+        scan@ for((source,body) in sources){
+            if(source==path)continue
+            for((i,line) in body.lineSequence().withIndex()){
+                if(size>=160)break@scan
+                val matches=mutableListOf<Pair<Int,String>>()
+                val remaining=160-size
+                needlesLoop@ for(needle in needles){
+                    var from=0
+                    // Earlier prefix false positives must not suppress a later exact
+                    // occurrence on the same line. Check every occurrence independently.
+                    while(from<=line.length-needle.length){
+                        val index=line.indexOf(needle,from)
+                        if(index<0)break
+                        from=index+1
+                        val end=index+needle.length
+                        // Full path contains its filename; represent that overlap once,
+                        // while retaining repeated non-overlapping references and columns.
+                        if(boundary(line.getOrNull(index-1))&&boundary(line.getOrNull(end))&&
+                            matches.none{(other,word)->index<other+word.length&&end>other}){
+                            matches+=index to needle
+                            if(matches.size>=remaining)break@needlesLoop
+                        }
+                    }
                 }
-                if(needle!=null&&size<160)add(AdvancedAssetReference(source,i+1,needle))
+                matches.sortedBy{it.first}.forEach{(at,needle)->add(AdvancedAssetReference(source,i+1,needle,at+1))}
             }
         }
     }
 }
-
 
 /** Read a single selected Unicode cmap table. No font code is executed. Formats 4 and 12,
  * mandatory maxp glyph bound, monotone non-overlapping segments/groups, bounded directory. */

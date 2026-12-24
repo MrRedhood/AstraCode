@@ -174,7 +174,7 @@ internal fun advancedWebSocket(target:AdvancedNetTarget,message:String):List<Adv
 
 internal data class AdvancedSavedRequest(val name:String,val request:AdvancedNetRequest,val expectedStatus:Int?=null,val expectedDigest:String?=null){
     init{
-        require(name.matches(Regex("[A-Za-z0-9 _.-]{1,60}")))
+        require(name.matches(Regex("[A-Za-z0-9 _.-]{1,60}"))&&cleaned(name)==name){"Use a non-sensitive template name."}
         require(cleaned(request.target.url)==request.target.url&&'?' !in request.target.path&&
             !request.target.path.contains("/session/")&&!Regex("[a-fA-F0-9]{24,}").containsMatchIn(request.target.path)){
             "Collection templates cannot contain query strings, session paths or probable tokens."

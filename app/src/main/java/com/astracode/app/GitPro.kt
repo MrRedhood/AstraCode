@@ -1,6 +1,8 @@
 package com.astracode.app
 
 import android.content.Context
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.astracode.connectors.AstraOfflineNetwork
 import com.astracode.connectors.GitSummary
 import com.astracode.connectors.WorkspaceGit
 import com.astracode.terminal.TerminalCommandRunner
@@ -242,7 +245,7 @@ private fun GitProRebasePanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTa
         Button({tasks.run({client.history() to client.rebaseInProgress()}){(history,running)->commits=history;paused=running}},enabled=tasks.job==null){Text("Inspect local commits")}
         if(paused){
             Note("A rebase is active. Resolve conflicts or amend the edit using the editor and terminal before continuing.")
-            Row{OutlinedButton({confirmation="continue"},enabled=!dirty&&tasks.job==null){Text("Continue")}
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){OutlinedButton({confirmation="continue"},enabled=!dirty&&tasks.job==null){Text("Continue")}
                 TextButton({confirmation="abort"},enabled=!dirty&&tasks.job==null){Text("Abort rebase")}}
         }
         if(plan==null&&!paused)commits.drop(1).forEach{row->TextButton({
@@ -253,12 +256,12 @@ private fun GitProRebasePanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTa
                 Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceVariant){
                     Column(Modifier.fillMaxWidth().padding(10.dp)){
                         Text(row.id.take(8)+" · "+row.summary,style=MaterialTheme.typography.titleSmall)
-                        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                             listOf("pick","squash","edit").forEach{op->FilterChip(row.operation==op,{
                                 updateRows(review.rows.toMutableList().apply{set(i,row.copy(operation=op))})
                             },{Text(op)},enabled=tasks.job==null&&(i!=0||op!="squash"))}
                         }
-                        Row{
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                             TextButton({updateRows(review.rows.toMutableList().apply{removeAt(i);add(i-1,row)})},enabled=i>0&&tasks.job==null){Text("Move up")}
                             TextButton({updateRows(review.rows.toMutableList().apply{removeAt(i);add(i+1,row)})},enabled=i<review.rows.lastIndex&&tasks.job==null){Text("Move down")}
                         }
@@ -443,6 +446,13 @@ private fun GitProDoctorPanel(client:GitProClient,tasks:GitProUiTasks){
     }
 }
 
+/** Android's document picker can include remote/unknown providers. Hold an app-managed
+ * network lease through stream I/O unless the authority is a recognized local system provider. */
+private fun <T> bundleDocumentAccess(uri:Uri,operation:()->T):T{
+    require(uri.scheme==ContentResolver.SCHEME_CONTENT&&!uri.authority.isNullOrBlank()){"Select a valid Android document"}
+    return if(localDevelopmentDocumentAuthority(uri.authority))operation()
+    else AstraOfflineNetwork.beginExternal().use{operation()}
+}
 private fun boundedBundleCopy(input:java.io.InputStream,output:java.io.OutputStream){
     val buffer=ByteArray(65536);var total=0L
     while(true){
@@ -463,7 +473,7 @@ private fun GitProBundlePanel(native:NativeGitPro,dirty:Boolean,tasks:GitProUiTa
     val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
         val file=exportFile;exportFile=null
         if(uri!=null&&file!=null)tasks.run({
-            try{file.inputStream().use{input->requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use{output->boundedBundleCopy(input,output)}}}
+            try{bundleDocumentAccess(uri){file.inputStream().use{input->requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use{output->boundedBundleCopy(input,output)}}}}
             finally{file.delete()}
         }){tasks.status="Verified Git bundle exported."}else file?.delete()
     }
@@ -472,22 +482,22 @@ private fun GitProBundlePanel(native:NativeGitPro,dirty:Boolean,tasks:GitProUiTa
             imported?.file?.delete();imported=null
             tasks.run({
                 val file=Files.createTempFile(native.scratch.toPath(),"git-import-",".bundle").toFile()
-                try{requireNotNull(context.contentResolver.openInputStream(uri)).use{input->file.outputStream().use{output->boundedBundleCopy(input,output)}}
+                try{bundleDocumentAccess(uri){requireNotNull(context.contentResolver.openInputStream(uri)).use{input->file.outputStream().use{output->boundedBundleCopy(input,output)}}}
                     client.verifyBundle(file)
                 }catch(e:Exception){file.delete();throw e}
             }){imported=it;tasks.status="Bundle verified against this repository."}
         }
     }
-    GitProCard("Offline Git bundles","Export all local Git refs into a standard Git bundle (128 MiB limit). Import verified branch/tag history into new private refs without overwriting current branches or files. Bundles are not encrypted and may contain old secrets from Git history."){
+    GitProCard("Offline Git bundles","Export all local Git refs into a standard Git bundle (128 MiB limit). Import verified branch/tag history into new private refs without overwriting current branches or files. Bundles are not encrypted and may contain old secrets from Git history. Only recognized local Android document providers are allowed in AstraOffline mode."){
         Button({confirmExport=true},enabled=tasks.job==null&&exportFile==null){Text("Prepare full bundle")}
-        OutlinedButton({open.launch(arrayOf("application/octet-stream","*/*"))},enabled=tasks.job==null){Text("Open local bundle")}
+        OutlinedButton({open.launch(arrayOf("application/octet-stream","*/*"))},enabled=tasks.job==null){Text("Choose bundle document")}
         imported?.let{bundle->
             Text("Verified "+bundle.refs.size+" branch/tag refs · SHA-256 "+bundle.digest.take(12),style=MaterialTheme.typography.titleSmall)
             bundle.refs.take(20).forEach{(id,ref)->Text(id.take(8)+" · "+ref,style=MaterialTheme.typography.bodySmall)}
             if(bundle.refs.size>20)Note("Additional verified refs: "+(bundle.refs.size-20))
             Button({confirmImport=true},enabled=!dirty&&tasks.job==null){Text("Import reviewed references")}
         }
-        if(confirmExport)AlertDialog(onDismissRequest={confirmExport=false},title={Text("Export entire local Git history?")},text={Text("A bundle contains historical committed data, possibly deleted credentials. Store it somewhere private. No network connection is opened.")},
+        if(confirmExport)AlertDialog(onDismissRequest={confirmExport=false},title={Text("Export entire local Git history?")},text={Text("A bundle contains historical committed data, possibly deleted credentials. Store it somewhere private. Native Git stays local; a selected remote document provider may use connectivity and is blocked in AstraOffline mode.")},
             confirmButton={TextButton({confirmExport=false;tasks.run(client::createBundle){file->exportFile=file;save.launch("astracode-history.bundle")}}){Text("Create bundle")}},
             dismissButton={TextButton({confirmExport=false}){Text("Cancel")}})
         if(confirmImport)AlertDialog(onDismissRequest={confirmImport=false},title={Text("Import verified bundle refs?")},text={Text("Add bundle branch/tag objects and refs in a fresh AstraCode namespace. Existing branches, tags and working files remain unchanged.")},

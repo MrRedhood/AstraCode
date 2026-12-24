@@ -146,8 +146,8 @@ private fun pocketProxy(port:Int,path:String,r:PocketRequest):PocketReply{
     require(port in 1..65535);pocketPath(path)
     if(r.method !in setOf("GET","HEAD","POST","PUT","DELETE"))return pocketText(405,"Unsupported proxy method.")
     return try{
-        Socket().use{socket->
-            socket.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"),port),2000)
+        Socket(java.net.Proxy.NO_PROXY).use{socket->
+            socket.connect(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127,0,0,1)),port),2000)
             socket.soTimeout=3000
             val output=BufferedOutputStream(socket.getOutputStream())
             val requestType=r.headers["content-type"]?.substringBefore(';')?.lowercase()

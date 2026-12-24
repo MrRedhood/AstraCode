@@ -8,5 +8,6 @@ class AstraApplication:Application(){
     override fun onCreate(){
         super.onCreate()
         AstraOfflineNetwork.initialize(this)
+        ManagedAdbDevelopmentSessions.initialize(this)
     }
 }

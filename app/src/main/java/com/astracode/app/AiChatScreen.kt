@@ -1380,7 +1380,7 @@ internal fun AiChatScreen(
             }
             if (planning) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),verticalAlignment = Alignment.CenterVertically) {
-                    Text("Plan mode · Read only",Modifier.weight(1f),color = Lilac,fontSize = 13.sp)
+                    Text("Plan mode · Read only",Modifier.weight(1f),color = MaterialTheme.colorScheme.onSurfaceVariant,fontSize = 13.sp)
                     if (draft.isBlank() && messages.lastOrNull()?.id == plannedReply && messages.lastOrNull()?.role == AiConversationRole.ASSISTANT)
                         TextButton({
                             updateDraft("Implement the plan from the previous reply. Verify each change and report the results.")
@@ -2026,7 +2026,7 @@ private fun ChatMessageItem(
             val input = message.inputTokens?.toString() ?: message.estimatedInputTokens?.let { "~$it" } ?: "—"
             val output = message.outputTokens?.toString() ?: ("~" + (message.content.toByteArray().size + 3) / 4)
             if (message.inherited || showTokens) Text(if (message.inherited) "From parent conversation" else "Input $input  ·  Output $output tokens",
-                color = Lilac, style = MaterialTheme.typography.labelSmall)
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
         }
     }
 }

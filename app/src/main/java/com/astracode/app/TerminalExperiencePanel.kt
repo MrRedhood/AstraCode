@@ -18,14 +18,14 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,modifier:Modifier=Modifier,
-    options:AstraWorkspaceOptions=AstraWorkspaceOptions(),records:ProjectRecords?=null){
+    options:AstraWorkspaceOptions=AstraWorkspaceOptions(),records:ProjectRecords?=null,initialPro:Boolean=false){
     val workspace=primary.workspaceSessions
     var renaming by remember{mutableStateOf<Int?>(null)}
     var closing by remember{mutableStateOf<Int?>(null)}
     var name by remember{mutableStateOf("")}
     var error by remember{mutableStateOf("")}
     var captureShell by remember{mutableStateOf<NamedTerminalSession?>(null)}
-    var proOpen by remember{mutableStateOf(false)}
+    var proOpen by remember{mutableStateOf(initialPro)}
     val active=workspace.sessions.firstOrNull{it.id==workspace.active}?:workspace.sessions.first()
     val secondary=workspace.sessions.firstOrNull{it.id==workspace.secondary&&it.id!=active.id}
     Column(modifier){

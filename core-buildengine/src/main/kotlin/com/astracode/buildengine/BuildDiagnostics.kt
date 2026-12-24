@@ -7,6 +7,9 @@ import java.util.zip.ZipFile
 import java.util.zip.CRC32
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.OpenOption
+import java.nio.ByteBuffer
 
 enum class BuildDiagnosticSeverity {
     ERROR,
@@ -142,7 +145,8 @@ data class BuildArtifactStamp(val bytes:Long,val modifiedMillis:Long)
 class BuildArtifactScanner(
     private val maximumFiles: Int = 2_000,
     private val maximumArtifactBytes: Long = 1024L * 1024L * 1024L,
-    private val maximumTotalBytes: Long = 1024L * 1024L * 1024L,
+    private val maximumTotalBytes: Long = 2L * 1024L * 1024L * 1024L,
+    private val inspectionDirectory:File?=null,
     private val checkCancelled: () -> Unit = {
         if(Thread.currentThread().isInterrupted)throw InterruptedException("Artifact scan cancelled")
     },
@@ -188,16 +192,20 @@ class BuildArtifactScanner(
     fun snapshot(buildOutputDirectory:File):Map<String,BuildArtifactStamp> =
         candidates(buildOutputDirectory).associate{it.absolutePath to BuildArtifactStamp(it.length(),it.lastModified())}
 
-    fun scan(buildOutputDirectory:File, include:(File)->Boolean={true}):List<BuildArtifact>{
+    fun scan(buildOutputDirectory:File, include:(File)->Boolean={true}):List<BuildArtifact> =
+        scanRoots(listOf(buildOutputDirectory),include)
+
+    fun scanRoots(buildOutputDirectories:List<File>,include:(File)->Boolean={true}):List<BuildArtifact>{
+        require(buildOutputDirectories.size in 1..16)
         var remainingHash=maximumTotalBytes
         var remainingProof=maximumTotalBytes
         val output=mutableListOf<BuildArtifact>()
-        for(file in candidates(buildOutputDirectory)){
+        for(file in buildOutputDirectories.flatMap(::candidates).distinctBy{it.absolutePath}.sortedByDescending{it.lastModified()}.take(maximumFiles)){
             checkCancelled()
             if(!include(file))continue
             val stamp=BuildArtifactStamp(file.length(),file.lastModified())
-            if(stamp.bytes !in 1..remainingHash)continue
-            remainingHash-=stamp.bytes
+            if(stamp.bytes !in 1..(remainingHash/2))continue
+            remainingHash-=stamp.bytes*2
             val artifact=inspect(file,stamp){count->
                 require(count in 0..remainingProof){"Combined archive integrity verification exceeds limit"}
                 remainingProof-=count
@@ -210,18 +218,51 @@ class BuildArtifactScanner(
     private fun inspect(file:File,stamp:BuildArtifactStamp,consume:(Long)->Unit):BuildArtifact?{
         if(exact(file)==null||!file.isFile)return null
         val kind=artifactKind(file)
-        val validation=validateArchive(file,kind,consume)
-        val digest=try{sha256(file,stamp.bytes)}catch(cancel:java.util.concurrent.CancellationException){throw cancel}
-            catch(interrupted:InterruptedException){throw interrupted}catch(_:java.io.IOException){return null}
-        if(exact(file)==null||!file.isFile||BuildArtifactStamp(file.length(),file.lastModified())!=stamp)return null
-        return BuildArtifact(file,kind,stamp.bytes,digest,validation==null,validation)
+        val dir=inspectionDirectory?.let{exact(it)?.takeIf{d->d.isDirectory&&d.usableSpace>stamp.bytes+32L*1024*1024}?:return null}
+        val copy=try{File.createTempFile("astra-artifact-proof-",".tmp",dir)}catch(_:java.io.IOException){return null}
+        return try{
+            val digest=sha256(file,stamp.bytes,copy)
+            // ZIP parsing and CRC verification consume the exact copied bytes whose
+            // digest is recorded, not a path that might change between operations.
+            val validation=validateArchive(copy,kind,consume)
+            if(exact(file)==null||!file.isFile||BuildArtifactStamp(file.length(),file.lastModified())!=stamp||
+                sha256(file,stamp.bytes)!=digest)return null
+            if(exact(file)==null||BuildArtifactStamp(file.length(),file.lastModified())!=stamp)return null
+            BuildArtifact(file,kind,stamp.bytes,digest,validation==null,validation)
+        }catch(cancel:java.util.concurrent.CancellationException){throw cancel}
+        catch(interrupted:InterruptedException){throw interrupted}
+        catch(_:java.io.IOException){null}
+        finally{copy.delete()}
+    }
+
+    /** Strict bounded ZIP32 EOCD preflight BEFORE opening the native ZIP index. */
+    private fun centralEntryCount(file:File):Int{
+        val length=file.length()
+        require(length>=22)
+        val size=minOf(length,65557).toInt()
+        val bytes=ByteArray(size)
+        Files.newByteChannel(file.toPath(),setOf<OpenOption>(StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)).use{channel->
+            require(channel.size()==length)
+            channel.position(length-size)
+            val target=ByteBuffer.wrap(bytes)
+            while(target.hasRemaining()){checkCancelled();require(channel.read(target)>0){"Truncated ZIP footer"}}
+        }
+        fun u16(i:Int)= (bytes[i].toInt() and 255) or ((bytes[i+1].toInt() and 255) shl 8)
+        fun u32(i:Int)=u16(i).toLong() or (u16(i+2).toLong() shl 16)
+        val i=(size-22 downTo 0).firstOrNull{u32(it)==0x06054b50L&&it+22+u16(it+20)==size}
+            ?:error("Missing ZIP32 end-of-central-directory")
+        val count=u16(i+10);val centralBytes=u32(i+12);val centralOffset=u32(i+16)
+        require(u16(i+4)==0&&u16(i+6)==0&&u16(i+8)==count&&count in 1..MAX_ZIP_ENTRIES){"Unsupported split/large ZIP index"}
+        require(centralBytes in 46L*count..16L*1024*1024&&centralOffset+centralBytes==length-size+i){"Archive central directory exceeds bounds"}
+        return count
     }
 
     private fun validateArchive(file:File,kind:BuildArtifactKind,consume:(Long)->Unit):String?{
         if(kind==BuildArtifactKind.UNKNOWN)return "Unsupported artifact type"
         return try{
+            val expected=centralEntryCount(file)
             ZipFile(file).use{zip->
-                require(zip.size() in 1..MAX_ZIP_ENTRIES){"Invalid archive entry count"}
+                require(zip.size()==expected){"Invalid archive entry count"}
                 val names=HashSet<String>()
                 var hasManifest=false;var hasBundleManifest=false;var hasBundleConfig=false;var hasJarContent=false;var hasClassesJar=false
                 var inflated=0L
@@ -268,17 +309,20 @@ class BuildArtifactScanner(
         catch(error:Exception){"Artifact failed bounded ZIP verification: "+(error.message?:"invalid archive").take(300)}
     }
 
-    private fun sha256(file:File,expected:Long):String{
+    private fun sha256(file:File,expected:Long,copy:File?=null):String{
         val digest=MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(file.toPath(),LinkOption.NOFOLLOW_LINKS).buffered().use{input->
-            val buffer=ByteArray(64*1024)
-            var observed=0L
-            while(true){checkCancelled();val count=input.read(buffer);if(count<0)break
-                if(count.toLong()>expected-observed)throw java.io.IOException("Artifact changed during hashing")
-                observed+=count;digest.update(buffer,0,count)
+        val output=copy?.outputStream()
+        try{
+            Files.newInputStream(file.toPath(),LinkOption.NOFOLLOW_LINKS).buffered().use{input->
+                val buffer=ByteArray(64*1024)
+                var observed=0L
+                while(true){checkCancelled();val count=input.read(buffer);if(count<0)break
+                    if(count.toLong()>expected-observed)throw java.io.IOException("Artifact changed during hashing")
+                    observed+=count;digest.update(buffer,0,count);output?.write(buffer,0,count)
+                }
+                if(observed!=expected)throw java.io.IOException("Artifact changed during hashing")
             }
-            if(observed!=expected)throw java.io.IOException("Artifact changed during hashing")
-        }
+        }finally{output?.close()}
         return digest.digest().joinToString(""){"%02x".format(it)}
     }
 

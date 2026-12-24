@@ -9,6 +9,15 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.StatFs
+import com.astracode.connectors.AstraOfflineNetwork
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.Closeable
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.File
@@ -326,4 +335,134 @@ internal class StaticPreviewRendererState<T:Any>{
         failed=false
         return true
     }
+}
+
+/**
+ * ADB is not a harmless localhost request: a client may auto-start a long-lived
+ * server which discovers/reconnects wireless devices. Hold the external-session
+ * gate from any explicitly reviewed managed daemon operation until closure is
+ * confirmed. An endpoint lease can be released after exact disconnect, but the
+ * daemon lease remains while discovery or other unknown sessions may continue.
+ */
+internal data class ManagedAdbSessionSnapshot(val daemonUnconfirmed:Boolean,val endpoints:Set<String>,val activeLease:Boolean)
+internal class ManagedAdbLeaseRegistry(private val acquire:()->Closeable,private val writeDaemonMarker:(Boolean)->Unit){
+    private var daemon:Closeable?=null
+    private val endpointLeases=linkedMapOf<String,Closeable>()
+    @Synchronized fun ensureDaemon(){
+        if(daemon!=null)return
+        val next=acquire()
+        try{
+            // Persist before running ADB. A process death cannot silently erase
+            // the warning that a child daemon might still be active.
+            writeDaemonMarker(true)
+            daemon=next
+        }catch(error:Throwable){next.close();throw error}
+    }
+    @Synchronized fun restoreDaemonMarker(){
+        if(daemon==null)daemon=acquire()
+    }
+    @Synchronized fun addEndpoint(endpoint:String){
+        advancedAdbAddress(endpoint)
+        ensureDaemon()
+        if(endpoint !in endpointLeases){
+            require(endpointLeases.size<12){"Review and disconnect an existing endpoint first."}
+            endpointLeases[endpoint]=acquire()
+        }
+    }
+    @Synchronized fun confirmedEndpointDisconnected(endpoint:String){
+        endpointLeases.remove(endpoint)?.close()
+    }
+    @Synchronized fun confirmedDaemonClosed(){
+        // If persisting the resolution fails, retain the lease and marker.
+        writeDaemonMarker(false)
+        endpointLeases.values.forEach{it.close()}
+        endpointLeases.clear()
+        daemon?.close();daemon=null
+    }
+    @Synchronized fun snapshot(marker:Boolean)=ManagedAdbSessionSnapshot(marker||daemon!=null,endpointLeases.keys.toSet(),daemon!=null)
+}
+internal object ManagedAdbDevelopmentSessions{
+    private const val PREFS="astra-managed-adb-daemon-v1"
+    private const val MARKER="managed-daemon-unconfirmed"
+    private var preferences:android.content.SharedPreferences?=null
+    private var registry:ManagedAdbLeaseRegistry?=null
+
+    /** Invoke after AstraOfflineNetwork.initialize on app startup, and before
+     * every managed ADB operation. Only a nonsensitive daemon-uncertainty bit
+     * is retained; private endpoints and pairing codes are never persisted here. */
+    @Synchronized fun initialize(context:Context){
+        if(registry!=null)return
+        val prefs=context.applicationContext.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
+        val session=ManagedAdbLeaseRegistry(AstraOfflineNetwork::beginExternal){value->
+            check(prefs.edit().putBoolean(MARKER,value).commit()){"Could not persist managed ADB daemon state."}
+        }
+        preferences=prefs
+        registry=session
+        // A server may outlive the app process. Reclaim a watchdog lease before
+        // showing settings when the previous process left an uncertain daemon.
+        // A persisted strict-offline state is not silently changed; Device can
+        // passively verify closure or the user can explicitly leave offline mode.
+        if(prefs.getBoolean(MARKER,false)&&!AstraOfflineNetwork.enabled){
+            try{session.restoreDaemonMarker()}catch(_:com.astracode.connectors.AstraOfflineException){/* strict mode was selected concurrently; retain the marker */}
+        }
+    }
+    @Synchronized private fun checked(context:Context):ManagedAdbLeaseRegistry{
+        initialize(context)
+        return requireNotNull(registry)
+    }
+    @Synchronized fun ensureDaemon(context:Context){
+        AstraOfflineNetwork.requireOnline()
+        checked(context).ensureDaemon()
+    }
+    @Synchronized fun addEndpoint(context:Context,endpoint:String){
+        AstraOfflineNetwork.requireOnline()
+        checked(context).addEndpoint(endpoint)
+    }
+    @Synchronized fun confirmedEndpointDisconnected(context:Context,endpoint:String){
+        checked(context).confirmedEndpointDisconnected(endpoint)
+    }
+    @Synchronized fun confirmedDaemonClosed(context:Context){
+        checked(context).confirmedDaemonClosed()
+    }
+    @Synchronized fun snapshot(context:Context):ManagedAdbSessionSnapshot=
+        checked(context).snapshot(requireNotNull(preferences).getBoolean(MARKER,false))
+}
+
+/** Keep commands on the standard local ADB daemon even if a project or shell
+ * profile has supplied a different adb server environment. No arbitrary
+ * preexisting daemon ownership is inferred; its stop action needs consent. */
+internal fun managedAdbLocalScript(script:String):String =
+    "set -e\nunset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_ADB_SERVER_PORT ADB_SERVER_PORT\n"+
+        "export ADB_SERVER_SOCKET=tcp:127.0.0.1:5037\n"+script
+
+internal fun exactAdbDisconnectReceipt(output:String,endpoint:String):Boolean{
+    advancedAdbAddress(endpoint)
+    return output.lineSequence().any{line->
+        val observed=line.trim()
+        observed.equals("disconnected "+endpoint,true)||observed.equals("disconnected from "+endpoint,true)
+    }
+}
+internal fun exactAdbEndpointListed(output:String,endpoint:String):Boolean{
+    advancedAdbAddress(endpoint)
+    return output.lineSequence().any{line->line.trim().split(Regex("\\s+"),limit=2).firstOrNull()==endpoint}
+}
+
+/** Observe the standard localhost server port without invoking adb or starting
+ * a daemon. Timeout, denied socket or unexpected failure are not proof of closure. */
+internal fun managedAdbPortRefused():Boolean{
+    val address=InetAddress.getByAddress(byteArrayOf(127,0,0,1))
+    return try{
+        Socket(java.net.Proxy.NO_PROXY).use{it.connect(InetSocketAddress(address,5037),180)}
+        false
+    }catch(error:ConnectException){
+        val message=error.message.orEmpty().lowercase()
+        message.contains("refused")||message.contains("econnrefused")
+    }catch(_:Exception){false}
+}
+internal suspend fun confirmManagedAdbPortClosed(probe:()->Boolean=::managedAdbPortRefused):Boolean{
+    repeat(3){index->
+        if(!withContext(Dispatchers.IO){probe()})return false
+        if(index!=2)delay(120)
+    }
+    return true
 }

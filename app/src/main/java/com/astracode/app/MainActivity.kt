@@ -55,6 +55,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Archive
@@ -224,6 +226,7 @@ import com.astracode.ui.theme.glass
 import com.astracode.ui.screens.Destination
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1516,6 +1519,7 @@ private fun FileManagementScreen(
     val embeddedTerminal = remember(terminalWorkspaceRoot) { EmbeddedTerminal(context, terminalWorkspaceRoot) }
     androidx.compose.runtime.DisposableEffect(embeddedTerminal) { onDispose { embeddedTerminal.closeWorkspace() } }
     var interactiveTerminal by remember(storage) { mutableStateOf(true) }
+    var terminalProRequested by remember(storage){mutableStateOf(false)}
     var terminalCommand by remember(storage) { mutableStateOf("pwd") }
     var terminalWorkingDirectory by remember(terminalWorkspaceRoot) {
         mutableStateOf(terminalWorkspaceRoot.absolutePath)
@@ -1523,6 +1527,7 @@ private fun FileManagementScreen(
     var terminalOutput by remember(storage) { mutableStateOf("") }
     val terminalBlocks = remember(storage) { TerminalRecordBook() }
     var terminalBusy by remember(storage) { mutableStateOf(false) }
+    var terminalQuickJob by remember(storage){mutableStateOf<kotlinx.coroutines.Job?>(null)}
     var firstDirtyAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var lastEditedAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
     var autosaveRetryAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
@@ -2375,6 +2380,10 @@ private fun FileManagementScreen(
         if (buildBusy) return
         // Every new request clears prior result evidence, even if local preflight rejects it.
         buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput=""
+        if(development.active||terminalBusy||aiBusy||savingEditorPath!=null||editorTabs.any{!it.isLoading&&it.text!=it.savedText}){
+            buildMessage="Finish running project tasks and save open drafts before building."
+            return
+        }
         if(com.astracode.connectors.AstraOfflineNetwork.enabled){
             buildMessage="AstraOffline: use Workbench → Builds → Pocket offline build engine. It never invokes the downloading Gradle wrapper."
             studioPage=StudioPage.WORKBENCH
@@ -2485,7 +2494,7 @@ private fun FileManagementScreen(
             }
             try {
                 val ctx=currentCoroutineContext()
-                val scanner=BuildArtifactScanner(maximumFiles=64,maximumArtifactBytes=512L*1024*1024,maximumTotalBytes=768L*1024*1024,checkCancelled={ctx.ensureActive()})
+                val scanner=BuildArtifactScanner(maximumFiles=64,maximumArtifactBytes=512L*1024*1024,maximumTotalBytes=1536L*1024*1024,inspectionDirectory=context.cacheDir.canonicalFile,checkCancelled={ctx.ensureActive();if(token.isCancelled)throw CancellationException("Build inspection cancelled")})
                 val dirs=withContext(Dispatchers.IO){val base=workspace.canonicalFile;listOf(File(base,"app/build/outputs"),File(base,"build/outputs"),File(base,"app/build/libs"))}
                 val (prior,scanStart)=withContext(Dispatchers.IO){
                     dirs.flatMap{scanner.snapshot(it).entries}.associate{it.key to it.value} to System.currentTimeMillis()
@@ -2511,11 +2520,11 @@ private fun FileManagementScreen(
                 result.onSuccess{execution->
                     val evidence=withContext(Dispatchers.IO){
                         val diagnostics=BuildDiagnosticParser().parse(execution.output,workspace)
-                        val artifacts=if(execution.succeeded)dirs.flatMap{directory->scanner.scan(directory){file->
+                        val artifacts=if(execution.succeeded)scanner.scanRoots(dirs){file->
                             val before=prior[file.absolutePath]
                             val changed=before==null||before.bytes!=file.length()||before.modifiedMillis!=file.lastModified()
                             changed && (before!=null || file.lastModified()>=scanStart)
-                        }}.distinctBy{it.file.absolutePath} else emptyList()
+                        } else emptyList()
                         diagnostics to artifacts
                     }
                     if(storage===requestedStorage){
@@ -2531,7 +2540,12 @@ private fun FileManagementScreen(
                         }
                     }
                 }.onFailure{error->if(storage===requestedStorage)buildMessage=error.message?:"The build could not be started."}
-            } catch(cancelled:CancellationException){phase=AstraOperationPhase.INTERRUPTED;throw cancelled}
+            } catch(cancelled:CancellationException){
+                phase=AstraOperationPhase.INTERRUPTED
+                if(token.isCancelled&&currentCoroutineContext().isActive){
+                    if(storage===requestedStorage){buildVerifiedAt=null;buildArtifacts=emptyList();buildMessage="Build inspection cancelled."}
+                }else throw cancelled
+            }
             catch(error:Exception){phase=AstraOperationPhase.FAILED;if(storage===requestedStorage)buildMessage=error.message?:"Build evidence could not be inspected."}
             finally{
                 pump.cancel();lease.close()
@@ -2542,6 +2556,7 @@ private fun FileManagementScreen(
     }
 
     fun executeTerminalCommand() {
+        if(terminalBusy)return
         val command = terminalCommand.trim()
         if (command.isBlank()) {
             terminalOutput = (terminalOutput + "\nEnter a command first.\n").takeLast(96 * 1024)
@@ -2590,12 +2605,12 @@ private fun FileManagementScreen(
         val recordThisTerminalBlock=terminalBlocks.recording
         val ledger=development.operationLedger
         terminalBusy = true
-        scope.launch {
+        terminalQuickJob=scope.launch {
             val receipt=ledger.begin(AstraSystem.CORE,"TASK","Manual one-shot shell command")
             var phase=AstraOperationPhase.INTERRUPTED
             try{
             val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) {
+                kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
                     embeddedTerminal.projectCommandRunner().execute(command, workingDirectory, timeoutMillis = 900_000L).also { result ->
                         if (source != null) runCatching {
                             val label = command.takeWhile { !it.isWhitespace() }.takeIf { it in setOf(
@@ -2638,9 +2653,12 @@ private fun FileManagementScreen(
                 )
                 terminalOutput = (terminalOutput + output).takeLast(96 * 1024)
             }
+            } catch(cancelled:CancellationException){
+                if(storage===requestedStorage)terminalOutput=(terminalOutput+"\n[command cancelled]\n").takeLast(96*1024)
+                throw cancelled
             } finally {
                 ledger.finish(receipt,phase)
-                if(storage===requestedStorage)terminalBusy=false
+                if(storage===requestedStorage){terminalBusy=false;terminalQuickJob=null}
             }
         }
     }
@@ -5387,7 +5405,7 @@ private fun FileManagementScreen(
             development.latest = ::currentChatAccess
             development.restoreTimeMachine = onCreateTimeMachineAlternative
             development.protectedLeaseAction = onProtectedLeaseAction
-            development.dirty = { editorTabs.any { !it.isLoading && it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy }
+            development.dirty = { editorTabs.any { !it.isLoading && it.text != it.savedText } || savingEditorPath != null || terminalBusy || aiBusy || buildBusy }
             development.refresh = ::refreshChatFiles
             development.caret = { editorCaretTextIndex }
             development.editorSource = { if (selectedDocument == null) editorTabs.find { it.path == openedFile && !it.isLoading }?.text else null }
@@ -5456,7 +5474,8 @@ private fun FileManagementScreen(
                     studioPage = null
                     showBuildPanel = true
                 },
-                openShell = { studioPage = null; interactiveTerminal = true; showTerminalPanel = true },
+                openShell = { studioPage = null; interactiveTerminal = true; terminalProRequested=false; showTerminalPanel = true },
+                openProShell = { studioPage = null; interactiveTerminal = true; terminalProRequested=true; showTerminalPanel = true },
                 initialGitDiff=astraGitDiff,
                 onDismiss = {
                     studioPage = null
@@ -7244,14 +7263,13 @@ private fun FileManagementScreen(
                         BuiltAppPreview(storage,null)
                         Text("Artifacts", style = MaterialTheme.typography.labelLarge)
                         buildArtifacts.take(12).forEach { artifact ->
-                            Text(
-                                artifact.kind.name + " · " + artifact.file.name +
-                                    " · " + (artifact.sizeBytes / 1024) + " KiB · " +
-                                    if (artifact.valid) "archive valid" else
-                                        (artifact.validationMessage ?: "invalid"),
-                                color = if (artifact.valid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            Row(Modifier.fillMaxWidth().glass(radius=12).padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+                                Icon(if(artifact.valid)Icons.Outlined.CheckCircle else Icons.Outlined.Warning,null,tint=if(artifact.valid)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
+                                Column(Modifier.weight(1f).padding(start=10.dp)){
+                                    Text(artifact.kind.name+" · "+artifact.file.name,style=MaterialTheme.typography.titleSmall)
+                                    Note((artifact.sizeBytes/1024).toString()+" KiB · "+if(artifact.valid)"ZIP integrity verified" else (artifact.validationMessage?:"invalid"))
+                                }
+                            }
                         }
                         Text(
                             "Archive validation does not verify APK signing, device compatibility, or Play Store readiness.",
@@ -7261,13 +7279,7 @@ private fun FileManagementScreen(
                     }
                     if (buildOutput.isNotBlank()) {
                         Text("Build output", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            buildOutput,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.fillMaxWidth().testTag("build-output"),
-                        )
+                        ConsoleText(buildOutput,Modifier.fillMaxWidth().height(260.dp).glass(radius=12).padding(6.dp),textTag="build-output")
                     }
                 }
             },
@@ -7299,6 +7311,7 @@ private fun FileManagementScreen(
                 if (terminalBusy) return
                 terminalSource = null
                 showTerminalPanel = false
+                terminalProRequested=false
                 interactiveTerminal = true
                 if (returnToChat) {
                     showAiChat = true
@@ -7312,7 +7325,7 @@ private fun FileManagementScreen(
                 terminalOutput, { terminalOutput = "";terminalBlocks.clear() }, terminalBusy, terminalSource != null,
                 ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
                 design = designStore[DesignScreen.Terminal], options = uiOptions,
-                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}},ptyRecords=if(storage is FileManagementSystem)development.records else null) }
+                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}},ptyRecords=if(storage is FileManagementSystem)development.records else null,initialPro=terminalProRequested,cancelQuick={terminalQuickJob?.cancel()}) }
         }
 
     }

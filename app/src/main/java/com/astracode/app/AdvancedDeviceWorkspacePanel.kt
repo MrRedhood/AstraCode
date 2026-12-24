@@ -77,12 +77,20 @@ private fun AdvancedPicker(label:String,values:List<String>,selected:String,enab
 
 private fun memoryLabel(bytes:Long):String="${bytes/(1024L*1024)} MiB"
 
-private suspend fun DevelopmentRun.advancedDeviceCommand(target:String,script:String):ToolOutcome{
-    // A serial may denote USB or an mDNS endpoint; only a literal loopback serial qualifies
-    // for this offline exception. Do not infer locality from a name or private LAN range.
-    if(target.substringBefore(':')=="127.0.0.1"&&target.matches(Regex("127\\.0\\.0\\.1:[0-9]{1,5}")))
-        return command(script,privateOutput=true)
-    return AstraOfflineNetwork.beginExternal().use{command(script,privateOutput=true)}
+private suspend fun DevelopmentRun.advancedDeviceCommand(script:String,holdEndpoint:String?=null):ToolOutcome{
+    // Even a literal-loopback ADB client can auto-start the shared daemon and
+    // trigger discovery of wireless targets. No such command runs in AstraOffline.
+    require(ChatTool.TERMINAL in enabled()&&latest?.invoke()?.privateProject==true){"Enable terminal access and open a private project."}
+    check(!dirty()){"Save your drafts before running ADB."}
+    AstraOfflineNetwork.requireOnline()
+    checkResources()
+    withContext(Dispatchers.IO){
+        if(holdEndpoint!=null)ManagedAdbDevelopmentSessions.addEndpoint(app,holdEndpoint)
+        else ManagedAdbDevelopmentSessions.ensureDaemon(app)
+    }
+    // The daemon and any endpoint lease survive this command, including a
+    // failed/interrupted command whose actual daemon state is uncertain.
+    return command(managedAdbLocalScript(script),privateOutput=true)
 }
 
 private suspend fun <T> withAdvancedDocumentRead(uri:Uri,block:suspend ()->T):T{
@@ -117,6 +125,21 @@ internal fun Bench.advancedDevicePage(access:ChatAccess){
     var serial by remember(run.workspace){mutableStateOf("")}
     var devices by remember(run.workspace){mutableStateOf(emptyList<String>())}
     var connectResult by remember(run.workspace){mutableStateOf("")}
+    var managedAdb by remember{mutableStateOf(ManagedAdbSessionSnapshot(false,emptySet(),false))}
+    var adbOffline by remember{mutableStateOf(AstraOfflineNetwork.enabled)}
+    var adbStateError by remember{mutableStateOf("")}
+    var labReady by remember(run.workspace){mutableStateOf(false)}
+    LaunchedEffect(run.workspace){
+        while(isActive){
+            try{
+                managedAdb=withContext(Dispatchers.IO){ManagedAdbDevelopmentSessions.snapshot(context)}
+                adbOffline=AstraOfflineNetwork.enabled
+                if(!managedAdb.activeLease||adbOffline)labReady=false
+                adbStateError=""
+            }catch(cancel:CancellationException){throw cancel}catch(_:Exception){adbStateError="Managed ADB state could not be read; use explicit verification before switching offline."}
+            delay(600)
+        }
+    }
     var profiles by remember(run.workspace){mutableStateOf(emptyList<DeviceDevelopmentProfile>())}
     var profilesLoaded by remember(run.workspace){mutableStateOf(false)}
     var profilesError by remember(run.workspace){mutableStateOf("")}
@@ -140,6 +163,19 @@ internal fun Bench.advancedDevicePage(access:ChatAccess){
         "Connect"->AdvancedStationCard("Wireless debugging","Private, explicitly selected device",Icons.Outlined.PhoneAndroid){
             var pin by remember{mutableStateOf("")}
             Note("Pair on Android’s wireless debugging screen. After pairing, replace the temporary pairing port with the main connection port. Install compatible Android platform-tools first.")
+            if(adbOffline)Note("Strict offline mode blocks ADB commands, even local clients can start a daemon that discovers wireless devices. Localhost HTTP remains independent.")
+            if(adbStateError.isNotBlank())Note(adbStateError)
+            if(managedAdb.daemonUnconfirmed){
+                AdvancedStat("Managed daemon",if(managedAdb.activeLease)"Closure unconfirmed · lease held" else "Previous closure unconfirmed",Modifier.fillMaxWidth())
+                managedAdb.endpoints.forEach{held->
+                    Row(Modifier.fillMaxWidth().glass(radius=5).padding(6.dp),verticalAlignment=Alignment.CenterVertically){
+                        Column(Modifier.weight(1f)){Text(held);Note("Endpoint lease held")}
+                        TextButton({endpoint=held},enabled=idle){Text("Select")}
+                    }
+                }
+                Note("Exact successful disconnect releases its endpoint lease only. The shared daemon lease remains until its standard localhost listener is verified stopped.")
+            }else Note("No managed daemon uncertainty or endpoint leases recorded by this workstation. Preexisting ADB sessions are not inventoried or controlled.")
+
             OutlinedTextField(endpoint,{endpoint=it.trim().take(24);connectResult=""},label={Text("Private IPv4 address:port")},singleLine=true,
                 enabled=idle,modifier=Modifier.fillMaxWidth().testTag("advanced-adb-address"))
             OutlinedTextField(pin,{pin=it.filter(Char::isDigit).take(6)},label={Text("Pairing code")},singleLine=true,
@@ -150,52 +186,75 @@ internal fun Bench.advancedDevicePage(access:ChatAccess){
                     val host=advancedAdbAddress(endpoint)
                     val code=pin;pin=""
                     action("Pair selected ADB device"){
-                        check(gate.review("Pair with this test device?","Only the authorized device at "+host+" will receive the pairing request. The one-time code is not saved.","Pair"))
-                        val result=advancedDeviceCommand(host,adbAction(host,"Pair",code))
+                        check(gate.review("Pair with this test device?","Only the authorized pairing endpoint "+host+" receives the explicit request. The one-time code is not saved. ADB can start a shared daemon and discover devices; its network lease remains until verified daemon stop.","Pair"))
+                        val result=advancedDeviceCommand(adbAction(host,"Pair",code))
                         connectResult=if(result.ok)"ADB pair command completed. Use the main debugging port to connect." else "ADB pairing failed. Check device, port and code."
                         check(result.ok){connectResult}
                         connectResult
                     }
-                },enabled=idle&&access.privateProject&&addressOk&&pin.length==6,modifier=Modifier.weight(1f).testTag("advanced-adb-pair")){Text("Pair")}
+                },enabled=idle&&access.privateProject&&!adbOffline&&addressOk&&pin.length==6,modifier=Modifier.weight(1f).testTag("advanced-adb-pair")){Text("Pair")}
                 OutlinedButton({
                     val host=advancedAdbAddress(endpoint)
                     action("Connect selected ADB device"){
-                        check(gate.review("Connect to this test device?",host+" · authorize this connection on Android.","Connect"))
-                        val result=advancedDeviceCommand(host,adbAction(host,"Connect",""))
+                        check(gate.review("Connect to this test device?",host+" · authorize this connection on Android. A managed endpoint lease remains until reviewed confirmed disconnect; the daemon lease remains until verified stop.","Connect"))
+                        val result=advancedDeviceCommand(adbAction(host,"Connect",""),holdEndpoint=host)
                         connectResult=cleaned(result.text).takeLast(1800)
                         check(result.ok){"ADB connection failed"}
                         "Refresh authorized devices to confirm this connection."
                     }
-                },enabled=idle&&access.privateProject&&addressOk,modifier=Modifier.weight(1f).testTag("advanced-adb-connect")){Text("Connect")}
+                },enabled=idle&&access.privateProject&&!adbOffline&&addressOk,modifier=Modifier.weight(1f).testTag("advanced-adb-connect")){Text("Connect")}
             }
             Button({
                 action("List authorized ADB devices"){
-                    val result=command("adb devices -l",privateOutput=true)
+                    check(gate.review("Discover authorized ADB devices?","This local ADB client may start the standard daemon, including wireless discovery and automatic reconnect. Only use your authorized development environment. The network lease remains until verified daemon stop.","Discover"))
+                    val result=advancedDeviceCommand("adb devices -l")
                     check(result.ok){"Install compatible ADB first."}
-                    // The existing selector accepts the status field; verbose rows can contain more properties.
-                    devices=pairedDevices(result.text).filter{!AstraOfflineNetwork.enabled||it.startsWith("127.0.0.1:")}
+                    devices=pairedDevices(result.text)
                     if(serial !in devices)serial=""
                     "${devices.size} authorized device(s). Select a device explicitly."
                 }
-            },enabled=idle&&access.privateProject,modifier=Modifier.fillMaxWidth().testTag("advanced-adb-refresh")){Text("Refresh authorized devices")}
+            },enabled=idle&&access.privateProject&&!adbOffline,modifier=Modifier.fillMaxWidth().testTag("advanced-adb-refresh")){Text("Refresh authorized devices")}
             AdvancedPicker("authorized-device",devices,serial,idle){serial=it}
             if(serial.isNotBlank())Note("Selected · "+serial)
             else Note("No device selected.")
             OutlinedButton({
                 val host=advancedAdbAddress(endpoint)
                 action("Disconnect selected ADB device"){
-                    check(gate.review("Disconnect this endpoint?",host+" · other device sessions are not targeted.","Disconnect"))
-                    val result=advancedDeviceCommand(host,adbAction(host,"Disconnect",""))
-                    check(result.ok){"ADB disconnect failed"}
-                    devices=devices.filter{it!=host};if(serial==host)serial=""
-                    connectResult="Disconnect command completed. Refresh to confirm."
+                    check(gate.review("Disconnect this exact endpoint?",host+" · only this exact connection is targeted. Other ADB sessions are not targeted. A daemon may retain discovery state; stop it separately before strict offline.","Disconnect"))
+                    val result=advancedDeviceCommand(adbAction(host,"Disconnect",""))
+                    check(result.ok&&exactAdbDisconnectReceipt(result.text,host)){"ADB did not confirm this exact disconnect. Lease retained; review daemon stop."}
+                    val listing=advancedDeviceCommand("adb devices -l")
+                    check(listing.ok&&!exactAdbEndpointListed(listing.text,host)){"Endpoint closure was not confirmed in the refreshed list. Lease retained."}
+                    withContext(Dispatchers.IO){ManagedAdbDevelopmentSessions.confirmedEndpointDisconnected(app,host)}
+                    devices=pairedDevices(listing.text);if(serial !in devices)serial=""
+                    connectResult="Exact endpoint disconnected and absent from refreshed list. Daemon lease remains."
                     connectResult
                 }
-            },enabled=idle&&access.privateProject&&addressOk){Text("Disconnect endpoint")}
+            },enabled=idle&&access.privateProject&&!adbOffline&&addressOk,modifier=Modifier.fillMaxWidth().testTag("advanced-adb-disconnect")){Text("Review exact disconnect")}
+            Button({
+                action("Stop standard local ADB daemon"){
+                    check(gate.review("Stop the standard local ADB server?", "This runs adb kill-server against local port 5037 and can disconnect ALL sessions using that server, including sessions created outside AstraCode and other authorized devices. Save ongoing debugging work before continuing. No device data is deleted.","Stop all sessions on this server"))
+                    val result=advancedDeviceCommand("adb kill-server")
+                    check(result.ok&&confirmManagedAdbPortClosed()){"Could not confirm the standard local ADB server stopped. Managed leases remain held."}
+                    withContext(Dispatchers.IO){ManagedAdbDevelopmentSessions.confirmedDaemonClosed(app)}
+                    devices=emptyList();serial="";labReady=false
+                    connectResult="Standard local ADB listener observed closed. Managed leases released."
+                    connectResult
+                }
+            },enabled=idle&&access.privateProject&&!adbOffline,modifier=Modifier.fillMaxWidth().testTag("advanced-adb-stop-daemon")){Text("Review and stop local ADB server")}
+            OutlinedButton({
+                action("Verify standard local ADB daemon closed"){
+                    check(confirmManagedAdbPortClosed()){"Standard localhost port is listening or closure is uncertain. No lease released."}
+                    withContext(Dispatchers.IO){ManagedAdbDevelopmentSessions.confirmedDaemonClosed(app)}
+                    devices=emptyList();serial="";labReady=false
+                    connectResult="Standard localhost port refused three connection probes. Managed unconfirmed state cleared without invoking ADB."
+                    connectResult
+                }
+            },enabled=idle,modifier=Modifier.fillMaxWidth().testTag("advanced-adb-verify-daemon")){Text("Verify stopped server (no ADB command)")}
             if(connectResult.isNotBlank())Note(connectResult)
-            Note("AstraOffline permits only a literal loopback ADB target in this station. Disconnect active wireless sessions before strict offline use; the ADB daemon and Android networking are not an app-level firewall.")
+            Note("The persistent uncertainty marker survives process death; use Stop or Verify stopped before entering strict offline. This tracks the standard localhost daemon and reviewed advanced station requests only, not arbitrary external ADB servers, user shell processes or Android networking.")
         }
-        "Logs"->advancedLogPanel(access.privateProject,serial,pkg)
+        "Logs"->advancedLogPanel(access.privateProject,serial,pkg,adbOffline)
         "Builds"->advancedVisibleBuildPanel(context,pkg,profiles)
         "APK compare"->advancedApkComparePanel()
         "Permissions"->advancedPermissionPanel(context,pkg)
@@ -233,13 +292,24 @@ internal fun Bench.advancedDevicePage(access:ChatAccess){
         }
         "Testing"->{
             Note("AstraLab’s authorized debugger, app-private run-as file browser, accessibility inspection and real screen/test matrix tools remain available here. A separate tool selection never grants access to another app.")
-            if(AstraOfflineNetwork.enabled)Note("The legacy multi-device lab is unavailable in this strict offline station. Switch online explicitly for authorized ADB testing.") else devicesPage()
+            if(adbOffline)Note("The ADB lab is unavailable in strict offline mode because clients may start a network-discovering daemon.")
+            else if(labReady&&managedAdb.activeLease)devicesPage()
+            else Button({
+                action("Open authorized ADB testing lab"){
+                    authorize(ChatTool.TERMINAL,"Open the reviewed local ADB testing lab.")
+                    check(gate.review("Open the authorized ADB testing lab?","The existing lab can use the standard shared ADB daemon and authorized debugging sessions. A managed external lease is held until its standard local server closure is verified. Other daemon sessions are not claimed.","Open lab"))
+                    withContext(Dispatchers.IO){ManagedAdbDevelopmentSessions.ensureDaemon(app)}
+                    managedAdb=withContext(Dispatchers.IO){ManagedAdbDevelopmentSessions.snapshot(app)}
+                    labReady=true
+                    "ADB lab enabled with managed daemon lease."
+                }
+            },enabled=idle&&access.privateProject,modifier=Modifier.fillMaxWidth().testTag("advanced-adb-open-lab")){Text("Review and open ADB lab")}
         }
     }
 }
 
 @Composable
-private fun Bench.advancedLogPanel(privateProject:Boolean,serial:String,pkg:String){
+private fun Bench.advancedLogPanel(privateProject:Boolean,serial:String,pkg:String,offline:Boolean){
     var log by remember(serial,pkg){mutableStateOf("")}
     var filter by remember{mutableStateOf("")}
     var level by remember{mutableStateOf("All")}
@@ -252,12 +322,12 @@ private fun Bench.advancedLogPanel(privateProject:Boolean,serial:String,pkg:Stri
             action("Read selected application logcat"){
                 check(gate.review("Read application logs?",pkg+" on "+serial+" · up to 200 recent entries from its main running PID. Logs can contain private test data and stay in this local session.","Read logs"))
                 log="";captured=false
-                val result=advancedDeviceCommand(serial,script)
+                val result=advancedDeviceCommand(script)
                 check(result.ok){"Could not read the selected running process. Refresh the device and open the target app."}
                 log=result.text.takeLast(200_000);captured=true
                 "Collected bounded application log excerpt."
             }
-        },enabled=idle&&privateProject&&valid,modifier=Modifier.fillMaxWidth().testTag("advanced-logcat-capture")){Text("Capture recent logs")}
+        },enabled=idle&&privateProject&&!offline&&valid,modifier=Modifier.fillMaxWidth().testTag("advanced-logcat-capture")){Text("Capture recent logs")}
         AdvancedPicker("log-level",listOf("All","V","D","I","W","E","F","A"),level,idle){level=it}
         OutlinedTextField(filter,{filter=it.take(120)},label={Text("Filter message or tag")},singleLine=true,modifier=Modifier.fillMaxWidth())
             var logs by remember(log,level,filter){mutableStateOf(emptyList<AdvancedLogLine>())}

@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,7 +93,7 @@ private fun Foldout(title: String, icon: ImageVector, tag: String, caption: Stri
     body: @Composable () -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(initial) }
     Column(Modifier.fillMaxWidth().chatPane(14)) {
-        Row(Modifier.fillMaxWidth().testTag(tag).clickable { expanded = !expanded }
+        Row(Modifier.fillMaxWidth().testTag(tag).semantics{stateDescription=if(expanded)"Expanded" else "Collapsed"}.clickable { expanded = !expanded }
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).heightIn(min=44.dp)
             .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)

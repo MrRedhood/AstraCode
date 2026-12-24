@@ -659,10 +659,20 @@ internal class DevelopmentRun(
         require(access.privateProject) { "Use a private project for project commands" }
         check(!dirty()) { "Save your drafts before running commands" }
         budget.command(commandLimit)
+        val isManagedAdb=Regex("""(?m)(?:^|[;\n&|]\s*)adb(?:\s|$)""").containsMatchIn(script)
+        val executionScript=if(isManagedAdb&&!script.contains("export ADB_SERVER_SOCKET=tcp:127.0.0.1:5037"))managedAdbLocalScript(script) else script
+        // Acquire only at actual command dispatch, after ToolSession permission/review.
+        suspend fun holdAdb(){withContext(Dispatchers.IO){ManagedAdbDevelopmentSessions.ensureDaemon(app)}}
+        val executionAccess=if(!isManagedAdb)access else access.copy(
+            command=access.command?.let{execute->{value:String,record:(MessageActivity)->Unit->holdAdb();execute(value,record)}},
+            privateCommand=access.privateCommand?.let{execute->{value:String->holdAdb();execute(value)}},
+            execute={value->holdAdb();access.execute(value)},
+            executeTracked=access.executeTracked?.let{execute->{value:ToolCall,preview:(String)->Unit->holdAdb();execute(value,preview)}}
+        )
         event("Command · " + (if ("adb pair" in script) "adb pair" else if (privateOutput) "Private inspection" else script.take(160)))
-        val session = ToolSession(enabled(),"Project task",access,gate::review,{ event(it.detail) },permissions,{ status = it },
+        val session = ToolSession(enabled(),"Project task",executionAccess,gate::review,{ event(it.detail) },permissions,{ status = it },
             recordPolicy = { event("Tool policy · " + it.operationLabel + " · " + it.detail) })
-        val result = session.run(ToolCall(ChatTool.TERMINAL,script),privateOutput = privateOutput) ?: error("Command declined")
+        val result = session.run(ToolCall(ChatTool.TERMINAL,executionScript),privateOutput = privateOutput) ?: error("Command declined")
         check(!result.quarantined) { "Potential external instructions in command output. Automation stopped; review locally." }
         if (script == build || script == tests) replay = (replay + script).takeLast(12)
         if (!privateOutput) event(result.text)

@@ -54,7 +54,7 @@ internal enum class WorkbenchFeature(
     AUTOMATION("automation","AstraAutomation","Local workflow graphs, triggers, tests, repairs and Pocket CI.","Automation",AstraSystem.CORE,Icons.Outlined.AccountTree,"Reviewed local workflows"),
     OPERATING("operating","AstraCore · Activity","Real operation receipts, permission scopes and recovery links.","Operating",AstraSystem.CORE,Icons.Outlined.Dashboard,"Actual audit receipts"),
     TERMINAL_PRO("terminal-pro","AstraTerminal Pro","Named shell sessions, profiles, command tools, debugger and output visuals.","Builds",AstraSystem.RUNTIME,Icons.Outlined.Terminal,"Interactive local terminal"),
-    GIT_PRO("git-pro","AstraGit Pro","Reviewed local history, staging, stashes, worktrees, hooks and bundles.","Project",AstraSystem.CORE,Icons.Outlined.AccountTree,"Offline source control",StudioPage.GIT),
+    GIT_PRO("git-pro","AstraGit Pro","Reviewed local history, staging, stashes, worktrees, hooks and bundles.","Project",AstraSystem.CORE,Icons.Outlined.AccountTree,"Offline source control"),
     NETWORK_PRO("network-pro","AstraNetwork","HTTP, GraphQL, WebSocket, local traffic, TLS and API specification tools.","Services",AstraSystem.DEPLOY,Icons.Outlined.Dns,"Local network laboratory"),
     TOOLCHAIN_PRO("toolchain-pro","AstraToolchain","Manage local packages, dependencies, downloads, verification and compatibility.","Builds",AstraSystem.RUNTIME,Icons.Outlined.Build,"Local package management"),
     DEVICE_PRO("device-pro","AstraDevice","Authorized device connection, logs, APK comparison and actual device insights.","Devices",AstraSystem.LAB,Icons.Outlined.PhoneAndroid,"Android device development"),
@@ -153,7 +153,7 @@ internal fun WorkbenchFocusedHeader(feature:WorkbenchFeature?,category:String,ca
     TextButton(back,enabled=canBack,modifier=Modifier.testTag("workbench-back-directory")){
         Icon(Icons.AutoMirrored.Outlined.ArrowBack,null);Spacer(Modifier.width(6.dp));Text("System directory")
     }
-    Row(Modifier.fillMaxWidth().glass(radius=12).padding(14.dp),verticalAlignment=Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().glass(radius=16).padding(14.dp).testTag("workbench-focused-header"),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp)){
         Box(Modifier.size(50.dp).glass(active=true,radius=9),contentAlignment=Alignment.Center){
             Icon(feature?.icon?:Icons.Outlined.ViewList,null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(28.dp))

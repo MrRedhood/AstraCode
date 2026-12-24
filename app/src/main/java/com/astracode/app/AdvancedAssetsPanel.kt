@@ -579,7 +579,7 @@ private fun Bench.advancedReferencePanel(access:ChatAccess){
         Text("${scan.references.size} observed candidates · ${scan.scanned} source files",style=MaterialTheme.typography.titleMedium)
         scan.references.take(50).forEach{ref->
             Row(verticalAlignment=Alignment.CenterVertically){
-                Text(ref.path+":"+ref.line+"\n"+ref.evidence,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                Text(ref.path+":"+ref.line+":"+ref.column+"\n"+ref.evidence,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                 TextButton({access.jump?.invoke(ref.path,ref.line)},enabled=idle&&access.jump!=null){Text("Open")}
             }
         }

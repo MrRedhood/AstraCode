@@ -89,6 +89,56 @@ Unrelated shell output"""
         }finally{folder.deleteRecursively()}
     }
 
+    @Test fun managedAdbLeasesSurviveCommandCompletionAndExactEndpointDisconnect()=runBlocking{
+        var open=0
+        var marker=false
+        var writes=0
+        val registry=ManagedAdbLeaseRegistry({
+            open++
+            java.io.Closeable{open--}
+        },{value->marker=value;writes++})
+        val first="192.168.0.8:5555";val second="192.168.0.9:5555"
+        registry.ensureDaemon()
+        assertEquals(1,open);assertTrue(marker)
+        registry.addEndpoint(first);registry.addEndpoint(first);registry.addEndpoint(second)
+        assertEquals(3,open)
+        assertEquals(setOf(first,second),registry.snapshot(marker).endpoints)
+        // Command failure/unknown disconnect does not call either confirmed transition.
+        assertFalse(exactAdbDisconnectReceipt("Exit 0\nerror: no such device '$first'",first))
+        assertFalse(exactAdbDisconnectReceipt("Exit 0\ndisconnected $second",first))
+        assertTrue(exactAdbEndpointListed("Exit 0\nList of devices attached\n$first\toffline",first))
+        assertFalse(exactAdbEndpointListed("Exit 0\nList of devices attached\n$second\tdevice",first))
+        assertEquals(3,open)
+        assertTrue(exactAdbDisconnectReceipt("Exit 0\ndisconnected $first",first))
+        assertTrue(exactAdbDisconnectReceipt("Exit 0\ndisconnected from $first",first))
+        registry.confirmedEndpointDisconnected(first)
+        assertEquals(2,open);assertTrue(registry.snapshot(marker).daemonUnconfirmed)
+        registry.confirmedEndpointDisconnected(second)
+        assertEquals(1,open);assertTrue(marker)
+        assertEquals(1,writes)
+        var probes=0
+        assertFalse(confirmManagedAdbPortClosed{++probes<2})
+        assertEquals(2,probes);assertEquals(1,open)
+        probes=0
+        assertTrue(confirmManagedAdbPortClosed{probes++;true})
+        assertEquals(3,probes)
+        registry.confirmedDaemonClosed()
+        assertEquals(0,open);assertFalse(marker);assertFalse(registry.snapshot(marker).daemonUnconfirmed)
+        val restored=ManagedAdbLeaseRegistry({open++;java.io.Closeable{open--}},{marker=it;writes++})
+        marker=true;val previousWrites=writes
+        restored.restoreDaemonMarker()
+        assertEquals(1,open);assertEquals(previousWrites,writes)
+        assertTrue(restored.snapshot(marker).daemonUnconfirmed)
+        restored.confirmedDaemonClosed()
+        assertEquals(0,open);assertFalse(marker)
+        val refused=ManagedAdbLeaseRegistry({error("Offline gate closed")},{error("Marker must not be written")})
+        assertTrue(runCatching{refused.ensureDaemon()}.isFailure)
+        assertFalse(refused.snapshot(false).activeLease)
+        val shell=managedAdbLocalScript("adb devices -l")
+        assertTrue(shell.contains("unset ADB_SERVER_SOCKET"))
+        assertTrue(shell.contains("export ADB_SERVER_SOCKET=tcp:127.0.0.1:5037"))
+    }
+
     @Test fun staticPreviewRendererRequiresExplicitRestartAndRejectsStaleCallbacks(){
         val preview=StaticPreviewRendererState<Any>()
         val first=Any();val replacement=Any()

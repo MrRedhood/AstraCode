@@ -1,5 +1,7 @@
 package com.astracode.app
 
+import android.net.Uri
+import com.astracode.connectors.AstraOfflineNetwork
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.File
@@ -125,3 +127,13 @@ internal fun advancedObservedGradle(raw:String,version:String):Boolean=
     raw.lineSequence().filter{it.trim().startsWith("Gradle ")}.map{it.trim().removePrefix("Gradle ")}.toList().singleOrNull()==version
 internal fun advancedCompatibilityProbe(requirements:RuntimeRequirements)=
     runtimeVersionProbe(requirements).replace("java javac node npm python flutter dart","java javac node npm python dart")
+
+/** Android's picker can present cloud and third-party documents as content URIs. Only
+ * known built-in local authorities are allowed through strict offline mode; the lease
+ * for all other providers spans the actual stream read and closes on error/cancel.
+ */
+internal suspend fun <T> guardedDevelopmentArchiveRead(uri:Uri,read:suspend ()->T):T{
+    require(uri.scheme=="content"){"Use an Android document selected through the system picker."}
+    return if(localDevelopmentDocumentAuthority(uri.authority))read()
+    else AstraOfflineNetwork.beginExternal().use{read()}
+}

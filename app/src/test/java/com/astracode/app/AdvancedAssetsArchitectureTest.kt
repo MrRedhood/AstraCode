@@ -248,4 +248,20 @@ fun compound(input: String) {
         }finally{root.toFile().deleteRecursively()}
     }
 
+    @Test fun laterBoundaryMatchAndRepeatedReferencesOnOneLineAreNotLost(){
+        val logo="app/src/main/res/drawable/logo.png"
+        val prefix="val falsePositive=R.drawable.logo2;"
+        val actual=" val first=R.drawable.logo; val second=R.drawable.logo"
+        val full="file: $logo; file: logo.png"
+        val hits=advancedAssetReferences(logo,mapOf("Main.kt" to (prefix+actual+"\nval other=R.drawable.logo2"),
+            "README.md" to full))
+        val source=hits.filter{it.path=="Main.kt"}
+        assertEquals(2,source.size)
+        assertTrue(source.all{it.line==1&&it.evidence=="R.drawable.logo"})
+        assertEquals(listOf((prefix+actual).indexOf("R.drawable.logo",prefix.length)+1,(prefix+actual).lastIndexOf("R.drawable.logo")+1),source.map{it.column})
+        val paths=hits.filter{it.path=="README.md"}
+        assertEquals(listOf(logo,"logo.png"),paths.map{it.evidence})
+        assertEquals(listOf(full.indexOf(logo)+1,full.lastIndexOf("logo.png")+1),paths.map{it.column})
+    }
+
 }

@@ -302,12 +302,12 @@ private fun Bench.advancedArchiveVerifyPanel(){
     var observed by remember{mutableStateOf<Pair<Long,String>?>(null)}
     val choose=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){picked=it;observed=null}
     SectionHeading("Archive integrity verifier")
-    Note("Compare a chosen local archive against an independently trusted SHA-256 (up to 384 MiB). The checksum verifies exact bytes, not publisher identity. Signed APT verification and pinned Google SDK checks remain in their supported managers.")
+    Note("Compare a chosen local archive against an independently trusted SHA-256 (up to 384 MiB). The checksum verifies exact bytes, not publisher identity. Signed APT verification and pinned Google SDK checks remain in their supported managers. In AstraOffline choose a known local Android document provider; other document providers may need internet and are blocked.")
     OutlinedButton({choose.launch(arrayOf("*/*"))},enabled=idle){Text(if(picked==null)"Choose local archive"else"Change selected archive")}
     OutlinedTextField(sha,{sha=it.lowercase().trim().take(64);observed=null},Modifier.fillMaxWidth(),label={Text("Expected independent SHA-256")},enabled=idle)
     task("Verify selected archive",picked!=null&&sha.matches(Regex("[a-f0-9]{64}"))){
         val uri=requireNotNull(picked);val expected=sha
-        observed=runInterruptible(Dispatchers.IO){requireNotNull(app.contentResolver.openInputStream(uri)).use{advancedArchiveDigest(it)}}
+        observed=guardedDevelopmentArchiveRead(uri){runInterruptible(Dispatchers.IO){requireNotNull(app.contentResolver.openInputStream(uri)).use{advancedArchiveDigest(it)}}}
         val result=requireNotNull(observed)
         if(result.second==expected)"MATCH · exact selected archive bytes verified." else "MISMATCH · do not install this archive."
     }
@@ -324,14 +324,14 @@ private fun Bench.advancedSdkImportPanel(){
     var component by remember{mutableStateOf(pocketSdkComponents.first())}
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri=it}
     SectionHeading("Import pinned SDK archive offline")
-    Note("Choose an archive for one of the known Google SDK components. The exact pinned SHA-256 must match; imported archive is staged and never replaces a differing cached file. Restore to SDK home afterward via the existing reviewed manager.")
+    Note("Choose an archive for one of the known Google SDK components. The exact pinned SHA-256 must match; imported archive is staged and never replaces a differing cached file. Restore to SDK home afterward via the existing reviewed manager. With AstraOffline, only known built-in local document providers are readable.")
     choices(pocketSdkComponents.map{it.destination},component.destination){destination->component=pocketSdkComponents.single{it.destination==destination};uri=null}
     OutlinedButton({pick.launch(arrayOf("application/zip","application/octet-stream","*/*"))},enabled=idle){Text(if(uri==null)"Choose local SDK ZIP"else"Change SDK ZIP")}
     task("Review and import exact pinned SDK ZIP",uri!=null&&ToolTransfers.canStart()){
         val exact=component;val source=requireNotNull(uri)
         val temp=withContext(Dispatchers.IO){Files.createTempFile(app.cacheDir.canonicalFile.toPath(),"astra-sdk-import-",".zip").toFile()}
         try{
-            val count=runInterruptible(Dispatchers.IO){requireNotNull(app.contentResolver.openInputStream(source)).use{copyPocketToolArchive(it,temp)}}
+            val count=guardedDevelopmentArchiveRead(source){runInterruptible(Dispatchers.IO){requireNotNull(app.contentResolver.openInputStream(source)).use{copyPocketToolArchive(it,temp)}}}
             require(runInterruptible(Dispatchers.IO){temp.inputStream().use{advancedArchiveDigest(it).second}}==exact.sha){"Selected SDK archive fails exact pinned checksum."}
             check(gate.review("Import verified SDK ZIP to local cache?",exact.archiveName+"\n"+count+" bytes · "+exact.sha+
                 "\nThis Google SDK archive requires acceptance of applicable SDK license. No network or existing different archive overwritten.","Accept license and cache"))

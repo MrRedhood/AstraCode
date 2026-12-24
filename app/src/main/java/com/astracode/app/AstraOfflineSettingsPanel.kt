@@ -29,6 +29,7 @@ internal fun AstraOfflineSettingsPanel(){
         Note("Offline mode is a local policy, not an Android firewall or VPN. Stop already launched external tools and use airplane mode for strict network isolation from arbitrary trusted terminal commands, local servers, user-hosted web code and other apps. Existing external operations are not rolled back.")
         OutlinedButton({dialog=!enabled}){Text(if(enabled)"Disable AstraOffline" else "Enable AstraOffline")}
         if(notice.isNotBlank())Note(notice)
+        if(ManagedAdbDevelopmentSessions.snapshot(context).daemonUnconfirmed)Note("ADB closure is not verified. Workstations → AstraDevice → Connect: review stopping the local ADB server or verify it stopped before enabling offline mode.")
     }
     dialog?.let{next->
         AlertDialog(onDismissRequest={dialog=null},title={Text(if(next)"Enable AstraOffline?" else "Enable online services again?")},

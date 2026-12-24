@@ -44,22 +44,33 @@ internal fun WirelessAdb(run: DevelopmentRun, owner: CoroutineScope) {
     var pin by remember { mutableStateOf("") }
     var result by remember { mutableStateOf("") }
     SectionHeading("Wireless ADB")
-    Note("Use Pair device with pairing code in Android wireless debugging. Switch to the main debugging port for Connect. Only use a device you control.")
+    Note("Use Pair device with pairing code in Android wireless debugging. Switch to the main debugging port for Connect. Only use a device you control. Manage persistent local ADB server and offline readiness in Workstations → AstraDevice.")
     OutlinedTextField(endpoint,{ endpoint = it.trim().take(24) },singleLine = true,label = { Text("IP address and port") })
     OutlinedTextField(pin,{ pin = it.filter(Char::isDigit).take(6) },singleLine = true,
         visualTransformation = PasswordVisualTransformation(),label = { Text("Pairing code") })
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         for (action in listOf("Pair","Connect","Devices","Disconnect")) TextButton({
-            val script = runCatching { adbAction(endpoint,action,pin) }.getOrElse {
+            val target=endpoint
+            val script = runCatching {
+                if(action!="Devices")advancedAdbAddress(target)
+                adbAction(target,action,pin)
+            }.getOrElse {
                 result = it.message.orEmpty()
                 return@TextButton
             }
             pin = ""
             run.launch(owner,"ADB · $action") {
-                authorize(ChatTool.TERMINAL,"ADB · $action $endpoint")
-                val host = requireNotNull(latest?.invoke())
-                val response = requireNotNull(host.command).invoke(script,{})
-                result = cleaned(response).takeLast(2000)
+                authorize(ChatTool.TERMINAL,"ADB · $action $target")
+                withContext(Dispatchers.IO){
+                    ManagedAdbDevelopmentSessions.ensureDaemon(app)
+                    if(action=="Pair"||action=="Connect")ManagedAdbDevelopmentSessions.addEndpoint(app,target)
+                }
+                val response=command(managedAdbLocalScript(script),privateOutput=true)
+                if(action=="Disconnect"&&response.ok&&exactAdbDisconnectReceipt(response.text,target)){
+                    val list=command(managedAdbLocalScript("adb devices -l"),privateOutput=true)
+                    if(list.ok&&!exactAdbEndpointListed(list.text,target))ManagedAdbDevelopmentSessions.confirmedEndpointDisconnected(app,target)
+                }
+                result=cleaned(response.text).takeLast(2000)
             }
         },enabled = run.loaded && !run.active) { Text(action) }
     }

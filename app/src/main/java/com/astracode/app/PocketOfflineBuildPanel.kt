@@ -2,6 +2,11 @@ package com.astracode.app
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import com.astracode.ui.theme.glass
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -64,7 +69,12 @@ internal fun Bench.pocketOfflineBuildPanel(settings:Map<String,String>){
         finished.phase.name+" · "+finished.receipt
     }
     items.forEach{job->key(job.id){
-        Text(job.target.label+" · "+job.id+" · "+job.phase.name,style=MaterialTheme.typography.titleSmall)
+        Column(Modifier.fillMaxWidth().glass(radius=16).padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Icon(when(job.phase){PocketBuildPhase.COMPLETE->Icons.Outlined.CheckCircle;PocketBuildPhase.RUNNING->Icons.Outlined.Build;PocketBuildPhase.QUEUED->Icons.Outlined.Schedule;else->Icons.Outlined.WarningAmber},null,tint=MaterialTheme.colorScheme.secondary)
+            Column(Modifier.weight(1f)){Text(job.target.label,style=MaterialTheme.typography.titleMedium);Note(job.phase.name+" · "+job.id)}
+        }
+        BlueprintActivityStrip(job.phase==PocketBuildPhase.RUNNING,"Running reviewed local build…")
         Note("Input SHA "+job.source.take(16)+" · "+job.output)
         if(job.receipt.isNotBlank())Note(job.receipt)
         if(job.phase in setOf(PocketBuildPhase.BLOCKED,PocketBuildPhase.INTERRUPTED))task("Review requeue "+job.id){
@@ -79,6 +89,7 @@ internal fun Bench.pocketOfflineBuildPanel(settings:Map<String,String>){
         if(job.phase!=PocketBuildPhase.RUNNING)task("Remove local build record "+job.id,loaded){
             check(gate.review("Remove queue record?",job.id+" · "+job.phase.name+"\nOnly this local queue receipt is removed; no source/output deleted.","Remove record"))
             items=pocketQueue().filterNot{it.id==job.id};savePocketQueue(items);"Removed record."
+        }
         }
     }}
 }

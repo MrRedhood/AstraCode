@@ -24,7 +24,7 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){archive=it}
     OutlinedButton({opened=!opened},enabled=idle){Text(if(opened)"Hide local compiler & SDK manager" else "Local compiler & SDK manager")}
     if(!opened)return
-    Note("Inspect supported installed compilers and cached tools locally. The existing Offline development packs and Shared verified dependency pool manage APT and Python package closure. This manager adds verified local Gradle distribution ZIP import, wrapper-cache reuse and reviewed pinned Android SDK downloads/cache restore.")
+    Note("Inspect supported installed compilers and cached tools locally. The existing Offline development packs and Shared verified dependency pool manage APT and Python package closure. In AstraOffline, choose an archive from a known built-in local document provider; other providers may need internet. This manager adds verified local Gradle distribution ZIP import, wrapper-cache reuse and reviewed pinned Android SDK downloads/cache restore.")
     task("Probe installed compiler versions"){
         val script=envScript(settings.filterKeys{it in pocketToolKeys})+pocketToolchainProbe()
         check(gate.review("Review local compiler probes",script+"\nInstalled executables only, no package installation or update. Output is evidence of the probe, not project compatibility.","Probe"))
@@ -58,10 +58,10 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
         val uri=requireNotNull(archive);val requestedVersion=version;val digest=sha
         val staged=withContext(Dispatchers.IO){Files.createTempFile(app.cacheDir.canonicalFile.toPath(),"astra-gradle-import-",".zip").toFile()}
         try{
-            val bytes=withContext(Dispatchers.IO){
+            val bytes=guardedDevelopmentArchiveRead(uri){withContext(Dispatchers.IO){
                 val count=requireNotNull(app.contentResolver.openInputStream(uri)).use{copyPocketToolArchive(it,staged)}
                 require(staged.inputStream().use{cacheDigest(it)}==digest){"Selected archive differs from expected checksum."};count
-            }
+            }}
             check(gate.review("Install verified local Gradle distribution?","Gradle "+requestedVersion+"\n"+bytes+" bytes · SHA-256 "+digest+
                 "\nExtract bounded archive into a new private tool home only. Existing version never overwritten; no compiler or network run.","Install locally"))
             val home=withContext(Dispatchers.IO){pocketPrivateDirectory(app.filesDir.canonicalFile,"terminal/home",true)}
