@@ -137,6 +137,32 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
     }
     if(message.isNotBlank())Note(message)
     if(loading||loadError)return
+    // Keep confirmation in the same scrolling window. Stacking an AlertDialog inside
+    // Terminal Pro's dialog races Android 8 window focus/touch dispatch on some phones.
+    confirm?.let{config->
+        RunConfigCard("Execute reviewed sequence?","Review every exact invocation before running."){
+            Text(config.name,style=MaterialTheme.typography.titleMedium)
+            Note(if(config.connected)"This connected profile holds a managed network lease and is blocked in AstraOffline mode."
+                else "Local profile blocks recognized direct network commands. Trusted project programs or scripts can still request network access; use airplane mode for strict disconnection.")
+            Note("Programs run with AstraCode's Android permissions. They may modify project files, run script code or affect other authorized local resources. Each one-shot Bash launch applies the current non-secret project terminal environment; steps have independent shell state.")
+            config.steps.forEachIndexed{i,step->
+                Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    Text((i+1).toString()+". "+step.label,style=MaterialTheme.typography.titleSmall)
+                    SelectionContainer{Text(terminalRunCommand(step),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)}
+                    Text("Folder: "+step.directory.ifBlank{"workspace root"}+" · Timeout "+step.timeoutSeconds+" s",style=MaterialTheme.typography.labelSmall)
+                }
+            }
+            if(config.connected&&AstraOfflineNetwork.enabled)Note("AstraOffline is currently enabled. This connected configuration cannot start.")
+            Note("Execution uses the exact saved argv after a new readiness check and stops on failure, cancellation or timeout.")
+
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Button({confirm=null;run(config)},enabled=job==null&&work==null&&runtime!=null&&taskGate!=null&&(!config.connected||!AstraOfflineNetwork.enabled),
+                    modifier=Modifier.testTag("terminal-run-confirm")){Text("Run locally")}
+                TextButton({confirm=null}){Text("Cancel")}
+            }
+        }
+        return
+    }
     if(page=="Library"){
         if(editing==null){
             Button({
@@ -209,27 +235,6 @@ internal fun TerminalRunConfigsPanel(primary:EmbeddedTerminal,runtime:TermuxShel
             }
         },clear={clear=true})
 
-    confirm?.let{config->
-        AlertDialog(onDismissRequest={confirm=null},title={Text("Execute reviewed sequence?")},text={
-            Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Text(config.name,style=MaterialTheme.typography.titleMedium)
-                Note(if(config.connected)"This connected profile holds a managed network lease and is blocked in AstraOffline mode."
-                    else "Local profile blocks recognized direct network commands. Trusted project programs or scripts can still request network access; use airplane mode for strict disconnection.")
-                Note("Programs run with AstraCode's Android permissions. They may modify project files, run script code or affect other authorized local resources. Each one-shot Bash launch applies the current non-secret project terminal environment; steps have independent shell state.")
-                config.steps.forEachIndexed{i,step->
-                    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                        Text((i+1).toString()+". "+step.label,style=MaterialTheme.typography.titleSmall)
-                        SelectionContainer{Text(terminalRunCommand(step),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)}
-                        Text("Folder: "+step.directory.ifBlank{"workspace root"}+" · Timeout "+step.timeoutSeconds+" s",style=MaterialTheme.typography.labelSmall)
-                    }
-                }
-                if(config.connected&&AstraOfflineNetwork.enabled)Note("AstraOffline is currently enabled. This connected configuration cannot start.")
-                Note("Execution uses the exact saved argv after a new readiness check and stops on failure, cancellation or timeout.")
-            }
-        },confirmButton={TextButton({confirm=null;run(config)},enabled=job==null&&work==null&&runtime!=null&&taskGate!=null&&(!config.connected||!AstraOfflineNetwork.enabled),
-            modifier=Modifier.testTag("terminal-run-confirm")){Text("Run locally")}},
-            dismissButton={TextButton({confirm=null}){Text("Cancel")}})
-    }
     delete?.let{config->
         AlertDialog(onDismissRequest={delete=null},title={Text("Remove configuration?")},
             text={Text("Remove "+config.name+" from the local library. No project file or metadata receipt is deleted.")},

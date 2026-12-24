@@ -44,8 +44,9 @@ class TerminalRunConfigUiTest {
                 compose.waitUntil(25_000){runCatching{compose.onNodeWithTag(review).assertIsEnabled()}.isSuccess}
                 compose.onNodeWithTag(review).performScrollTo().performClick()
                 // Reviewing or merely opening the workstation must not execute anything.
+                compose.waitUntil(15_000){runCatching{compose.onNodeWithTag("terminal-run-confirm").assertIsEnabled()}.isSuccess}
                 assertEquals(0,begins.get())
-                compose.onNodeWithTag("terminal-run-confirm").performClick()
+                compose.onNodeWithTag("terminal-run-confirm").performScrollTo().performClick()
                 compose.waitUntil(25_000){finishes.get()==1}
                 val receipt=TerminalRunStore(context,root).receipts().single()
                 assertEquals(TerminalRunPhase.SUCCEEDED,receipt.phase)
