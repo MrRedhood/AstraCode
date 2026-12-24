@@ -1516,6 +1516,8 @@ private fun FileManagementScreen(
     var buildCancellation by remember(storage) { mutableStateOf<BuildCancellationToken?>(null) }
     var buildDiagnostics by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildDiagnostic>()) }
     var buildArtifacts by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildArtifact>()) }
+    val manualBuildJournal=remember(storage){ManualBuildJournal(development.records)}
+    var manualBuildHistoryRevision by remember(storage){mutableIntStateOf(0)}
     val embeddedTerminal = remember(terminalWorkspaceRoot) { EmbeddedTerminal(context, terminalWorkspaceRoot) }
     androidx.compose.runtime.DisposableEffect(embeddedTerminal) { onDispose { embeddedTerminal.closeWorkspace() } }
     var interactiveTerminal by remember(storage) { mutableStateOf(true) }
@@ -2468,8 +2470,16 @@ private fun FileManagementScreen(
         buildCancellation = token
 
         val ledger=development.operationLedger
+        val journal=manualBuildJournal
         scope.launch {
             val receipt=ledger.begin(AstraSystem.LAB,"TASK","Manual Gradle build")
+            val journalStartedAt=android.os.SystemClock.elapsedRealtime()
+            var manualReceipt:ManualBuildReceipt?=null
+            var journalUnavailable=false
+            var observedExit:Int?=null
+            var observedDiagnostics=0
+            var observedAfter:String?=null
+            var observedArtifacts:List<ManualArtifactEvidence> = emptyList()
             var phase=AstraOperationPhase.INTERRUPTED
             val lease=runCatching{com.astracode.connectors.AstraOfflineNetwork.beginExternal()}.getOrNull()
             if(lease==null){
@@ -2493,6 +2503,13 @@ private fun FileManagementScreen(
                 while(true){delay(80);flush()}
             }
             try {
+                val beforeSource=eligibleManualBuildSource(requestedStorage)
+                if(token.isCancelled)throw CancellationException("Build cancelled")
+                try{
+                    manualReceipt=withContext(Dispatchers.IO){journal.begin(tasks,beforeSource)}
+                    if(storage===requestedStorage)manualBuildHistoryRevision++
+                }catch(cancelled:CancellationException){throw cancelled}
+                catch(_:Exception){journalUnavailable=true}
                 val ctx=currentCoroutineContext()
                 val scanner=BuildArtifactScanner(maximumFiles=64,maximumArtifactBytes=512L*1024*1024,maximumTotalBytes=1536L*1024*1024,inspectionDirectory=context.cacheDir.canonicalFile,checkCancelled={ctx.ensureActive();if(token.isCancelled)throw CancellationException("Build inspection cancelled")})
                 val dirs=withContext(Dispatchers.IO){val base=workspace.canonicalFile;listOf(File(base,"app/build/outputs"),File(base,"build/outputs"),File(base,"app/build/libs"))}
@@ -2518,6 +2535,7 @@ private fun FileManagementScreen(
                     onSuccess={execution->when{execution.cancelled->AstraOperationPhase.INTERRUPTED;execution.succeeded->AstraOperationPhase.COMPLETED;else->AstraOperationPhase.FAILED}},
                     onFailure={AstraOperationPhase.FAILED})
                 result.onSuccess{execution->
+                    observedExit=execution.exitCode
                     val evidence=withContext(Dispatchers.IO){
                         val diagnostics=BuildDiagnosticParser().parse(execution.output,workspace)
                         val artifacts=if(execution.succeeded)scanner.scanRoots(dirs){file->
@@ -2527,6 +2545,11 @@ private fun FileManagementScreen(
                         } else emptyList()
                         diagnostics to artifacts
                     }
+                    observedDiagnostics=evidence.first.size.coerceAtMost(10000)
+                    observedArtifacts=evidence.second.filter{it.valid}.take(24).mapNotNull{artifact->
+                        runCatching{ManualArtifactEvidence(artifact.file.name,artifact.sha256,artifact.sizeBytes)}.getOrNull()
+                    }
+                    if(!token.isCancelled&&!execution.cancelled)observedAfter=eligibleManualBuildSource(requestedStorage)
                     if(storage===requestedStorage){
                         buildOutput=execution.output.takeLast(96*1024)
                         buildVerifiedAt=buildAchievementTimestamp(execution,android.os.SystemClock.elapsedRealtime())
@@ -2535,7 +2558,8 @@ private fun FileManagementScreen(
                             execution.cancelled->"Build cancelled."
                             execution.timedOut->"Build timed out."
                             execution.failureMessage!=null->execution.failureMessage
-                            execution.succeeded->"Build succeeded · "+execution.durationMillis+" ms · "+buildArtifacts.size+" new/changed artifact(s) inspected."
+                            execution.succeeded->"Build succeeded · "+execution.durationMillis+" ms · "+buildArtifacts.size+" new/changed artifact(s) inspected."+
+                                if(beforeSource!=null&&observedAfter!=null&&beforeSource!=observedAfter)" Eligible saved sources changed during the run; archives do not verify the current source." else ""
                             else->"Build failed with exit code "+execution.exitCode+" · "+buildDiagnostics.size+" compiler diagnostic(s)."
                         }
                     }
@@ -2549,8 +2573,24 @@ private fun FileManagementScreen(
             catch(error:Exception){phase=AstraOperationPhase.FAILED;if(storage===requestedStorage)buildMessage=error.message?:"Build evidence could not be inspected."}
             finally{
                 pump.cancel();lease.close()
+                val finishedPhase=when(phase){
+                    AstraOperationPhase.COMPLETED->ManualBuildPhase.SUCCEEDED
+                    AstraOperationPhase.INTERRUPTED->if(token.isCancelled)ManualBuildPhase.CANCELLED else ManualBuildPhase.INTERRUPTED
+                    else->ManualBuildPhase.FAILED
+                }
+                manualReceipt?.let{saved->
+                    withContext(kotlinx.coroutines.NonCancellable+Dispatchers.IO){
+                        runCatching{journal.finish(saved,finishedPhase,
+                            (android.os.SystemClock.elapsedRealtime()-journalStartedAt).coerceAtLeast(0),observedExit,
+                            observedDiagnostics,observedAfter,observedArtifacts)}.onFailure{journalUnavailable=true}
+                    }
+                }
                 ledger.finish(receipt,phase)
-                if(storage===requestedStorage){buildCancellation=null;buildBusy=false}
+                if(storage===requestedStorage){
+                    manualBuildHistoryRevision++
+                    if(journalUnavailable)buildMessage=(buildMessage?:"Build result unavailable.")+" Local build history could not be recorded."
+                    buildCancellation=null;buildBusy=false
+                }
             }
         }
     }
@@ -7244,6 +7284,12 @@ private fun FileManagementScreen(
                         enabled = !buildBusy,
                     )
                     VisualBuildReceipt(buildBusy,buildVerifiedAt!=null,buildArtifacts.count{it.valid},buildDiagnostics.size,buildMessage!=null)
+                    ManualBuildJournalPanel(manualBuildJournal,manualBuildHistoryRevision,buildBusy){task->
+                        if(!buildBusy){
+                            buildTaskInput=task;buildMessage="Prepared tasks from local history. Review and press Run."
+                            buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput=""
+                        }
+                    }
                     BlueprintActivityStrip(buildBusy,"Running Gradle build…",tag="gradle-build-activity")
                     buildMessage?.let { message ->
                         Text(
