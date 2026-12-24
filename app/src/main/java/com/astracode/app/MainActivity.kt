@@ -9290,7 +9290,7 @@ private fun EditorPanel(
     
         }
 
-            if (!experienceSettings.focus && LocalAppearance.current.tools) FloatingEditorTools(
+            if (!LocalAstraExperience.current.focus && LocalAppearance.current.tools) FloatingEditorTools(
                 editorKey = path,
                 modifier = Modifier.fillMaxSize(),
                 wordWrapEnabled = wordWrapEnabled,
