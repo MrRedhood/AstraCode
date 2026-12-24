@@ -22,6 +22,7 @@ import com.astracode.connectors.WorkspaceAiAssistant
 import com.astracode.connectors.providerEndpointDisplay
 import com.astracode.connectors.providerEndpointIdentity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async

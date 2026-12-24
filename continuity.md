@@ -14,6 +14,9 @@ Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five Git
 
 ### Additional overnight desktop-class candidate workflows
 
+- Compiler integration repair: imported coroutine launch for the asynchronous exact team route selection. Existing scope, model checks and all tests remain unchanged.
+
+
 - API36 Explorer review reliability: actual copy plan must be enabled and complete before review, dedicated same-window frozen review with full-width Confirm/Cancel and cleared IME focus. Tests retain denied-lease no writes/no journal and real successful copy, exact source/receipt and lease release. API26 A3 confirmed 213 passed/1 compatibility skip; all five rerun on this combined revision.
 
 
