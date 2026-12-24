@@ -12,7 +12,7 @@ internal data class ReleaseHandoffReceipt(val commit:String,val source:String,va
     init{
         require(commit.matches(Regex("[a-f0-9]{40}|[a-f0-9]{64}")) && listOf(source,artifactHash,certificateHash).all{it.matches(Regex("[a-f0-9]{64}"))})
         require(artifactName in setOf("app-release.apk","app-release.aab") && artifactBytes in 1..128L*1024*1024 && at>0 && unitTests>0 && apkCompatibility.length<=1200 && cleaned(apkCompatibility)==apkCompatibility)
-        require(listOf(buildCommand,testCommand).all{it.length in 1..1000 && cleaned(it)==it})
+        require(listOf(buildCommand,testCommand).all{it.length in 1..4096 && cleaned(it)==it})
     }
     fun encode():String=JSONObject().put("format","astra-release-handoff-1").put("commit",commit).put("observedSource",source)
         .put("artifact",artifactName).put("sha256",artifactHash).put("bytes",artifactBytes).put("certificateSha256",certificateHash)
@@ -28,12 +28,14 @@ internal fun localReleaseNotes(raw:String):String{
     require(rows.isNotEmpty()){"No eligible recent commit subjects."}
     return rows.joinToString("\n",prefix="# Release notes draft\n\n")
 }
-internal fun releaseAssistantCommands(module:String,variant:String,bundle:Boolean):Pair<String,String>{
+internal fun releaseAssistantCommands(module:String,variant:String,bundle:Boolean,offlineVersion:String?=null):Pair<String,String>{
     require(module.matches(Regex("[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*")) && variant.matches(Regex("[a-z][a-zA-Z0-9]*Release|release")))
     val task=":"+module.replace('/',':')+":"
     val v=variant.replaceFirstChar{it.uppercase()}
     val flags="--no-daemon --max-workers=2 --rerun-tasks -Pandroid.aapt2FromMavenOverride=\"DOLLARPREFIX/bin/aapt2\"".replace("DOLLAR","$")
-    return "sh gradlew "+flags+" "+task+(if(bundle)"bundle" else "assemble")+v to "sh gradlew "+flags+" "+task+"test"+v+"UnitTest "+task+"lint"+v
+    val d='$'
+    val invocation=if(offlineVersion==null)"sh gradlew " else pocketGradleChooser(offlineVersion)+"sh \"${d}astra_gradle\" --offline "
+    return invocation+flags+" "+task+(if(bundle)"bundle" else "assemble")+v to invocation+flags+" "+task+"test"+v+"UnitTest "+task+"lint"+v
 }
 internal fun buildReleaseHandoff(signed:File,destination:File,receipt:ReleaseHandoffReceipt,notes:String){
     require(signed.isFile && signed.length()==receipt.artifactBytes && signed.inputStream().use{cacheDigest(it)}==receipt.artifactHash)

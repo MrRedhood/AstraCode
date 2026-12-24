@@ -11,12 +11,14 @@ internal fun Bench.hybridQueuePage(profile:DevProfile,options:Map<String,String>
     var open by rememberSaveable(run.workspace){mutableStateOf(false)}
     var list by remember(run.workspace){mutableStateOf<List<HybridBuildTask>>(emptyList())}
     var loaded by remember(run.workspace){mutableStateOf(false)}
+    val selectedParallel=remember(run.workspace){mutableStateListOf<String>()}
+    LaunchedEffect(list){selectedParallel.removeAll{ id -> list.none{it.id==id&&it.phase==HybridBuildPhase.QUEUED&&it.remoteOnly} }}
     var remoteOnly by rememberSaveable(run.workspace){mutableStateOf(false)}
     var workers by rememberSaveable(run.workspace){mutableStateOf(cfg["hybrid-worker-list"].orEmpty())}
     LaunchedEffect(run){runCatching{run.hybridQueue()}.onSuccess{list=it;loaded=true}.onFailure{report="Saved hybrid queue unreadable. No task dispatched."}}
     OutlinedButton({open=!open},enabled=idle){Text(if(open)"Hide hybrid queue" else "Distributed build workers & hybrid queue")}
     if(!open)return
-    Note("Persistent per-workspace build requests. Prefer compatible local runtime or choose remote-only; probe reviewed configured SSH/container workers without sending project source, rotate among compatible destinations using prior successful assignments, then approve the selected exact source snapshot. Serial dispatch prevents local working-tree conflicts; no automatic retries or background remote work. Queue fingerprint now covers complete supported eligible text/binary inputs and executable flags; older text-only queue records require a new reviewed request.")
+    Note("Persistent per-workspace build requests. Prefer compatible local runtime or choose remote-only; probe reviewed configured SSH/container workers without sending project source, rotate among compatible destinations using prior successful assignments, then approve the selected exact source snapshot. Individual dispatch runs serially; selected remote-only requests can run concurrently on isolated distinct worker routes. No automatic retries or background remote work. Queue fingerprint now covers complete supported eligible text/binary inputs and executable flags; older text-only queue records require a new reviewed request.")
     OutlinedTextField(workers,{workers=it.take(2000)},modifier=Modifier.fillMaxWidth().heightIn(min=100.dp,max=220.dp),label={Text("Workers: host | docker/podman | image (one per line)")},enabled=idle)
     Note("Examples: dev@known-host | podman |  or  | docker | trusted-image. Blank image for native SSH; no credentials stored here. Up to six distinct workers.")
     FilterChip(remoteOnly,{remoteOnly=!remoteOnly},{Text("Remote-only queue request")},enabled=idle)
@@ -30,11 +32,29 @@ internal fun Bench.hybridQueuePage(profile:DevProfile,options:Map<String,String>
         configureBench(mapOf("hybrid-worker-list" to workers))
         "Queued "+profile.title+" · "+job.id+". No commands run."
     }
+    Note("Parallel remote-only builds: select two or three queued requests. Each receives the same exact reviewed saved snapshot in its own disposable remote work directory and unique local artifact destination. No concurrent local-tree build, no automatic retry.")
+    operatingTask(AstraSystem.CLOUD,"Review and run selected parallel remote builds",loaded&&selectedParallel.size in 2..3){
+        val ids=selectedParallel.toList()
+        val current=hybridQueue()
+        list=executeParallelHybridQueue(current,ids){list=it}
+        selectedParallel.clear()
+        list.filter{it.id in ids}.joinToString("\n"){it.id+" · "+it.phase.name+" · "+it.result}
+    }
     list.forEach{job->
         key(job.id){
             Text(job.profile.title+" · "+job.id+" · "+job.phase.name,style=MaterialTheme.typography.titleSmall)
             Note("Source "+job.source.take(12)+" · "+job.route.ifBlank{"Route not selected"})
             if(job.result.isNotBlank())Note(job.result.take(1000))
+            if(job.phase==HybridBuildPhase.QUEUED&&job.remoteOnly){
+                val selected=job.id in selectedParallel
+                FilterChip(selected,{if(selected)selectedParallel.remove(job.id)else if(selectedParallel.size<3)selectedParallel.add(job.id)},
+                    {Text("Select parallel "+job.id)},enabled=idle&&(selected||selectedParallel.size<3))
+            }
+            if(job.phase==HybridBuildPhase.COMPLETED&&job.result.startsWith("Parallel worker artifact"))operatingTask(AstraSystem.CLOUD,"Show parallel evidence "+job.id){
+                val receipt=parallelWorkerReceipt(job.id)
+                require(receipt.isNotEmpty()){"Parallel receipt unavailable."}
+                receipt.entries.joinToString("\n\n"){it.key+": "+it.value}
+            }
             if(job.phase==HybridBuildPhase.QUEUED)operatingTask(AstraSystem.CLOUD,"Run queued "+job.id,loaded){
                 val current=hybridQueue()
                 val next=executeHybridQueueTask(current,job.id){list=it};list=next

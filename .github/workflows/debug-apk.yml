@@ -14,6 +14,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  owner-signing-validation:
+    name: Validate owner signing key (no release signing)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Validate private key access and public certificate
+        shell: bash
+        env:
+          ASTRA_KEYSTORE_BASE64: ${{ secrets.ASTRA_KEYSTORE_BASE64 }}
+          ASTRA_STORE_PASSWORD: ${{ secrets.ASTRA_STORE_PASSWORD }}
+          ASTRA_KEY_ALIAS: ${{ secrets.ASTRA_KEY_ALIAS }}
+          ASTRA_KEY_PASSWORD: ${{ secrets.ASTRA_KEY_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          fail() { echo "::error::Owner signing key validation failed. Check the four configured secret names/values and original key."; exit 1; }
+          [[ -n "${ASTRA_KEYSTORE_BASE64:-}" && -n "${ASTRA_STORE_PASSWORD:-}" && -n "${ASTRA_KEY_PASSWORD:-}" && "${ASTRA_KEY_ALIAS:-}" == astracode ]] || fail
+          tmp=$(mktemp -d "$RUNNER_TEMP/astra-signing-validation.XXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          if ! python3 -c 'import os,base64,sys; b=base64.b64decode("".join(os.environ["ASTRA_KEYSTORE_BASE64"].split()),validate=True); assert 0 < len(b) <= 65536; open(sys.argv[1],"xb").write(b)' "$tmp/owner.p12" 2>/dev/null; then fail; fi
+          chmod 600 "$tmp/owner.p12"
+          if ! keytool -exportcert -keystore "$tmp/owner.p12" -storetype PKCS12 -alias "$ASTRA_KEY_ALIAS" -storepass:env ASTRA_STORE_PASSWORD -file "$tmp/public.der" >/dev/null 2>&1; then fail; fi
+          if ! keytool -certreq -keystore "$tmp/owner.p12" -storetype PKCS12 -alias "$ASTRA_KEY_ALIAS" -storepass:env ASTRA_STORE_PASSWORD -keypass:env ASTRA_KEY_PASSWORD -file "$tmp/access-proof.csr" >/dev/null 2>&1; then fail; fi
+          fingerprint=$(sha256sum "$tmp/public.der" | cut -d ' ' -f 1 | tr '[:lower:]' '[:upper:]')
+          [[ "$fingerprint" == "603A3F9AF8BD2AC924180E26709953E4438ECF781D289866D78264B230B6F3FA" ]] || fail
+          echo "Owner private key access verified; public certificate SHA-256: $fingerprint"
+
   developer:
     name: Direct release and on-device Java compilation
     runs-on: ubuntu-24.04

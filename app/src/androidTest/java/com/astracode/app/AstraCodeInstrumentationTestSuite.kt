@@ -62,6 +62,7 @@ import org.junit.runners.Suite
     FrameworkCanvasPreviewUiTest::class,
     DeviceProvenanceKeyUiTest::class,
     TimeMachineUiTest::class,
+    PortableCapsuleAndroidTest::class,
     VaultHistoryAndroidTest::class,
     VaultBackgroundAndroidTest::class,
     LocalCredentialVaultAndroidTest::class,
@@ -77,6 +78,7 @@ import org.junit.runners.Suite
     PocketSqliteServiceAndroidTest::class,
     OfflineServerReachabilityUiTest::class,
     ProjectTransferUiTest::class,
+    HybridParallelQueueUiTest::class,
     ProductionTaskUiTest::class,
     SandboxPluginEngineUiTest::class,
 )

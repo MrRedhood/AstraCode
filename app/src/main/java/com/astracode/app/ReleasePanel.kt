@@ -219,7 +219,10 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
             Button({ export("app-release." + signed.extension) },enabled = idle) { Text("Export signed " + signed.extension.uppercase()) }
         }
         if(root!=null && access.privateProject){
-            SectionHeading("Autonomous release assistant")
+            var offlineRelease by remember(run.workspace){mutableStateOf(true)}
+            SectionHeading("Autonomous release assistant / AstraPocket CI")
+            Row{Checkbox(offlineRelease,{offlineRelease=it},enabled=idle);Text("Use cached local Gradle only (offline)")}
+            if(offlineRelease)Note("Requires exact installed wrapper-version Gradle and cached dependencies. Invokes the existing Gradle distribution directly, not gradlew bootstrap. Project scripts themselves are trusted code; enable airplane mode for a hard offline build.")
             Note("Prepare a local release handoff from one clean committed project: reviewed release notes, actual release build, fresh passing release unit tests and lint, unchanged checked input digest, compatible loaded signing key and verified artifact. Export artifact, notes and checksum receipt together; no publishing or automatic installation.")
             TextButton({
                 run.launchSystem(owner,"Draft local changelog",AstraSystem.DEPLOY) {
@@ -233,6 +236,7 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                 val extension=if(bundle)"aab" else "apk"
                 Button({
                     val selectedModule=module;val selectedVariant=variant;val exactNotes=releaseNotes
+                    val cachedOnly=offlineRelease
                     val expected=requireNotNull(cert).copyOf();val certificateId=contentId(expected)
                     val key=requireNotNull(store)
                     val pass=password
@@ -240,7 +244,14 @@ internal fun ReleasePanel(run: DevelopmentRun, owner: CoroutineScope, access: Ch
                         require(File(access.directory).canonicalFile==root && !dirty() && !pending)
                         require(ChatTool.TERMINAL in enabled() && ChatTool.READ in enabled())
                         require(exactNotes.isNotBlank() && cleaned(exactNotes)==exactNotes && ExternalInstructionGuard.detect(exactNotes).isEmpty())
-                        val commands=releaseAssistantCommands(selectedModule,selectedVariant,bundle)
+                        authorize(ChatTool.READ,"Inspect saved eligible project source for local release checks")
+                        val localSources=readSources()
+                        val offlineVersion=if(cachedOnly) pocketGradleVersion(localSources["gradle/wrapper/gradle-wrapper.properties"].orEmpty())?:error("Exact supported Gradle wrapper version required for offline release readiness.") else null
+                        if(cachedOnly){
+                            val markers=offlineMergeMarkers(localSources.filterKeys{it.substringAfterLast('.') in setOf("kt","kts","java","xml","gradle")})
+                            require(markers.isEmpty()){"Unresolved source markers: "+markers.take(10).joinToString()}
+                        }
+                        val commands=releaseAssistantCommands(selectedModule,selectedVariant,bundle,offlineVersion)
                         val identity=command("test -z \"$(git status --porcelain --untracked-files=normal)\" && git rev-parse HEAD",privateOutput=true)
                         check(identity.ok){"Clean committed source required."}
                         val commit=identity.text.lines().map{it.trim()}.filter{it.matches(Regex("[a-f0-9]{40}|[a-f0-9]{64}"))}.singleOrNull() ?:error("Missing exact Git HEAD.")

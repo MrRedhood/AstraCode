@@ -155,6 +155,8 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
     persistentKnowledgePanel()
     developmentHandoffPanel()
     crossDeviceSyncPage()
+    portableCapsulePanel()
+    runtimeCapsulePacketPanel()
     timeMachinePage()
     contextGraphPanel()
     digitalTwinPage{path,line->access.jump?.invoke(path,line)}

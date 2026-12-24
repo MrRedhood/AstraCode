@@ -136,7 +136,7 @@ internal fun discardTimeMachineAlternative(context:Context,workspace:String,root
     // Only the newly allocated, not yet registered workspace is ever passed here.
     runCatching{AiConversationStore(context).use{it.discardFreshArchivedWorkspaceHistory(workspace)}}
     val records=ProjectRecords(context,workspace)
-    for(slot in listOf("run","workbench","project-ai-rules","checkpoint","time-machine-origin","time-machine-historical-mission"))runCatching{records.save(slot,emptyMap())}
+    for(slot in listOf("run","workbench","project-ai-rules","checkpoint","time-machine-origin","time-machine-historical-mission","offline-flow-library","capsule-compatibility"))runCatching{records.save(slot,emptyMap())}
     runCatching{clearMachineUi(context,workspace)};eraseCanvasPreview(root)
 }
 internal fun restoreTimeMachineAlternative(context:Context,request:TimeMachineRestoreRequest,targetId:String,target:File):String{
@@ -152,6 +152,7 @@ internal fun restoreTimeMachineAlternative(context:Context,request:TimeMachineRe
     try{
         val restored=FileManagementSystem(stage.toPath()).use{storage->EncryptedProjectBackup.restore(storage,bundle,secret,"project")}
         require(restored.size==entry.files)
+        if("capsule-assets" in data){validateCapsuleMetadata(data);verifyCapsuleSource(stage,restored)}
         Files.move(File(stage,"project").toPath(),target.toPath())
         val records=ProjectRecords(context,targetId)
         val run=recordMap(requireNotNull(data["run"]))+mapOf("running" to "false","development" to "false","autoRoute" to "false","status" to "Time Machine alternative · historical draft only")
@@ -162,6 +163,7 @@ internal fun restoreTimeMachineAlternative(context:Context,request:TimeMachineRe
         records.save("time-machine-historical-mission",recordMap(requireNotNull(data["mission"])))
         records.save("time-machine-origin",mapOf("sourceSnapshot" to entry.id,"label" to entry.label,"sha" to entry.digest,"created" to entry.created.toString(),
             "note" to "Recovered read-only historical mission state; new local model/tool approvals and fresh checks required. External effects not reverted."))
+        restoreCapsuleExtras(data,target,records)
         restoreMachineUi(context,targetId,recordMap(requireNotNull(data["ui"])))
         AiConversationStore(context).use{it.restoreArchivedWorkspaceHistory(targetId,requireNotNull(data["history"]))}
         committed=true
@@ -178,4 +180,144 @@ internal suspend fun DevelopmentRun.removeTimeMachine(id:String){
         records.save(machineIndex,records.read(machineIndex)-id)
         records.save(machineSlot(id),emptyMap());machineFile(app,workspace,id).delete()
     }
+}
+
+// Portable passphrase-encrypted envelope reuses the exact Time Machine source
+// and historical records. Only fresh capture is exportable; prior snapshots
+// may predate the stricter credential filters.
+internal suspend fun DevelopmentRun.makePortableCapsule(label:String,paths:List<String>,pass:CharArray):ByteArray {
+    require(label.length in 1..80&&cleaned(label)==label&&label.none(Char::isISOControl))
+    require(paths.size<=12 && paths.distinct().size==paths.size && pass.size in 12..256)
+    require(ChatTool.READ in enabled()&&latest?.invoke()?.privateProject==true && !dirty()&&!pending)
+    check(gate.review("Create fresh encrypted portable capsule?",
+        "Eligible saved project source/assets and retained redacted history, inert workflows/skills/configuration. Additional selected files:\n"+
+        (paths.joinToString("\n").ifBlank{"None"})+"\nSelected archive members are checked for common credential paths and recognized text secrets; unknown binary content is not a comprehensive scan. No accounts, approvals, private signing keys, automatic runtime install or external effects. SAF destination is separately selected.","Create capsule"))
+    val selected=withContext(Dispatchers.IO){
+        val files=linkedMapOf<String,ByteArray>()
+        var total=0L
+        for(path in paths){
+            com.astracode.app.storage.WorkspaceSafety.validatePath(path)
+            require(!EncryptedProjectBackup.sensitiveBackupPath(path))
+            val item=findWorkspaceEntry(storage,path)?:error("Missing selected artifact")
+            require(item.sizeBytes in 1..CAPSULE_EXTRA_LIMIT.toLong())
+            val name=path.substringAfterLast('/')
+            require(name !in files)
+            val bytes=storage.readBytes(path)
+            require(bytes.size.toLong()==item.sizeBytes)
+            require(storage.readBytes(path).contentEquals(bytes)){"Selected artifact changed"}
+            total+=bytes.size;require(total<=CAPSULE_EXTRA_LIMIT)
+            files[name]=bytes
+        }
+        files
+    }.toMutableMap()
+    // Explicitly portable, inert documentation only; selected skills/recipes
+    // are not installed or automatically enabled on the receiving workspace.
+    for(skill in shelf.skills.take(8)){
+        val body=skill.skill?:continue
+        val title=cleaned(skill.name).replace(Regex("[\\r\\n]")," ").take(60)
+        val text="---\nname: "+title.replace(":"," ")+"\n---\n"+body
+        if(cleaned(text)==text){val file="skill-"+contentId(text.toByteArray()).take(16)+".md";require(file !in selected);selected[file]=text.toByteArray()}
+    }
+    for(agent in shelf.library.agents.take(8)){
+        val raw=runCatching{agent.packageText()}.getOrNull()?:continue
+        if(raw==cleaned(raw)){val file="agent-"+contentId(raw.toByteArray()).take(16)+".json";require(file !in selected);selected[file]=raw.toByteArray()}
+    }
+    val extra=encodeCapsuleExtras(selected)
+    selected.values.forEach{it.fill(0)}
+    val draft=mapOf("goal" to cleaned(goal),"build" to cleaned(build),"tests" to cleaned(tests),"notes" to cleaned(notes),
+        "running" to "false","development" to "false","interrupted" to "false","autoRoute" to "false","status" to "Portable historical draft")
+    check(!dirty() && !pending && ChatTool.READ in enabled())
+    val entry=createTimeMachineSnapshot(app,workspace,storage,records,label,draft)
+    try{
+        return withContext(Dispatchers.IO){
+            val data=records.read(machineSlot(entry.id))
+            val workbench=recordMap(data.getValue("workbench")).filterKeys{it in setOf("rules","guard","compile","verify","output")}
+            val flows=records.read("offline-flow-library").filter{(name,raw)->runCatching{OfflineRecipe.decode(raw).name==name}.getOrDefault(false)}
+            val portable=JSONObject().put("offline-workflows",JSONObject(flows))
+                .put("source-architecture",android.os.Build.SUPPORTED_ABIS.joinToString())
+                .put("source-sdk",android.os.Build.VERSION.SDK_INT.toString()).toString()
+            val metadata=data+mapOf("workbench" to recordJson(workbench),"capsule-assets" to extra,"capsule-config" to portable)
+            val bundle=machineFile(app,workspace,entry.id).inputStream().use(EncryptedProjectBackup::readBundle)
+            try{require(cacheDigest(bundle.inputStream())==entry.digest);sealPortableCapsule(PortableCapsule(metadata,bundle),pass)}finally{bundle.fill(0)}
+        }
+    }finally{
+        // Remove only the temporary capture this operation created. No existing
+        // snapshot, source file, or alternative is removed.
+        withContext(Dispatchers.IO+NonCancellable){
+            records.save(machineIndex,records.read(machineIndex)-entry.id)
+            records.save(machineSlot(entry.id),emptyMap())
+            machineFile(app,workspace,entry.id).delete()
+        }
+    }
+}
+
+private fun verifyCapsuleSource(stage:File,paths:List<String>){
+    FileManagementSystem(stage.toPath()).use{storage->
+        paths.forEach{path->
+            require(path.startsWith("project/"))
+            val relative=path.removePrefix("project/")
+            require(!EncryptedProjectBackup.sensitiveBackupPath(relative))
+            val bytes=storage.readBytes(path)
+            try{require(!EncryptedProjectBackup.sensitiveBackupBytes(relative,bytes)){"Capsule contains a recognized protected file."}}finally{bytes.fill(0)}
+        }
+    }
+}
+
+internal fun registerPortableCapsule(context:Context,workspace:String,records:ProjectRecords,capsule:PortableCapsule):TimeMachineEntry {
+    validateCapsuleMetadata(capsule.metadata)
+    val old=TimeMachineEntry.decode(capsule.metadata.getValue("entry"))
+    require(cacheDigest(capsule.encryptedSource.inputStream())==old.digest && listTimeMachine(records).size<3)
+    // Authenticate and validate every eligible private source in a fresh local
+    // staging directory before registering this inactive snapshot. Never
+    // overwrite the current workspace, even for a malicious archive.
+    val staging=Files.createTempDirectory(context.cacheDir.toPath(),"capsule-check-").toFile().canonicalFile
+    val secret=capsule.metadata.getValue("key").toCharArray()
+    try{
+        val restored=FileManagementSystem(staging.toPath()).use{
+            EncryptedProjectBackup.restore(it,capsule.encryptedSource,secret,"project")
+        }
+        require(restored.size==old.files)
+        verifyCapsuleSource(staging,restored)
+    }finally{secret.fill('\u0000');eraseCanvasPreview(staging)}
+    val id=java.util.UUID.randomUUID().toString().replace("-","").take(16)
+    val entry=old.copy(id=id,label=("Portable "+old.label).take(80))
+    val file=machineFile(context,workspace,id)
+    require(file.parentFile!!.mkdirs()||file.parentFile!!.isDirectory)
+    val temp=File.createTempFile("capsule-import-",".tmp",file.parentFile)
+    var indexed=false
+    try{
+        temp.outputStream().use{it.write(capsule.encryptedSource);it.fd.sync()}
+        check(temp.inputStream().use{cacheDigest(it)}==entry.digest)
+        Files.move(temp.toPath(),file.toPath())
+        val info=capsule.metadata+("entry" to entry.encode())
+        records.save(machineSlot(id),info)
+        val index=records.read(machineIndex);require(index.size<3&&id !in index)
+        records.save(machineIndex,index+(id to entry.encode()));indexed=true
+        return entry
+    }finally{temp.delete();if(!indexed){file.delete();runCatching{records.save(machineSlot(id),emptyMap())}}}
+}
+
+private fun restoreCapsuleExtras(data:Map<String,String>,target:File,records:ProjectRecords){
+    val raw=data["capsule-assets"]?:return
+    val extras=decodeCapsuleExtras(raw)
+    if(extras.isNotEmpty()){
+        FileManagementSystem(target.toPath()).use{storage->
+            require(!storage.exists("capsule-artifacts")){"Source already contains capsule-artifacts; choose an archive without conflicting output"}
+            storage.createDirectory("capsule-artifacts")
+            extras.forEach{(name,bytes)->
+                val path="capsule-artifacts/"+name
+                require(!storage.exists(path));storage.writeBytes(path,bytes)
+                require(storage.readBytes(path).contentEquals(bytes))
+            }
+        }
+    }
+    val config=ContractJson(data.getValue("capsule-config"),200000).parse() as Map<*,*>
+    val flows=(config["offline-workflows"] as Map<*,*>).entries.associate{(name,rawFlow)->
+        val key=name as String;val recipe=OfflineRecipe.decode(rawFlow as String);require(recipe.name==key);key to recipe.encode()
+    }
+    records.save("offline-flow-library",flows)
+    records.save("capsule-compatibility",mapOf("source-architecture" to (config["source-architecture"] as String),
+        "source-sdk" to (config["source-sdk"] as String),"receiving-architecture" to android.os.Build.SUPPORTED_ABIS.joinToString(),
+        "receiving-sdk" to android.os.Build.VERSION.SDK_INT.toString(),
+        "status" to "Artifact files are inactive, inspect actual runtime compatibility before installing or running."))
 }
