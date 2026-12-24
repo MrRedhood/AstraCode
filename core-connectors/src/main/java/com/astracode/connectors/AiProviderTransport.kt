@@ -108,7 +108,7 @@ internal class AiProviderTransport(private val cooldowns:ProviderCooldownStore?=
                 val response = readResponse(connection, status)
                 throw requestError(provider, status, response, connection.getHeaderField("Retry-After"))
             }
-            val accumulator = AiStreamAccumulator(provider)
+            val accumulator = AiStreamAccumulator(provider,retainToolContinuation=body.has("tools"))
             val input = connection.inputStream.bufferedReader(StandardCharsets.UTF_8)
             input.use { reader -> AiSseReader.read(reader, accumulator, onEvent) }
             return accumulator.result().let { rawResult ->

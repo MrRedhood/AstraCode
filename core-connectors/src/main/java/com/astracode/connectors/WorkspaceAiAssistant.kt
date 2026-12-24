@@ -1069,7 +1069,8 @@ class WorkspaceAiAssistant(context: Context) {
                 JSONObject()
                     .put("role", "assistant")
                     .put("content", if (response.text.isBlank()) JSONObject.NULL else response.text)
-                    .put("tool_calls", assistantCalls),
+                    .put("tool_calls", assistantCalls)
+                    .also{message->if(provider==AiProvider.DEEPSEEK)response.toolContinuation?.appendTo(message)},
             )
             executeToolCalls(response.toolCalls, registry, onEvent).forEach { result ->
                 messages.put(

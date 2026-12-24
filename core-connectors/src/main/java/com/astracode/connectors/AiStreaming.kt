@@ -67,16 +67,23 @@ data class AiTokenUsage(
     }
 }
 
+/** Provider-returned protocol continuation, held only in memory for the same tool loop. */
+class AiToolContinuation internal constructor(private val exact:String){
+    internal fun appendTo(message:JSONObject){message.put("reasoning_content",exact)}
+    override fun toString()="[private provider continuation]"
+}
+
 data class AiStreamResult(
     val text: String,
     val toolCalls: List<AiStreamToolCall>,
     val finalPayload: JSONObject?,
     val interactionId: String? = null,
     val usage: AiTokenUsage? = null,
+    val toolContinuation:AiToolContinuation?=null,
 )
 
 /** Incrementally converts provider-specific SSE data events into common output. */
-class AiStreamAccumulator(private val provider: AiProvider) {
+class AiStreamAccumulator(private val provider: AiProvider,private val retainToolContinuation:Boolean=false) {
     private data class ToolBuilder(
         var id: String = "",
         var name: String = "",
@@ -89,6 +96,8 @@ class AiStreamAccumulator(private val provider: AiProvider) {
     private var currentAnthropicIndex = "0"
     private var geminiInteractionId = ""
     private val publicSummary = StringBuilder()
+    private val deepSeekContinuation=StringBuilder()
+    private var observedDeepSeekContinuation=false
     private var inputTokens: Long? = null
     private var outputTokens: Long? = null
     private var totalTokens: Long? = null
@@ -129,6 +138,9 @@ class AiStreamAccumulator(private val provider: AiProvider) {
 
     fun result(): AiStreamResult {
         val parsed = tools.map { (key, builder) ->
+            if(provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)&&
+                (builder.id.isBlank()||builder.id.any(Char::isISOControl)||!builder.name.matches(Regex("[A-Za-z0-9_-]{1,128}"))))
+                throw AiProviderProtocolException("Missing or invalid native tool call identity")
             val args = try {
                 if (builder.arguments.isBlank()) JSONObject() else JSONObject(builder.arguments.toString())
             } catch (error: Exception) {
@@ -168,6 +180,7 @@ class AiStreamAccumulator(private val provider: AiProvider) {
             finalPayload,
             geminiInteractionId.ifBlank { null },
             usage,
+            if(observedDeepSeekContinuation&&parsed.isNotEmpty())AiToolContinuation(deepSeekContinuation.toString()) else null,
         )
     }
 
@@ -325,6 +338,13 @@ class AiStreamAccumulator(private val provider: AiProvider) {
             ).put("finish_reason", finishReason)
         }
         val delta = choice.optJSONObject("delta") ?: return
+        if(provider==AiProvider.DEEPSEEK&&retainToolContinuation){
+            val fragment=delta.opt("reasoning_content")
+            if(fragment is String){
+                if(deepSeekContinuation.length+fragment.length>512*1024)throw AiProviderProtocolException("DeepSeek tool continuation exceeds the bounded protocol limit")
+                observedDeepSeekContinuation=true;deepSeekContinuation.append(fragment)
+            }
+        }
         val content = delta.opt("content")
         when (content) {
             is String -> appendText(content, onEvent)
@@ -340,12 +360,16 @@ class AiStreamAccumulator(private val provider: AiProvider) {
             val call = calls.optJSONObject(i) ?: continue
             val index = call.optInt("index", i).toString()
             val builder = tools.getOrPut(index) { ToolBuilder() }
-            if (call.has("id")) builder.id = call.optString("id")
+            val fragmented=provider in setOf(AiProvider.QWEN,AiProvider.DEEPSEEK)
+            val id=call.opt("id") as? String
+            if(!id.isNullOrEmpty())builder.id=if(fragmented)builder.id+id else id
             val function = call.optJSONObject("function") ?: continue
-            if (function.has("name")) {
-                builder.name = function.optString("name")
-                onEvent(AiStreamEvent.Status("Model requested tool: " + builder.name))
+            val name=function.opt("name") as? String
+            if(!name.isNullOrEmpty()){
+                builder.name=if(fragmented)builder.name+name else name
+                if(!fragmented)onEvent(AiStreamEvent.Status("Model requested tool: " + builder.name))
             }
+            if(builder.id.length>256||builder.name.length>128)throw AiProviderProtocolException("Invalid tool call identifier")
             if (function.has("arguments")) {
                 appendToolArguments(builder, function.optString("arguments"))
             }

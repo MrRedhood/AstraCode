@@ -15,7 +15,7 @@ internal fun isSigningMaterial(path: String): Boolean {
 }
 
 /** Direct tools work with both private projects and Android's document tree. */
-internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: ((String)->Unit)? = null): String {
+internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: ((String)->Unit)? = null,expectedBridge:ManualWebBaseline?=null): String {
     fun checked(path: String): String {
         WorkspaceSafety.validatePath(path)
         require(!isSigningMaterial(path)) { "Manage signing material in Release signing" }
@@ -38,11 +38,20 @@ internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: 
         }
     }
     val path = checked(call.input)
+    if(expectedBridge!=null){
+        checkManualWebBaseline(call,expectedBridge)
+        check(manualWebFileBaseline(storage,path)==expectedBridge){"File changed since review; nothing modified."}
+    }
     if (call.tool != ChatTool.CREATE) {
         check(findWorkspaceEntry(storage, path)?.type == FileEntryType.FILE) { "File not found: $path" }
     }
     return when (call.tool) {
         ChatTool.CREATE -> {
+            if(expectedBridge!=null){
+                WorkspaceSafety.writeVerified(storage,path,call.replacement.toByteArray(Charsets.UTF_8),replaceExisting=false)
+                preview?.let{emitMutationPreview(path,null,call.replacement,false,it)}
+                return "Created "+path
+            }
             prepare(path)
             val saved = storage.writeText(path, call.replacement)
             if (preview != null) emitMutationPreview(path,null,saved.persistedText,false,preview)
@@ -50,8 +59,15 @@ internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: 
         }
         ChatTool.WRITE -> {
             require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
-            val old = storage.readTextFresh(path).text
+            val old = if(expectedBridge!=null)requireNotNull(readIntegrityText(storage,path)) else storage.readTextFresh(path).text
             check(!AiSecretRedactor.redact(old).wasRedacted) { "File contains protected credentials" }
+            if(expectedBridge!=null){
+                val bytes=old.toByteArray(Charsets.UTF_8)
+                check(contentId(bytes)==expectedBridge.digest&&bytes.size==expectedBridge.bytes){"File changed since review; nothing modified."}
+                WorkspaceSafety.writeVerified(storage,path,call.replacement.toByteArray(Charsets.UTF_8))
+                preview?.let{emitMutationPreview(path,old,call.replacement,false,it)}
+                return "Updated "+path
+            }
             val saved = storage.writeText(path, call.replacement)
             if (preview != null) emitMutationPreview(path,old,saved.persistedText,false,preview)
             "Updated $path"
@@ -63,7 +79,11 @@ internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: 
             "Moved $path to $destination"
         }
         ChatTool.DELETE -> {
-            WorkspaceSafety.moveToTrash(storage, path)
+            if(expectedBridge!=null){
+                val bytes=requireNotNull(readIntegrityText(storage,path)).toByteArray(Charsets.UTF_8)
+                check(contentId(bytes)==expectedBridge.digest&&bytes.size==expectedBridge.bytes){"File changed since review; nothing moved."}
+                WorkspaceSafety.moveToTrash(storage,path,expectedBytes=bytes)
+            }else WorkspaceSafety.moveToTrash(storage, path)
             "Moved $path to Trash"
         }
         else -> error("Expected a file change")

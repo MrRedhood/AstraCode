@@ -128,6 +128,41 @@ class AiStreamingTest {
         assertEquals(0, result.toolCalls.single().arguments.length())
     }
 
+
+    @Test
+    fun qwenAndDeepSeekUseOfficialChatCompletionToolCallShape() {
+        for(provider in listOf(AiProvider.QWEN,AiProvider.DEEPSEEK)){
+            val stream=AiStreamAccumulator(provider)
+            stream.accept("""{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"read-","type":"function","function":{"name":"read_workspace_","arguments":"{\"pa"}}]}}]}""")
+            stream.accept("""{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"1","function":{"name":"file","arguments":"th\":\"src/A.kt\"}"}}]},"finish_reason":"tool_calls"}]}""")
+            val result=stream.result()
+            assertEquals("read-1",result.toolCalls.single().id)
+            assertEquals("read_workspace_file",result.toolCalls.single().name)
+            assertEquals("src/A.kt",result.toolCalls.single().arguments.getString("path"))
+            assertEquals("completed",result.finalPayload?.optString("status"))
+        }
+    }
+
+
+    @Test
+    fun deepSeekToolContinuationIsExactAndNeverPublishedAsText() {
+        val stream=AiStreamAccumulator(AiProvider.DEEPSEEK,retainToolContinuation=true)
+        val events=mutableListOf<AiStreamEvent>()
+        stream.accept("""{"choices":[{"delta":{"reasoning_content":"fixture-opaque-"}}]}""",{events+=it})
+        stream.accept("""{"choices":[{"delta":{"reasoning_content":"continuation","tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"read_workspace_file","arguments":"{\"path\":\"Demo.kt\"}"}}]},"finish_reason":"tool_calls"}]}""",{events+=it})
+        val result=stream.result()
+        assertEquals("",result.text)
+        assertTrue(events.none{it is AiStreamEvent.TextDelta})
+        assertTrue(!result.toString().contains("fixture-opaque-"))
+        val message=JSONObject().put("role","assistant")
+        requireNotNull(result.toolContinuation).appendTo(message)
+        assertEquals("fixture-opaque-continuation",message.getString("reasoning_content"))
+        val simple=AiStreamAccumulator(AiProvider.DEEPSEEK)
+        simple.accept("""{"choices":[{"delta":{"reasoning_content":"not retained","content":"OK"},"finish_reason":"stop"}]}""")
+        assertEquals("OK",simple.result().text)
+        assertEquals(null,simple.result().toolContinuation)
+    }
+
     @Test
     fun parsesOpenAiUsageAndCachedInputTokens() {
         val accumulator = AiStreamAccumulator(AiProvider.OPENAI)

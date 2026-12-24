@@ -280,6 +280,7 @@ internal fun AiChatScreen(
     }
     var commandReport by remember { mutableStateOf<String?>(null) }
     var showTools by remember { mutableStateOf(false) }
+    var manualWebSite by remember(activeWorkspaceId){mutableStateOf<WebChat?>(null)}
     var lookup by remember { mutableStateOf<Boolean?>(null) }
     var seen by remember { mutableStateOf<Long?>(null) }
     var showProviders by remember { mutableStateOf(false) }
@@ -1158,11 +1159,14 @@ internal fun AiChatScreen(
     ) {
         val site = route.web
         if (site != null) {
-            Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-                if (!opening) androidx.compose.runtime.key(site) {
-                    BrowserPane(site = site, close = onClose, providers = { showProviders = true },
-                        history = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
-                        backEnabled = drawerState.isClosed)
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                androidx.compose.material3.OutlinedButton({manualWebSite=site},enabled=!opening&&!isSending,modifier=Modifier.fillMaxWidth().testTag("manual-web-bridge")){Text("Manual local tools · no API key")}
+                Box(Modifier.weight(1f).fillMaxWidth()){
+                    if (!opening) androidx.compose.runtime.key(site) {
+                        BrowserPane(site = site, close = onClose, providers = { showProviders = true },
+                            history = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
+                            backEnabled = drawerState.isClosed)
+                    }
                 }
             }
         } else AstraScreenDesign(design) { Column(
@@ -1610,6 +1614,7 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showBotActions = false; showAiRules = true }) { Text("Project AI rules") }
                 TextButton(onClick = { showBotActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
                 TextButton(onClick = { showBotActions = false; showOlderChatMemory = true }) { Text("Older chat memory") }
+                TextButton(onClick={showBotActions=false;manualWebSite=WebChat.QWEN}){Text("Manual Qwen / DeepSeek local tools")}
                 if (access?.pairedCheckpoints != null) TextButton(onClick = { showBotActions = false; showPairedCheckpoints = true }) {
                     Text("Chat and source checkpoint")
                 }
@@ -1764,6 +1769,12 @@ internal fun AiChatScreen(
             lookup = null
             if(index in messages.indices)listState.requestScrollToItem(index)
         }
+    }
+    manualWebSite?.let { site ->
+        val workspace=activeWorkspaceId
+        ManualWebBridgeDialog(site,workspace,enabledTools,planning||compare,
+            currentAccess={latestAccess.takeIf{latestComparisonWorkspace==workspace&&!isSending&&!opening}},
+            close={manualWebSite=null},configure={manualWebSite=null;showTools=true})
     }
     if (showTools) ToolSettings(options, enabledTools, { selected ->
         enabledTools = selected
