@@ -20,6 +20,7 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
     options:AstraWorkspaceOptions=AstraWorkspaceOptions()){
     val workspace=primary.workspaceSessions
     var renaming by remember{mutableStateOf<Int?>(null)}
+    var closing by remember{mutableStateOf<Int?>(null)}
     var name by remember{mutableStateOf("")}
     var error by remember{mutableStateOf("")}
     val active=workspace.sessions.firstOrNull{it.id==workspace.active}?:workspace.sessions.first()
@@ -33,7 +34,7 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
             TextButton({renaming=active.id;name=active.label}){Text("Rename")}
-            if(active.id!=1)TextButton({workspace.remove(active.id)}){Text("Close named shell")}
+            if(active.id!=1)TextButton({if(active.terminal.session?.isRunning==true&&!active.terminal.ended)closing=active.id else workspace.remove(active.id)}){Text("Close named shell")}
             if(secondary!=null)TextButton({workspace.split(null)}){Text("Single pane")}
             else workspace.sessions.filter{it.id!=active.id}.forEach{s->
                 TextButton({workspace.split(s.id)}){Text("Split with "+s.label)}
@@ -62,6 +63,7 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
             }
         }
     }
+    closing?.let{id->AlertDialog(onDismissRequest={closing=null},title={Text("End active named shell?")},text={Text("Its running command may be interrupted. Other sessions are unaffected.")},confirmButton={TextButton({workspace.remove(id);closing=null}){Text("End shell")}},dismissButton={TextButton({closing=null}){Text("Cancel")}})}
     renaming?.let{id->
         AlertDialog(onDismissRequest={renaming=null},title={Text("Rename shell")},text={
             OutlinedTextField(name,{name=it.take(32)},label={Text("Name")},singleLine=true)
@@ -122,7 +124,7 @@ internal fun TerminalBlocksPanel(book:TerminalRecordBook,busy:Boolean,openLink:(
         }
     }
     SectionHeading("Observed Quick Run command blocks")
-    Note("Actual exit, timeout and duration come from the command runner; output is bounded and common secrets are redacted. Blocks and optional recording stay in memory unless explicitly exported. Interactive PTY input/output is intentionally not recorded.")
+    Note("Actual exit, timeout and duration come from the command runner; output is bounded and high-signal sensitive commands/output are withheld from blocks and recording; original local Quick Run remains visible. Secret detection is not comprehensive. Blocks and optional recording stay in memory unless explicitly exported. Interactive PTY input/output is intentionally not recorded.")
     Row{
         Checkbox(book.recording,{book.recording=it},enabled=!busy&&work==null)
         Text("Record selected Quick Run output for export")

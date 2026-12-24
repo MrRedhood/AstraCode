@@ -25,6 +25,7 @@ class OfflineDroidHeapTest {
             }
             writeByte(0x23);writeInt(88);writeInt(0);writeInt(3);writeByte(8);write(byteArrayOf(7,8,9))
         }
+        record(0x2c) {}
         return out.toByteArray()
     }
     @Test fun readsActualHprofFramingAndComparesCounts(){
@@ -39,6 +40,7 @@ class OfflineDroidHeapTest {
     @Test fun rejectsTruncationAndBadIdWidth(){
         val bytes=hprof(2)
         assertTrue(runCatching{droidHeapHistogram(ByteArrayInputStream(bytes.copyOf(bytes.size-1)))}.isFailure)
+        assertTrue(runCatching{droidHeapHistogram(ByteArrayInputStream(bytes.copyOf(bytes.size-9)))}.isFailure)
         val bad=bytes.copyOf();val index="JAVA PROFILE 1.0.3".length+4;bad[index]=7
         assertTrue(runCatching{droidHeapHistogram(ByteArrayInputStream(bad))}.isFailure)
     }

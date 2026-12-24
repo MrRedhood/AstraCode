@@ -25,13 +25,13 @@ import com.termux.view.TerminalViewClient
 import java.io.File
 
 /** TerminalView and the PTY are Termux components, independent of the external service. */
-internal class EmbeddedTerminal(context: Context, root: File) :
+internal class EmbeddedTerminal(context: Context, root: File,private val additionalShell:Boolean=false) :
     TerminalSessionClient, TerminalViewClient {
     private val workspace = root.canonicalFile
     private val app = context.applicationContext
     private val workspaceGroup = lazy { TerminalWorkspaceSessions(this) }
     val workspaceSessions get() = workspaceGroup.value
-    fun newSibling() = EmbeddedTerminal(app, workspace)
+    fun newSibling() = EmbeddedTerminal(app, workspace,true)
     fun closeWorkspace() { if (workspaceGroup.isInitialized()) workspaceGroup.value.closeAll() else close() }
     fun completionNames(directory:String) = terminalCompletionNames(workspace,directory)
     private var fontPixels = 0
@@ -51,6 +51,7 @@ internal class EmbeddedTerminal(context: Context, root: File) :
         if (session?.isRunning == true) return
         failure = null
         try {
+            if(additionalShell){val info=android.app.ActivityManager.MemoryInfo();requireNotNull(app.getSystemService(android.app.ActivityManager::class.java)).getMemoryInfo(info);check(!info.lowMemory&&info.availMem>=64L*1024*1024){"Not enough memory for another terminal session. Close other shells."}}
             val runtime = TermuxShell.get(app)
             val cwd = File(directory).canonicalFile
             require(cwd.isDirectory && (cwd == workspace || cwd.path.startsWith(workspace.path + "/")))

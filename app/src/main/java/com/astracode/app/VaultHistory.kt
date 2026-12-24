@@ -7,6 +7,7 @@ import org.json.JSONObject
 // history is one AtomicFile record, so a crash cannot expose a split index.
 internal const val vaultRollingSlot = "vault-rolling-v1"
 internal const val vaultScheduleSlot = "vault-schedule-v1"
+internal val vaultCaptureMutex=kotlinx.coroutines.sync.Mutex()
 private const val VAULT_MAX_HISTORY = 3
 private const val VAULT_MAX_SNAPSHOT = 2*1024*1024
 private const val VAULT_MAX_ENVELOPE = 8*1024*1024

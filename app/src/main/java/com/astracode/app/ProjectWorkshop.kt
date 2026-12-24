@@ -102,10 +102,15 @@ internal fun ProjectWorkshop(run: DevelopmentRun, owner: CoroutineScope, access:
         Note("You can close this panel. Stay in this project while the task runs.")
     }
     if (run.pending) {
-        Note("A file transaction was interrupted. Restore the original files before editing.")
+        SectionHeading("Project recovery center")
+        Note("A file transaction was interrupted. Review exact recoverable paths before restoring saved originals. External edits are never overwritten.")
         button("Recover transaction") {
             start("Recovery") {
-                val rows = withContext(Dispatchers.IO) { recoverTransaction(storage,records) }
+                check(!dirty()){"Save or discard open editor drafts before recovery"}
+                val plan=withContext(Dispatchers.IO){pendingRecoveryPlan(storage,records)}
+                check(gate.review("Recover interrupted transaction?",if(plan.isEmpty())"All affected files already match their originals; clear the verified journal." else "Restore exact saved originals for "+plan.size+" changed paths.\n"+plan.joinToString("\n"){it.path}+"\n\nFirst four bounded examples (not the complete diff):\n"+plan.take(4).joinToString("\n"){it.diff().take(1800)},"Recover"))
+                check(!dirty())
+                val rows = withContext(NonCancellable+Dispatchers.IO) { recoverTransaction(storage,records,plan) }
                 refresh(rows.associate { it.path to if (it.after == null) ActivityKind.DELETED else ActivityKind.EDITED })
                 pending = false
             }

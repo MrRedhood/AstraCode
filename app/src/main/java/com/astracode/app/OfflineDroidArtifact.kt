@@ -45,21 +45,24 @@ internal fun droidElf(bytes:ByteArray):DroidElf? {
 }
 private fun droidDigest(entry:java.util.zip.ZipEntry,zip:ZipFile,check:()->Unit):String {
     val digest=MessageDigest.getInstance("SHA-256")
+    val crc=java.util.zip.CRC32()
     zip.getInputStream(entry).use{input->
         val block=ByteArray(32768);var actual=0L
         while(true){
             check()
             val n=input.read(block);if(n<0)break
             actual+=n;require(actual<=entry.size){"Archive entry size mismatch"}
-            digest.update(block,0,n)
+            digest.update(block,0,n);crc.update(block,0,n)
         }
         require(actual==entry.size){"Archive entry truncated"}
+        require(entry.crc>=0&&crc.value==entry.crc){"Archive entry CRC mismatch"}
     }
     return digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
 }
 /** Does not extract, install or execute APKs. Bounds decompressed bytes, DEX class and method counts. */
 internal fun droidArtifact(file:File,check:()->Unit={}):DroidArtifact {
     require(file.isFile && file.length() in 1..(256L*1024*1024)){"Choose an APK/AAB up to 256 MiB"}
+    preflightLocalZip(file,60000,16L*1024*1024)
     val entries=ArrayList<DroidArchiveEntry>()
     val classes=ArrayList<DroidDexClass>()
     val native=ArrayList<DroidNative>()
@@ -105,7 +108,7 @@ internal fun droidArtifact(file:File,check:()->Unit={}):DroidArtifact {
             dexRemaining-=e.size
             val buffer=ByteArray(e.size.toInt())
             DataInputStream(zip.getInputStream(e)).use{it.readFully(buffer)}
-            runCatching{DexBackedDexFile(Opcodes.getDefault(),buffer)}.getOrElse{
+            runCatching{verifyLocalZipCrc(e,buffer);checkLocalDexBounds(buffer);DexBackedDexFile(Opcodes.getDefault(),buffer)}.getOrElse{
                 warnings+="Invalid or unsupported DEX: "+e.name.take(120);null
             }?.let{dex->
                 try{

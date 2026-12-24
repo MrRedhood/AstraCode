@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 
 @Composable
 internal fun Bench.vaultHistoryPanel(){
@@ -36,22 +37,24 @@ internal fun Bench.vaultHistoryPanel(){
         val work:suspend DevelopmentRun.()->String = {
             require(vaultReadAllowed(latest?.invoke()?.privateProject==true,ChatTool.READ in enabled(),dirty(),pending)){ "Use a saved private project with project read enabled" }
             if(!automatic) authorize(ChatTool.READ,"Capture eligible saved project text into encrypted local history")
+            val result=vaultCaptureMutex.withLock {
             val first=readSources()
             check(!dirty() && !pending)
             val confirm=readSources()
             check(first==confirm && vaultReadAllowed(latest?.invoke()?.privateProject==true,ChatTool.READ in enabled(),dirty(),pending)){"Saved source changed during capture; try again later"}
-            val result=withContext(Dispatchers.IO){
+            withContext(Dispatchers.IO){
                 currentCoroutineContext().ensureActive()
                 val settings=records.read(vaultScheduleSlot)
-                if(automatic)check(settings["minutes"]?.toIntOrNull()==currentSchedule&&currentSchedule>0){"Backup schedule changed"}
+                if(automatic)check(settings["minutes"]?.toIntOrNull()==currentSchedule&&currentSchedule>0&&(records.read(vaultBackgroundSlot)["minutes"]?.toIntOrNull()?:0)==0){"Backup schedule changed"}
                 val old=records.read(vaultRollingSlot)
                 val new=appendVaultVersion(old,confirm,System.currentTimeMillis())
                 if(new!=old)records.save(vaultRollingSlot,new)
                 records.save(vaultScheduleSlot,settings+("last" to System.currentTimeMillis().toString()))
-                decodeVaultHistory(new) to (new!=old)
+                Triple(decodeVaultHistory(new),new!=old,confirm.size)
+            }
             }
             versions=result.first
-            if(result.second)"Encrypted local backup captured: "+confirm.size+" eligible files." else "Eligible files unchanged; no duplicate backup written."
+            if(result.second)"Encrypted local backup captured: "+result.third+" eligible files." else "Eligible files unchanged; no duplicate backup written."
         }
         if(automatic)run.launchSystem(pageOwner,title,AstraSystem.CORE){report=work()}
         else actionFor(AstraSystem.CORE,title,work)
@@ -65,6 +68,7 @@ internal fun Bench.vaultHistoryPanel(){
             if(!idle || !vaultReadAllowed(run.latest?.invoke()?.privateProject==true,ChatTool.READ in run.enabled(),run.dirty(),run.pending))continue
             val saved=try{withContext(Dispatchers.IO){run.records.read(vaultScheduleSlot)}}catch(e:CancellationException){throw e}catch(e:Exception){break}
             if(saved["minutes"]?.toIntOrNull()!=currentSchedule)break
+            if(withContext(Dispatchers.IO){(run.records.read(vaultBackgroundSlot)["minutes"]?.toIntOrNull()?:0)!=0})continue
             if(vaultDue(saved["last"]?.toLongOrNull(),System.currentTimeMillis(),currentSchedule))capture(true)
         }
     }
@@ -81,14 +85,21 @@ internal fun Bench.vaultHistoryPanel(){
                 check(latest?.invoke()?.privateProject==true)
                 check(gate.review("Enable automatic encrypted local backup?","Eligible saved text is copied into local encrypted rolling history every "+desired+" minutes while the Snapshots page is open and idle. No network or changes to project files. Older history may roll out.","Enable"))
             }
-            withContext(Dispatchers.IO){
+            vaultCaptureMutex.withLock{withContext(Dispatchers.IO){
+                if(desired>0)check((records.read(vaultBackgroundSlot)["minutes"]?.toIntOrNull()?:0)==0){"Disable Android-scheduled backups first."}
                 val old=records.read(vaultScheduleSlot)
                 records.save(vaultScheduleSlot,old+("minutes" to desired.toString()))
-            }
+            }}
             schedule=desired
             if(desired==0)"Scheduled backup disabled." else "Foreground backup schedule enabled."
         }
     }
+    backgroundVaultPanel()
+    LaunchedEffect(run.workspace,open){if(open)while(isActive){
+        delay(30_000)
+        if(!run.active)try{versions=withContext(Dispatchers.IO){vaultCaptureMutex.withLock{decodeVaultHistory(run.records.read(vaultRollingSlot))}}}
+        catch(e:CancellationException){throw e}catch(_:Exception){break}
+    }}
     button("Capture eligible files now"){capture(false)}
     versions.forEach{version->
         FilterChip(chosen==version.created,{chosen=version.created;change=null;path=""},{Text(java.util.Date(version.created).toString()+" · "+version.sources.size+" files")},enabled=idle)

@@ -152,7 +152,7 @@ class FileManagementSystem(
             val text = StringBuilder(minOf(before.size, 64L * 1024L).toInt())
             val window = ByteArray(readBufferSize)
             var bytesRead = 0L
-            Files.newInputStream(target, StandardOpenOption.READ).use { input ->
+            Files.newInputStream(target, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
                 while (true) {
                     val count = input.read(window)
                     if (count < 0) break
@@ -264,7 +264,7 @@ class FileManagementSystem(
             val window = ByteArray(options.defaultReadBufferSize)
             var bytesRead = 0L
             var exceededInitialSize = false
-            Files.newInputStream(target, StandardOpenOption.READ).use { input ->
+            Files.newInputStream(target, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
                 while (true) {
                     val count = input.read(window)
                     if (count < 0) break

@@ -206,6 +206,8 @@ class FileManagementSystemTest {
 
         FileManagementSystem(workspace).use { fileSystem ->
             assertFailsWith<SecurityException> { fileSystem.readText("escape.txt") }
+            assertFailsWith<SecurityException> { fileSystem.readTextFresh("escape.txt") }
+            assertFailsWith<SecurityException> { fileSystem.readBytes("escape.txt") }
             assertEquals(FileEntryType.SYMBOLIC_LINK, fileSystem.listDirectory().single().type)
         }
     }

@@ -145,8 +145,8 @@ internal fun applyRevisions(storage: WorkspaceStorage, records: ProjectRecords, 
     records.save("pending",emptyMap())
 }
 
-internal fun recoverTransaction(storage: WorkspaceStorage, records: ProjectRecords): List<Revision> {
-    val rollback = records.read("pending").mapNotNull { (path,row) ->
+internal fun pendingRecoveryPlan(storage: WorkspaceStorage,records:ProjectRecords):List<Revision> =
+    records.read("pending").toSortedMap().mapNotNull { (path,row) ->
         val data = JSONObject(row)
         val old = if (data.isNull("old")) null else data.getString("old")
         val new = if (data.isNull("new")) null else data.getString("new")
@@ -154,6 +154,9 @@ internal fun recoverTransaction(storage: WorkspaceStorage, records: ProjectRecor
         check(current == old || current == new) { "Resolve a conflicting external edit to $path first" }
         if (current == old) null else Revision(path,new,old)
     }
+internal fun recoverTransaction(storage: WorkspaceStorage, records: ProjectRecords, expected:List<Revision>?=null):List<Revision> {
+    val rollback=pendingRecoveryPlan(storage,records)
+    if(expected!=null)check(rollback==expected){"Interrupted files changed after review. Inspect recovery again."}
     rollback.forEach { saveSource(storage,it); check(projectText(storage,it.path) == it.after) }
     records.save("pending",emptyMap())
     return rollback

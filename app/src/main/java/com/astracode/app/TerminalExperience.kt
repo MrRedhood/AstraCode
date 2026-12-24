@@ -61,19 +61,43 @@ internal data class LocalCommandBlock(
     init{require(command.length in 1..8192&&output.length<=20000&&millis>=0L&&exit?.let{it in 0..255}!=false)}
     val summary get()=if(timedOut)"Timed out" else if(exit==null)"No exit status" else "Exit "+exit
 }
-internal fun safeTerminalDisplay(text:String):String=cleaned(text).filter{ch->
-    ch=='\n'||ch=='\t'||(!ch.isISOControl()&&ch !in '\u202a'..'\u202e'&&ch !in '\u2066'..'\u2069')
+private fun terminalPlainText(raw:String):String=buildString {
+    // Strip control sequences *before* secret detection so colored tokens cannot evade a match.
+    var at=0
+    while(at<raw.length){
+        val ch=raw[at++]
+        val kind=if(ch=='\u001b')raw.getOrNull(at++) else when(ch){'\u009b'->'[';'\u009d'->']';'\u0090'->'P';else->null}
+        if(ch=='\u001b'||(ch=='\u009b'||ch=='\u009d'||ch=='\u0090')){
+            when(kind){
+                '['->{while(at<raw.length){val b=raw[at++];if(b in '@'..'~')break}}
+                ']','P','^','_','X'->{while(at<raw.length){val b=raw[at++];if(b=='\u0007'||b=='\u009c')break;if(b=='\u001b'&&raw.getOrNull(at)=='\\'){at++;break}}}
+                else->Unit
+            }
+            continue
+        }
+        if(ch=='\n'||ch=='\t'||(!ch.isISOControl()&&ch !in '\u202a'..'\u202e'&&ch !in '\u2066'..'\u2069'))append(ch)
+    }
 }
+private val terminalCredentialAssignment=Regex("""(?i)(?:password|passwd|api[_ -]?key|access[_ -]?token|private[_ -]?key|client[_ -]?secret|authorization|cookie|session[_ -]?id)\s*[:=]\s*\S+""")
+private val terminalSensitiveCommand=Regex("""(?i)(?:^|[ \t;/])(?:printenv|env|export|history|sshpass|credential)(?:$|[ \t;/])|(?:--password|--token|--secret|--api-key)(?:[ =]|$)|(?:^|[/ \t])(?:\.env(?:\.[\w-]+)?|id_rsa|id_ed25519|[^/\s]+\.(?:pem|p12|jks|key))(?:$|[/ \t])""")
+internal fun terminalRetentionSensitive(command:String,output:String):Boolean{
+    val a=terminalPlainText(command);val b=terminalPlainText(output)
+    return a!=cleaned(a)||b!=cleaned(b)||terminalCredentialAssignment.containsMatchIn(a)||terminalCredentialAssignment.containsMatchIn(b)||
+        terminalSensitiveCommand.containsMatchIn(a)||b.contains("-----BEGIN",true)
+}
+internal fun safeTerminalDisplay(text:String):String=cleaned(terminalPlainText(text))
 internal fun localCommandBlock(result:TerminalCommandResult,recorded:Boolean,workspaceRoot:File):LocalCommandBlock{
     val base=workspaceRoot.canonicalFile
     val cwd=File(result.workingDirectory).canonicalFile
-    val relative=if(cwd==base||cwd.path.startsWith(base.path+File.separator))cwd.relativeTo(base).invariantSeparatorsPath else ""
-    return LocalCommandBlock(safeTerminalDisplay(result.command).take(8192).ifBlank{"Shell command"},
-        safeTerminalDisplay(result.standardOutput+"\n"+result.standardError).take(20000),
+    val relative=if(cwd==base||cwd.path.startsWith(base.path+File.separator))cwd.relativeTo(base).invariantSeparatorsPath else ".."
+    val raw=result.standardOutput+"\n"+result.standardError
+    val sensitive=terminalRetentionSensitive(result.command,raw)
+    return LocalCommandBlock(
+        if(sensitive)"[Sensitive command withheld]" else safeTerminalDisplay(result.command).take(8192).ifBlank{"Shell command"},
+        if(sensitive)"[Possible sensitive content not retained in command blocks. View existing local Quick Run output if needed.]" else safeTerminalDisplay(raw).take(20000),
         result.exitCode?.takeIf{it in 0..255},result.durationMillis.coerceAtLeast(0),result.timedOut,
-        result.outputTruncated||result.standardOutput.length+result.standardError.length>20000,recorded,relative)
+        result.outputTruncated||raw.length>20000,recorded&&!sensitive,relative)
 }
-
 internal class TerminalRecordBook{
     var recording by mutableStateOf(false)
     var blocks by mutableStateOf(emptyList<LocalCommandBlock>())
@@ -81,7 +105,7 @@ internal class TerminalRecordBook{
     fun add(block:LocalCommandBlock){blocks=(blocks+block).takeLast(40)}
     fun clear(){blocks=emptyList()}
     fun export():String{
-        val selected=blocks.filter{it.recorded}
+        val selected=blocks.filter{it.recorded && !terminalRetentionSensitive(it.command,it.output)}
         require(selected.isNotEmpty()){"No recorded commands"}
         val rows=JSONArray()
         selected.forEach{b->
@@ -94,17 +118,22 @@ internal class TerminalRecordBook{
 }
 internal data class TerminalOutputReplay(val output:String,val exit:Int?,val millis:Long,val timedOut:Boolean,val truncated:Boolean)
 internal fun decodeTerminalOutputReplay(text:String):List<TerminalOutputReplay>{
-    require(text.length in 1..1_048_576 && ContractJson(text,1_048_576).parse() is Map<*,*>)
-    val root=JSONObject(text)
-    require(root.keys().asSequence().toSet()==setOf("schema","outputOnly","blocks")&&root.getInt("schema")==1&&root.getBoolean("outputOnly"))
-    val rows=root.getJSONArray("blocks");require(rows.length() in 1..40)
-    return List(rows.length()){i->
-        val item=rows.getJSONObject(i)
-        require(item.keys().asSequence().toSet()==setOf("output","exit","millis","timeout","truncated"))
-        val raw=item.getString("output");require(raw.length<=20000)
-        val exit=if(item.isNull("exit"))null else item.getInt("exit").also{require(it in 0..255)}
-        val millis=item.getLong("millis").also{require(it in 0..86400000)}
-        TerminalOutputReplay(safeTerminalDisplay(raw),exit,millis,item.getBoolean("timeout"),item.getBoolean("truncated"))
+    require(text.length in 1..1_048_576)
+    val root=ContractJson(text,1_048_576).parse() as? Map<*,*>?:error("Expected recording")
+    require(root.keys==setOf("schema","outputOnly","blocks")&&(root["schema"] as? java.math.BigDecimal)?.intValueExact()==1&&root["outputOnly"]==true)
+    val rows=root["blocks"] as? List<*>?:error("Invalid recording blocks")
+    require(rows.size in 1..40)
+    return rows.map{item->
+        val obj=item as? Map<*,*>?:error("Invalid block")
+        require(obj.keys==setOf("output","exit","millis","timeout","truncated"))
+        val raw=obj["output"] as? String?:error("Invalid output")
+        require(raw.length<=20000)
+        val exit=obj["exit"]?.let{(it as? java.math.BigDecimal)?.intValueExact()?.also{n->require(n in 0..255)}?:error("Invalid exit")}
+        val millis=(obj["millis"] as? java.math.BigDecimal)?.longValueExact()?.also{require(it in 0..86400000)}?:error("Invalid duration")
+        val timedOut=obj["timeout"] as? Boolean?:error("Invalid timeout state")
+        val truncated=obj["truncated"] as? Boolean?:error("Invalid truncated state")
+        val display=if(terminalRetentionSensitive("",raw))"[Possible sensitive output withheld from replay]" else  safeTerminalDisplay(raw)
+        TerminalOutputReplay(display,exit,millis,timedOut,truncated)
     }
 }
 internal data class TerminalFileLink(val path:String,val line:Int)

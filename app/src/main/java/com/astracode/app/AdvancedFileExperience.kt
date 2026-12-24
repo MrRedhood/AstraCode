@@ -122,6 +122,7 @@ internal fun virtualArchiveChildren(items:List<VirtualArchiveItem>,folder:String
     }.groupBy{it.path}.values.map{group->group.firstOrNull{it.directory}?:group.first()}.sortedWith(compareByDescending<VirtualArchiveChild>{it.directory}.thenBy{it.path})
 }
 private fun zipArchiveInventory(file:File,selected:String?=null):Pair<List<VirtualArchiveItem>,ByteArray?> {
+    preflightLocalZip(file,10000,8L*1024*1024)
     val items=ArrayList<VirtualArchiveItem>();var bytes:ByteArray?=null
     ZipFile(file).use{zip->
         val entries=zip.entries()
@@ -134,6 +135,7 @@ private fun zipArchiveInventory(file:File,selected:String?=null):Pair<List<Virtu
                 require(bytes==null&&entry.size<=65536){"Text preview exceeds 64 KiB"}
                 bytes=ByteArray(entry.size.toInt())
                 DataInputStream(zip.getInputStream(entry)).use{input->input.readFully(bytes!!);require(input.read()==-1){"ZIP length mismatch"}}
+                verifyLocalZipCrc(entry,requireNotNull(bytes))
             }
         }
     }

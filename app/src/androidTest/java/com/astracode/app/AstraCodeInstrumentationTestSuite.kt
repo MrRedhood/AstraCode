@@ -63,6 +63,7 @@ import org.junit.runners.Suite
     DeviceProvenanceKeyUiTest::class,
     TimeMachineUiTest::class,
     VaultHistoryAndroidTest::class,
+    VaultBackgroundAndroidTest::class,
     LocalCredentialVaultAndroidTest::class,
     ProtectedWorkspaceAndroidTest::class,
     ProtectedLeaseAndroidTest::class,

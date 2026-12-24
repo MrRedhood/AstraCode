@@ -116,7 +116,7 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             "Services" -> b.servicesPage()
             "Quality" -> b.qualityPage()
             "Maintenance" -> b.engineering(access)
-            "Snapshots" -> { b.credentialVaultPanel(); b.protectedTextWorkspacePanel(); b.protectedLeasePanel(); b.vaultHistoryPanel(); b.revisions() }
+            "Snapshots" -> { ActionRow("Project recovery center","Interrupted transactions, drafts and multi-file undo",{open(StudioPage.SOURCE)}); b.credentialVaultPanel(); b.protectedTextWorkspacePanel(); b.protectedLeasePanel(); b.vaultHistoryPanel(); b.revisions() }
             "Operating" -> { b.operatingLayerPage{page=it};b.unlimitedWorkflowPage() }
         }
     }

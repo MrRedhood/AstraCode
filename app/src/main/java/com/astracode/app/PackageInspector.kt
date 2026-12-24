@@ -56,11 +56,13 @@ internal data class ApkReport(
 
 @Suppress("DEPRECATION")
 internal suspend fun inspectApk(context: Context, file: File): ApkReport {
+    preflightLocalZip(file,60000,16L*1024*1024)
     val manifest = ZipFile(file).use { archive ->
         archive.getEntry("base/manifest/AndroidManifest.xml")?.let { item ->
             require(item.size in 1..2097152L)
             val buffer = ByteArray(item.size.toInt())
             java.io.DataInputStream(archive.getInputStream(item)).use { it.readFully(buffer) }
+            verifyLocalZipCrc(item,buffer)
             bundleManifest(buffer)
         }
     }
@@ -95,6 +97,7 @@ internal suspend fun inspectApk(context: Context, file: File): ApkReport {
             val buffer = ByteArray(item.size.toInt())
             java.io.DataInputStream(archive.getInputStream(item)).use { it.readFully(buffer) }
             try {
+                verifyLocalZipCrc(item,buffer);checkLocalDexBounds(buffer)
                 val dex = DexBackedDexFile(Opcodes.getDefault(),buffer)
                 classesLoop@ for (clazz in dex.classes) {
                     ctx.ensureActive()

@@ -70,6 +70,7 @@ internal fun droidHeapHistogram(input:InputStream,check:()->Unit={}):DroidHeapHi
     val counts=HashMap<Long,DroidHeapCount>()
     val primitive=HashMap<String,DroidHeapCount>()
     var totalObjects=0L;var segments=0
+    var single=false;var segmented=false;var ended=false
     fun increment(map:MutableMap<Long,DroidHeapCount>,key:Long,bytes:Long){
         require(totalObjects<3_000_000&&bytes>=0)
         totalObjects++
@@ -111,13 +112,14 @@ internal fun droidHeapHistogram(input:InputStream,check:()->Unit={}):DroidHeapHi
                     val bytes=n*idSize;require(bytes<=end-r.pos){"Object array exceeds segment"}
                     r.skip(bytes);increment(counts,clazz,bytes)
                 }
-                0x23,0xc3->{
+                0xc3->error("Primitive array data omitted; cannot measure payload")
+                0x23->{
                     r.skip(idSize.toLong()+4)
                     val n=r.unsigned();val type=r.byte();require(type!=2)
                     val bytes=n*heapTypeBytes(type,idSize)
-                    if(tag!=0xc3){require(bytes<=end-r.pos){"Primitive array exceeds segment"};r.skip(bytes)}
+                    require(bytes<=end-r.pos){"Primitive array exceeds segment"};r.skip(bytes)
                     val key=when(type){4->"boolean[]";5->"char[]";6->"float[]";7->"double[]";8->"byte[]";9->"short[]";10->"int[]";else->"long[]"}
-                    addPrimitive(key,if(tag==0xc3)0L else bytes)
+                    addPrimitive(key,bytes)
                 }
                 else->error("Unsupported heap subrecord 0x"+tag.toString(16))
             }
@@ -147,11 +149,14 @@ internal fun droidHeapHistogram(input:InputStream,check:()->Unit={}):DroidHeapHi
                 if(id !in classNames)require(classNames.size<30000){"Heap class load limit exceeded"}
                 classNames[id]=name
             }
-            0x0c,0x1c->readHeap(end)
+            0x0c->{require(!single&&!segmented);single=true;readHeap(end)}
+            0x1c->{require(!single&&!ended);segmented=true;readHeap(end)}
+            0x2c->{require(segmented&&!ended&&length==0L);ended=true}
             else->r.skip(length)
         }
         require(r.pos==end){"HPROF record length mismatch"}
     }
+    require((single&&!segmented)||(segmented&&ended)){"Incomplete segmented HPROF dump"}
     require(segments>0&&totalObjects>0){"No supported heap object records"}
     val result=primitive.toMutableMap()
     var unresolved=0
