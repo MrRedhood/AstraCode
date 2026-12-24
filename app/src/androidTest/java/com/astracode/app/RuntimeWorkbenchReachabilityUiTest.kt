@@ -30,11 +30,22 @@ class RuntimeWorkbenchReachabilityUiTest{
                 compose.setContent{
                     AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){Workbench(run,rememberCoroutineScope(),access){}}}
                 }
-                compose.onNodeWithText("Builds").performClick()
-                listOf("Offline development packs" to "Close offline packs","Project isolated Linux environment" to "Close isolated Linux environment","Shared verified dependency pool" to "Close shared Python dependencies","Device resource dashboard" to "Hide device resource dashboard","Pocket offline build engine & scheduler" to "Hide offline build queue","Local compiler & SDK manager" to "Hide local compiler & SDK manager","Dependency locks & npm cache" to "Hide dependency locks & npm cache").forEach{(closed,opened)->
-                    compose.onNodeWithText(closed).performScrollTo().assertIsDisplayed().performClick()
-                    compose.onNodeWithText(opened).performScrollTo().assertIsDisplayed().performClick()
+                compose.onNodeWithTag("workbench-category-builds").performScrollTo().performClick()
+                val stations=linkedMapOf(
+                    "runtime" to listOf("Offline development packs" to "Close offline packs","Project isolated Linux environment" to "Close isolated Linux environment","Shared verified dependency pool" to "Close shared Python dependencies"),
+                    "resources" to listOf("Device resource dashboard" to "Hide device resource dashboard"),
+                    "engine" to listOf("Pocket offline build engine & scheduler" to "Hide offline build queue","Local compiler & SDK manager" to "Hide local compiler & SDK manager","Dependency locks & npm cache" to "Hide dependency locks & npm cache")
+                )
+                stations.forEach{(station,panels)->
+                    compose.onNodeWithTag("workbench-open-"+station).performScrollTo().performClick()
+                    panels.forEach{(closed,opened)->
+                        compose.onNodeWithText(closed).performScrollTo().assertIsDisplayed().performClick()
+                        compose.onNodeWithText(opened).performScrollTo().assertIsDisplayed().performClick()
+                    }
+                    compose.onNodeWithTag("workbench-back-directory").performScrollTo().performClick()
                 }
+                compose.onNodeWithTag("workbench-legacy-builds").performScrollTo().performClick()
+                compose.onNodeWithText("Development profile").performScrollTo().assertIsDisplayed()
             }
         }finally{root.deleteRecursively()}
     }

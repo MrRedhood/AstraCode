@@ -33,7 +33,8 @@ class HybridParallelQueueUiTest{
                 runBlocking{run.saveHybridQueue(listOf(a,b).map{job->HybridBuildTask(job,DevProfile.NATIVE,config,workers,"a".repeat(64),true)})}
                 val access=ChatAccess(null,root.path,{error("Unexpected tool call")},{},shelf=run.shelf)
                 compose.setContent{AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){Workbench(run,rememberCoroutineScope(),access){}}}}
-                compose.onNodeWithText("Builds").performClick()
+                compose.onNodeWithTag("workbench-category-builds").performScrollTo().performClick()
+                compose.onNodeWithTag("workbench-open-workers").performScrollTo().performClick()
                 compose.onNodeWithText("Distributed build workers & hybrid queue").performScrollTo().performClick()
                 val action=compose.onNodeWithText("Review and run selected parallel remote builds")
                 action.performScrollTo().assertIsNotEnabled()

@@ -38,6 +38,8 @@ class BlueprintHomeUiTest {
         compose.onNodeWithTag("home-prompt").performScrollTo().performTextInput("Build a demo")
         compose.onNodeWithTag("home-continue").performScrollTo().performClick()
         compose.runOnIdle{assertEquals("Build a demo",prompt);assertEquals("Build",action)}
+        compose.onNodeWithTag("home-workbench").performScrollTo().performClick()
+        compose.runOnIdle{assertEquals("WORKBENCH",action)}
         compose.onNodeWithTag("home-new-project").performScrollTo().performClick()
         compose.runOnIdle{assertEquals("new",action)}
     }

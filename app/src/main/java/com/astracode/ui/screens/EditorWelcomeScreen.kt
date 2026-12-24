@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.*
 import com.astracode.app.ui.drawer.WorkspaceUi
 import com.astracode.ui.theme.*
 
-internal enum class Destination { HOME, CHAT, BROWSER, PLANNER, AGENTS, PROJECTS, BUILD, TERMINAL, EXTENSIONS, SKILLS, MODELS, SETTINGS, SEARCH, MORE, TREE, TOOLS, GIT, GUIDE, PREVIEW, ACTIVITY }
+internal enum class Destination { HOME, CHAT, BROWSER, PLANNER, AGENTS, PROJECTS, BUILD, TERMINAL, EXTENSIONS, SKILLS, MODELS, SETTINGS, SEARCH, MORE, TREE, TOOLS, GIT, GUIDE, PREVIEW, ACTIVITY, WORKBENCH }
 
 private data class Tile(val title: String, val subtitle: String, val icon: ImageVector, val tint: Color, val target: Destination?)
 private val tiles = listOf(
@@ -139,6 +139,20 @@ internal fun EditorWelcomeScreen(
                     }
                 }
             }
+            BlueprintLabel("WORKSTATIONS",Modifier.padding(bottom=6.dp))
+            Row(Modifier.fillMaxWidth().glass(radius=12).padding(14.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                Box(Modifier.size(46.dp).glass(radius=8),contentAlignment=Alignment.Center){
+                    Icon(Icons.Outlined.Dashboard,null,Modifier.size(26.dp),tint=MaterialTheme.colorScheme.secondary)
+                }
+                Column(Modifier.weight(1f)){
+                    Text("System directory",style=MaterialTheme.typography.titleMedium)
+                    Text("Build, test, design, automate and manage tools.",style=MaterialTheme.typography.bodySmall,
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton({navigate(Destination.WORKBENCH)},modifier=Modifier.heightIn(min=48.dp).testTag("home-workbench")){Text("Open")}
+            }
+            Spacer(Modifier.height(16.dp))
             BlueprintLabel("QUICK ACCESS",Modifier.padding(bottom=8.dp))
             tiles.chunked(if(maxWidth < 510.dp) 2 else 3).forEach { group ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 9.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {

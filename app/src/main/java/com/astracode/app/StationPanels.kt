@@ -88,6 +88,7 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                             }
                             BlueprintLabel("NAVIGATION",Modifier.padding(start=10.dp,top=10.dp,bottom=5.dp))
                             line("Home",Icons.Outlined.Home,Destination.HOME)
+                            line("Workstations",Icons.Outlined.Dashboard,Destination.WORKBENCH)
                             line("Chat",Icons.Outlined.ChatBubbleOutline,Destination.CHAT)
                             line("Browser",Icons.Outlined.Language,Destination.BROWSER)
                             BlueprintLabel("DEVELOPMENT",Modifier.padding(start=10.dp,top=10.dp,bottom=5.dp))

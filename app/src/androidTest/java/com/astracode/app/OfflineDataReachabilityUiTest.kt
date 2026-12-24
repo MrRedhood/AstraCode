@@ -28,8 +28,8 @@ class OfflineDataReachabilityUiTest{
                 val run=DevelopmentRun(context,id,storage,context.getSharedPreferences("data-reach",Context.MODE_PRIVATE),ExtensionShelf(context,id),Mutex()).apply{loaded=true}
                 val access=ChatAccess(null,root.path,{error("Unexpected tool call")},{},shelf=run.shelf)
                 compose.setContent{AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){Workbench(run,rememberCoroutineScope(),access){}}}}
-                compose.onNodeWithText("Services").performScrollTo().performClick()
-                compose.onNodeWithText("Local data").performScrollTo().performClick()
+                compose.onNodeWithTag("workbench-category-services").performScrollTo().performClick()
+                compose.onNodeWithTag("workbench-open-data").performScrollTo().performClick()
                 compose.onNodeWithText("Add column").performScrollTo().performClick()
                 compose.onNodeWithText("Add table").performScrollTo().performClick()
                 compose.onNodeWithText("Create reviewed local SQLite database").performScrollTo().assertIsDisplayed()

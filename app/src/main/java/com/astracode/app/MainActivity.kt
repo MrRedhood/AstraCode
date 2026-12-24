@@ -4631,6 +4631,7 @@ private fun FileManagementScreen(
             Destination.AGENTS -> studioPage = StudioPage.AGENTS
             Destination.EXTENSIONS -> studioPage = StudioPage.EXTENSIONS
             Destination.BUILD -> studioPage = StudioPage.BUILD
+            Destination.WORKBENCH -> studioPage = StudioPage.WORKBENCH
             Destination.TOOLS -> studioPage = StudioPage.TOOLS
             Destination.GIT -> studioPage = StudioPage.GIT
             Destination.PREVIEW -> studioPage = StudioPage.PREVIEW

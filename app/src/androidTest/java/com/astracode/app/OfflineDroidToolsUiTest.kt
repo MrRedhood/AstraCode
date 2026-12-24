@@ -31,7 +31,11 @@ class OfflineDroidToolsUiTest{
                 val access=ChatAccess(null,root.path,{error("Unexpected tool call")},{},shelf=run.shelf)
                 run.latest={access}
                 compose.setContent{AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){Workbench(run,rememberCoroutineScope(),access){}}}}
+                compose.onNodeWithTag("workbench-open-droid").performScrollTo().performClick()
                 compose.onNodeWithText("AstraDroid · Android source designer").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("workbench-back-directory").performScrollTo().performClick()
+                compose.onNodeWithTag("workbench-open-debug").performScrollTo().performClick()
+                compose.onNodeWithText("AstraDroid · Android source designer").assertDoesNotExist()
                 compose.onNodeWithText("AstraDebug · Local test explorer").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("Coverage viewer").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("Controlled mutation testing").performScrollTo().assertIsDisplayed()

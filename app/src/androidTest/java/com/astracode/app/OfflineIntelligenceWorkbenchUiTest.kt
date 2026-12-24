@@ -32,6 +32,7 @@ class OfflineIntelligenceWorkbenchUiTest {
                 val access=ChatAccess(null,root.path,{error("Unexpected model/tool call")},{},shelf=run.shelf)
                 run.latest={access}
                 compose.setContent{AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){Workbench(run,rememberCoroutineScope(),access){}}}}
+                compose.onNodeWithTag("workbench-open-intelligence").performScrollTo().performClick()
                 compose.onNodeWithText("Offline syntax tree and local intelligence").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("local-ast-path").performScrollTo().performTextReplacement("Main.kt")
                 compose.onNodeWithText("Analyze selected source").performScrollTo().performClick()

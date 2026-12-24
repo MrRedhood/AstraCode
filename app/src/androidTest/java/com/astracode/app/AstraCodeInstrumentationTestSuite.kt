@@ -14,6 +14,7 @@ import org.junit.runners.Suite
     AiChatScreenUiTest::class,
     BlueprintHomeUiTest::class,
     BlueprintActivityUiTest::class,
+    WorkbenchDirectoryUiTest::class,
     StudioDeviceTest::class,
     OfflineDroidArtifactInstrumentedTest::class,
     OfflineDroidToolsUiTest::class,

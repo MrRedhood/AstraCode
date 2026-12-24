@@ -28,8 +28,8 @@ class OfflineServerReachabilityUiTest{
                 val run=DevelopmentRun(context,id,storage,context.getSharedPreferences("server-reach",Context.MODE_PRIVATE),ExtensionShelf(context,id),Mutex()).apply{loaded=true}
                 val access=ChatAccess(null,root.path,{error("Unexpected tool call")},{},shelf=run.shelf)
                 compose.setContent{AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){Workbench(run,rememberCoroutineScope(),access){}}}}
-                compose.onNodeWithText("Services").performScrollTo().performClick()
-                compose.onNodeWithText("Local servers").performScrollTo().performClick()
+                compose.onNodeWithTag("workbench-category-services").performScrollTo().performClick()
+                compose.onNodeWithTag("workbench-open-server").performScrollTo().performClick()
                 compose.onNodeWithText("Review and start local services").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("pocket-runtime-mode").performScrollTo().assertIsEnabled().performClick()
                 compose.waitUntil(timeoutMillis=10_000){runCatching{compose.onNodeWithTag("pocket-runtime-content").assertExists()}.isSuccess}

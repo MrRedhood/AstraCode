@@ -1,5 +1,6 @@
 package com.astracode.app
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -11,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -87,73 +89,106 @@ internal fun DevelopmentRun.backend(folder:String):Map<String,String> {
 
 @Composable
 internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,open:(StudioPage)->Unit) {
-    var page by remember { mutableStateOf("Project") }
     val experience=rememberAstraExperience()
-    LaunchedEffect(experience.disabled,run.active){if(!experienceWorkbenchAllowed(page,experience)&&!run.active)page="Project"}
-    val b = remember(run,page) { Bench(run,owner,astraWorkbenchSystem(page)) }
-    BlueprintLabel("WORKBENCH STATIONS")
-    Row(Modifier.fillMaxWidth().glass(radius=8).padding(horizontal=6.dp)
-        .horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        listOf("Project","Builds","Agents","Devices","Services","Quality","Maintenance","Snapshots","Automation","Operating")
-            .filter{experienceWorkbenchAllowed(it,experience)}.forEach { station ->
-                val glyph=when(station){
-                    "Project"->Icons.Outlined.FolderOpen
-                    "Builds"->Icons.Outlined.Build
-                    "Agents"->Icons.Outlined.Hub
-                    "Devices"->Icons.Outlined.PhoneAndroid
-                    "Services"->Icons.Outlined.Dns
-                    "Quality"->Icons.Outlined.CheckCircle
-                    "Maintenance"->Icons.Outlined.Handyman
-                    "Snapshots"->Icons.Outlined.History
-                    "Automation"->Icons.Outlined.AccountTree
-                    else->Icons.Outlined.Dashboard
-                }
-                FilterChip(page==station,{page=station},{Text(station)},enabled=b.idle,
-                    leadingIcon={Icon(glyph,null,Modifier.size(18.dp))})
-            }
+    var category by rememberSaveable(run.workspace){mutableStateOf("All")}
+    var query by rememberSaveable(run.workspace){mutableStateOf("")}
+    var activeId by rememberSaveable(run.workspace){mutableStateOf<String?>(null)}
+    var legacyPage by rememberSaveable(run.workspace){mutableStateOf<String?>(null)}
+    val selected=WorkbenchFeature.entries.firstOrNull{it.id==activeId}
+    val page=selected?.category?:legacyPage
+    val canOpen=run.loaded&&!run.active
+    fun back(){activeId=null;legacyPage=null}
+    fun showLegacy(name:String){if(experienceWorkbenchAllowed(name,experience)){activeId=null;legacyPage=name}}
+    LaunchedEffect(experience.disabled,run.active,activeId,legacyPage){
+        if(!run.active){
+            if(selected?.visible(experience)==false || legacyPage?.let{!experienceWorkbenchAllowed(it,experience)}==true)back()
+            if(category!="All"&&!experienceWorkbenchAllowed(category,experience))category="All"
+        }
     }
-    if (run.active) {
+    BackHandler(enabled=page!=null&&!run.active){back()}
+    val b=remember(run,activeId,legacyPage){Bench(run,owner,selected?.system?:astraWorkbenchSystem(legacyPage.orEmpty()))}
+    if(page!=null)WorkbenchFocusedHeader(selected,page,canOpen,::back)
+    if(run.active){
         BlueprintActivityStrip(true,"Task in progress",tag="workbench-task-activity")
-        TextButton({run.cancel()}) { Text("Stop") }
+        TextButton({run.cancel()}){Text("Stop")}
     }
-    val anchor = remember { BringIntoViewRequester() }
-    Column(Modifier.fillMaxWidth().glass(radius=8).bringIntoViewRequester(anchor).padding(10.dp)) {
+    val anchor=remember{BringIntoViewRequester()}
+    Column(Modifier.fillMaxWidth().glass(radius=8).bringIntoViewRequester(anchor).padding(10.dp)){
         BlueprintLabel(if(run.active)"ACTIVE TASK" else "TASK STATUS")
         Note(run.status)
     }
-    LaunchedEffect(b.report,run.active) {
-        if (b.report.isNotBlank() || run.status.startsWith("Stopped")) anchor.bringIntoView()
+    LaunchedEffect(b.report,run.active){
+        if(b.report.isNotBlank()||run.status.startsWith("Stopped"))anchor.bringIntoView()
     }
-    if (run.pending) Note("Recover pending changes in Source tools first.")
-    if (b.report.isNotBlank()) {
-        Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerHigh) {
-            SelectionContainer { Text(b.report,Modifier.fillMaxWidth().heightIn(max=255.dp).verticalScroll(rememberScrollState()).padding(14.dp),
-                style=MaterialTheme.typography.bodySmall) }
+    if(run.pending){
+        Note("Recover pending changes in Source tools first.")
+        OutlinedButton({open(StudioPage.SOURCE)},enabled=!run.active){Text("Open project recovery")}
+    }
+    if(b.report.isNotBlank()){
+        Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerHigh){
+            SelectionContainer{Text(b.report,Modifier.fillMaxWidth().heightIn(max=255.dp).verticalScroll(rememberScrollState()).padding(14.dp),
+                style=MaterialTheme.typography.bodySmall)}
         }
-        TextButton({b.report=""}) { Text("Clear result") }
+        TextButton({b.report=""}){Text("Clear result")}
     }
-    if (!run.loaded) return
+    if(!run.loaded)return
+    if(page==null){
+        WorkbenchDirectory(experience,category,query,{category=it},{query=it},canOpen,
+            open={feature->
+                val destination=feature.studio
+                if(destination!=null)open(destination)
+                else {activeId=feature.id;legacyPage=null}
+            },legacy=::showLegacy)
+        return
+    }
     if(!experienceWorkbenchAllowed(page,experience)){Note("Optional module disabled in Experience settings.");return}
-    key(page) {
-        when(page) {
-            "Project" -> b.projectPage(access,open)
-            "Builds" -> b.buildPage(open)
-            "Agents" -> b.agentPage()
-            "Devices" -> b.devicesPage()
-            "Services" -> b.servicesPage()
-            "Quality" -> b.qualityPage()
-            "Maintenance" -> b.engineering(access)
-            "Automation" -> b.offlineAutomationPanel()
-            "Snapshots" -> { ActionRow("Project recovery center","Interrupted transactions, drafts and multi-file undo",{open(StudioPage.SOURCE)}); b.credentialVaultPanel(); b.protectedTextWorkspacePanel(); b.protectedLeasePanel(); b.vaultHistoryPanel()
-                if(ExperienceModule.SNAPSHOTS !in experience.disabled)b.revisions()
-                else Note("Optional snapshot history hidden in Experience settings. Protection and recovery remain available.") }
-            "Operating" -> { b.operatingLayerPage{page=it};b.unlimitedWorkflowPage() }
+    key(activeId,legacyPage){
+        if(selected==null){
+            // The complete category collection is still available, explicitly selected
+            // by the user, for advanced workflows and previous navigation links.
+            when(page){
+                "Project"->b.projectPage(access,open)
+                "Builds"->b.buildPage(open)
+                "Agents"->b.agentPage()
+                "Devices"->b.devicesPage()
+                "Services"->b.servicesPage()
+                "Quality"->b.qualityPage()
+                "Maintenance"->b.engineering(access)
+                "Automation"->b.offlineAutomationPanel()
+                "Snapshots"->b.vaultPage(experience,open)
+                "Operating"->{b.operatingLayerPage(::showLegacy);b.unlimitedWorkflowPage()}
+            }
+        }else when(selected){
+            WorkbenchFeature.MIND,WorkbenchFeature.INTELLIGENCE,WorkbenchFeature.FORGE,WorkbenchFeature.STUDIO,
+            WorkbenchFeature.DROID,WorkbenchFeature.DEBUG,WorkbenchFeature.CAPSULE,WorkbenchFeature.SYNC,
+            WorkbenchFeature.GUARDIAN->b.projectPage(access,open,selected)
+            WorkbenchFeature.RUNTIME,WorkbenchFeature.ENGINE,WorkbenchFeature.RESOURCES,WorkbenchFeature.WORKERS->b.buildPage(open,selected)
+            WorkbenchFeature.SWARM->b.agentPage()
+            WorkbenchFeature.BRIDGE->b.bridgeFocusedPage()
+            WorkbenchFeature.LAB->b.devicesPage()
+            WorkbenchFeature.SERVER->b.servicesPage(initial="Local servers",allowed=listOf("Local servers","Node / Python","Backend"))
+            WorkbenchFeature.DATA->b.servicesPage(initial="Local data",allowed=listOf("Local data","SQLite migrations","API explorer"))
+            WorkbenchFeature.DEPLOY->b.servicesPage(initial="Deployment pipeline",allowed=listOf("Deployment pipeline","Production feedback","Render backend","Firebase","Supabase","API workflow","API explorer"))
+            WorkbenchFeature.QUALITY->b.qualityPage()
+            WorkbenchFeature.HEALTH->b.engineering(access)
+            WorkbenchFeature.VAULT->b.vaultPage(experience,open)
+            WorkbenchFeature.AUTOMATION->b.offlineAutomationPanel()
+            WorkbenchFeature.OPERATING->{b.operatingLayerPage(::showLegacy);b.unlimitedWorkflowPage()}
+            WorkbenchFeature.CANVAS,WorkbenchFeature.RELEASE->Unit // routed directly to Studio's real panel from the directory
         }
     }
 }
 
 @Composable
-private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
+private fun Bench.vaultPage(experience:AstraExperiencePrefs,open:(StudioPage)->Unit) {
+    ActionRow("Project recovery center","Interrupted transactions, drafts and multi-file undo",{open(StudioPage.SOURCE)})
+    credentialVaultPanel();protectedTextWorkspacePanel();protectedLeasePanel();vaultHistoryPanel()
+    if(ExperienceModule.SNAPSHOTS !in experience.disabled)revisions()
+    else Note("Optional snapshot history hidden in Experience settings. Protection and recovery remain available.")
+}
+
+@Composable
+private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit,focus:WorkbenchFeature?=null) {
     var graph by remember { mutableStateOf<ProjectLens?>(null) }
     var results by remember { mutableStateOf<List<Landmark>>(emptyList()) }
     var selectedReference by remember(graph) { mutableStateOf<String?>(null) }
@@ -174,25 +209,38 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
         val hits = withContext(Dispatchers.Default) { index.occurrences(name) }
         inspectedSymbol = name to hits
     }
-    customSyntaxGrammarPanel()
-    localTextMatePanel()
-    localStructurePanel{path,line->access.jump?.invoke(path,line)}
-    offlineRegexPanel()
-    editorAppearancePanel()
-    threeWayEditorPanel()
-    editorProjectNotesPanel{path,line->access.jump?.invoke(path,line)}
-    persistentKnowledgePanel()
-    developmentHandoffPanel()
-    crossDeviceSyncPage()
-    portableCapsulePanel()
-    runtimeCapsulePacketPanel()
-    timeMachinePage()
-    contextGraphPanel()
-    digitalTwinPage{path,line->access.jump?.invoke(path,line)}
-    productFactoryPage()
-    offlineDroidSourcePanel(access.privateProject)
-    offlineDroidOptimizerPanel(access.privateProject)
-    offlineTestToolsPanel(access)
+    if(focus==null||focus==WorkbenchFeature.INTELLIGENCE){
+        customSyntaxGrammarPanel()
+        localTextMatePanel()
+        localStructurePanel{path,line->access.jump?.invoke(path,line)}
+        offlineRegexPanel()
+    }
+    if(focus==null||focus==WorkbenchFeature.STUDIO){
+        editorAppearancePanel()
+        threeWayEditorPanel()
+        editorProjectNotesPanel{path,line->access.jump?.invoke(path,line)}
+    }
+    if(focus==null||focus==WorkbenchFeature.MIND)persistentKnowledgePanel()
+    if(focus==null||focus==WorkbenchFeature.SYNC){
+        developmentHandoffPanel()
+        crossDeviceSyncPage()
+    }
+    if(focus==null||focus==WorkbenchFeature.CAPSULE){
+        portableCapsulePanel()
+        runtimeCapsulePacketPanel()
+        timeMachinePage()
+    }
+    if(focus==null||focus==WorkbenchFeature.MIND){
+        contextGraphPanel()
+        digitalTwinPage{path,line->access.jump?.invoke(path,line)}
+    }
+    if(focus==null||focus==WorkbenchFeature.FORGE)productFactoryPage()
+    if(focus==null||focus==WorkbenchFeature.DROID){
+        offlineDroidSourcePanel(access.privateProject)
+        offlineDroidOptimizerPanel(access.privateProject)
+    }
+    if(focus==null||focus==WorkbenchFeature.DEBUG)offlineTestToolsPanel(access)
+    if(focus==null||focus==WorkbenchFeature.INTELLIGENCE){
     functionalSearchPanel { path,line -> access.jump?.invoke(path,line) }
     scopedSymbolPanel { path,line -> access.jump?.invoke(path,line) }
     SectionHeading("Project map")
@@ -277,6 +325,8 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
             if (hits.truncated) Note("Showing the first 100 matches.")
         }
     }
+    } // focused saved-source map
+    if(focus==null||focus==WorkbenchFeature.FORGE){
     SectionHeading("Feature builder")
     input("feature","What should change?",3500,lines=4)
     input("criteria","How will you verify it?",1600,lines=3)
@@ -286,6 +336,8 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
         open(StudioPage.AUTO)
     }
     Note("Review the target and start the mission in Develop. Resume or discard any paused mission first.")
+    }
+    if(focus==null||focus==WorkbenchFeature.GUARDIAN){
     SectionHeading("Architecture guardian")
     LaunchedEffect(Unit) { set("rules",cfg["rules"] ?: DEFAULT_LAYERS); set("guard",cfg["guard"].orEmpty()) }
     input("rules","Forbidden references · one path pair per line",1500,lines=5)
@@ -296,10 +348,11 @@ private fun Bench.projectPage(access:ChatAccess,open:(StudioPage)->Unit) {
         configureBench(mapOf("rules" to rules,"guard" to get("guard")))
         findings.joinToString("\n").ifBlank { "No matching violations" }
     }
+    }
 }
 
 @Composable
-private fun Bench.buildPage(open:(StudioPage)->Unit) {
+private fun Bench.buildPage(open:(StudioPage)->Unit,focus:WorkbenchFeature?=null) {
     var profile by remember { mutableStateOf(DevProfile.entries.firstOrNull { it.name==cfg["profile"] } ?: DevProfile.NATIVE) }
     val keys = listOf("jdk","sdk","gradle","node","python","compile","verify","output")
     fun loadProfile(p:DevProfile) {
@@ -315,8 +368,17 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         }
     }
     LaunchedEffect(Unit) { loadProfile(profile) }
+    if(focus==WorkbenchFeature.RESOURCES){pocketResourcePanel();return}
+    var showProfile by remember(focus){mutableStateOf(focus==null||focus==WorkbenchFeature.RUNTIME)}
+    if(focus==null)pocketResourcePanel()
+    if(focus==WorkbenchFeature.ENGINE||focus==WorkbenchFeature.WORKERS){
+        Note("Using ${profile.title}. Review the build profile before running tools.")
+        OutlinedButton({showProfile=!showProfile},enabled=idle){
+            Text(if(showProfile)"Hide build profile" else "Edit build profile")
+        }
+    }
+    if(showProfile){
     SectionHeading("Development profile")
-    pocketResourcePanel()
     choices(DevProfile.entries.map { it.title },profile.title) { title -> loadProfile(DevProfile.entries.first { it.title==title }) }
     Note(profile.tools+" · "+profile.roles)
     task("Detect and select available runtime") {
@@ -391,14 +453,20 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         loadProfile(recipe.profile)
         set("compile",recipe.compile);set("verify",recipe.verify);set("output",recipe.output)
     }
+    } // optional shared runtime profile
+    if(focus==null||focus==WorkbenchFeature.ENGINE){
     pocketOfflineBuildPanel(keys.take(5).associateWith{get(it)})
     pocketToolchainPanel(keys.take(5).associateWith{get(it)}, { path->set("advanced","on");set("gradle",path) }, { path->set("advanced","on");set("sdk",path) })
     pocketLockPanel(keys.take(5).associateWith{get(it)})
-    virtualDesktopPage()
-    offlinePackPanel()
-    isolatedLinuxPanel()
-    sharedWheelPoolPanel { path -> loadProfile(DevProfile.PYTHON); set("advanced","on"); set("python",path) }
-    button("Open Develop") { open(StudioPage.AUTO) }
+    }
+    if(focus==null||focus==WorkbenchFeature.RUNTIME){
+        virtualDesktopPage()
+        offlinePackPanel()
+        isolatedLinuxPanel()
+        sharedWheelPoolPanel { path -> loadProfile(DevProfile.PYTHON); set("advanced","on"); set("python",path) }
+    }
+    if(focus==null||focus==WorkbenchFeature.RUNTIME||focus==WorkbenchFeature.ENGINE)button("Open Develop") { open(StudioPage.AUTO) }
+    if(focus==null||focus==WorkbenchFeature.ENGINE){
     verifiedBuildCachePanel(data)
     SectionHeading("Reproducible builds")
     Note("Record source, dependency, toolchain and artifact hashes. Reproduction checks inputs before running and compares the new output. A qualified build must write a fresh output file.")
@@ -451,6 +519,8 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         "Signature and "+result.first.subjects.size+" current artifact hashes verified. Fingerprint "+result.first.fingerprint+
             if(result.second)" · matches this installation's key." else " · different installation's key; compare an independently trusted fingerprint."
     }
+    }
+    if(focus==null||focus==WorkbenchFeature.WORKERS){
     hybridQueuePage(profile,data)
     remoteDevelopmentPage()
     SectionHeading("Container and SSH worker")
@@ -467,6 +537,7 @@ private fun Bench.buildPage(open:(StudioPage)->Unit) {
         runWorker(data+options)
     }
     Note("Returned files are saved under build/astracode after remote/local digest agreement. Selected snapshot hashes and observed remote versions become a build record. Projects with required binary assets need separate staging.")
+    }
 }
 
 internal val webStarter = mapOf(

@@ -20,9 +20,10 @@ import org.json.JSONObject
 import org.json.JSONArray
 
 @Composable
-internal fun Bench.servicesPage() {
-    var tab by remember { mutableStateOf("Backend") }
-    choices(listOf("Backend","Firebase","Supabase","API workflow","API explorer","SQLite migrations","Production feedback","Deployment pipeline","Render backend","Local data","Local servers","Node / Python"),tab) { tab=it; report=""; set("apiKey",""); set("pass",""); set("bearer","") }
+internal fun Bench.servicesPage(initial:String="Backend",allowed:List<String> = listOf("Backend","Firebase","Supabase","API workflow","API explorer","SQLite migrations","Production feedback","Deployment pipeline","Render backend","Local data","Local servers","Node / Python")) {
+    require(initial in allowed)
+    var tab by remember(initial,allowed) { mutableStateOf(initial) }
+    choices(allowed,tab) { tab=it; report=""; set("apiKey",""); set("pass",""); set("bearer","") }
     when(tab) {
         "Local data" -> offlineDataPage()
         "Local servers" -> offlineServerPage { tab="Node / Python" }
