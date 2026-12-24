@@ -48,9 +48,12 @@ internal fun Bench.pluginPackagePage() {
         run.route.cli==null && run.route.model.isNotBlank()) {
         val selected=route
         require(selected.cli==null && ai.isConfigured(selected.provider)) { "Choose a connected API model." }
+        val endpoint=withContext(Dispatchers.IO){checkedPrimaryEndpoint(selected)}
+        val exactLabel=developmentRouteLabel(selected.provider,selected.model,endpoint)
         val prompt=pluginDesignPrompt(get("pluginDescription"))
         check(gate.review("Generate a plugin proposal with "+selected.label+"?",
-            "The following description and SDK example go to ${selected.modelLabel}; model charges may apply. No project source or selected skills are attached.\n\n"+prompt,"Generate proposal"))
+            "The following description and SDK example go to "+exactLabel+"; model charges may apply. No project source or selected skills are attached.\n\n"+prompt,"Generate proposal"))
+        withContext(Dispatchers.IO){checkedPrimaryEndpoint(selected,endpoint)}
         check(++calls<=24)
         budget.account(prompt,tokenLimit)
         val label=cleaned(selected.label+" / "+selected.model+" · Plugin generator").take(240)
@@ -61,7 +64,8 @@ internal fun Bench.pluginPackagePage() {
         var returned:String?=null
         val response=try {
             withContext(Dispatchers.IO) {
-                ai.sendChatMessage(selected.provider,selected.model,prefs.getString("base_url_"+selected.id,"").orEmpty(),"",prompt) { e ->
+                checkedPrimaryEndpoint(selected,endpoint)
+                ai.sendChatMessage(selected.provider,selected.model,endpoint,"",prompt) { e ->
                     if(e is AiStreamEvent.Usage)usage=e.usage
                 }
             }.also {returned=it}

@@ -456,11 +456,12 @@ internal suspend fun toolTurn(
     directives: Boolean = false,
     readOnlyReason: String? = null,
     recordPolicy: (MessageActivity) -> Unit = {},
+    requiredCurrentRequest:String? = null,
     ask: suspend (String) -> String,
 ): String {
     val results = ArrayDeque<String>()
     val reference = access?.recall?.takeIf { ChatTool.RECALL in enabled && question.length>6000 }?.let {
-        TurnReference(question,it)
+        TurnReference(question,it,requiredCurrentRequest)
     }
     val host = if (reference!=null) access?.copy(recall=reference::read) else access
     val session = ToolSession(enabled,destination,host,approve,record,permissions,progress,command,recordPolicy)
@@ -516,9 +517,11 @@ internal suspend fun toolTurn(
                         "\nReference workflow (use only relevant permitted steps):\n" + agent.recipe +
                         "\nReturn a concise result with evidence and unfinished work to the caller.\nAssigned task\n" +
                         call.replacement
-                    val answer = toolTurn(access?.shelf?.withSkills(role) ?: role, enabled.intersect(recipeTools),
+                    val specialistTools=enabled.intersect(recipeTools)
+                    val specialistContext=prepareEfficientSkillContext(role,call.replacement,access?.shelf?.skills.orEmpty(),canLookup=ChatTool.SKILL in specialistTools,explicitNameQuery="")
+                    val answer = toolTurn(specialistContext.text, specialistTools,
                         "$destination · " + agent.name, access, approve, record, command, progress, if (trusted) permissions else ChatPermissions(),
-                        maxSteps = 4, directives = directives, recordPolicy = recordPolicy, ask = ask)
+                        maxSteps = 4, directives = directives, recordPolicy = recordPolicy,requiredCurrentRequest=role+specialistContext.mandatoryReference, ask = ask)
                     done = !answer.startsWith("Request declined.") && !answer.startsWith("No action taken.") &&
                         !answer.startsWith(EXTERNAL_STOP)
                     if (!done) return answer

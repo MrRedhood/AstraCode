@@ -34,6 +34,7 @@ import com.astracode.connectors.AiProvider
 import com.astracode.connectors.AiSecretRedactor
 import com.astracode.connectors.AiWorker
 import com.astracode.connectors.WorkspaceAiAssistant
+import com.astracode.connectors.providerEndpointIdentity
 import com.astracode.filesystem.WorkspaceStorage
 import java.io.File
 import kotlinx.coroutines.*
@@ -395,13 +396,31 @@ internal fun configuredWorkers(prefs: SharedPreferences): List<AiWorker> =
 
 @Composable
 private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssistant) {
+    val scope=rememberCoroutineScope()
     var team by remember { mutableStateOf(configuredWorkers(prefs)) }
+    var checking by remember{mutableStateOf(false)}
+    val modelRevision=assistant.modelSafetyRevisionId()
+    var modelSafety by remember(team,modelRevision){mutableStateOf<Map<AiWorker,Boolean>>(emptyMap())}
+    LaunchedEffect(team,modelRevision){
+        val rows=team
+        modelSafety=withContext(Dispatchers.IO){rows.associateWith{assistant.providerModelIdIsSafe(it.provider,it.model,it.baseUrl)}}
+    }
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Int?>(null) }
     val available by rememberConnections(assistant, adding)
     val choices = available.orEmpty()
     var provider by remember(choices) { mutableStateOf(choices.firstOrNull() ?: AiProvider.OPENAI) }
-    var model by remember(provider) { mutableStateOf(prefs.getString("model_" + provider.id, "").orEmpty()) }
+    var model by remember(provider){mutableStateOf("")}
+    var modelTouched by remember(provider){mutableStateOf(false)}
+    LaunchedEffect(provider,adding,modelRevision){
+        if(adding){
+            val target=provider
+            val saved=prefs.getString("model_"+target.id,"").orEmpty()
+            val base=prefs.getString("base_url_"+target.id,"").orEmpty()
+            val valid=saved.isBlank()||withContext(Dispatchers.IO){assistant.providerModelIdIsSafe(target,saved,base)}
+            if(provider==target&&adding&&!modelTouched)model=if(valid)saved else ""
+        }
+    }
     var role by remember(team) { mutableStateOf(listOf("Developer", "Test engineer", "Reviewer", "Maintainer", "").get(team.size)) }
     var message by remember { mutableStateOf("") }
     fun update(next: List<AiWorker>) {
@@ -418,8 +437,10 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
     SectionHeading("Workspace team")
     Note("In team mode, tasks go to these models in order. Extra tasks use the lead model. Workers receive their assigned files for review.")
     team.forEachIndexed { index, worker ->
-        ActionRow(worker.role, worker.provider.displayName + " · " + worker.model, { removing = index }) {
-            IconButton({ removing = index }) { Icon(Icons.Filled.RemoveCircleOutline, "Remove " + worker.role) }
+        val safe=modelSafety[worker]
+        val label=if(safe==true)worker.model else if(safe==null)"Checking model ID…" else "Model ID hidden; remove or reconfigure"
+        ActionRow(worker.role, worker.provider.displayName + " · " + label, { if(!checking)removing = index }) {
+            IconButton({ removing = index },enabled=!checking) { Icon(Icons.Filled.RemoveCircleOutline, "Remove " + worker.role) }
         }
     }
     removing?.let { index ->
@@ -427,25 +448,43 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
             confirmButton = { TextButton({ removing = null; update(team.filterIndexed { i, _ -> i != index }) }) { Text("Remove") } },
             dismissButton = { TextButton({ removing = null }) { Text("Cancel") } })
     }
-    if (!adding && team.size < 4) OutlinedButton({ adding = true }) { Text("Add worker") }
+    if (!adding && team.size < 4) OutlinedButton({ adding = true },enabled=!checking) { Text("Add worker") }
     if (adding) {
         if (available == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         else if (choices.isEmpty()) Note("Connect a provider in Chat first.")
         else {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                choices.forEach { option -> FilterChip(provider == option, { provider = option }, { Text(option.displayName) }) }
+                choices.forEach { option -> FilterChip(provider == option, { provider = option }, { Text(option.displayName) },enabled=!checking) }
             }
-            OutlinedTextField(role, { role = it.take(120) }, Modifier.fillMaxWidth(), label = { Text("Role") }, singleLine = true)
-            OutlinedTextField(model, { model = it.take(256) }, Modifier.fillMaxWidth(), label = { Text("Model ID") }, singleLine = true)
+            OutlinedTextField(role, { role = it.take(120) }, Modifier.fillMaxWidth(), label = { Text("Role") }, singleLine = true,enabled=!checking)
+            OutlinedTextField(model, { model = it.take(256);modelTouched=true }, Modifier.fillMaxWidth(), label = { Text("Model ID") }, singleLine = true,enabled=!checking)
             if (message.isNotEmpty()) Note(message)
             Button({
-                val base = prefs.getString("base_url_" + provider.id, "").orEmpty()
-                runCatching { AiWorker(role.trim(), provider, model.trim(), base) }
-                    .onSuccess { update(team + it); adding = false }
-                    .onFailure { message = it.message.orEmpty() }
-            }, enabled = model.isNotBlank() && role.isNotBlank()) { Text("Add to team") }
+                val chosenProvider=provider;val chosenModel=model.trim();val chosenRole=role.trim()
+                val base = prefs.getString("base_url_" + chosenProvider.id, "").orEmpty()
+                val prior=team.toList()
+                checking=true;message=""
+                scope.launch{
+                    try{
+                        val valid=withContext(Dispatchers.IO){
+                            assistant.providerModelIdIsSafe(chosenProvider,chosenModel,base)&&
+                                prior.all{assistant.providerModelIdIsSafe(it.provider,it.model,it.baseUrl)}
+                        }
+                        val sameBase=!chosenProvider.customEndpoint||runCatching{
+                            providerEndpointIdentity(chosenProvider,base)==providerEndpointIdentity(chosenProvider,prefs.getString("base_url_"+chosenProvider.id,"").orEmpty())
+                        }.getOrDefault(false)
+                        if(!valid)message="Enter an exact model ID without API key or endpoint data. Remove any hidden invalid worker before adding another."
+                        else if(!sameBase||team!=prior)message="The configured team or endpoint changed. Review it again."
+                        else{
+                            val worker=runCatching{AiWorker(chosenRole,chosenProvider,chosenModel,base)}.getOrNull()
+                            if(worker==null)message="Choose a valid role, model and HTTPS endpoint."
+                            else{update(prior+worker);adding=false}
+                        }
+                    }finally{checking=false}
+                }
+            }, enabled = model.isNotBlank() && role.isNotBlank()&&!checking) { Text(if(checking)"Checking model…" else "Add to team") }
         }
-        TextButton({ adding = false }) { Text("Cancel") }
+        TextButton({ adding = false },enabled=!checking) { Text("Cancel") }
     }
 }
 

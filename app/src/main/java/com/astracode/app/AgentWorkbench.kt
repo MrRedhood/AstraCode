@@ -307,12 +307,15 @@ internal fun scoreProbe(raw:String):List<String> {
 }
 
 internal suspend fun DevelopmentRun.benchmark():String {
-    val candidates = configuredWorkers(prefs).map { Triple(it.provider,it.model,it.baseUrl) }.toMutableList()
-    if (route.cli==null && route.model.isNotBlank())
-        candidates.add(Triple(route.provider,route.model,prefs.getString("base_url_"+route.id,"").orEmpty()))
+    val workers=configuredWorkers(prefs)
+    val candidates = workers.map { Triple(it.provider,it.model,it.baseUrl) }.toMutableList()
+    val primary=route
+    val primaryBase=if(primary.cli==null&&primary.model.isNotBlank())withContext(Dispatchers.IO){checkedPrimaryEndpoint(primary)}else null
+    if(primaryBase!=null)candidates.add(Triple(primary.provider,primary.model,primaryBase))
+    withContext(Dispatchers.IO){workers.forEach{checkedWorkerEndpoint(it,workers)}}
     val models = candidates.distinct()
     require(models.isNotEmpty()) { "Configure an API model first" }
-    val labels = models.joinToString("\n") { it.first.displayName+" · "+it.second }
+    val labels = models.joinToString("\n") { developmentRouteLabel(it.first,it.second,it.third) }
     check(gate.review("Run ${models.size} paid or metered requests?",labels+"\nOnly synthetic examples are sent. No actions are executed.","Benchmark"))
     val prompt = """Return only a JSON object with four string keys list, file, fix, marker.
 list and file must each be an encoded string of the form ASTRA_TOOL {"name":"READ","input":"x"}.
@@ -325,7 +328,11 @@ fix: correct the Python body return a-b to add two values instead, only the retu
         status = label
         try {
             calls++
-            val answer = withContext(Dispatchers.IO) { ai.sendChatMessage(provider,model,url,"",prompt,emptyList()) }
+            val answer = withContext(Dispatchers.IO) {
+                if(primaryBase!=null&&provider==primary.provider&&model==primary.model&&url==primaryBase)checkedPrimaryEndpoint(primary,primaryBase)
+                else requireNotNull(workers.firstOrNull{it.provider==provider&&it.model==model&&it.baseUrl==url}).let{checkedWorkerEndpoint(it,workers)}
+                ai.sendChatMessage(provider,model,url,"",prompt,emptyList())
+            }
             val score = scoreProbe(answer)
             rows.add("$label · ${score.size}/4 · ${(System.nanoTime()-start)/1000000} ms\n"+score.joinToString())
         } catch (e:CancellationException) { throw e }

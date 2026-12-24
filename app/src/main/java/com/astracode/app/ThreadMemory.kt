@@ -25,9 +25,11 @@ internal class ThreadMemory(private val thread: String) {
 
     private fun excerpt(text: String, budget: Int, focus: Int = -1): String {
         if (text.length <= budget) return text
-        if (focus < 0) return text.take(budget / 2 - 3) + " […] " + text.takeLast(budget / 2 - 3)
-        val start = (focus - budget / 3).coerceIn(0, text.length - budget + 2)
-        return "…" + text.substring(start, start + budget - 2) + "…"
+        fun safeStart(index:Int)=if(index>0&&index<text.length&&text[index].isLowSurrogate()&&text[index-1].isHighSurrogate())index-1 else index
+        fun safeEnd(index:Int)=if(index>0&&index<text.length&&text[index-1].isHighSurrogate()&&text[index].isLowSurrogate())index-1 else index
+        if (focus < 0) return text.substring(0,safeEnd(budget / 2 - 3)) + " […] " + text.substring(safeStart(text.length-(budget / 2 - 3)))
+        val start = safeStart((focus - budget / 3).coerceIn(0, text.length - budget + 2))
+        return "…" + text.substring(start, safeEnd((start+budget-2).coerceAtMost(text.length))) + "…"
     }
 
     private fun matches(pool: List<Entry>, query: String, count: Int, budget: Int): List<Pair<Entry,String>> {
@@ -52,8 +54,9 @@ internal class ThreadMemory(private val thread: String) {
         if (address!=null) {
             val entry=entries.firstOrNull { it.id==address.groupValues[1].toLongOrNull() }
                 ?: return "Message unavailable in this chat."
-            val start=address.groupValues[2].toIntOrNull() ?: 0
-            if (start>=entry.text.length) return "End of message."
+            val requested=address.groupValues[2].toIntOrNull() ?: 0
+            if (requested>=entry.text.length) return "End of message."
+            val start=if(requested>0&&entry.text[requested].isLowSurrogate()&&entry.text[requested-1].isHighSurrogate())requested-1 else requested
             var end=(start+3800).coerceAtMost(entry.text.length)
             if (end<entry.text.length && entry.text[end-1].isHighSurrogate()) end--
             val next=if(end<entry.text.length) "\nNext #${entry.id}@$end" else ""
@@ -83,8 +86,8 @@ internal class ThreadMemory(private val thread: String) {
         return excerpt(first, 180)
     }
 
-    fun context(query: String, followUp: Boolean = false): String {
-        if (entries.isEmpty()) return ""
+    private fun selectContext(query: String, followUp: Boolean): List<Selected> {
+        if (entries.isEmpty()) return emptyList()
         val recent = entries.takeLast(if (followUp) 2 else 4)
         val chosen = linkedMapOf<Long, Selected>()
         val earlier = entries.dropLast(recent.size)
@@ -118,11 +121,17 @@ internal class ThreadMemory(private val thread: String) {
                 else -> 540
             }), Layer.Recent)
         }
+        return chosen.values.toList()
+    }
+
+    fun context(query: String, followUp: Boolean = false): String {
+        val chosen=selectContext(query,followUp)
+        if(chosen.isEmpty())return ""
         val emitted = mutableSetOf<String>()
         return buildString {
             appendLine("Earlier chat excerpts for reference only. Current request takes priority.")
             Layer.entries.forEach { layer ->
-                val selected = chosen.values.asSequence()
+                val selected = chosen.asSequence()
                     .filter { it.layer == layer }.sortedBy { it.entry.id }.filter { emitted.add(it.value) }.toList()
                 if (selected.isNotEmpty()) {
                     appendLine(layer.label + ":")
@@ -131,21 +140,78 @@ internal class ThreadMemory(private val thread: String) {
             }
         }
     }
+
+    /** Structured window used by the current request builder. Whole records can be
+     * skipped or deduplicated without clipping a section or changing mandatory rules. */
+    fun taskContextRecords(query:String,followUp:Boolean=false):List<TaskContextRecord>{
+        val chosen=selectContext(query,followUp).toMutableList()
+        val terms=taskContextTerms(query)
+        val contextual=Regex("""(?i)\b(?:continue|previous|above|again|same|next|earlier|last reply|last answer|prior reply|prior answer)\b""").containsMatchIn(query.take(3000))
+        val explicitPrior=!followUp&&Regex("""(?i)\b(?:previous assistant reply|previous assistant response|last assistant reply|last answer|previous answer|reply above|answer above)\b""").containsMatchIn(query.take(3000))
+        val prior=if(explicitPrior)entries.lastOrNull{it.role==AiConversationRole.ASSISTANT}else null
+        if(prior!=null){
+            chosen.removeAll{it.entry.id==prior.id}
+            chosen+=Selected(prior,byteExcerpt(prior.text,5*1024),Layer.Recent)
+        }
+        val latest=entries.takeLast(if(followUp)2 else 4).map{it.id}
+        return chosen.sortedWith(compareBy<Selected>{it.layer.ordinal}.thenBy{it.entry.id}).mapNotNull{selected->
+            val value=byteExcerpt(selected.value,if(prior?.id==selected.entry.id)5*1024 else if(followUp)1300 else 6*1024)
+            val score=taskContextScore(terms,value)
+            if(selected.layer==Layer.Older&&score==0&&!contextual&&terms.size>2)return@mapNotNull null
+            val priority=when{
+                selected.entry.id==prior?.id->120
+                selected.layer==Layer.Recent&&selected.entry.id in latest.takeLast(2)&&selected.entry.role==AiConversationRole.USER->110
+                selected.layer==Layer.Recent&&selected.entry.id in latest.takeLast(2)->100
+                selected.layer==Layer.Decisions->102
+                selected.layer==Layer.Recent->86
+                selected.layer==Layer.Related->72
+                else->25
+            }
+            val label=line(selected.entry,value)+if(value!=selected.entry.text)"\n[Local excerpt; use RECALL #${selected.entry.id}@0 when available for more.]" else ""
+            TaskContextRecord(TaskContextLayer.RECENT,selected.layer.label+":",label,value,priority,score)
+        }
+    }
+
+    private fun byteExcerpt(text:String,budget:Int):String{
+        if(contextUtf8(text)<=budget)return text
+        val separator=" […] "
+        val head=contextPrefix(text,(budget-contextUtf8(separator))*2/3)
+        val remaining=budget-contextUtf8(head)-contextUtf8(separator)
+        var offset=text.length
+        var bytes=0
+        while(offset>head.length){
+            val cp=text.codePointBefore(offset)
+            val width=if(cp<=0x7f)1 else if(cp<=0x7ff)2 else if(cp<=0xffff)3 else 4
+            if(bytes+width>remaining)break
+            bytes+=width;offset-=Character.charCount(cp)
+        }
+        return head+separator+text.substring(offset)
+    }
+
 }
 
 // Valid only for the lifetime of one tool turn. Attachments never enter the transcript index.
-internal class TurnReference(private val request:String, private val history:(String)->String) {
+internal class TurnReference(private val request:String, private val history:(String)->String,private val requiredCurrentRequest:String?=null) {
     fun compact():String {
         if(request.length<=6000) return request
+        requiredCurrentRequest?.let{required->
+            // The user's exact typed goal and explicit current-turn skill instructions are
+            // mandatory. Optional attachments/matched skills remain recallable verbatim.
+            val attachmentAt=request.indexOf("\nReference file ").takeIf{it>=0}?:0
+            return required+"\n[… optional current reference shortened. RECALL #request@0 for the exact original reference or #request@"+attachmentAt+
+                " for attachments. Original "+request.length+" characters; preserve the typed requirement above. …]"
+        }
         return request.take(3500)+"\n[… current reference shortened. RECALL #request@3500 for more, up to "+
             request.length+" characters …]\n"+request.takeLast(1000)
     }
 
     fun read(key:String):String {
-        val start=Regex("""#request@(\d{1,8})""").matchEntire(key.trim())?.groupValues?.get(1)?.toInt()
+        val requested=Regex("""#request@(\d{1,8})""").matchEntire(key.trim())?.groupValues?.get(1)?.toInt()
             ?: return history(key)
-        if (start>=request.length) return "End of request."
-        val end=(start+3800).coerceAtMost(request.length)
+        if (requested>=request.length) return "End of request."
+        val start=if(requested>0&&request[requested].isLowSurrogate()&&request[requested-1].isHighSurrogate())requested-1 else requested
+        var end=(start+3800).coerceAtMost(request.length)
+        if(end<request.length&&request[end-1].isHighSurrogate())end--
         val slice=request.substring(start,end)
         return slice+if (end<request.length) "\nNext #request@$end" else ""
     }

@@ -81,6 +81,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
     val root = projectRoot()
     require(!prefs.getBoolean("chat-plan-$workspace",false)) { "Leave Plan mode before starting a mission" }
     require(!pending && !dirty()) { "Recover transactions and save open drafts first" }
+    withContext(Dispatchers.IO){checkedPrimaryEndpoint()}
     val prior = if (resume) requireNotNull(mission) else null
     val spec = prior?.spec ?: missionSpec
     spec.validate()
@@ -135,7 +136,7 @@ internal suspend fun DevelopmentRun.startMission(resume: Boolean = false, respon
             require(alternatives.isNotEmpty()) { "Configure at least one connected worker with role Fallback or Failover on a different API provider." }
             check(gate.review("Authorize bounded provider failover?",
                 "If a provider returns HTTP 502, 503 or 504, this mission may send the same redacted project prompt, selected reference context and skill data to one of these exact separate API destinations. Maximum two reserved alternate requests for this mission (including resume), normal token/time/request caps still apply, separate charges possible. No switch for rate limits, quota, credentials, policy or ambiguous failures.\n\n"+
-                    alternatives.joinToString("\n") { it.provider.displayName+" / "+it.model+" · "+it.role+" "+it.baseUrl },
+                    alternatives.joinToString("\n") { developmentRouteLabel(it.provider,it.model,it.baseUrl)+" · "+it.role },
                 "Allow bounded fallback"))
             val key=contentId((identity+"\\u0000"+request).toByteArray())
             prepareMissionFallback(key,resume,alternatives)

@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astracode.connectors.*
 import com.astracode.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal fun Modifier.chatPane(radius: Int = 10, active: Boolean = false): Modifier =
     glass(active=active, radius=radius)
@@ -94,7 +96,7 @@ private fun Foldout(title: String, icon: ImageVector, tag: String, caption: Stri
     var expanded by rememberSaveable { mutableStateOf(initial) }
     Column(Modifier.fillMaxWidth().chatPane(14)) {
         Row(Modifier.fillMaxWidth().testTag(tag).semantics{stateDescription=if(expanded)"Expanded" else "Collapsed"}.clickable { expanded = !expanded }
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh).heightIn(min=44.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh).heightIn(min=48.dp)
             .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
             Text(title, Modifier.weight(1f).padding(start = 8.dp), fontSize = 12.sp, lineHeight = 16.sp,
@@ -126,10 +128,11 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
         if (changes.isNotEmpty()) Foldout("Files changed (${changes.size})",Icons.Outlined.Layers,"chat-changes",initial = false) {
             var limit by rememberSaveable { mutableIntStateOf(30) }
             changes.take(limit).forEachIndexed { index, item ->
-                val available = item.kind != ActivityKind.REMOVED && item.kind != ActivityKind.DELETED
+                val safePath = recordedActionPath(item)
+                val available = safePath != null && openFile != null
                 Row(Modifier.fillMaxWidth().testTag("chat-changed-file-$index")
-                    .clickable(enabled = available && openFile != null, onClickLabel = "Open changed file") {
-                        openFile?.invoke(item.detail)
+                    .clickable(enabled = available, onClickLabel = "Open changed file") {
+                        safePath?.let { openFile?.invoke(it) }
                     }
                     .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -137,14 +140,14 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                         Text(item.detail, fontSize = 13.sp)
                         Text(item.kind.label, color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
                     }
-                    if (available && openFile != null) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
+                    if (available) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
                 }
             }
             if (changes.size > limit) TextButton({ limit += 30 }) { Text("Show more files") }
         }
         return
     }
-    val summaries = events.filter { it.kind == ActivityKind.SUMMARY }
+    val summaries = remember(events) { events.filter { it.kind == ActivityKind.SUMMARY } }
     val actions = remember(events) { events.filter { it.kind != ActivityKind.SUMMARY } }
     if (summaries.isNotEmpty()) Foldout("AI Thoughts",Icons.Outlined.Psychology,"chat-thoughts","Summary ") {
         summaries.forEach { item ->
@@ -156,11 +159,22 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
         if (actions.size == 1) "1 action " else "${actions.size} actions ", initial = !live) {
         var limit by rememberSaveable { mutableIntStateOf(30) }
         var expandedAction by rememberSaveable { mutableIntStateOf(-1) }
+        var attentionOnly by rememberSaveable { mutableStateOf(false) }
+        val attention = actions.count { !it.succeeded || it.policyDecision != null }
+        if (attention > 0) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=8.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                FilterChip(!attentionOnly,{attentionOnly=false;expandedAction=-1;limit=30},{Text("All actions")},modifier=Modifier.testTag("chat-actions-all"))
+                FilterChip(attentionOnly,{attentionOnly=true;expandedAction=-1;limit=30},{Text("Needs attention ($attention)")},modifier=Modifier.testTag("chat-actions-attention"))
+            }
+        }
+        val visibleActions = actions.withIndex().filter { !attentionOnly || !it.value.succeeded || it.value.policyDecision != null }
         if (!live) changeEvidence(actions)?.let { evidence ->
             Note("Change evidence · ${evidence.description}")
             Note("No structured build or test result is attached to these edits. Use Develop to verify them.")
         }
-        actions.take(limit).forEachIndexed { index, item ->
+        visibleActions.take(limit).forEachIndexed { position, indexed ->
+            val index = indexed.index
+            val item = indexed.value
             val icon = when (item.kind) {
                 ActivityKind.COMMAND -> Icons.Outlined.Terminal
                 ActivityKind.SEARCH, ActivityKind.READ -> Icons.Outlined.Search
@@ -191,9 +205,8 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                     color = when {
                         item.policyDecision != null -> MaterialTheme.colorScheme.tertiary
                         !item.succeeded -> MaterialTheme.colorScheme.error
-                        item.kind == ActivityKind.CREATED -> Mint
-                        item.kind == ActivityKind.EDITED -> MaterialTheme.colorScheme.secondary
-                        else -> Lilac
+                        item.kind in setOf(ActivityKind.CREATED, ActivityKind.EDITED) -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     })
                 Text(if (item.policyDecision != null) item.operationLabel.orEmpty() else item.detail,
                     Modifier.weight(1f).padding(vertical = 5.dp),
@@ -218,29 +231,71 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                 }
                 if (item.kind == ActivityKind.COMMAND && item.policyDecision == null) Note("Raw command output is not stored in this timeline.")
             }
-            if (index != actions.lastIndex) HorizontalDivider(Modifier.padding(start = 34.dp,end = 10.dp),0.5.dp,MaterialTheme.colorScheme.outlineVariant)
+            if (position != minOf(visibleActions.size, limit)-1) HorizontalDivider(Modifier.padding(start = 34.dp,end = 10.dp),0.5.dp,MaterialTheme.colorScheme.outlineVariant)
         }
-        if (actions.size > limit) TextButton({ limit += 30 }) { Text("Show more actions") }
+        if (visibleActions.size > limit) TextButton({ limit += 30 }) { Text("Show more actions") }
     }
 }
 
 @Composable
 internal fun ChatLookup(messages: List<AiConversationMessage>, activity: Boolean, status: String,
     close: () -> Unit, select: (Int) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    val hits = messages.withIndex().filter { if (activity) it.value.activity.isNotEmpty()
-        else it.value.content.contains(query,true) }.reversed()
+    var query by remember(activity) { mutableStateOf("") }
+    var role by remember(activity) { mutableStateOf(ChatLookupRole.All) }
+    var attentionOnly by remember(activity) { mutableStateOf(false) }
+    val term=query.trim()
+    var result by remember(messages,activity,term,role,attentionOnly) { mutableStateOf<ChatLookupResult?>(null) }
+    LaunchedEffect(messages,activity,term,role,attentionOnly) {
+        if(term.isNotEmpty())kotlinx.coroutines.delay(120)
+        result=withContext(Dispatchers.Default){lookupChatMessages(messages,term,activity,role,attentionOnly)}
+    }
     AlertDialog(onDismissRequest = close, title = { Text(if (activity) "Chat activity" else "Search messages") },
         text = {
-            Column {
-                if (!activity) OutlinedTextField(query,{ query = it },singleLine = true,label = { Text("Find in chat") })
-                if (activity && status.isNotEmpty()) Text(status)
-                if (hits.isEmpty()) Text(if (activity) "No recorded actions yet." else "No messages found.", Modifier.padding(vertical = 16.dp))
-                LazyColumn(Modifier.heightIn(max = 370.dp)) {
-                    itemsIndexed(hits) { _, hit ->
-                        Text(if (activity) hit.value.activity.joinToString("\n") { it.kind.label + " · " + it.detail }
-                            else hit.value.content, Modifier.fillMaxWidth().clickable { select(hit.index) }.padding(vertical = 10.dp),
-                            maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(query,{ query = it.take(120) },singleLine = true,
+                    label = { Text(if(activity)"Find recorded actions" else "Find in chat") },
+                    modifier=Modifier.fillMaxWidth().testTag("chat-lookup-query"),
+                    leadingIcon={Icon(Icons.Outlined.Search,null)},
+                    trailingIcon={if(query.isNotEmpty())IconButton({query=""}){Icon(Icons.Outlined.Close,"Clear search")}})
+                if(activity){
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        FilterChip(!attentionOnly,{attentionOnly=false},{Text("All actions")})
+                        FilterChip(attentionOnly,{attentionOnly=true},{Text("Needs attention")},modifier=Modifier.testTag("chat-lookup-attention"))
+                    }
+                }else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    ChatLookupRole.entries.forEach{choice->
+                        FilterChip(role==choice,{role=choice},{Text(choice.label)},modifier=Modifier.testTag("chat-lookup-role-"+choice.name.lowercase()))
+                    }
+                }
+                if (activity && status.isNotEmpty()) Note(status)
+                val found=result
+                if(found==null) Note("Searching this conversation locally…")
+                else if (found.hits.isEmpty()) Text(if (activity) "No matching recorded actions." else "No messages found.", Modifier.padding(vertical = 12.dp))
+                else {
+                    Text(if(found.matches>found.hits.size)"Showing ${found.hits.size} of ${found.matches} matches · newest first" else "${found.matches} match"+if(found.matches==1)""else"es",
+                        style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyColumn(Modifier.heightIn(max = 350.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        itemsIndexed(found.hits,key={_,hit->hit.messageId}) { _, hit ->
+                            Surface(onClick={
+                                // Resolve the retained message ID against the current conversation order.
+                                val index=messages.indexOfFirst{it.id==hit.messageId}
+                                if(index>=0)select(index)
+                            },shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier=Modifier.fillMaxWidth().testTag("chat-lookup-hit-"+hit.messageId)) {
+                                Column(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(11.dp),
+                                    verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                        Icon(if(hit.role==AiConversationRole.USER)Icons.Outlined.Person else Icons.Outlined.Forum,
+                                            null,Modifier.size(17.dp),tint=MaterialTheme.colorScheme.secondary)
+                                        Text(if(hit.role==AiConversationRole.USER)"You"else if(hit.role==AiConversationRole.ASSISTANT)"Assistant"else"System",
+                                            Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                                        if(activity)Text("${hit.actionCount} actions",style=MaterialTheme.typography.labelSmall)
+                                        if(activity&&hit.attentionCount>0)Text("${hit.attentionCount} review",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.error)
+                                    }
+                                    Text(hit.preview,maxLines=4,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -3,10 +3,14 @@ package com.astracode.app
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -33,8 +37,9 @@ internal data class ResponseBlock(
     val text: AnnotatedString, val language: String? = null, val table: Boolean = false,
 )
 
-private val inlineCode = SpanStyle(color = Aurora, background = Color(0xFF292039), fontFamily = FontFamily.Monospace)
-private val accent = SpanStyle(color = Aurora, fontWeight = FontWeight.SemiBold)
+// Parsed spans inherit the current readable theme; no baked dark-palette colors in saved Markdown.
+private val inlineCode = SpanStyle(fontFamily = FontFamily.Monospace)
+private val accent = SpanStyle(fontWeight = FontWeight.SemiBold)
 
 private fun AnnotatedString.Builder.render(node: Node, depth: Int = 0) {
     if (depth > 48) { append("…"); return }
@@ -45,7 +50,7 @@ private fun AnnotatedString.Builder.render(node: Node, depth: Int = 0) {
             val text = node.literal
             when {
                 task && text.startsWith("[x] ",true) -> {
-                    withStyle(SpanStyle(color = Mint)) { append("✓  ") }
+                    withStyle(accent) { append("✓  ") }
                     withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(text.drop(4)) }
                 }
                 task && text.startsWith("[ ] ") -> append("○  " + text.drop(4))
@@ -61,15 +66,15 @@ private fun AnnotatedString.Builder.render(node: Node, depth: Int = 0) {
             val url = runCatching { java.net.URI(node.destination) }.getOrNull()
             val allowed = url?.scheme in listOf("https","http") && !url?.host.isNullOrEmpty() && url?.userInfo == null
             if (allowed) pushLink(LinkAnnotation.Url(node.destination))
-            withStyle(SpanStyle(color = Aurora,textDecoration = TextDecoration.Underline)) { children() }
+            withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { children() }
             if (allowed) pop()
         }
         is Image -> { append("▧ "); children() }
         is SoftLineBreak, is HardLineBreak -> append("\n")
-        is ThematicBreak -> withStyle(SpanStyle(color = Lilac)) { append("─────────────") }
+        is ThematicBreak -> append("─────────────")
         is BlockQuote -> {
             withStyle(accent) { append("▎ ") }
-            withStyle(SpanStyle(color = Color(0xFFCDC5E4),fontStyle = FontStyle.Italic)) { children() }
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { children() }
         }
         is ListBlock -> {
             if (node.parent is ListItem) append("\n")
@@ -136,21 +141,56 @@ internal fun MessageBody(content: String, review: ((String) -> Unit)? = null) {
         }
         parsed?.takeIf { it.source==content }?.blocks.orEmpty()
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        blocks.forEachIndexed { index,block ->
-            key(index,block.language,block.table) {
-                val language = block.language
-                when {
-                    language!=null -> {
-                        val shell=language.lowercase() in setOf("sh","shell","bash","zsh")
-                        CodeMessageCard(language,block.text.text,if(shell)review else null)
-                    }
-                    block.table -> Text(block.text,modifier=Modifier.fillMaxWidth().glass().horizontalScroll(rememberScrollState()).padding(10.dp),
-                        color=MaterialTheme.colorScheme.onSurface,
-                        style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=19.sp))
-                    else -> Text(block.text,color=MaterialTheme.colorScheme.onSurface,
-                        style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=19.sp))
-                }
+    if(blocks.isEmpty()&&content.isNotBlank()){
+        Text("Formatting reply…",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }else CompletedReplyBlocks(blocks,review)
+}
+
+private const val REPLY_BLOCK_BATCH=12
+
+/** Stable completed replies have bounded first composition. Every block remains accessible on demand. */
+@Composable
+internal fun CompletedReplyBlocks(blocks:List<ResponseBlock>,review:((String)->Unit)?=null,startLatest:Boolean=false) {
+    val totalPages=((blocks.size+REPLY_BLOCK_BATCH-1)/REPLY_BLOCK_BATCH).coerceAtLeast(1)
+    var page by remember(blocks,startLatest){mutableIntStateOf(if(startLatest)totalPages-1 else 0)}
+    val first=page*REPLY_BLOCK_BATCH
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+        blocks.subList(first,minOf(blocks.size,first+REPLY_BLOCK_BATCH)).forEachIndexed{index,block->
+            key(first+index,block.language,block.table){
+                val language=block.language
+                if(language!=null){
+                    val shell=language.lowercase() in setOf("sh","shell","bash","zsh")
+                    CodeMessageCard(language,block.text.text,if(shell)review else null)
+                }else ReplyTextBlock(block.text,block.table,startLatest&&first+index==blocks.lastIndex)
+            }
+        }
+        if(totalPages>1)Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(5.dp)){
+            TextButton({page--},enabled=page>0,modifier=Modifier.heightIn(min=48.dp).testTag("chat-earlier-reply-blocks")){Text("Earlier")}
+            Text("Reply section ${page+1}/$totalPages",style=MaterialTheme.typography.labelSmall)
+            TextButton({page++},enabled=page<totalPages-1,modifier=Modifier.heightIn(min=48.dp).testTag("chat-more-reply-blocks")){Text("Next section")}
+        }
+    }
+}
+
+@Composable
+private fun ReplyTextBlock(text:AnnotatedString,table:Boolean,startLatest:Boolean){
+    val pages=remember(text){chatTextPages(text.text,8_000)}
+    var page by remember(text,startLatest){mutableIntStateOf(if(startLatest)pages.lastIndex else 0)}
+    val range=pages[page.coerceIn(pages.indices)]
+    val visible=remember(text,range){text.subSequence(range.first,range.last+1)}
+    Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+        SelectionContainer {
+            Text(visible,modifier=if(table)Modifier.fillMaxWidth().glass(radius=12).horizontalScroll(rememberScrollState()).padding(10.dp)
+                else Modifier.fillMaxWidth(),
+                color=MaterialTheme.colorScheme.onSurface,
+                style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=19.sp))
+        }
+        if(pages.size>1){
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                TextButton({page--},enabled=page>0,modifier=Modifier.heightIn(min=48.dp)){Text("Previous")}
+                Text("Part ${page+1}/${pages.size}",style=MaterialTheme.typography.labelSmall)
+                TextButton({page++},enabled=page<pages.lastIndex,modifier=Modifier.heightIn(min=48.dp)){Text("Next")}
             }
         }
     }

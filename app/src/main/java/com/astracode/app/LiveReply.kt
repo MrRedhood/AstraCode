@@ -141,31 +141,37 @@ internal fun AnimateReply(typing: ReplyTyping) {
 
 @Composable
 internal fun TypedBody(typing: ReplyTyping, review: ((String) -> Unit)? = null) {
-    var remaining=typing.shown
     val live=typing.finalId==null || !typing.finalParsed
+    if(!live){
+        CompletedReplyBlocks(typing.blocks,review,startLatest=true)
+        return
+    }
+    // During a large/fragmented response only a bounded recent visual window is composed.
+    // Provider output, tool interpretation and persisted completed reply remain untouched.
+    val recent=typing.blocks.takeLast(48)
+    val clipped=typing.limited||recent.size<typing.blocks.size||recent.any{it.text.length>12_000}
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-        if(typing.limited)Text("Live preview · earlier text is included in the completed reply.",
+        if(clipped)Text("Live preview · earlier text is included in the completed reply.",
             style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
-        typing.blocks.forEachIndexed { index,block ->
-            if(remaining>0){
-                val take=minOf(remaining,block.text.length)
-                val visible=block.text.subSequence(0,take)
+        recent.forEachIndexed { index,block ->
+            if(block.text.isNotEmpty()){
+                var start=(block.text.length-12_000).coerceAtLeast(0)
+                val raw=block.text.text
+                if(start>0&&raw[start].isLowSurrogate()&&raw[start-1].isHighSurrogate())start++
+                val visible=block.text.subSequence(start,block.text.length)
                 key(index,block.language,block.table){
                     when{
-                        block.language!=null && isPatchFence(block.language) -> StreamingPatchCard(visible.text,streaming=live)
-                        block.language!=null && live -> {
+                        block.language!=null && isPatchFence(block.language) -> StreamingPatchCard(visible.text,streaming=true)
+                        block.language!=null -> {
                             // Do not re-run syntax analysis on every partial token.
                             Text(visible,modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
                         }
-                        block.language!=null -> CodeMessageCard(block.language,visible.text,
-                            if(take==block.text.length && block.language.lowercase() in setOf("sh","bash","shell","zsh"))review else null)
                         block.table -> Text(visible,modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             style=MaterialTheme.typography.bodyMedium)
                         else -> Text(visible,style=MaterialTheme.typography.bodyMedium)
                     }
                 }
-                remaining-=take
             }
         }
     }

@@ -3,6 +3,7 @@
 package com.astracode.app
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.outlined.*
@@ -158,6 +159,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.Locale
@@ -268,6 +270,15 @@ internal fun AiChatScreen(
     }
 
     var route by remember(activeWorkspaceId) { mutableStateOf(ChatRoute.read(preferences)) }
+    val routeDisplayBase=if(route.cli==null)preferences.getString("base_url_"+route.provider.id,"").orEmpty()else ""
+    val routeDisplayRevision=assistant.modelSafetyRevisionId()
+    var routeDisplaySafe by remember(route,routeDisplayBase,routeDisplayRevision){mutableStateOf<Boolean?>(if(route.model.isBlank())true else null)}
+    LaunchedEffect(route,routeDisplayBase,routeDisplayRevision){
+        val selected=route
+        val valid=selected.model.isBlank()||withContext(Dispatchers.IO){assistant.providerModelIdIsSafe(selected.provider,selected.model,routeDisplayBase)}
+        if(route==selected)routeDisplaySafe=valid
+    }
+    val displayModelLabel=when(routeDisplaySafe){true->route.modelLabel;false->"Review model ID";null->"Checking model…"}
     val latestAccess by rememberUpdatedState(access)
     val latestComparisonWorkspace by rememberUpdatedState(activeWorkspaceId)
     val gate = remember(activeWorkspaceId) { ToolGate(InterventionLedger(ProjectRecords(context,activeWorkspaceId),"Chat")) }
@@ -282,7 +293,7 @@ internal fun AiChatScreen(
     var permissions by remember(activeWorkspaceId) {
         mutableStateOf(ChatPermissions.read(preferences, activeWorkspaceId))
     }
-    var commandReport by remember { mutableStateOf<String?>(null) }
+    var commandReport by remember(activeWorkspaceId) { mutableStateOf<ScopedChatCommandReceipt?>(null) }
     var showTools by remember { mutableStateOf(false) }
     var lookup by remember { mutableStateOf<Boolean?>(null) }
     var seen by remember { mutableStateOf<Long?>(null) }
@@ -312,12 +323,18 @@ internal fun AiChatScreen(
     var deleting by remember { mutableStateOf<AiConversationMessage?>(null) }
     var showAttachmentTray by remember { mutableStateOf(false) }
     var showSkills by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var explicitlyPickedSkillIds by remember(activeWorkspaceId) { mutableStateOf<Set<String>>(emptySet()) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameValue by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<AiConversationThread?>(null) }
     var deleteTarget by remember { mutableStateOf<AiConversationThread?>(null) }
 
     var currentThread by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
+    var followReplies by remember(activeWorkspaceId,currentThread?.id) { mutableStateOf(true) }
+    var pendingFollowUp by remember(activeWorkspaceId,currentThread?.id) { mutableStateOf<AiConversationMessage?>(null) }
+    LaunchedEffect(listState,activeWorkspaceId,currentThread?.id) {
+        listState.interactionSource.interactions.collect { if(it is DragInteraction.Start)followReplies=false }
+    }
     var voiceStatus by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(OfflineVoiceStatus()) }
     var voiceConversation by remember(activeWorkspaceId) { mutableStateOf(false) }
     var voiceConversationThread by remember(activeWorkspaceId) { mutableStateOf<String?>(null) }
@@ -377,6 +394,9 @@ internal fun AiChatScreen(
     val disk = remember(activeWorkspaceId, preferences) { DraftRecovery(context, preferences, activeWorkspaceId) }
     val draft by drafts.text
     val files = drafts.attachments[drafts.current].orEmpty()
+    val draftScope = remember(draft,files.size,planning,compare,route.cli) {
+        chatDraftScope(draft,files.size,planning,compare,route.cli!=null)
+    }
     var confirmingFiles by remember(drafts.current) { mutableStateOf(false) }
     var pickingFor by remember { mutableStateOf<String?>(null) }
     fun updateDraft(value: String) {
@@ -465,6 +485,7 @@ internal fun AiChatScreen(
         }
         if (isSending || generation != threadGeneration) return
         drafts.select(thread.id)
+        explicitlyPickedSkillIds=emptySet()
         route = ChatRoute.read(preferences, thread.id)
         val restoredRoom = savedRoom?.resolve(teamChoices(preferences,route))
         workers = restoredRoom.orEmpty()
@@ -477,6 +498,7 @@ internal fun AiChatScreen(
         activityStatus = ""
         currentThread = thread
         contextReceipt = null
+        commandReport = null
         messages = loaded
         typing.reset(); streamedText = ""
         chatError = if (roomNeedsReview) "Saved room team configuration changed. Review the team before sending." else null
@@ -533,11 +555,13 @@ internal fun AiChatScreen(
             drafts.attachments.remove(null)
         }
         drafts.select(null)
+        explicitlyPickedSkillIds=emptySet()
         currentThread = null
         rememberRoomTeam = false
         roomNeedsReview = false
         offerSynthesis = false
         contextReceipt = null
+        commandReport = null
         messages = emptyList()
         typing.reset(); streamedText = ""
         usage = null
@@ -609,10 +633,13 @@ internal fun AiChatScreen(
     val renderedStream=streamedText.isNotBlank()
     val renderedTimeline=hasLiveTimeline
     val renderedMetrics=hasActivityMetrics
+    // A stable trailing anchor lands at the bottom of a long reply, not the top of its lazy item.
+    // Manual reading/selection must not be interrupted by new chunks.
     val renderedCount=renderedMessages.size+(if(renderedWelcome)1 else 0)+(if(renderedStream)1 else 0)+
-        (if(renderedTimeline)2 else 0)+(if(renderedMetrics)1 else 0)
-    LaunchedEffect(renderedMessages.size, streamedText.length / 128, renderedStream, renderedTimeline, renderedMetrics) {
-        if(renderedCount>0&&!renderedWelcome)listState.requestScrollToItem(renderedCount-1)
+        (if(renderedTimeline)2 else 0)+(if(renderedMetrics)1 else 0)+1
+    LaunchedEffect(renderedMessages.size, streamedText.length / 128, typing.shown / 128, typing.finalParsed,
+        renderedStream, renderedTimeline, renderedMetrics, followReplies) {
+        if(followReplies&&renderedCount>1&&!renderedWelcome)listState.requestScrollToItem(renderedCount-1)
     }
 
     suspend fun sendCurrentMessage() {
@@ -624,9 +651,36 @@ internal fun AiChatScreen(
             when (commandName) {
                 "/mission", "/auto" -> {
                     if (planning) { chatError = "Leave Plan mode to open autonomous development."; return }
+                    val missionRoute=route
+                    val missionThread=currentThread?.id
+                    if(chatRouteEndpointReviewRequired(preferences,missionThread,missionRoute)){
+                        chatError="Review this custom provider and exact model before starting development.";showModelSheet=true;return
+                    }
+                    if(missionRoute.cli==null&&missionRoute.provider.customEndpoint&&!runCatching{
+                            assistant.hasApiKeyForEndpoint(missionRoute.provider,preferences.getString("base_url_"+missionRoute.provider.id,"").orEmpty())
+                        }.getOrDefault(false)){
+                        chatError="Review the API key binding for this custom endpoint before starting development.";showKeyDialog=true;return
+                    }
                     val start = access?.develop
                     if (start == null || attached.isNotEmpty()) chatError = "Open a project and remove attachments to start development."
-                    else { start(raw.substringAfter(' ', "")); updateDraft("") }
+                    else {
+                        val missionWorkspace=activeWorkspaceId;val missionGeneration=threadGeneration;val missionDraft=draft
+                        isSending=true;activityStatus="Checking model selection…"
+                        val safe=try{
+                            missionRoute.model.isBlank()||withContext(Dispatchers.IO){
+                                assistant.providerModelIdIsSafe(missionRoute.provider,missionRoute.model,
+                                    if(missionRoute.cli==null)preferences.getString("base_url_"+missionRoute.provider.id,"").orEmpty()else "")
+                            }
+                        }finally{isSending=false;activityStatus=""}
+                        if(!safe){routeDisplaySafe=false;chatError="Selected model ID is not safe to send. Review the exact model.";showModelSheet=true;return}
+                        if(latestComparisonWorkspace!=missionWorkspace||threadGeneration!=missionGeneration||currentThread?.id!=missionThread||
+                            route!=missionRoute||draft!=missionDraft||drafts.attachments[drafts.current].orEmpty().isNotEmpty()){
+                            chatError="Conversation or model changed. Review before starting development.";return
+                        }
+                        if(!persistReviewedChatMissionRoute(preferences,missionThread,missionRoute)){
+                            chatError="Review this custom provider and exact model before starting development.";showModelSheet=true
+                        }else { start(raw.substringAfter(' ', "")); updateDraft("") }
+                    }
                     return
                 }
                 "/help" -> {
@@ -688,17 +742,75 @@ internal fun AiChatScreen(
         if (savingRoom) { chatError = "Wait for the room team settings to save."; return }
         if (roomNeedsReview) { chatError = "Review the saved room team or choose one model before sending."; showTeam = true; return }
         val team = if (compare) workers else emptyList()
-        if (team.isNotEmpty() && !teamChoices(preferences,selected).containsAll(team)) {
+        val synthesize = offerSynthesis && team.isNotEmpty() && !readOnly
+        if((team.isEmpty()||synthesize)&&chatRouteEndpointReviewRequired(preferences,currentThread?.id,selected)){
+            chatError="Review this custom provider and exact model before sending chat context."
+            showModelSheet=true;return
+        }
+        fun customEndpointStillMatches(destination:ChatRoute,approved:String):Boolean{
+            if(destination.cli!=null||!destination.provider.customEndpoint)return true
+            return runCatching{
+                val before=com.astracode.connectors.providerEndpointIdentity(destination.provider,approved)
+                val current=com.astracode.connectors.providerEndpointIdentity(destination.provider,preferences.getString("base_url_"+destination.provider.id,"").orEmpty())
+                before==current
+            }.getOrDefault(false)
+        }
+        fun customCredentialStillMatches(destination:ChatRoute,approved:String):Boolean =
+            destination.cli!=null||!destination.provider.customEndpoint||
+                runCatching{assistant.hasApiKeyForEndpoint(destination.provider,approved)}.getOrDefault(false)
+        if (team.isNotEmpty() && (!teamChoices(preferences,selected).containsAll(team)||team.any{!customEndpointStillMatches(it.route,it.baseUrl)})) {
             chatError = "Team configuration changed. Review the model team before sending."
             showTeam = true
             return
         }
-        val synthesize = offerSynthesis && team.isNotEmpty() && !readOnly
         if (readOnly && (if (team.isEmpty()) local != null else team.any { it.route.cli != null })) {
             chatError = "Choose an API model for Plan mode. External CLI tools manage their own permissions."
             return
         }
         val baseUrl = preferences.getString("base_url_" + provider.id, "").orEmpty()
+        if((team.isEmpty()||synthesize)&&!customEndpointStillMatches(selected,baseUrl)){
+            chatError="Custom provider destination changed. Review the model before sending.";showModelSheet=true;return
+        }
+        if((team.isEmpty()||synthesize)&&!customCredentialStillMatches(selected,baseUrl)){
+            chatError="Review the API key binding for this custom provider endpoint before sending chat context."
+            showKeyDialog=true;return
+        }
+        val unreviewedTeamCredential=team.firstOrNull{!customCredentialStillMatches(it.route,it.baseUrl)}
+        if(unreviewedTeamCredential!=null){
+            chatError="Review the API key binding for "+unreviewedTeamCredential.route.label+" in the team before sending."
+            showTeam=true;return
+        }
+        if(team.isEmpty()&&local==null&&model.isBlank()){showModelSheet=true;return}
+        // Check exact locally stored credentials before a model ID can enter a
+        // saved user message, activity label, usage record, attachment upload or request.
+        val modelTargets=buildList<Triple<ChatRoute,String,Boolean>>{
+            // The selected primary route is also persisted for team-only turns.
+            if(team.isEmpty()||synthesize||selected.model.isNotBlank())add(Triple(selected,baseUrl,true))
+            team.forEach{add(Triple(it.route,it.baseUrl,false))}
+        }.filter{(destination,_,_)->destination.cli==null||destination.model.isNotBlank()}
+        suspend fun unsafeModelTarget()=withContext(Dispatchers.IO){
+            modelTargets.firstOrNull{(destination,endpoint,_)->
+                !assistant.providerModelIdIsSafe(destination.provider,destination.model,if(destination.cli==null)endpoint else "")
+            }
+        }
+        fun showUnsafeModel(target:Triple<ChatRoute,String,Boolean>){
+            chatError="A selected model ID contains credential or endpoint data or is invalid. Review the model settings. Nothing was sent."
+            if(target.third){routeDisplaySafe=false;showModelSheet=true}else showTeam=true
+        }
+        val modelCheckWorkspace=activeWorkspaceId
+        val modelCheckThread=currentThread?.id
+        val modelCheckGeneration=threadGeneration
+        val modelCheckDraft=draft
+        isSending=true
+        activityStatus="Checking model selection…"
+        val unsafeTarget=try{unsafeModelTarget()}finally{isSending=false;activityStatus=""}
+        if(latestComparisonWorkspace!=modelCheckWorkspace||currentThread?.id!=modelCheckThread||
+            threadGeneration!=modelCheckGeneration||draft!=modelCheckDraft||route!=selected||
+            drafts.attachments[drafts.current].orEmpty()!=attached||(team.isNotEmpty()&&workers!=team)){
+            chatError="The conversation or selected model changed. Review your draft before sending."
+            return
+        }
+        if(unsafeTarget!=null){showUnsafeModel(unsafeTarget);return}
         if (team.isEmpty() && local == null) {
             if (!runCatching { replySource?.configured(provider) ?: assistant.isConfigured(provider) }.getOrDefault(false)) {
                 showKeyDialog = true
@@ -724,6 +836,8 @@ internal fun AiChatScreen(
         val names = attached.joinToString("") { "\n📎 " + it.name }
         val safePrompt = if(literalOnly)raw else AiSecretRedactor.redact(requestPrompt + names).content
         val prepared = mutableListOf<com.astracode.connectors.ChatMedia>()
+        val pickedForTurn=explicitlyPickedSkillIds.toSet()
+        val selectedTurnSkills=shelf?.skills.orEmpty().toList()
         val actualId = if (team.isEmpty()) selected.id else "team"
         val actualModel = if (team.isEmpty()) selected.modelLabel else team.joinToString { it.role }.take(200)
         val workspaceId = activeWorkspaceId
@@ -766,12 +880,24 @@ internal fun AiChatScreen(
                     }
                 }
             }
-            val (question,skillReferences) = if(literalOnly) safePrompt to emptyList<String>() else withContext(Dispatchers.Default) {
-                val taskText = safePrompt + excerpts
-                val preparedSkills = prepareSkillContext(taskText,shelf?.skills.orEmpty())
-                (if (readOnly) planRequest(preparedSkills.text) else preparedSkills.text) to preparedSkills.references
+            val preparedSkills=if(literalOnly)EfficientSkillContext(safePrompt,"",emptyList(),emptySet(),0,0,0)
+            else withContext(Dispatchers.Default){
+                prepareEfficientSkillContext(safePrompt+excerpts,safePrompt,selectedTurnSkills,pickedForTurn,
+                    canLookup=ChatTool.SKILL in toolsForTurn(enabledTools,readOnly,comparison=team.isNotEmpty()))
             }
-            val contextReferences = (preparedReferences + skillReferences).take(64)
+            val question=if(readOnly)planRequest(preparedSkills.text) else preparedSkills.text
+            val requiredQuestion=if(readOnly)planRequest(safePrompt+preparedSkills.mandatoryReference) else safePrompt+preparedSkills.mandatoryReference
+            // The explicit custom endpoint must remain the reviewed exact destination through
+            // asynchronous attachment preparation, before retaining any new conversation data.
+            if((team.isEmpty()||synthesize)&&(!customEndpointStillMatches(selected,baseUrl)||
+                    chatRouteEndpointReviewRequired(preferences,currentThread?.id,selected)||!customCredentialStillMatches(selected,baseUrl))||team.any{!customEndpointStillMatches(it.route,it.baseUrl)||!customCredentialStillMatches(it.route,it.baseUrl)}){
+                updateDraft(raw)
+                chatError="A custom provider destination or API key binding changed during preparation. Review it before sending."
+                if(team.isEmpty()||synthesize)showModelSheet=true else showTeam=true
+                return
+            }
+            val unsafePreparedModel=unsafeModelTarget()
+            if(unsafePreparedModel!=null){updateDraft(raw);showUnsafeModel(unsafePreparedModel);return}
             excerpts.clear()
             excerpts.trimToSize()
             val thread = currentThread ?: withContext(Dispatchers.IO) {
@@ -798,36 +924,63 @@ internal fun AiChatScreen(
                 it.threadId == thread.id && it.role == AiConversationRole.USER && it.content == safePrompt
             }
             val cache = memory ?: ThreadMemory(thread.id)
-            val (contextLayers, continuation) = if(literalOnly) ChatContextLayers("","","","") to "" else {
-            val projectDecisions = if (includeDecisions) withContext(Dispatchers.IO) {
-                runCatching { decisionMemory.list() }.getOrDefault(emptyList())
-            } else emptyList()
-            val rulesContext = withContext(Dispatchers.IO) { runCatching { aiRuleMemory.read().context() }.getOrDefault("") }
-            val correctionContext = if (includeCorrections) withContext(Dispatchers.IO) {
-                runCatching { projectCorrectionContext(correctionMemory.list(),safePrompt) }.getOrDefault("")
-            } else ""
-            val (architectureContext, olderChatContext) = withContext(Dispatchers.IO) {
-                val architecture = if (ui.shareArchitectureMemory)
-                    projectArchitectureContext(runCatching { architectureMemory.read() }.getOrNull(),safePrompt) else ""
-                val twinContext=if(ChatTool.READ in enabledTools)runCatching {
-                    val records=ProjectRecords(context,workspaceId)
-                    if(records.read("workbench")["digitalTwinShare"]=="on")records.read(digitalTwinSlot)["snapshot"]?.let{twinRelevant(DigitalTwinSnapshot.decode(it),safePrompt,null)}.orEmpty() else ""
-                }.getOrDefault("") else ""
-                val archived = runCatching { conversationStore.olderUserExcerpts(workspaceId,thread.id) }.getOrDefault(emptyList())
-                (architecture+"\n"+twinContext).trim() to olderUserContext(archived)
+            val contextLayers:ChatContextLayers
+            val continuation:String
+            val contextReferences:List<String>
+            if(literalOnly){
+                contextLayers=ChatContextLayers("","","","")
+                continuation=""
+                contextReferences=emptyList()
+            }else{
+                val projectDecisions = if (includeDecisions) withContext(Dispatchers.IO) {
+                    runCatching { decisionMemory.list() }.getOrDefault(emptyList())
+                } else emptyList()
+                // Shared project AI rules are mandatory user-approved instructions, including
+                // on tool continuations; never silently drop them on storage failure.
+                val rulesContext=withContext(Dispatchers.IO){aiRuleMemory.read().context()}
+                val projectCorrections=if(includeCorrections)withContext(Dispatchers.IO){
+                    runCatching{correctionMemory.list()}.getOrDefault(emptyList())
+                } else emptyList()
+                val (architectureContext,twinSnapshot,archived)=withContext(Dispatchers.IO){
+                    val architecture=if(ui.shareArchitectureMemory)
+                        projectArchitectureContext(runCatching{architectureMemory.read()}.getOrNull(),safePrompt)else ""
+                    val twin=if(ChatTool.READ in enabledTools)runCatching{
+                        val records=ProjectRecords(context,workspaceId)
+                        if(records.read("workbench")["digitalTwinShare"]=="on")records.read(digitalTwinSlot)["snapshot"]?.let{DigitalTwinSnapshot.decode(it)}
+                        else null
+                    }.getOrNull()else null
+                    val older=runCatching{
+                        if(conversationStore.keepsOlderUserExcerpts(workspaceId))conversationStore.olderUserExcerpts(workspaceId,thread.id)
+                        else emptyList()
+                    }.getOrDefault(emptyList())
+                    Triple(architecture,twin,older)
+                }
+                val (first,followUp)=withContext(Dispatchers.Default){
+                    cache.sync(transcript,retry?.id)
+                    val project=projectMemoryRecords(safePrompt,projectDecisions,projectCorrections,architectureContext,archived)
+                    // No live workspace bytes are read here. Saved twin labels are specifically
+                    // opt-in and marked unverified; no file contents, current hash claim or leak.
+                    val twin=taskProjectMetadata(safePrompt,null,twinSnapshot,null)
+                    val initial=selectTaskContext(cache.taskContextRecords(safePrompt)+project.records+twin.records,
+                        rulesContext,safePrompt,CHAT_OPTIONAL_MEMORY_BYTES,project.excluded)
+                    val repeated=selectTaskContext(cache.taskContextRecords(safePrompt,followUp=true)+
+                        project.records.filter{it.layer==TaskContextLayer.DECISIONS},rulesContext,safePrompt,CHAT_CONTINUATION_MEMORY_BYTES)
+                    initial to repeated
+                }
+                contextLayers=first.layers;continuation=followUp.layers.wireText()
+                contextReferences=(listOf(first.receipt("Initial context"),followUp.receipt("Continuation context if used"))+
+                    preparedReferences+preparedSkills.references).take(64)
             }
-            withContext(Dispatchers.Default) {
-                cache.sync(transcript, retry?.id)
-                ChatContextLayers(
-                    recent = cache.context(safePrompt),
-                    decisions = projectDecisionContext(projectDecisions, safePrompt) + correctionContext + rulesContext,
-                    architecture = architectureContext,
-                    archived = olderChatContext,
-                ) to cache.context(safePrompt, followUp = true)
-            }
+            if((team.isEmpty()||synthesize)&&(!customEndpointStillMatches(selected,baseUrl)||
+                    chatRouteEndpointReviewRequired(preferences,thread.id,selected)||!customCredentialStillMatches(selected,baseUrl))||team.any{!customEndpointStillMatches(it.route,it.baseUrl)||!customCredentialStillMatches(it.route,it.baseUrl)}){
+                updateDraft(raw);chatError="A custom provider destination or API key binding changed. Review it before sending."
+                if(team.isEmpty()||synthesize)showModelSheet=true else showTeam=true
+                return
             }
             val providerCacheEnabled=!literalOnly && withContext(Dispatchers.IO){runCatching{ProjectRecords(context,workspaceId).read("workbench")["providerCacheShare"]=="on"}.getOrDefault(false)}
             val historyContext = contextLayers.wireText()
+            val unsafeStoredModel=unsafeModelTarget()
+            if(unsafeStoredModel!=null){updateDraft(raw);showUnsafeModel(unsafeStoredModel);return}
             val userMessage = retry ?: withContext(Dispatchers.IO) {
                 conversationStore.appendMessage(
                     threadId = thread.id,
@@ -855,7 +1008,7 @@ internal fun AiChatScreen(
             val turnId = java.util.UUID.randomUUID().toString()
             var includedFollowUp = false
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean,
-                comparisonRole: String? = null): String {
+                comparisonRole: String? = null,requiredTask:String=requiredQuestion): String {
                 val label = destination.label + " · " + destination.modelLabel
                 val tools = toolsForTurn(enabledTools,readOnly,comparison = comparisonRole != null)
                 val host = latestAccess?.let { original ->
@@ -877,6 +1030,11 @@ internal fun AiChatScreen(
                 }
                 var firstCall = true
                 val ask:suspend(String)->String = { prompt ->
+                    check(customEndpointStillMatches(destination,endpoint)&&customCredentialStillMatches(destination,endpoint)&&(comparisonRole!=null||
+                        !chatRouteEndpointReviewRequired(preferences,thread.id,destination))){"Custom provider destination or credential binding changed; review before retrying."}
+                    if(destination.cli==null||destination.model.isNotBlank())check(withContext(Dispatchers.IO){
+                        assistant.providerModelIdIsSafe(destination.provider,destination.model,if(destination.cli==null)endpoint else "")
+                    }){"Selected model ID is not safe to send. Review the route."}
                     if (!firstCall) includedFollowUp = true
                     val history = if (firstCall) historyContext else continuation
                     firstCall = false
@@ -967,7 +1125,7 @@ internal fun AiChatScreen(
                     typing.reset()
                     streamedText = ""
                     activityStatus = status
-                }, ask=ask)
+                }, requiredCurrentRequest=requiredTask,ask=ask)
             }
             val teamReplies = mutableMapOf<ChatAgent,String>()
             val comparison = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
@@ -978,9 +1136,8 @@ internal fun AiChatScreen(
                         agentLedger?.comparisonProgress(changed)
                         activityEvents = changed.map(ComparisonAgentProgress::wireLine)
                     },parallel = deviceComparisonWorkerLimit(context,if(pocketLowMemoryEnabled(preferences,activeWorkspaceId)||experienceProfileLow(AstraExperienceStore.read(context).profile))1 else ui.parallelComparisonLimit)) { worker ->
-                        reply(worker.route, worker.baseUrl, "Respond independently as " + worker.role +
-                            ". Inspect read-only. Propose changes without applying them, running commands or delegating.\n" + question,
-                            false, worker.role)
+                        val independent="Respond independently as "+worker.role+". Inspect read-only. Propose changes without applying them, running commands or delegating.\n"
+                        reply(worker.route,worker.baseUrl,independent+question,false,worker.role,independent+requiredQuestion)
                             .also { teamReplies[worker] = it }
                     }
                 } finally {
@@ -994,12 +1151,14 @@ internal fun AiChatScreen(
                     teamReplies[worker]?.let { worker.role + " · " + worker.label to it }
                 })
                 val target = "${selected.label} · ${selected.modelLabel}"
-                val approved = gate.review("Share comparison excerpts with $target?",
+                val reviewedDestination=customEndpointStillMatches(selected,baseUrl)&&customCredentialStillMatches(selected,baseUrl)&&!chatRouteEndpointReviewRequired(preferences,thread.id,selected)
+                val approved = reviewedDestination&&gate.review("Share comparison excerpts with $target?",
                     "This is a separate provider request. The selected model will see exactly the excerpt below.\n\n$excerpt",
                     "Run consensus review")
-                if (!approved) comparison else {
+                if (!reviewedDestination) comparison + "\n\nConsensus review skipped because the custom provider destination changed; review it before sharing." else if (!approved) comparison else {
                     activityStatus = "Reviewing model agreement"
                     try {
+                        check(customEndpointStillMatches(selected,baseUrl)&&customCredentialStillMatches(selected,baseUrl)&&!chatRouteEndpointReviewRequired(preferences,thread.id,selected)){"Custom consensus destination or credential changed. Review before sharing."}
                         val review = reviewComparison(assistant,selected,baseUrl,excerpt) { comparedUsage.add(it) }
                         comparison + "\n\n## Consensus review\n\n" + review
                     } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -1049,6 +1208,7 @@ internal fun AiChatScreen(
                 }
                 comparisonReceipt = ChatComparisonReceipt(workspaceId, thread.id, assistantMessage.id, excerpts)
             }
+            if(!literalOnly)explicitlyPickedSkillIds=explicitlyPickedSkillIds-pickedForTurn
             typing.raw = assistantMessage.content
             typing.finalId = assistantMessage.id
             streamedText = ""
@@ -1097,7 +1257,11 @@ internal fun AiChatScreen(
     fun selectRoute(chosen: ChatRoute) {
         if (isSending || opening) return
         showProviders = false
-        route = chosen
+        val reviewed=runCatching{chosen.withReviewedEndpoint(preferences)}.getOrElse{
+            chatError="Review the custom provider HTTPS endpoint before selecting this model."
+            return
+        }
+        route = reviewed
         route.persist(preferences, currentThread?.id)
         showKeyDialog = false
         showModelSheet = false
@@ -1151,7 +1315,7 @@ internal fun AiChatScreen(
             Box {
                 ChatBar(
                     provider = if (compare) "Team" else route.label,
-                    model = if (compare) "${workers.size} agents" else route.modelLabel,
+                    model = if (compare) "${workers.size} agents" else displayModelLabel,
                     enabled = !isSending && !opening,
                     notices = messages.lastOrNull { it.activity.isNotEmpty() }?.id?.let { it != seen } == true,
                     history = { scope.launch { historySearch = ""; refreshHistory(""); drawerState.open() } },
@@ -1167,7 +1331,7 @@ internal fun AiChatScreen(
             }
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("chat-message-list"),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 7.dp),
                 verticalArrangement = Arrangement.spacedBy((design.spacing.gap + 2).dp),
             ) {
@@ -1202,31 +1366,43 @@ internal fun AiChatScreen(
                         },
                         onShare = { shareText(context, message.displayText()) },
                         onReadOffline = { offlineVoice.read(message.displayText()) },
+                        onFollowUp = if(!isSending&&!opening&&message.role==AiConversationRole.ASSISTANT) ({pendingFollowUp=message}) else null,
+                        onInspectContext = if(contextReceipt?.let { it.workspaceId==activeWorkspaceId&&it.threadId==message.threadId&&it.replyId==message.id }==true) ({showContextInspector=true}) else null,
                         review = onReviewCommand?.takeIf { !message.inherited && !planning && !isSending && !opening }?.let { open ->
                             { code ->
                                 val host = latestAccess
+                                val commandWorkspace=activeWorkspaceId
+                                val commandThread=message.threadId
+                                val commandGeneration=threadGeneration
+                                fun currentCommandScope()=latestComparisonWorkspace==commandWorkspace&&
+                                    currentThread?.id==commandThread&&threadGeneration==commandGeneration&&messages.any{it.id==message.id}
                                 when {
+                                    isSending||opening||!currentCommandScope()->chatError="Open the original conversation before reviewing this command."
                                     host == null -> open(message, code)
                                     ChatTool.TERMINAL !in enabledTools -> chatError = "Enable terminal requests in Tools first."
                                     else -> sendJob = scope.launch {
+                                        if(isSending||opening||!currentCommandScope())return@launch
                                         isSending = true
                                         activityStatus = "Review command"
                                         try {
                                             if (permissions.automatic(Grant.COMMAND) || gate.review("Run in terminal",
                                                 "Folder: " + host.directory + "\nCommands may change files or use the network.\n\n" + code,
                                                 "Allow once")) {
+                                                check(currentCommandScope()&&latestAccess?.directory==host.directory&&ChatTool.TERMINAL in enabledTools){
+                                                    "Conversation, workspace or terminal permission changed. Review the command again."
+                                                }
                                                 activityStatus = "Running command"
                                                 val changes = mutableListOf<MessageActivity>()
                                                 val output = host.command?.invoke(code) { changes += it }
                                                     ?: host.execute(ToolCall(ChatTool.TERMINAL, code))
-                                                commandReport = output.take(12000)
+                                                if(currentCommandScope())commandReport = ScopedChatCommandReceipt(commandWorkspace,commandThread,message.id,output.take(12000))
                                                 val event = MessageActivity(ActivityKind.COMMAND,
                                                     code.substringBefore(' ').substringBefore('\n').take(32),
                                                     succeeded = output.startsWith("Exit 0\n")).safe()
                                                 withContext(Dispatchers.IO) {
                                                     conversationStore.addActivity(message.threadId, message.id, listOf(event) + changes)
                                                 }
-                                                messages = messages.map { if (it.id == message.id) it.copy(activity = it.activity + event + changes) else it }
+                                                if(currentCommandScope())messages = messages.map { if (it.id == message.id) it.copy(activity = it.activity + event + changes) else it }
                                             }
                                         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                         catch (e: Exception) { chatError = e.message ?: "Command failed" }
@@ -1276,7 +1452,9 @@ internal fun AiChatScreen(
                 if (renderedMetrics) {
                     item(key = "activity-metrics") { ActivityTray("", activityEvents, usage) }
                 }
+                item(key="chat-list-end"){Spacer(Modifier.height(1.dp))}
             }
+            if((isSending||!followReplies)&&renderedCount>1&&!renderedWelcome)ChatFollowControl(followReplies){followReplies=!followReplies}
 
             if (isSending) {
                 val streaming = streamedText.isNotBlank()
@@ -1301,7 +1479,7 @@ internal fun AiChatScreen(
                     }else{
                         if (allowDecorativeMotion && gate.pending == null) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                         Text(if(preparingOnly)"Preparing response" else status,style=MaterialTheme.typography.labelMedium,modifier=Modifier.weight(1f))
-                        if(!preparingOnly)Text(if (compare) "Team" else route.modelLabel,style=MaterialTheme.typography.labelSmall,
+                        if(!preparingOnly)Text(if (compare) "Team" else displayModelLabel,style=MaterialTheme.typography.labelSmall,
                             maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
                 }
@@ -1376,6 +1554,7 @@ internal fun AiChatScreen(
             }
             if (confirmingFiles) AttachmentConsent(files,route,workers,{ confirmingFiles = false }) {
                 confirmingFiles = false
+                followReplies=true
                 sendJob = scope.launch { sendCurrentMessage() }
             }
             if (planning) {
@@ -1392,7 +1571,10 @@ internal fun AiChatScreen(
                 onMission = access?.develop?.takeUnless { planning }?.let { start ->
                     {
                         if (files.isNotEmpty()) chatError = "Remove attachments before opening a mission."
-                        else { route.persist(preferences,currentThread?.id); start(draft) }
+                        else if(chatRouteEndpointReviewRequired(preferences,currentThread?.id,route)){
+                            chatError="Review this custom provider and exact model before opening a mission."
+                            showModelSheet=true
+                        }else { route.persist(preferences,currentThread?.id); start(draft) }
                     }
                 },
                 planning = planning,
@@ -1408,13 +1590,16 @@ internal fun AiChatScreen(
                 onActions = { showTools = true },
                 permissionLabel = permissions.level.label,
                 onPermissions = { showPermissions = true },
+                scopeLabel = draftScope.label,
+                onContextScope = { showContextInspector=true },
+                onFindMessages = { lookup=false },
                 toolsEnabled = enabledTools.isNotEmpty(),
                 onSkills = shelf?.let { { showSkills = true } },
                 onAgents = { showTeam = true },
                 onSend = {
                     showAttachmentTray = false
                     if (files.isNotEmpty()) confirmingFiles = true
-                    else sendJob = scope.launch { sendCurrentMessage() }
+                    else { followReplies=true;sendJob = scope.launch { sendCurrentMessage() } }
                 },
                 onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },
                 sending = isSending,
@@ -1607,6 +1792,29 @@ internal fun AiChatScreen(
         },
     )
 
+    pendingFollowUp?.let { selected ->
+        val valid = selected.threadId==currentThread?.id && messages.any{it.id==selected.id}
+        if(valid)ChatFollowUpDialog(messages.lastOrNull()?.id==selected.id,{pendingFollowUp=null}){action->
+            val latest=messages.lastOrNull()?.id==selected.id
+            val existing=draft
+            val sourceThread=currentThread?.id
+            val sourceWorkspace=activeWorkspaceId
+            val sourceGeneration=threadGeneration
+            pendingFollowUp=null
+            scope.launch {
+                val next=withContext(Dispatchers.Default){buildChatFollowUp(existing,selected.displayText(),latest,action)}
+                // A slow redaction of an older answer must never replace newly typed text or another conversation.
+                val sameScope=latestComparisonWorkspace==sourceWorkspace&&currentThread?.id==sourceThread&&
+                    threadGeneration==sourceGeneration&&messages.any{it.id==selected.id}
+                if(next!=null&&!isSending&&!opening&&sameScope&&draft==existing){
+                    updateDraft(next);chatError="Follow-up drafted. Review and send when ready."
+                }else if(sameScope){
+                    chatError="Could not add the follow-up without changing your existing draft. Review the draft and retry."
+                }
+            }
+        }
+    }
+
     if (showContextInspector) {
         val receipt = contextReceipt?.takeIf { saved ->
             saved.workspaceId == activeWorkspaceId && saved.threadId == currentThread?.id && messages.any { it.id == saved.replyId }
@@ -1616,6 +1824,7 @@ internal fun AiChatScreen(
             title = { Text("Chat context") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChatDraftScopeDetails(draftScope,draft.length,files.size,enabledTools.size,isSending)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Keep last context receipt", style = MaterialTheme.typography.titleSmall)
@@ -1639,11 +1848,20 @@ internal fun AiChatScreen(
                     if (receipt == null) Text("Send a message in this chat to inspect its context.")
                     else {
                         Text("Context AstraCode prepared for the latest completed turn. Provider formatting can differ. The current request, attachment contents, tool results and skill instructions are not shown.")
+                        ChatSelectedContextSize(receipt.initial,receipt.followUp)
+                        messages.firstOrNull{it.id==receipt.replyId}?.let{recorded->
+                            Note("Reported usage · Input "+(recorded.inputTokens?.toString()?:"not reported")+" · Output "+(recorded.outputTokens?.toString()?:"not reported")+" tokens")
+                            if(recorded.inputTokens==null&&recorded.estimatedInputTokens!=null)
+                                Note("Local input estimate ~"+recorded.estimatedInputTokens+" tokens; not provider billing.")
+                            if(!isSending&&messages.lastOrNull()?.id==receipt.replyId)usage?.estimatedCostUsd?.takeIf{it.isFinite()&&it>=0}?.let{cost->
+                                Note("Latest received cost estimate · USD "+String.format(Locale.US,"%.5f",cost)+"; not an invoice or spending guarantee.")
+                            }
+                        }
                         if (receipt.textFiles > 0) Text("Text file references: ${receipt.textFiles}")
                         if (receipt.mediaFiles > 0) Text("Media attachments prepared: ${receipt.mediaFiles}")
                         if (receipt.planOnly) Text("Plan-only request instructions included.")
                         if (receipt.references.isNotEmpty()) {
-                            Text("Prepared attachment and selected-skill references",style=MaterialTheme.typography.titleSmall)
+                            Text("Prepared attachment and selected-skill references · context budget notes",style=MaterialTheme.typography.titleSmall)
                             receipt.references.forEach { Note(it) }
                         }
                         Note("Recorded Actions show subsequent tool operations. Exact provider formatting and raw reference or tool contents are intentionally not retained here.")
@@ -1651,7 +1869,7 @@ internal fun AiChatScreen(
                         if (layers.isEmpty()) Text("No saved chat or project memory included.")
                         layers.forEach { (name, body) ->
                             Text(name, style = MaterialTheme.typography.titleSmall)
-                            Text(body)
+                            SelectionContainer { Text(body) }
                         }
                         receipt.followUp?.let { history ->
                             Text("Tool follow-up chat excerpts", style = MaterialTheme.typography.titleSmall)
@@ -1673,15 +1891,23 @@ internal fun AiChatScreen(
         }
         showPermissions = false
     }
-    commandReport?.let { result ->
-        AlertDialog(onDismissRequest = { commandReport = null }, title = { Text("Command result") },
-            text = { SelectionContainer { Text(result,Modifier.verticalScroll(rememberScrollState()),fontFamily = FontFamily.Monospace) } },
-            confirmButton = { TextButton({ commandReport = null }) { Text("Close") } })
+    commandReport?.takeIf{it.matches(activeWorkspaceId,currentThread?.id,messages)}?.let { receipt ->
+        fun sameScope()=receipt.matches(latestComparisonWorkspace,currentThread?.id,messages)&&!isSending&&!opening
+        ChatCommandResultDialog(receipt.output,sameScope(),{commandReport=null},
+            openDiagnostic=access?.takeIf{it.privateProject}?.jump?.takeUnless{isSending||opening}?.let{jump->{path,line->
+                commandReport=null
+                if(sameScope())jump(path,line)
+            }}){
+            if(!sameScope()){commandReport=null;return@ChatCommandResultDialog}
+            val next=buildCommandInvestigationDraft(draft,receipt.output)
+            if(next!=null){updateDraft(next);commandReport=null;chatError="Investigation drafted. Review before sending."}
+            else {commandReport=null;chatError="Shorten your existing draft before adding the investigation."}
+        }
     }
     lookup?.let { activity ->
         ChatLookup(messages, activity, chatError ?: activityStatus, { lookup = null }) { index ->
             lookup = null
-            if(index in messages.indices)listState.requestScrollToItem(index)
+            if(index in messages.indices){followReplies=false;listState.requestScrollToItem(index)}
         }
     }
     if (showTools) ToolSettings(options, enabledTools, { selected ->
@@ -1693,11 +1919,19 @@ internal fun AiChatScreen(
     if (showModelSheet || showKeyDialog || showProviders) {
         ChatModels(route, preferences, assistant, showKeyDialog,
             onSelect = ::selectRoute,
-            onDismiss = { showKeyDialog = false; showModelSheet = false; showProviders = false }, startProviders = showProviders)
+            onDismiss = { showKeyDialog = false; showModelSheet = false; showProviders = false }, startProviders = showProviders, workspaceId=activeWorkspaceId)
     }
-    if (showSkills && shelf != null) ProjectSkillPicker(shelf) { showSkills = false }
+    if (showSkills && shelf != null) {
+        val before = remember(shelf) { shelf.skills.map { it.id }.toSet() }
+        ProjectSkillPicker(shelf) {
+            val selected=shelf.skills.map{it.id}.toSet()
+            explicitlyPickedSkillIds=(explicitlyPickedSkillIds+(selected-before)).intersect(selected)
+            showSkills=false
+        }
+    }
     if (showTeam) {
         ChatTeamPicker(preferences, route, workers,
+            assistant=assistant,
             manage = onManageAgents?.let { open -> { showTeam = false; open() } },
             requestSynthesis = offerSynthesis, rememberRoom = rememberRoomTeam,
             onSelect = { selected, review, remember ->
@@ -1936,6 +2170,11 @@ internal fun mergeVoiceDraft(existing: String,spoken: String): String? {
 private fun AiConversationMessage.displayText() =
     if (role == AiConversationRole.ASSISTANT) ChatProtocol.visible(content,streaming = false) else content
 
+private data class ScopedChatCommandReceipt(val workspaceId:String,val threadId:String,val messageId:Long,val output:String){
+    fun matches(workspace:String,thread:String?,messages:List<AiConversationMessage>)=
+        workspace==workspaceId&&thread==threadId&&messages.any{it.id==messageId&&it.threadId==threadId}
+}
+
 private data class ChatComparisonReceipt(
     val workspaceId: String,
     val threadId: String,
@@ -1966,6 +2205,8 @@ private fun ChatMessageItem(
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onReadOffline: () -> Unit,
+    onFollowUp:(()->Unit)?,
+    onInspectContext:(()->Unit)?,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onBranch: () -> Unit,
@@ -2001,8 +2242,9 @@ private fun ChatMessageItem(
                     Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 message.durationMillis?.let {
-                    if (!ChatProtocol.hasRequest(message.content) && message.activity.none { action -> !action.succeeded })
-                        Icon(Icons.Filled.Check, "Completed", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
+                    if(message.content==INTERRUPTED_USAGE_NOTICE)Text("Interrupted",color=MaterialTheme.colorScheme.error,fontSize=11.sp)
+                    else if (!ChatProtocol.hasRequest(message.content) && message.activity.none { action -> !action.succeeded })
+                        Icon(Icons.Filled.Check, "Response received", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
                     else Text("Review", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
                     Text(String.format(Locale.getDefault(), "%.1fs",it / 1000.0),fontSize = 11.sp)
                 }
@@ -2024,64 +2266,22 @@ private fun ChatMessageItem(
             else MessageBody(remember(message.content) { message.displayText() },review)
             ChatTrace(message.activity, files = true, openFile = openFile)
             val input = message.inputTokens?.toString() ?: message.estimatedInputTokens?.let { "~$it" } ?: "—"
-            val output = message.outputTokens?.toString() ?: ("~" + (message.content.toByteArray().size + 3) / 4)
-            if (message.inherited || showTokens) Text(if (message.inherited) "From parent conversation" else "Input $input  ·  Output $output tokens",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-        }
-    }
-}
-
-@Composable
-internal fun CodeMessageCard(language: String, code: String, review: ((String) -> Unit)? = null) {
-    val clipboard = LocalClipboardManager.current
-    var expanded by remember(code) { mutableStateOf(false) }
-    val parsed by produceState<Pair<Pair<String,String>,AnnotatedString>?>(null,language,code) {
-        val target=language to code
-        value=withContext(Dispatchers.Default) {
-            val extension = when (language.lowercase()) {
-                "kotlin" -> "kt"
-                "python" -> "py"
-                "javascript" -> "js"
-                "typescript" -> "ts"
-                "shell","bash" -> "sh"
-                else -> language.lowercase()
+            val output = message.outputTokens?.toString() ?: "—"
+            if(message.inherited) Text("From parent conversation",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
+            else if(showTokens){
+                Text("Input $input  ·  Output $output tokens",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
+                if(message.inputTokens==null||message.outputTokens==null)Note("~ means a local input estimate; — means not reported. Output is not guessed.")
             }
-            target to androidx.compose.ui.text.buildAnnotatedString {
-                append(code)
-                if (code.length <= 24000) runCatching { findSyntaxHighlightSpans(code, "sample.$extension") }
-                    .getOrDefault(emptyList()).forEach {
-                        addStyle(it.style, it.start, it.end)
-                    }
-            }
-        }
-    }
-    val colored=parsed?.takeIf { it.first==(language to code) }?.second ?: remember(code) { AnnotatedString(code) }
-    @Composable fun panel(full: Boolean) {
-        Column(Modifier.fillMaxWidth().chatPane(9)) {
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Code, null, Modifier.size(15.dp))
-                Text(language, Modifier.weight(1f).padding(start = 5.dp),fontSize = 11.sp,maxLines = 1)
-                if (review != null) TextButton({ review(code) }) { Text("Review command") }
-                IconButton({ clipboard.setText(AnnotatedString(code)) }, Modifier.size(44.dp)) {
-                    Icon(Icons.Filled.ContentCopy, "Copy code", Modifier.size(15.dp))
+            if(onFollowUp!=null||onInspectContext!=null)Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
+                if(onFollowUp!=null)TextButton(onFollowUp,Modifier.heightIn(min=48.dp).testTag("chat-followup-"+message.id)){
+                    Icon(Icons.Outlined.Forum,null,Modifier.size(17.dp));Spacer(Modifier.width(5.dp));Text("Follow up")
                 }
-                IconButton({ expanded = !full }, Modifier.size(44.dp)) {
-                    Icon(if (full) Icons.Filled.Close else Icons.Outlined.OpenInFull,
-                        if (full) "Close code" else "Expand code", Modifier.size(16.dp))
+                if(onInspectContext!=null)TextButton(onInspectContext,Modifier.heightIn(min=48.dp).testTag("chat-message-context-"+message.id)){
+                    Icon(Icons.Outlined.Layers,null,Modifier.size(17.dp));Spacer(Modifier.width(5.dp));Text("Context receipt")
                 }
             }
-            SelectionContainer {
-                Text(colored, fontFamily = FontFamily.Monospace, fontSize = if (full) 15.sp else 12.sp,
-                    lineHeight = if (full) 22.sp else 16.sp,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = if (full) 1600.dp else 300.dp)
-                        .verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(10.dp))
-            }
         }
-    }
-    panel(false)
-    if (expanded) Dialog({ expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().padding(10.dp)) { panel(true) }
     }
 }
 
@@ -2091,7 +2291,7 @@ private fun ActivityTray(status: String, events: List<String>, usage: AiTokenUsa
         if (status.isNotBlank()) ActivityPill(status, Icons.Filled.Psychology)
         events.takeLast(5).forEach { ActivityPill(it, Icons.Filled.CheckCircle) }
         usage?.let { ActivityPill("Input " + (it.inputTokens ?: "—") + " · Output " + (it.outputTokens ?: "—") + " tokens", Icons.Filled.Check) }
-        usage?.estimatedCostUsd?.let { ActivityPill(String.format(Locale.US, "$%.5f", it), Icons.Filled.Tune) }
+        usage?.estimatedCostUsd?.let { ActivityPill("Estimated "+String.format(Locale.US, "$%.5f", it), Icons.Filled.Tune) }
     }
 }
 
@@ -2135,6 +2335,9 @@ private fun ChatComposer(
     onActions: () -> Unit,
     permissionLabel: String,
     onPermissions: () -> Unit,
+    scopeLabel:String,
+    onContextScope:()->Unit,
+    onFindMessages:()->Unit,
     toolsEnabled: Boolean,
     onVoice: () -> Unit,
     onTerminal: (() -> Unit)?,
@@ -2151,11 +2354,15 @@ private fun ChatComposer(
                 Icon(Icons.Filled.Add, "Attach text or dictate",Modifier.size(22.dp))
             }
             Row(Modifier.weight(1f).padding(start = 4.dp),verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).heightIn(min = 42.dp,max = 114.dp),contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) Text(if (planning) "What should we plan?" else "Ask AstraCode anything…",color = MaterialTheme.colorScheme.onSurfaceVariant,fontSize = 14.sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
-                    BasicTextField(value,onValueChange,enabled = enabled,modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),maxLines = 4)
+                Column(Modifier.weight(1f)) {
+                    if(value.isNotBlank()||hasFiles)Text(scopeLabel,style=MaterialTheme.typography.labelSmall,
+                        color=MaterialTheme.colorScheme.secondary,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.testTag("chat-scope-indicator"))
+                    Box(Modifier.fillMaxWidth().heightIn(min = 42.dp,max = 114.dp),contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) Text(if (planning) "What should we plan?" else "Ask AstraCode anything…",color = MaterialTheme.colorScheme.onSurfaceVariant,fontSize = 14.sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
+                        BasicTextField(value,onValueChange,enabled = enabled,modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),maxLines = 4)
+                    }
                 }
                 IconButton(onVoice,Modifier.size(48.dp),enabled = enabled) { Icon(Icons.Filled.Mic,"Dictate message",Modifier.size(19.dp)) }
             }
@@ -2166,8 +2373,8 @@ private fun ChatComposer(
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            @Composable fun chip(label: String, icon: ImageVector, action: () -> Unit) {
-                Row(Modifier.clickable(enabled = enabled,onClick = action).heightIn(min = 44.dp).glass(radius=12)
+            @Composable fun chip(label: String, icon: ImageVector, action: () -> Unit,tag:String="",available:Boolean=enabled) {
+                Row(Modifier.then(if(tag.isBlank())Modifier else Modifier.testTag(tag)).clickable(enabled = available,onClick = action).heightIn(min = 48.dp).glass(radius=12)
                     .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(icon,null,Modifier.size(15.dp),tint = if (label == "Tools" && toolsEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(label,Modifier.padding(start = 4.dp),fontSize = 12.sp, lineHeight = 16.sp)
@@ -2176,6 +2383,8 @@ private fun ChatComposer(
             chip(permissionLabel, Icons.Filled.Tune, onPermissions)
             chip(if (planning) "Plan ✓" else "Plan",Icons.Filled.List,togglePlan)
             chip("Tools",Icons.Outlined.ViewInAr,onActions)
+            chip("Context",Icons.Outlined.Layers,onContextScope,"chat-draft-scope",true)
+            chip("Find",Icons.Outlined.Search,onFindMessages,"chat-find",true)
             chip("Files", Icons.Outlined.AlternateEmail,onDocument)
             if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
             if (onMission != null) chip("Mission",Icons.Filled.AutoAwesome,onMission)

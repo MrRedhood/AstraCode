@@ -5,6 +5,8 @@ import com.astracode.connectors.ExternalInstructionGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal enum class ConsensusVerdict { ACCEPTED,REJECTED,INVALID,UNAVAILABLE }
 internal data class MissionConsensusEvidence(val key:String,val label:String,val verdict:ConsensusVerdict,val evidence:String)
@@ -72,7 +74,8 @@ internal suspend fun DevelopmentRun.runMissionConsensus(prompt:String):Pair<Bool
     require(reviewers.size==2) { "Two distinct configured reviewer routes separate from implementation routes are required." }
     val safe=cleaned(prompt)
     require(safe.length<=30000)
-    val labels=reviewers.joinToString("\n") { it.provider.displayName+" / "+it.model+" · "+it.role }
+    withContext(Dispatchers.IO){reviewers.forEach{checkedWorkerEndpoint(it,reviewers)}}
+    val labels=reviewers.joinToString("\n") { developmentRouteLabel(it.provider,it.model,it.baseUrl)+" · "+it.role }
     check(gate.review("Run two independent mission reviews?",
         "Both selected configured API routes receive exactly the reviewed diff/check excerpt below. Each may charge separately. No tool calls or extra project context.\n"+labels+"\n\n"+safe,
         "Run both reviews"))
@@ -80,7 +83,7 @@ internal suspend fun DevelopmentRun.runMissionConsensus(prompt:String):Pair<Bool
     for(worker in reviewers) {
         val key=reviewerRouteKey(worker.provider.id,worker.model)
         val label=cleaned(worker.provider.displayName+" / "+worker.model).take(160)
-        val row=try { parseIndependentReview(key,label,requestConsensusReviewer(worker,safe)) }
+        val row=try { parseIndependentReview(key,label,requestConsensusReviewer(worker,safe,reviewers)) }
         catch(cancelled:CancellationException){throw cancelled}
         catch(_:Exception){MissionConsensusEvidence(key,label,ConsensusVerdict.UNAVAILABLE,"Reviewer request did not complete; no substitute used.")}
         rows+=row

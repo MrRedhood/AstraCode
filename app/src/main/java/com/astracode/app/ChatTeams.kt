@@ -19,6 +19,8 @@ import com.astracode.connectors.AiAgentUsage
 import com.astracode.connectors.AiStreamEvent
 import com.astracode.connectors.AiTokenUsage
 import com.astracode.connectors.WorkspaceAiAssistant
+import com.astracode.connectors.providerEndpointDisplay
+import com.astracode.connectors.providerEndpointIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -34,51 +36,104 @@ internal data class ChatAgent(val role: String, val route: ChatRoute, val baseUr
     val label get() = route.label + " / " + route.modelLabel
 }
 
+private fun validTeamDestination(agent:ChatAgent):Boolean=
+    agent.route.cli!=null||!agent.route.provider.customEndpoint||
+        runCatching{providerEndpointIdentity(agent.route.provider,agent.baseUrl)}.isSuccess
+
+internal fun sameReviewedChatAgent(a:ChatAgent,b:ChatAgent):Boolean{
+    if(a.role!=b.role||a.route!=b.route)return false
+    if(a.route.cli!=null||!a.route.provider.customEndpoint)return a==b
+    return runCatching{providerEndpointIdentity(a.route.provider,a.baseUrl)==providerEndpointIdentity(b.route.provider,b.baseUrl)}.getOrDefault(false)
+}
+
+/** Reconcile the exact displayed choices at the confirmation tap. An endpoint
+ * cannot be substituted merely because its provider/model labels are unchanged. */
+internal fun resolveReviewedTeamSelection(prefs:SharedPreferences,route:ChatRoute,pending:List<ChatAgent>,external:Boolean):List<ChatAgent>?{
+    if(pending.size !in 2..4||pending.distinct().size!=pending.size)return null
+    val current=teamChoices(prefs,route).filter{external||it.route.cli==null}
+    val resolved=pending.map{prior->current.singleOrNull{sameReviewedChatAgent(prior,it)}?:return null}
+    return resolved.takeIf{it.distinct().size==it.size}
+}
+
 internal fun teamChoices(preferences: SharedPreferences, active: ChatRoute): List<ChatAgent> {
     val workers = configuredWorkers(preferences).map {
         ChatAgent(it.role, ChatRoute(it.provider, it.model), it.baseUrl)
     }.toMutableList()
-    if (active.cli == null && active.model.isNotBlank() && workers.none { it.route == active }) {
-        workers += ChatAgent("Current model", active, preferences.getString("base_url_" + active.provider.id, "").orEmpty())
+    // ChatAgent retains its own reviewed exact baseUrl; conversation endpoint binding is
+    // deliberately not part of saved team identity or comparisons.
+    val activeTeamRoute=active.copy(reviewedEndpointId=null)
+    if (active.cli == null && active.model.isNotBlank() && workers.none { it.route == activeTeamRoute }) {
+        workers += ChatAgent("Current model", activeTeamRoute, preferences.getString("base_url_" + active.provider.id, "").orEmpty())
     }
     LocalAgent.entries.forEach { agent ->
         val id = "cli-" + agent.name
         val model = if (agent == active.cli) active.model else preferences.getString("model_$id", "").orEmpty()
         workers += ChatAgent(agent.title, ChatRoute(active.provider, model, agent))
     }
-    return workers.distinct()
+    return workers.distinct().filter(::validTeamDestination)
 }
 
 @Composable
 internal fun ChatTeamPicker(
     prefs: SharedPreferences, route: ChatRoute, selected: List<ChatAgent>, manage: (() -> Unit)?,
     requestSynthesis: Boolean, rememberRoom: Boolean = false, onSelect: (List<ChatAgent>, Boolean, Boolean) -> Unit, onDismiss: () -> Unit,
+    assistant:WorkspaceAiAssistant?=null,
 ) {
-    val external = PhoneRuntime.granted(androidx.compose.ui.platform.LocalContext.current)
-    val choices = remember(route, external) { teamChoices(prefs, route).filter { external || it.route.cli == null } }
-    val canSynthesize = route.cli == null && route.model.isNotBlank()
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val checker=remember(context,assistant){assistant?:WorkspaceAiAssistant(context)}
+    val scope=rememberCoroutineScope()
+    val external = PhoneRuntime.granted(context)
+    fun safeModel(agent:ChatAgent)=agent.route.cli!=null&&agent.route.model.isBlank()||
+        checker.providerModelIdIsSafe(agent.route.provider,agent.route.model,if(agent.route.cli==null)agent.baseUrl else "")
+    fun currentChoices()=teamChoices(prefs,route).filter{external||it.route.cli==null}
+    var choices by remember(route,external){mutableStateOf(currentChoices())}
+    fun synthesisRouteCurrent():Boolean=route.cli==null&&route.model.isNotBlank()&&
+        (!route.provider.customEndpoint||runCatching{
+            route.reviewedEndpointId==providerEndpointIdentity(route.provider,prefs.getString("base_url_"+route.provider.id,"").orEmpty())
+        }.getOrDefault(false))
+    val canSynthesize=synthesisRouteCurrent()
     var synthesize by remember(route) { mutableStateOf(requestSynthesis && canSynthesize) }
     var saveRoom by remember { mutableStateOf(rememberRoom) }
-    var pending by remember {
-        mutableStateOf(if (selected.isEmpty()) choices.take(configuredWorkers(prefs).size) else selected)
+    var pending by remember(route,external) {
+        val configured=configuredWorkers(prefs).map{ChatAgent(it.role,ChatRoute(it.provider,it.model),it.baseUrl)}.filter(::validTeamDestination)
+        mutableStateOf(if(selected.isEmpty())choices.filter{candidate->configured.any{sameReviewedChatAgent(it,candidate)}}.take(4)
+            else selected.mapNotNull{prior->choices.singleOrNull{sameReviewedChatAgent(prior,it)}})
     }
+    var selectionError by remember(route,external){mutableStateOf(if(selected.isNotEmpty()&&pending.size!=selected.size)
+        "A previously selected destination changed. Review the current exact team." else "")}
+    val modelRevision=checker.modelSafetyRevisionId()
+    var modelSafety by remember(choices,modelRevision){mutableStateOf<Map<ChatAgent,Boolean>>(emptyMap())}
+    var validating by remember{mutableStateOf(false)}
+    LaunchedEffect(choices,modelRevision){
+        val checked=choices
+        modelSafety=withContext(Dispatchers.IO){checked.associateWith(::safeModel)}
+    }
+
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Compare answers") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Note("Choose 2–4 agents. Each gets this prompt, active skills, and enabled chat context. AstraCode tools are read-only for comparisons. Charges may apply.")
+                Note("Choose 2–4 agents. Each gets this prompt, active skills, and enabled chat context. AstraCode tools are read-only for comparisons. Charges may apply. Custom routes show the exact configured HTTPS destination.")
+                if(selectionError.isNotBlank())Text(selectionError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                if(choices.isEmpty())Note("No valid configured API routes are available. Review the model and endpoint in provider settings.")
                 choices.forEach { agent ->
                     val checked = agent in pending
-                    val enabled = checked || pending.size < 4
+                    val safe=modelSafety[agent]
+                    val enabled = !validating&&(checked || pending.size < 4&&safe==true)
                     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).toggleable(value = checked, enabled = enabled) {
                         pending = if (checked) pending - agent else pending + agent
                     }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked, null, enabled = enabled, modifier = Modifier.padding(end = 12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(agent.role, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Note(if (agent.route.cli != null) "CLI · " + agent.route.modelLabel else agent.label)
+                            if(safe==true)Note(if (agent.route.cli != null) "CLI · " + agent.route.modelLabel else agent.label)
+                            else Note(if(safe==null)"Checking model ID…" else "Model ID hidden. Review worker settings.")
+                            if(agent.route.cli==null&&agent.route.provider.customEndpoint)
+                                Note(providerEndpointDisplay(agent.route.provider,agent.baseUrl))
                         }
                     }
                 }
+                if(route.cli==null&&route.provider.customEndpoint&&!canSynthesize)
+                    Note("Review the exact current custom model route before enabling a separate consensus request.")
                 if (canSynthesize) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = synthesize) {
                         synthesize = it
@@ -98,7 +153,33 @@ internal fun ChatTeamPicker(
                 if (manage != null) TextButton(manage) { Text("Manage team") }
             }
         },
-        confirmButton = { TextButton({ onSelect(pending,synthesize && canSynthesize,saveRoom && pending.all { it.route.cli == null }) }, enabled = pending.size in 2..4) { Text("Use team") } },
+        confirmButton = { TextButton({
+            val verified=resolveReviewedTeamSelection(prefs,route,pending,external)
+            if(verified==null||(synthesize&&!synthesisRouteCurrent())){
+                choices=currentChoices()
+                pending=emptyList();synthesize=false;saveRoom=false
+                selectionError="Configured destination changed during review. Choose the displayed team again."
+            }else{
+                val wantsSynthesis=synthesize
+                val wantsRoom=saveRoom
+                validating=true
+                scope.launch{
+                    try{
+                        val safe=withContext(Dispatchers.IO){
+                            verified.all(::safeModel)&&(!wantsSynthesis||checker.providerModelIdIsSafe(route.provider,route.model,prefs.getString("base_url_"+route.provider.id,"").orEmpty()))
+                        }
+                        val current=resolveReviewedTeamSelection(prefs,route,verified,external)
+                        if(!safe){
+                            selectionError="A selected model ID is invalid or contains credential data. Review worker settings."
+                            modelSafety=withContext(Dispatchers.IO){choices.associateWith(::safeModel)}
+                        }else if(current==null||(wantsSynthesis&&!synthesisRouteCurrent())){
+                            choices=currentChoices();pending=emptyList();synthesize=false;saveRoom=false
+                            selectionError="Configured destination changed during review. Choose the displayed team again."
+                        }else onSelect(current,wantsSynthesis&&synthesisRouteCurrent(),wantsRoom&&current.all{it.route.cli==null})
+                    }finally{validating=false}
+                }
+            }
+        }, enabled = !validating&&pending.size in 2..4&&pending.all{modelSafety[it]==true}) { Text(if(validating)"Checking…" else "Use team") } },
         dismissButton = {
             if (selected.isNotEmpty()) TextButton({ onSelect(emptyList(),false,false) }) { Text("Use one model") }
             else TextButton(onDismiss) { Text("Cancel") }
@@ -168,16 +249,20 @@ internal suspend fun askComparisonAgent(
     assistant: WorkspaceAiAssistant, route: ChatRoute, endpoint: String, history: String, prompt: String,
     role: String, inputEstimate: Long, record: (AiAgentUsage) -> Unit,
 ): String {
+    require(withContext(Dispatchers.IO){assistant.providerModelIdIsSafe(route.provider,route.model,endpoint)}){"Selected model ID is not safe to send. Review the route."}
     var metered: AiTokenUsage? = null
     var returned=false
+    var dispatched=false
     return try {
         withContext(Dispatchers.IO) {
+            require(assistant.providerModelIdIsSafe(route.provider,route.model,endpoint)){"Selected model ID is not safe to send. Review the route."}
+            dispatched=true
             assistant.sendChatMessage(route.provider, route.model, endpoint, history, prompt) { event ->
                 if (event is AiStreamEvent.Usage) metered = event.usage
             }
         }.also { returned=true }
     } finally {
-        record(AiAgentUsage(if(returned)role else "$role · interrupted",route.id,route.modelLabel,metered,inputEstimate))
+        if(dispatched)record(AiAgentUsage(if(returned)role else "$role · interrupted",route.id,route.modelLabel,metered,inputEstimate))
     }
 }
 

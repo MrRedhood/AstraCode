@@ -93,16 +93,18 @@ internal suspend fun DevelopmentRun.removeFactoryPlan(name:String){
 }
 internal suspend fun DevelopmentRun.proposeFactoryPlan(description:String):FactoryPlan{
     require(route.cli==null&&description.length in 1..4000&&cleaned(description)==description&&ExternalInstructionGuard.detect(description).isEmpty())
-    val selected=route;val url=prefs.getString("base_url_"+selected.id,"").orEmpty()
+    val selected=route;val url=withContext(Dispatchers.IO){checkedPrimaryEndpoint(selected)}
     val prompt="Propose 2 to 6 independent Android product instances using only these reusable templates: "+factoryTemplates.joinToString{it.name+" ("+it.hint+")"}+
         ". Return ONLY JSON {products:[{slug:string,title:string,template:exact enum}]} with distinct lowercase slugs; no code, tools, commands or external URLs. Supported templates only. User description:\n"+description
-    check(gate.review("Generate structured product template plan?",selected.label+" / "+selected.model+" "+url+"\n"+prompt+"\nOne model request may incur cost. No source, files or other context attached; plan preview only.","Generate plan"))
+    check(gate.review("Generate structured product template plan?",developmentRouteLabel(selected.provider,selected.model,url)+"\n"+prompt+"\nOne model request may incur cost. No source, files or other context attached; plan preview only.","Generate plan"))
+    withContext(Dispatchers.IO){checkedPrimaryEndpoint(selected,url)}
     check(calls<24);calls++;budget.account(prompt,tokenLimit)
     val usageLabel=selected.label+" / "+selected.model+" · Factory plan"
     developmentUsage.record(usageLabel,developmentTokenEstimate(prompt),false)
     var metered:AiTokenUsage?=null;var returned:String?=null
     try{
         val response=cancellableProviderRequest(ai::cancelActiveRequests){
+            checkedPrimaryEndpoint(selected,url)
             ai.sendChatMessage(selected.provider,selected.model,url,"",prompt,maxOutputTokens=2000){event->if(event is AiStreamEvent.Usage)metered=event.usage}
         }
         returned=response;budget.account(response,tokenLimit)

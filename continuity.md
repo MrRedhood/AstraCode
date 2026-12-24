@@ -14,15 +14,24 @@ Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five Git
 
 ### Additional overnight desktop-class candidate workflows
 
-- API26 terminal review correction: same-window reviewed command card avoids nested-dialog focus hazard. Actual confirmed execution, literal argv/no-injection, exit, persistent receipts and gate assertions retained; wait for observable confirmation then click.
+- API36 Explorer review reliability: actual copy plan must be enabled and complete before review, dedicated same-window frozen review with full-width Confirm/Cancel and cleared IME focus. Tests retain denied-lease no writes/no journal and real successful copy, exact source/receipt and lease release. API26 A3 confirmed 213 passed/1 compatibility skip; all five rerun on this combined revision.
 
 
-- Repair API26 regression: separate source navigation and suggested-check touch targets in Build Problems; virtualized filtered list retains exact source link and tests scroll to correct dialog target.
-- Harden manual build receipt cancellation: retain durable receipt before the cancellable IO return; actual cancellation fixture ensures no stranded running receipt.
-- Local quality evidence applies strict bounded no-follow source/report reads and fail-closed offline picker provider/lease checks. Existing source/report limits remain enforced during actual reads rather than after allocation.
+- Additional credential safety: unsafe legacy and user-entered model IDs (including exact locally saved keys/reflected endpoint data) refused before persistent chat metadata or request dispatch, bounded hashed local decision cache invalidated on credential change; worker and model labels suppress invalid IDs. Explicit picker-owned catalogue/probe operations are cancellable without cancelling other chat work; legacy planner discards stale results and cancels only its own active lookup/test.
+
+
+- Exact provider route safety: reviewed custom endpoint/model is bound to selected chat and mission, workers/reviewers rechecked before model catalog and actual source dispatch, no cross-thread command receipt carryover, stale catalog/health/capability results withheld by exact endpoint+credential revision. Known reflected raw key/custom endpoint rejected from decoded model metadata, cached evidence and manual model. Legacy planner requires separately reviewed exact model/endpoint and refuses stale/missing/foreign or unreviewed secondary routes; finished local-only recovery still requires saved-settings verification but no new route. API26 terminal review and confirmation use visible full-width actions, retaining actual execution/receipt assertions.
+
+
+- Reliability repairs from actual API26 and source audit: diagnostic source hit target separate from advice; same-window reviewed terminal confirmation, no lost cancellation receipt on IO switch; bounded no-follow reports/source and offline provider lease. Legacy workspace planner now requires explicit exact custom endpoint/model review, saves a key bound to entered endpoint and blocks unreviewed custom secondary routes (use independently reviewed modern chat/mission). No hidden endpoint edits or fallback.
 
 
 - Integration repair: Wave A APK builds exposed JVM method-size overflow in the already large FileManagementScreen compositor. Workspace-management, explorer context, file-operation, and build/safety dialogs are isolated as composable lambdas with the same ordering and callbacks; native refresh helper moved to common local scope. All five gates must pass again; no regression checks removed.
+
+
+- **AI context efficiency:** optional context is bounded, whole relevant records prioritized and deduplicated; real source excerpts, recent tool evidence and selected skills are selected by task scope. Preserve exact user request and mandatory permission/Plan/rule instructions for tool follow-ups. Explicit project evidence scan and exact provider/credential binding; ordinary greeting/chat remains lightweight. Local checks show estimated bytes, not provider token charges or model reasoning.
+- **Chat workbench:** user-controlled live-follow, async message/role/action filtering, actual usage when reported, explicit editable action-follow-up drafts, safe local source receipt links, immutable code/diff viewer with paging, search, wrapping and copy. No fake progress or model call.
+- **Provider evidence:** explicit catalog and small reviewed streaming probes on the exact authorized endpoint/key revision; encrypted cached catalog and preset evidence, observed latency/usage and capability/source filters, explicit custom endpoint binding and protective legacy migration. No automatic paid requests, silent fallover or guarantee of live provider availability. Actual external calls remain opt-in.
 
 
 - **Manual Gradle run journal:** encrypted bounded local receipts with task names, actual elapsed/exit/outcome, diagnostic count, matching eligible saved-source before/after fingerprints and newly inspected artifact hashes. Interrupted runs are explicitly recovered without replay; compare prior matching tasks and prepare a reviewed rerun, no automatic execution or original raw logs.

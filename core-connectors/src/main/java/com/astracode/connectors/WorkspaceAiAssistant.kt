@@ -69,6 +69,7 @@ data class AiProviderConnectionResult(
     val modelCount: Int,
     val elapsedMillis: Long,
     val message: String,
+    val observation: AiProviderHealthObservation? = null,
 )
 
 /**
@@ -82,6 +83,7 @@ class WorkspaceAiAssistant(context: Context) {
     private val appContext = context.applicationContext
     private val vaults = AiProvider.entries.associateWith { ApiKeyVault(appContext, it.id) }
     private val transport = AiProviderTransport(ProviderCooldownStore(appContext))
+    private val providerEvidence=ProviderEvidenceStore(appContext)
 
     private val summaryPreferences = appContext.getSharedPreferences("astracode_ai_preferences", Context.MODE_PRIVATE)
 
@@ -112,10 +114,6 @@ class WorkspaceAiAssistant(context: Context) {
         "astracode_ai_capability_overrides",
         Context.MODE_PRIVATE,
     )
-    private data class ModelCatalogCacheEntry(
-        val cachedAtEpochMillis: Long,
-        val models: List<AiModelCapabilities>,
-    )
 
     private data class ResolvedAiModel(
         val provider: AiProvider,
@@ -124,20 +122,43 @@ class WorkspaceAiAssistant(context: Context) {
         val apiKey: String,
         val capabilities: AiModelCapabilities,
     )
-    private val modelCatalogCache = mutableMapOf<String, ModelCatalogCacheEntry>()
+    private val modelCatalogCache = mutableMapOf<String, AiObservedModelCatalog>()
+    private val modelSafetyCache=linkedMapOf<String,Boolean>()
+    private var modelSafetyCacheRevision:String?=null
 
     fun isConfigured(provider: AiProvider): Boolean = hasApiKey(provider)
 
     fun hasApiKey(provider: AiProvider): Boolean =
         !vaults.getValue(provider).read().isNullOrBlank()
 
-    fun saveApiKey(provider: AiProvider, value: String) {
-        vaults.getValue(provider).save(value)
+    /** Non-secret receipt identity of the configured endpoint and credential revision.
+     * Reading it does not decrypt a credential or contact a provider. */
+    fun providerEvidenceRouteId(provider:AiProvider,customBaseUrl:String=""):String=
+        providerEvidenceHash(providerEvidence.identity(provider,customBaseUrl).key)
+
+    fun hasApiKeyForEndpoint(provider:AiProvider,customBaseUrl:String=""):Boolean=runCatching{readKey(provider,customBaseUrl).isNotBlank()}.getOrDefault(false)
+    fun canConfirmLegacyApiKeyEndpoint(provider:AiProvider,customBaseUrl:String):Boolean=
+        runCatching{hasApiKey(provider)&&providerEvidence.legacyCredentialUnbound(provider,customBaseUrl)}.getOrDefault(false)
+    /** One-time reviewed local migration; never sends the saved credential to the provider. */
+    fun confirmLegacyApiKeyEndpoint(provider:AiProvider,customBaseUrl:String){
+        require(!providerReflectionGuard(provider,customBaseUrl).credentialReflected(customBaseUrl)){"A custom endpoint must not contain the saved credential."}
+        providerEvidence.confirmLegacyCredential(provider,customBaseUrl){hasApiKey(provider)}
+        invalidateModelCatalog(provider)
+    }
+
+    fun saveApiKey(provider: AiProvider, value: String, customBaseUrl:String?=null) {
+        val exact=value.trim()
+        require(exact.length in 20..4096&&!exact.contains('\n')&&!exact.contains('\r')){"Enter a valid single-line API key."}
+        if(provider.customEndpoint){
+            val base=requireNotNull(customBaseUrl){"Review the custom HTTPS endpoint when saving this key."}
+            require(!ProviderReflectionGuard(provider,base,exact).credentialReflected(base)){"A custom endpoint must not contain the API key."}
+        }
+        providerEvidence.changeCredential(provider,customBaseUrl){vaults.getValue(provider).save(exact)}
         invalidateModelCatalog(provider)
     }
 
     fun removeApiKey(provider: AiProvider) {
-        vaults.getValue(provider).clear()
+        providerEvidence.changeCredential(provider,null,removing=true){vaults.getValue(provider).clear()}
         invalidateModelCatalog(provider)
     }
 
@@ -163,91 +184,155 @@ class WorkspaceAiAssistant(context: Context) {
         provider: AiProvider,
         customBaseUrl: String = "",
         forceRefresh: Boolean = false,
+        expectedEvidenceRouteId:String?=null,
     ): List<AiModelCapabilities> {
-        val key = readKey(provider)
-        val url = AiProviderAdapters.forProvider(provider).modelCatalogUrl(customBaseUrl)
-        val cacheKey = provider.id + "|" + url
-        synchronized(modelCatalogCache) {
-            val cached = modelCatalogCache[cacheKey]
-            if (
-                !forceRefresh &&
-                cached != null &&
-                System.currentTimeMillis() - cached.cachedAtEpochMillis < MODEL_CATALOG_CACHE_TTL_MS
-            ) return cached.models
+        val identity=providerEvidence.identity(provider,customBaseUrl)
+        check(expectedEvidenceRouteId==null||expectedEvidenceRouteId==providerEvidenceHash(identity.key)){"Provider endpoint or credential changed. Review the catalog route again."}
+        val key=readKey(provider,customBaseUrl)
+        val reflection=ProviderReflectionGuard(provider,customBaseUrl,key)
+        val otherKeys=otherSavedCredentialGuards(provider)
+        check(providerEvidence.identity(provider,customBaseUrl)==identity){"Provider credentials changed. Review the route."}
+        if(!forceRefresh){
+            val existing=observedCatalog(identity)?.let{screenObservedCatalog(identity,it,reflection,otherKeys)}
+            if(existing?.isFresh()==true){
+                check(providerEvidence.identity(provider,customBaseUrl)==identity){"Provider credentials changed. Review the route."}
+                return existing.models
+            }
         }
-        val response = transport.getJson(url, key, provider)
-        val items = response.optJSONArray("data")
-            ?: response.optJSONArray("models")
-            ?: JSONArray()
-        val catalog = mutableListOf<AiModelCapabilities>()
-        for (index in 0 until items.length()) {
-            val item = items.optJSONObject(index) ?: continue
-            val modelId = item.optString("id").takeIf { it.isNotBlank() && it != "null" }
-                ?: item.optString("name").takeIf { it.isNotBlank() && it != "null" }
-                ?: continue
-            catalog += parseModelCapability(provider, modelId.removePrefix("models/"), item)
-            if (catalog.size >= MAX_MODELS) break
+        val url=AiProviderAdapters.forProvider(provider).modelCatalogUrl(customBaseUrl)
+        val response=transport.getJson(url,key,provider)
+        val items=response.optJSONArray("data") ?: response.optJSONArray("models") ?: JSONArray()
+        val catalog=mutableListOf<AiModelCapabilities>()
+        for(index in 0 until minOf(items.length(),MAX_MODELS*4)){
+            val item=items.optJSONObject(index)?:continue
+            val modelId=item.optString("id").takeIf{it.isNotBlank()&&it!="null"}?:item.optString("name").takeIf{it.isNotBlank()&&it!="null"}?:continue
+            if(!reflection.permits(modelId)||!reflection.permitsCatalogItem(item)||otherKeys.any{it.credentialReflected(modelId)})continue
+            val safe=runCatching{reflection.model(parseModelCapability(provider,modelId.removePrefix("models/"),item))}.getOrNull()?:continue
+            if(otherKeys.any{it.credentialReflected(safe.modelId)})continue
+            catalog+=safe
+            if(catalog.size>=MAX_MODELS)break
         }
-        val normalized = catalog.distinctBy { it.modelId }.sortedBy { it.modelId }
-        synchronized(modelCatalogCache) {
-            modelCatalogCache[cacheKey] = ModelCatalogCacheEntry(
-                cachedAtEpochMillis = System.currentTimeMillis(),
-                models = normalized,
-            )
+        val normalized=catalog.distinctBy{it.modelId}.sortedBy{it.modelId}
+        val snapshot=AiObservedModelCatalog(provider,System.currentTimeMillis(),normalized)
+        check(providerEvidence.identity(provider,customBaseUrl)==identity){"Provider credentials changed during catalog query. Refresh explicitly."}
+        synchronized(modelCatalogCache){
+            // At most one current memory snapshot per provider survives a refresh.
+            modelCatalogCache.keys.filter{it.startsWith(provider.id+"|")}.forEach{modelCatalogCache.remove(it)}
+            modelCatalogCache[identity.key]=snapshot
         }
+        // A local storage failure cannot turn a completed provider observation into fake failure.
+        runCatching{providerEvidence.saveCatalog(identity,snapshot)}
         return normalized
     }
 
-    /**
-     * Sends one short generation request to the selected model. This verifies
-     * the actual inference and streaming endpoint rather than only model listing.
-     * Providers may bill a small amount for the request.
-     */
-    fun testConnection(
-        provider: AiProvider,
-        model: String,
-        customBaseUrl: String = "",
-    ): AiProviderConnectionResult {
-        val startedAt = System.currentTimeMillis()
-        return try {
-            require(model.isNotBlank() && model.length <= MAX_MODEL_CHARS) {
-                "Choose a model ID before testing the connection"
-            }
-            if (provider.customEndpoint) validateCustomBaseUrl(customBaseUrl)
-            val response = runSimpleStreaming(
-                provider = provider,
-                model = model,
-                customBaseUrl = customBaseUrl,
-                key = readKey(provider),
-                system = "You are testing an API connection. Reply with exactly OK and nothing else.",
-                user = "Reply with exactly OK.",
-                schema = null,
-                onEvent = {},
-                maxOutputTokens = CONNECTION_TEST_MAX_OUTPUT_TOKENS,
-            ).trim()
-            if (response.isBlank()) {
-                throw AiProviderProtocolException(
-                    provider.displayName + " completed the test without returning any text",
-                )
-            }
-            AiProviderConnectionResult(
-                provider = provider,
-                succeeded = true,
-                modelCount = 1,
-                elapsedMillis = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
-                message = provider.displayName + " / " + model + " generated a streamed response successfully.",
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            AiProviderConnectionResult(
-                provider = provider,
-                succeeded = false,
-                modelCount = 0,
-                elapsedMillis = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
-                message = error.message ?: "Connection test failed.",
-            )
+    private fun observedCatalog(identity:ProviderEvidenceIdentity):AiObservedModelCatalog?=
+        synchronized(modelCatalogCache){modelCatalogCache[identity.key]}?:providerEvidence.catalog(identity)?.also{cached->
+            synchronized(modelCatalogCache){modelCatalogCache[identity.key]=cached}
         }
+
+    private fun providerReflectionGuard(provider:AiProvider,customBaseUrl:String):ProviderReflectionGuard =
+        ProviderReflectionGuard(provider,customBaseUrl,vaults.getValue(provider).read())
+
+    /** Nonsecret revision for invalidating displayed model-safety receipts locally. */
+    fun modelSafetyRevisionId():String=providerEvidence.credentialSafetyRevision()
+
+    private fun otherSavedCredentialGuards(provider:AiProvider):List<ProviderReflectionGuard> =
+        vaults.entries.mapNotNull{(other,vault)->
+            if(other==provider)null else runCatching{vault.read()?.let{ProviderReflectionGuard(AiProvider.OPENAI,"",it)}}.getOrNull()
+        }
+
+    /** Exact local check before accepting or sending a model ID. Compare the
+     * chosen provider's endpoint/key and other readable saved keys in memory.
+     * A key pasted into the wrong provider's model field is still a credential. */
+    fun providerModelIdIsSafe(provider:AiProvider,model:String,customBaseUrl:String=""):Boolean{
+        if(!safeProviderModelId(model))return false
+        val revision=providerEvidence.credentialSafetyRevision()
+        // Only a digest of the candidate, route and endpoint is retained in memory.
+        // Never retain plaintext model/key candidates in this cache.
+        val entry=providerEvidenceHash(provider.id+"\u0000"+customBaseUrl+"\u0000"+model)
+        val cached=synchronized(modelSafetyCache){
+            if(modelSafetyCacheRevision!=revision){modelSafetyCache.clear();modelSafetyCacheRevision=revision}
+            modelSafetyCache[entry]
+        }
+        if(cached!=null)return cached&&providerEvidence.credentialSafetyRevision()==revision
+        val checked=runCatching{
+            if(!providerReflectionGuard(provider,customBaseUrl).permits(model))false
+            else if(model.length<20)true // stored keys require at least 20 characters
+            else otherSavedCredentialGuards(provider).none{it.credentialReflected(model)}
+        }
+        val safe=checked.getOrNull()?:return false
+        if(providerEvidence.credentialSafetyRevision()!=revision)return false
+        synchronized(modelSafetyCache){
+            if(modelSafetyCacheRevision==revision){
+                if(modelSafetyCache.size>=64)modelSafetyCache.remove(modelSafetyCache.keys.first())
+                modelSafetyCache[entry]=safe
+            }
+        }
+        return safe
+    }
+
+    private fun screenObservedCatalog(identity:ProviderEvidenceIdentity,observed:AiObservedModelCatalog,reflection:ProviderReflectionGuard,
+        otherKeys:List<ProviderReflectionGuard>):AiObservedModelCatalog{
+        val screened=observed.copy(models=observed.models.mapNotNull(reflection::model).filter{model->otherKeys.none{it.credentialReflected(model.modelId)}})
+        if(screened!=observed){
+            synchronized(modelCatalogCache){modelCatalogCache[identity.key]=screened}
+            runCatching{providerEvidence.saveCatalog(identity,screened)}
+        }
+        return screened
+    }
+
+    /** Local evidence only, stale observations are labeled by callers; this method never queries the provider. */
+    fun cachedModelCatalog(provider:AiProvider,customBaseUrl:String=""):AiObservedModelCatalog?{
+        val identity=runCatching{providerEvidence.identity(provider,customBaseUrl)}.getOrNull()?:return null
+        val key=runCatching{readKey(provider,customBaseUrl)}.getOrNull()?:return null
+        if(providerEvidence.identity(provider,customBaseUrl)!=identity)return null
+        val reflection=ProviderReflectionGuard(provider,customBaseUrl,key)
+        val otherKeys=otherSavedCredentialGuards(provider)
+        return observedCatalog(identity)?.let{screenObservedCatalog(identity,it,reflection,otherKeys)}?.takeIf{providerEvidence.identity(provider,customBaseUrl)==identity}
+    }
+    private fun cachedModelPricing(provider:AiProvider,customBaseUrl:String,model:String):AiModelPricing?=
+        runCatching{cachedModelCatalog(provider,customBaseUrl)?.takeIf{it.isFresh()}?.models?.singleOrNull{it.modelId==model}?.pricing}.getOrNull()
+
+    fun cachedProviderHealth(provider:AiProvider,model:String,customBaseUrl:String=""):AiProviderHealthObservation?{
+        if(!providerModelIdIsSafe(provider,model,customBaseUrl))return null
+        val identity=runCatching{providerEvidence.identity(provider,customBaseUrl)}.getOrNull()?:return null
+        val key=runCatching{readKey(provider,customBaseUrl)}.getOrNull()?:return null
+        if(providerEvidence.identity(provider,customBaseUrl)!=identity)return null
+        val reflection=ProviderReflectionGuard(provider,customBaseUrl,key)
+        return providerEvidence.health(identity,model,reflection::permits)
+    }
+
+    /**
+     * UI invokes this only after the user explicitly reviews the exact route and possible
+     * API charge. One fixed bounded request; no history, files, skills, tools, retries,
+     * fallback, model substitution or actual user's prompt.
+     */
+    fun testConnection(provider:AiProvider,model:String,customBaseUrl:String="",expectedEvidenceRouteId:String?=null):AiProviderConnectionResult{
+        if(!providerModelIdIsSafe(provider,model,customBaseUrl))return AiProviderConnectionResult(provider,false,0,0,"Choose an exact model ID without credential or endpoint data before testing.")
+        var reflection=runCatching{providerReflectionGuard(provider,customBaseUrl)}.getOrNull()
+            ?:return AiProviderConnectionResult(provider,false,0,0,"Credential configuration unavailable.")
+        if(!reflection.permits(model))return AiProviderConnectionResult(provider,false,0,0,"Model ID contains credential or endpoint data. Enter an exact model ID.")
+        val identity=runCatching{providerEvidence.identity(provider,customBaseUrl)}.getOrNull()
+        if(expectedEvidenceRouteId!=null&&(identity==null||expectedEvidenceRouteId!=providerEvidenceHash(identity.key)))
+            return AiProviderConnectionResult(provider,false,0,0,"Provider endpoint or credential changed. Review a new exact diagnostic.")
+        var reflectionRejected=false
+        val observed=observeProviderHealth(provider,model){body,event->
+            val exact=requireNotNull(identity){"Provider endpoint unavailable."}
+            val key=readKey(provider,customBaseUrl)
+            check(providerEvidence.identity(provider,customBaseUrl)==exact){"Provider credentials changed. Review route."}
+            reflection=ProviderReflectionGuard(provider,customBaseUrl,key)
+            if(!reflection.permits(model)||!providerModelIdIsSafe(provider,model,customBaseUrl)){reflectionRejected=true;error("Model ID contains credential or endpoint data.")}
+            transport.stream(AiProviderAdapters.forProvider(provider).streamingUrl(customBaseUrl),key,provider,body,event,
+                cachedModelPricing(provider,customBaseUrl,model))
+        }
+        if(reflectionRejected)return AiProviderConnectionResult(provider,false,0,observed.elapsedMillis,"Model ID contains credential or endpoint data. Enter an exact model ID.")
+        if(identity!=null){
+            if(providerEvidence.identity(provider,customBaseUrl)!=identity)
+                return AiProviderConnectionResult(provider,false,0,observed.elapsedMillis,"Provider credentials changed during diagnostic. Run a new reviewed test.")
+            if(hasApiKeyForEndpoint(provider,customBaseUrl))runCatching{providerEvidence.saveHealth(identity,observed,reflection::permits)}
+        }
+        return AiProviderConnectionResult(provider,observed.succeeded,if(observed.succeeded)1 else 0,observed.elapsedMillis,
+            observed.outcome.description,observed)
     }
 
     /**
@@ -288,8 +373,8 @@ class WorkspaceAiAssistant(context: Context) {
         onEvent: (AiStreamEvent) -> Unit = {},
     ): String {
         require(maxOutputTokens in 1..MAX_OUTPUT_TOKENS)
-        require(model.isNotBlank() && model.length <= MAX_MODEL_CHARS) {
-            "Choose a valid model ID before sending a message"
+        require(model.isNotBlank() && model.length <= MAX_MODEL_CHARS && providerModelIdIsSafe(provider,model,customBaseUrl)) {
+            "Choose an exact model ID without credential or endpoint data before sending a message."
         }
         require(userMessage.isNotBlank() && userMessage.length <= AI_UPLOAD_BYTES + 220_000) {
             "Enter a message before sending"
@@ -309,15 +394,12 @@ class WorkspaceAiAssistant(context: Context) {
             "The recent conversation context is too large for one request. Start a new conversation or shorten the attached text."
         }
         onEvent(AiStreamEvent.Status("Connecting to " + provider.displayName + "…"))
-        val pricing = synchronized(modelCatalogCache) {
-            modelCatalogCache[provider.id + "|" + AiProviderAdapters.forProvider(provider).modelCatalogUrl(customBaseUrl)]
-                ?.models?.firstOrNull { it.modelId == model }?.pricing
-        }
+        val pricing = cachedModelPricing(provider,customBaseUrl,model)
         val response = runSimpleStreaming(
             provider = provider,
             model = model,
             customBaseUrl = customBaseUrl,
-            key = readKey(provider),
+            key = readKey(provider,customBaseUrl),
             system = "You are AstraCode, a general conversational assistant. Respond naturally in the user's language. " +
                 "Help with daily life, writing, learning, creative work, code or any other topic. " +
                 "Never assume a project or coding context. Use app tools only if offered for this turn. " +
@@ -342,15 +424,15 @@ class WorkspaceAiAssistant(context: Context) {
         provider:AiProvider,model:String,customBaseUrl:String,prompt:String,
         onEvent:(AiStreamEvent)->Unit={}
     ):String{
+        require(providerModelIdIsSafe(provider,model,customBaseUrl)){"Choose an exact model ID without credential or endpoint data before sending."}
         if(provider.customEndpoint)validateCustomBaseUrl(customBaseUrl)
         val body=literalChatRequest(provider,model,prompt,MAX_OUTPUT_TOKENS)
-        val pricing=synchronized(modelCatalogCache){
-            modelCatalogCache[provider.id+"|"+AiProviderAdapters.forProvider(provider).modelCatalogUrl(customBaseUrl)]
-                ?.models?.firstOrNull{it.modelId==model}?.pricing
-        }
+        val pricing=cachedModelPricing(provider,customBaseUrl,model)
+        val key=readKey(provider,customBaseUrl)
+        require(ProviderReflectionGuard(provider,customBaseUrl,key).permits(model)){"Choose an exact model ID without credential or endpoint data."}
         onEvent(AiStreamEvent.Status("Preparing response…"))
         val result=transport.stream(AiProviderAdapters.forProvider(provider).streamingUrl(customBaseUrl),
-            readKey(provider),provider,body,withUsagePricing(onEvent,pricing))
+            key,provider,body,withUsagePricing(onEvent,pricing))
         if(result.toolCalls.isNotEmpty())throw IOException("Provider requested an unsupported tool in standalone chat")
         if(result.text.isBlank())throw AiProviderProtocolException(provider.displayName+" completed the request without returning text")
         return result.text
@@ -367,10 +449,16 @@ class WorkspaceAiAssistant(context: Context) {
         contextWindowTokens: Long?,
         toolCallingConfirmed: Boolean,
         streamingConfirmed: Boolean,
+        customBaseUrl:String="",
+        expectedEvidenceRouteId:String?=null,
     ) {
-        require(modelId.isNotBlank() && modelId.length <= MAX_MODEL_CHARS)
+        require(providerModelIdIsSafe(provider,modelId,customBaseUrl)){"Choose an exact model ID without credential or endpoint data."}
         require(contextWindowTokens == null || contextWindowTokens in 1..MAX_MANUAL_CONTEXT_TOKENS)
-        val prefix = capabilityPreferencePrefix(provider, modelId)
+        val identity=providerEvidence.identity(provider,customBaseUrl)
+        check(expectedEvidenceRouteId==null||expectedEvidenceRouteId==providerEvidenceHash(identity.key)){"Provider endpoint or credential changed. Review confirmations again."}
+        // Use the exact captured revision even if a concurrent rotation occurs
+        // before the preference commit; the new revision never inherits these flags.
+        val prefix = capabilityPreferencePrefix(identity,modelId)
         val editor = capabilityPreferences.edit()
             .putString(prefix + "_model", modelId)
             .putBoolean(prefix + "_tools", toolCallingConfirmed)
@@ -380,19 +468,18 @@ class WorkspaceAiAssistant(context: Context) {
         check(editor.commit()) { "Could not save model capability confirmations" }
     }
 
-    fun applyUserCapabilityOverrides(capability: AiModelCapabilities): AiModelCapabilities {
-        val prefix = capabilityPreferencePrefix(capability.provider, capability.modelId)
-        if (capabilityPreferences.getString(prefix + "_model", null) != capability.modelId) {
-            return capability
-        }
-        val contextOverride = capabilityPreferences.getLong(prefix + "_context", 0L)
-            .takeIf { it > 0L }
-        val toolsConfirmed = capabilityPreferences.getBoolean(prefix + "_tools", false)
-        val streamingConfirmed = capabilityPreferences.getBoolean(prefix + "_streaming", false)
+    fun userCapabilityConfirmations(provider:AiProvider,modelId:String,customBaseUrl:String=""):AiUserCapabilityConfirmations{
+        val prefix=runCatching{capabilityPreferencePrefix(provider,modelId,customBaseUrl)}.getOrNull()?:return AiUserCapabilityConfirmations()
+        if(capabilityPreferences.getString(prefix+"_model",null)!=modelId)return AiUserCapabilityConfirmations()
+        return AiUserCapabilityConfirmations(capabilityPreferences.getLong(prefix+"_context",0L).takeIf{it>0},
+            capabilityPreferences.getBoolean(prefix+"_tools",false),capabilityPreferences.getBoolean(prefix+"_streaming",false))
+    }
+    fun applyUserCapabilityOverrides(capability: AiModelCapabilities,customBaseUrl:String=""): AiModelCapabilities {
+        val confirmed=userCapabilityConfirmations(capability.provider,capability.modelId,customBaseUrl)
         return capability.withUserConfirmedCapabilities(
-            verifiedContextWindowTokens = contextOverride,
-            toolCallingConfirmed = toolsConfirmed,
-            streamingConfirmed = streamingConfirmed,
+            verifiedContextWindowTokens=confirmed.contextWindowTokens,
+            toolCallingConfirmed=confirmed.toolCallingConfirmed,
+            streamingConfirmed=confirmed.streamingConfirmed,
         )
     }
 
@@ -401,7 +488,7 @@ class WorkspaceAiAssistant(context: Context) {
         modelId: String,
         customBaseUrl: String = "",
     ): AiModelCapabilities {
-        require(modelId.isNotBlank() && modelId.length <= MAX_MODEL_CHARS)
+        require(modelId.isNotBlank() && modelId.length <= MAX_MODEL_CHARS && providerModelIdIsSafe(provider,modelId,customBaseUrl)){"Choose an exact model ID without credential or endpoint data."}
         val metadata = try {
             fetchModelCatalog(provider, customBaseUrl).firstOrNull { it.modelId == modelId }
         } catch (cancelled: AiRequestCancelledException) {
@@ -414,11 +501,14 @@ class WorkspaceAiAssistant(context: Context) {
             modelId = modelId,
             displayName = modelId,
         )
-        return applyUserCapabilityOverrides(baseline)
+        return applyUserCapabilityOverrides(baseline,customBaseUrl)
     }
 
-    private fun capabilityPreferencePrefix(provider: AiProvider, modelId: String): String =
-        "model_" + provider.id + "_" + modelId.hashCode().toUInt().toString(16)
+    private fun capabilityPreferencePrefix(provider: AiProvider, modelId: String,customBaseUrl:String): String =
+        capabilityPreferencePrefix(providerEvidence.identity(provider,customBaseUrl),modelId)
+
+    private fun capabilityPreferencePrefix(identity:ProviderEvidenceIdentity,modelId:String):String =
+        "route_" + providerEvidenceHash(identity.key+"\u0000"+modelId)
 
     private fun findApprovedFallback(
         primaryProvider: AiProvider,
@@ -445,14 +535,15 @@ class WorkspaceAiAssistant(context: Context) {
                 ))
                 continue
             }
-            val candidateKey = runCatching { readKey(candidate) }.getOrNull()
+            val candidateBaseUrl = fallbackBaseUrls[candidate.id].orEmpty()
+            check(providerModelIdIsSafe(candidate,candidateModel,candidateBaseUrl)){"Configured fallback has an unsafe model ID. Review its model and endpoint before retrying."}
+            val candidateKey = runCatching { readKey(candidate,candidateBaseUrl) }.getOrNull()
             if (candidateKey == null) {
                 onEvent(AiStreamEvent.Status(
                     "Skipping " + candidate.displayName + ": its API key is unavailable.",
                 ))
                 continue
             }
-            val candidateBaseUrl = fallbackBaseUrls[candidate.id].orEmpty()
             if (candidate.customEndpoint && candidateBaseUrl.isBlank()) {
                 onEvent(AiStreamEvent.Status(
                     "Skipping custom fallback: its HTTPS endpoint is not configured.",
@@ -505,6 +596,7 @@ class WorkspaceAiAssistant(context: Context) {
         maxToolRounds: Int = DEFAULT_TOOL_ROUNDS,
         onEvent: (AiStreamEvent) -> Unit = {},
     ): AiWorkspaceProposal {
+        require(providerModelIdIsSafe(provider,model,customBaseUrl)){"Choose an exact model ID without credential or endpoint data."}
         validateRequest(model, task, files, maxToolRounds)
         if (provider.customEndpoint) validateCustomBaseUrl(customBaseUrl)
         val quarantined = files.filter { file ->
@@ -524,7 +616,7 @@ class WorkspaceAiAssistant(context: Context) {
         var selectedProvider = provider
         var selectedModel = model
         var selectedBaseUrl = customBaseUrl
-        var selectedKey = readKey(provider)
+        var selectedKey = readKey(provider,customBaseUrl)
         var selectedCapabilities = primaryCapabilities
 
         val primaryCapabilityProblem = when {
@@ -608,14 +700,14 @@ class WorkspaceAiAssistant(context: Context) {
                     ))
                     continue
                 }
-                val candidateKey = runCatching { readKey(candidate) }.getOrNull()
+                val candidateBaseUrl = fallbackBaseUrls[candidate.id].orEmpty()
+                val candidateKey = runCatching { readKey(candidate,candidateBaseUrl) }.getOrNull()
                 if (candidateKey == null) {
                     onEvent(AiStreamEvent.Status(
                         "Skipping " + candidate.displayName + ": its API key is unavailable.",
                     ))
                     continue
                 }
-                val candidateBaseUrl = fallbackBaseUrls[candidate.id].orEmpty()
                 if (candidate.customEndpoint && candidateBaseUrl.isBlank()) {
                     onEvent(AiStreamEvent.Status(
                         "Skipping custom fallback: its HTTPS endpoint is not configured.",
@@ -683,6 +775,7 @@ class WorkspaceAiAssistant(context: Context) {
         onEvent: (AiStreamEvent) -> Unit = {},
         maximumTasks: Int = MAX_AGENT_TASKS,
     ): List<AiAgentTask> {
+        require(providerModelIdIsSafe(provider,model,customBaseUrl)){"Choose an exact model ID without credential or endpoint data."}
         require(maximumTasks in 1..MAX_AGENT_TASKS)
         require(objective.isNotBlank()) { "Describe the task for the agent planner" }
         require(objective.length <= MAX_TASK_CHARS) { "The request is too long" }
@@ -711,7 +804,7 @@ class WorkspaceAiAssistant(context: Context) {
         var selectedProvider = provider
         var selectedModel = model
         var selectedBaseUrl = customBaseUrl
-        var selectedKey = readKey(provider)
+        var selectedKey = readKey(provider,customBaseUrl)
         val primaryCapabilities = getModelCapabilities(provider, model, customBaseUrl)
         var selectedPricing = primaryCapabilities.pricing
         val primaryCapabilityProblem = when {
@@ -830,6 +923,7 @@ class WorkspaceAiAssistant(context: Context) {
         maxToolRounds: Int,
         onEvent: (AiStreamEvent) -> Unit,
     ): String {
+        require(ProviderReflectionGuard(provider,customBaseUrl,key).permits(model)){"Choose an exact model ID without credential or endpoint data."}
         val system = "You are AstraCode's coding assistant. Use the user task and supplied workspace context. " +
             "Return only a JSON object with keys summary and changes. Each change has operation (create, modify, delete), " +
             "path, content, and reason. Use create for new files, modify for existing files, and delete only when explicitly asked. " +
@@ -1117,6 +1211,7 @@ class WorkspaceAiAssistant(context: Context) {
         media: List<ChatMedia> = emptyList(),
         promptCacheKey:String?=null,
     ): String {
+        require(ProviderReflectionGuard(provider,customBaseUrl,key).permits(model)){"Choose an exact model ID without credential or endpoint data."}
         val content = mediaContent(provider,user,media)
         val response = when (provider) {
             AiProvider.OPENAI -> {
@@ -1724,7 +1819,7 @@ class WorkspaceAiAssistant(context: Context) {
     private fun validateCustomBaseUrl(value: String): String =
         AiProviderAdapters.forProvider(AiProvider.OPENAI_COMPATIBLE).validateBaseUrl(value)
 
-    private fun readKey(provider: AiProvider): String {
+    private fun readKey(provider: AiProvider,customBaseUrl:String=""): String =providerEvidence.readCredential(provider,customBaseUrl){
         val key = try {
             vaults.getValue(provider).read()
         } catch (error: Exception) {
@@ -1733,7 +1828,7 @@ class WorkspaceAiAssistant(context: Context) {
                 error,
             )
         }
-        return key?.takeIf { it.isNotBlank() }
+        key?.takeIf { it.isNotBlank() }
             ?: throw IOException("Add a " + provider.displayName + " API key first")
     }
 

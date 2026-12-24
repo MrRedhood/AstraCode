@@ -1398,14 +1398,17 @@ private fun FileManagementScreen(
     var aiProviderMenuExpanded by remember { mutableStateOf(false) }
     var aiApiKeyInput by remember { mutableStateOf("") }
     var aiKeyRefresh by remember { mutableStateOf(0) }
-    val aiHasApiKey = remember(workspaceAiAssistant, aiProvider, aiKeyRefresh) {
-        runCatching { workspaceAiAssistant.isConfigured(aiProvider) }.getOrDefault(false)
+    val aiHasStoredKey = remember(workspaceAiAssistant, aiProvider, aiKeyRefresh) {
+        runCatching { workspaceAiAssistant.hasApiKey(aiProvider) }.getOrDefault(false)
     }
     var aiModel by remember(aiProvider) {
         mutableStateOf(aiPreferences.getString("model_" + aiProvider.id, "").orEmpty())
     }
     var aiCustomBaseUrl by remember(aiProvider) {
         mutableStateOf(aiPreferences.getString("base_url_" + aiProvider.id, "").orEmpty())
+    }
+    val aiHasApiKey=remember(workspaceAiAssistant,aiProvider,aiCustomBaseUrl,aiKeyRefresh){
+        workspaceAiAssistant.hasApiKeyForEndpoint(aiProvider,aiCustomBaseUrl)
     }
     var aiModels by remember { mutableStateOf(emptyList<String>()) }
     var aiModelCatalog by remember { mutableStateOf(emptyList<AiModelCapabilities>()) }
@@ -1889,6 +1892,7 @@ private fun FileManagementScreen(
 
     fun requestAiWorkspacePlan(resume: SavedAgentRun? = null) {
         if (aiBusy) return
+        if(aiLoadingModels||aiTestingConnection){aiMessage="Finish the current model lookup or connection test first.";return}
         val task = resume?.prompt ?: aiPrompt.trim()
         if (task.isBlank()) {
             aiMessage = "Describe the change you want the AI to make."
@@ -1898,7 +1902,8 @@ private fun FileManagementScreen(
             aiMessage = "This request looks like it may contain a password, token, or private key. Remove it before saving or sending the conversation."
             return
         }
-        if (!aiHasApiKey && resume?.checkpoint?.finished != true) {
+        val completedRecovery=resume?.checkpoint?.finished==true
+        if (!aiHasApiKey && !completedRecovery) {
             aiMessage = "Add a " + aiProvider.displayName + " API key first."
             return
         }
@@ -1909,6 +1914,10 @@ private fun FileManagementScreen(
             aiMessage = "Choose a model or load the provider's model list first."
             return
         }
+        if(!completedRecovery&&!workspaceAiAssistant.providerModelIdIsSafe(requestedProvider,requestedModel,requestedBaseUrl)){
+            aiMessage="Choose an exact model ID without credential or endpoint data.";return
+        }
+        if(!completedRecovery&&!requestedProvider.customEndpoint)aiPreferences.edit().putString("model_"+requestedProvider.id,requestedModel).apply()
         if (requestedProvider.customEndpoint && requestedBaseUrl.isBlank()) {
             aiMessage = "Enter the OpenAI-compatible HTTPS API base URL."
             return
@@ -1917,6 +1926,10 @@ private fun FileManagementScreen(
         val requestedStorage = storage
         val requestedWorkspaceId = activeWorkspaceId
         val requestedThreadId = resume?.threadId ?: aiPreferences.getString("active_ai_thread_" + requestedWorkspaceId,null)
+        if(!completedRecovery&&!legacyPlannerRouteReviewed(aiPreferences,requestedThreadId,requestedProvider,requestedModel,requestedBaseUrl)){
+            aiMessage="Review this exact custom endpoint and model in the original conversation before sending project source."
+            return
+        }
         var ensuredConversationThreadId: String? = requestedThreadId
         val requestedFallbackPolicy = AiFallbackPolicy(
             enabled = aiFallbackEnabled,
@@ -1974,6 +1987,11 @@ private fun FileManagementScreen(
             maxDependencyContextBytes = (aiAgentContextKiBText.toLongOrNull() ?: 25_600L)
                 .coerceIn(1L, 25_600L) * 1024L,
         )
+        val secondaryProviders=if(requestedAgentWorkflow)requestedAgentProfile.workers.map{it.provider}+listOfNotNull(requestedAgentProvider) else emptyList()
+        if(!completedRecovery&&!legacyPlannerSecondaryRoutesAllowed(requestedFallbackPolicy.enabled,requestedFallbackPolicy.allowedProviderIds,secondaryProviders)){
+            aiMessage="Custom secondary routes need individual endpoint review in the current Chat team or autonomous mission. Use built-in secondary routes here."
+            return
+        }
         val requestedIncludeBuildContext = aiIncludeBuildContext
         val requestedIncludeTerminalContext = aiIncludeTerminalContext
         val settings = AgentSettings(requestedProvider, requestedModel, requestedBaseUrl, requestedAgentProfile,
@@ -2143,9 +2161,12 @@ private fun FileManagementScreen(
                         check(recovery.load(requestedWorkspaceId) == resume) { "Saved progress changed. Reopen the planner." }
                         resume.verify(settings.signature(), inputs)
                     }
-                    val currentThread = requestedThreadId
+                    val existingThread = requestedThreadId
                         ?.let { aiConversationStore.getThread(it) }
                         ?.takeIf { it.workspaceId == requestedWorkspaceId }
+                    if(requestedThreadId!=null&&existingThread==null&&requestedProvider.customEndpoint&&!completedRecovery)
+                        error("The reviewed custom conversation is missing. Open the original conversation or start a newly reviewed draft.")
+                    val currentThread=existingThread
                         ?: if (resume != null) error("Original conversation no longer available.")
                         else aiConversationStore.createThread(
                             workspaceId = requestedWorkspaceId,
@@ -2201,6 +2222,17 @@ private fun FileManagementScreen(
                     val aiStartedAt = SystemClock.elapsedRealtime()
 
                     val requestResult = try {
+                        if(!completedRecovery){
+                            check(legacyPlannerRouteReviewed(aiPreferences,requestedThreadId,requestedProvider,requestedModel,requestedBaseUrl)){
+                                "The reviewed custom endpoint or model changed. Review the route again."
+                            }
+                            check(workspaceAiAssistant.hasApiKeyForEndpoint(requestedProvider,requestedBaseUrl)){
+                                "No API key is bound to the reviewed endpoint."
+                            }
+                            if(requestedProvider.customEndpoint&&requestedThreadId==null){
+                                transferReviewedLegacyPlannerRoute(aiPreferences,null,currentThread.id,requestedProvider,requestedModel,requestedBaseUrl)
+                            }
+                        }
                         if (requestedAgentWorkflow) {
                             val journal = AgentJournal(context, requestedWorkspaceId)
                             val report = try {
@@ -7487,6 +7519,7 @@ private fun FileManagementScreen(
     if (showAiWorkspacePlanner && !confirmPlan) {
         fun closePlanner() {
             if (aiBusy) return
+            if(aiLoadingModels||aiTestingConnection)workspaceAiAssistant.cancelActiveRequests()
             showAiWorkspacePlanner = false
         }
         val proposal = aiProposal
@@ -7498,15 +7531,15 @@ private fun FileManagementScreen(
             )
         }
         val selectedCapability = selectedCapabilityBase?.let {
-            workspaceAiAssistant.applyUserCapabilityOverrides(it)
+            runCatching{workspaceAiAssistant.applyUserCapabilityOverrides(it,aiCustomBaseUrl)}.getOrDefault(it)
         }
-        var aiManualContextTokens by remember(aiProvider, aiModel, aiCapabilityRefresh) {
+        var aiManualContextTokens by remember(aiProvider, aiModel, aiCustomBaseUrl, aiCapabilityRefresh) {
             mutableStateOf(selectedCapability?.contextWindowTokens?.toString().orEmpty())
         }
-        var aiManualToolCalling by remember(aiProvider, aiModel, aiCapabilityRefresh) {
+        var aiManualToolCalling by remember(aiProvider, aiModel, aiCustomBaseUrl, aiCapabilityRefresh) {
             mutableStateOf(selectedCapability?.supportsToolCalling == AiCapabilitySupport.SUPPORTED)
         }
-        var aiManualStreaming by remember(aiProvider, aiModel, aiCapabilityRefresh) {
+        var aiManualStreaming by remember(aiProvider, aiModel, aiCustomBaseUrl, aiCapabilityRefresh) {
             mutableStateOf(selectedCapability?.supportsStreaming == AiCapabilitySupport.SUPPORTED)
         }
         var aiCapabilitySaving by remember { mutableStateOf(false) }
@@ -7514,6 +7547,8 @@ private fun FileManagementScreen(
             if (aiModel.isBlank() || aiCapabilitySaving || aiBusy) return
             val requestedProvider = aiProvider
             val requestedModel = aiModel
+            val requestedBase=aiCustomBaseUrl
+            val requestedEvidence=runCatching{workspaceAiAssistant.providerEvidenceRouteId(requestedProvider,requestedBase)}.getOrNull()
             val requestedContextTokens = aiManualContextTokens.trim().toLongOrNull()
             val requestedToolCalling = aiManualToolCalling
             val requestedStreaming = aiManualStreaming
@@ -7527,15 +7562,19 @@ private fun FileManagementScreen(
                             contextWindowTokens = requestedContextTokens,
                             toolCallingConfirmed = requestedToolCalling,
                             streamingConfirmed = requestedStreaming,
+                            customBaseUrl=requestedBase,
+                            expectedEvidenceRouteId=requireNotNull(requestedEvidence){"Review the exact confirmation route."},
                         )
                     }
                 }
-                result.onSuccess {
-                    aiCapabilityRefresh++
-                    aiMessage = "Verified capability settings saved for " +
-                        requestedProvider.displayName + " / " + requestedModel + "."
-                }.onFailure { error ->
-                    aiMessage = error.message ?: "Model capability confirmations could not be saved."
+                if(aiProvider==requestedProvider&&aiModel==requestedModel&&aiCustomBaseUrl==requestedBase){
+                    result.onSuccess {
+                        aiCapabilityRefresh++
+                        aiMessage = "Verified capability settings saved for " +
+                            requestedProvider.displayName + " / " + requestedModel + "."
+                    }.onFailure { error ->
+                        aiMessage = error.message ?: "Model capability confirmations could not be saved."
+                    }
                 }
                 aiCapabilitySaving = false
             }
@@ -7568,7 +7607,7 @@ private fun FileManagementScreen(
                         ) {
                             TextButton(
                                 onClick = { aiProviderMenuExpanded = true },
-                                enabled = !aiBusy && !aiCapabilitySaving,
+                                enabled = !aiBusy && !aiCapabilitySaving && !aiLoadingModels && !aiTestingConnection,
                             ) { Text("Provider: " + aiProvider.displayName + " ▾") }
                             DropdownMenu(
                                 expanded = aiProviderMenuExpanded,
@@ -7596,7 +7635,7 @@ private fun FileManagementScreen(
                                 }
                             }
                             Text(
-                                if (aiHasApiKey) "Connected" else "Not connected",
+                                if (aiHasApiKey) "Key saved for this route" else "No usable key for this route",
                                 color = if (aiHasApiKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelSmall,
                             )
@@ -7606,7 +7645,6 @@ private fun FileManagementScreen(
                                 value = aiCustomBaseUrl,
                                 onValueChange = {
                                     aiCustomBaseUrl = it
-                                    aiPreferences.edit().putString("base_url_" + aiProvider.id, it).apply()
                                     aiModels = emptyList()
                                     aiModelCatalog = emptyList()
                                 },
@@ -7614,20 +7652,28 @@ private fun FileManagementScreen(
                                 label = { Text("OpenAI-compatible HTTPS API base URL") },
                                 placeholder = { Text("https://api.example.com/v1") },
                                 singleLine = true,
-                                enabled = !aiBusy,
+                                enabled = !aiBusy&&!aiLoadingModels&&!aiTestingConnection&&!aiCapabilitySaving,
                             )
+                            Note("Review this exact endpoint and model before sending source. Editing the URL does not change the saved route. Saving a new custom key replaces the previous key for this provider.")
+                            TextButton({
+                                runCatching{
+                                    require(workspaceAiAssistant.providerModelIdIsSafe(aiProvider,aiModel.trim(),aiCustomBaseUrl)){"Choose an exact model ID without credential or endpoint data."}
+                                    reviewLegacyPlannerRoute(aiPreferences,aiPreferences.getString("active_ai_thread_"+activeWorkspaceId,null),aiProvider,aiModel.trim(),aiCustomBaseUrl)
+                                }
+                                    .onSuccess{aiMessage="Endpoint and model reviewed for this conversation.";aiKeyRefresh++}
+                                    .onFailure{aiMessage=it.message?:"Endpoint review failed."}
+                            },enabled=!aiBusy&&!aiLoadingModels&&!aiTestingConnection&&!aiCapabilitySaving&&aiCustomBaseUrl.isNotBlank()&&aiModel.isNotBlank()){Text("Review endpoint and model")}
                         }
                         OutlinedTextField(
                             value = aiModel,
                             onValueChange = {
                                 aiModel = it
-                                aiPreferences.edit().putString("model_" + aiProvider.id, it).apply()
                             },
                             modifier = Modifier.fillMaxWidth().testTag("ai-model-input"),
                             label = { Text("Model ID") },
                             placeholder = { Text("Load models or enter a model ID") },
                             singleLine = true,
-                            enabled = !aiBusy,
+                            enabled = !aiBusy&&!aiLoadingModels&&!aiTestingConnection&&!aiCapabilitySaving,
                         )
                         selectedCapability?.let { capability ->
                             Text(
@@ -7742,23 +7788,26 @@ private fun FileManagementScreen(
                                     val selectedProvider = aiProvider
                                     val selectedModel = aiModel.trim()
                                     val selectedEndpoint = aiCustomBaseUrl
+                                    val selectedEvidence=runCatching{workspaceAiAssistant.providerEvidenceRouteId(selectedProvider,selectedEndpoint)}.getOrNull()
                                     scope.launch {
                                         workspaceAiAssistant.beginOperation()
                                         aiTestingConnection = true
                                         try {
                                             val result = runCatchingCancellable {
-                                                withContext(Dispatchers.IO) {
+                                                cancellableProviderRequest(workspaceAiAssistant::cancelActiveRequests) {
                                                     workspaceAiAssistant.testConnection(
                                                         selectedProvider,
                                                         selectedModel,
                                                         selectedEndpoint,
+                                                        expectedEvidenceRouteId=requireNotNull(selectedEvidence){"Review the exact diagnostic route."},
                                                     )
                                                 }
                                             }
                                             if (
-                                                aiProvider == selectedProvider &&
+                                                showAiWorkspacePlanner&&aiProvider == selectedProvider &&
                                                 aiModel.trim() == selectedModel &&
-                                                aiCustomBaseUrl == selectedEndpoint
+                                                aiCustomBaseUrl == selectedEndpoint &&
+                                                selectedEvidence!=null&&selectedEvidence==runCatching{workspaceAiAssistant.providerEvidenceRouteId(aiProvider,aiCustomBaseUrl)}.getOrNull()
                                             ) {
                                                 result.onSuccess { connection ->
                                                     aiMessage = connection.message + " · " +
@@ -7786,15 +7835,17 @@ private fun FileManagementScreen(
                                 onClick = {
                                     val selectedProvider = aiProvider
                                     val selectedEndpoint = aiCustomBaseUrl
+                                    val selectedEvidence=runCatching{workspaceAiAssistant.providerEvidenceRouteId(selectedProvider,selectedEndpoint)}.getOrNull()
                                     scope.launch {
                                         workspaceAiAssistant.beginOperation()
                                         aiLoadingModels = true
                                         val result = runCatchingCancellable {
-                                            withContext(Dispatchers.IO) {
-                                                workspaceAiAssistant.fetchModelCatalog(selectedProvider, selectedEndpoint)
+                                            cancellableProviderRequest(workspaceAiAssistant::cancelActiveRequests) {
+                                                workspaceAiAssistant.fetchModelCatalog(selectedProvider,selectedEndpoint,expectedEvidenceRouteId=requireNotNull(selectedEvidence){"Review the exact catalog route."})
                                             }
                                         }
-                                        if (aiProvider == selectedProvider) {
+                                        if (showAiWorkspacePlanner&&aiProvider == selectedProvider&&aiCustomBaseUrl==selectedEndpoint&&
+                                            selectedEvidence!=null&&selectedEvidence==runCatching{workspaceAiAssistant.providerEvidenceRouteId(aiProvider,aiCustomBaseUrl)}.getOrNull()) {
                                             result.onSuccess { models ->
                                                 aiModelCatalog = models
                                                 aiModels = models.map { it.modelId }
@@ -7810,8 +7861,8 @@ private fun FileManagementScreen(
                                             }.onFailure { error ->
                                                 aiMessage = error.message ?: "Could not load models."
                                             }
-                                            aiLoadingModels = false
                                         }
+                                        aiLoadingModels = false
                                     }
                                 },
                                 enabled = !aiBusy && !aiLoadingModels && !aiTestingConnection && aiHasApiKey &&
@@ -7837,7 +7888,7 @@ private fun FileManagementScreen(
                                             text = { Text(modelId) },
                                             onClick = {
                                                 aiModel = modelId
-                                                aiPreferences.edit()
+                                                if(!aiProvider.customEndpoint)aiPreferences.edit()
                                                     .putString("model_" + aiProvider.id, modelId).apply()
                                                 aiModelMenuExpanded = false
                                             },
@@ -7858,17 +7909,18 @@ private fun FileManagementScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(
                                 onClick = {
-                                    runCatching { workspaceAiAssistant.saveApiKey(aiProvider, aiApiKeyInput) }
+                                    runCatching { workspaceAiAssistant.saveApiKey(aiProvider, aiApiKeyInput,aiCustomBaseUrl.takeIf{aiProvider.customEndpoint}) }
                                         .onSuccess {
                                             aiKeyRefresh++
                                             aiApiKeyInput = ""
+                                            aiModels=emptyList();aiModelCatalog=emptyList();aiModelMenuExpanded=false
                                             aiMessage = "Encrypted API key saved for " + aiProvider.displayName + "."
                                         }
                                         .onFailure { error ->
                                             aiMessage = error.message ?: "The API key could not be saved."
                                         }
                                 },
-                                enabled = !aiBusy && aiApiKeyInput.isNotBlank(),
+                                enabled = !aiBusy && !aiLoadingModels&&!aiTestingConnection&&!aiCapabilitySaving&&aiApiKeyInput.isNotBlank(),
                             ) { Text("Save key") }
                             TextButton(
                                 onClick = {
@@ -7885,7 +7937,7 @@ private fun FileManagementScreen(
                                             aiMessage = error.message ?: "The API key could not be removed."
                                         }
                                 },
-                                enabled = !aiBusy && aiHasApiKey,
+                                enabled = !aiBusy && !aiLoadingModels&&!aiTestingConnection&&!aiCapabilitySaving&&aiHasStoredKey,
                             ) { Text("Remove key") }
                         }
                     } else if (plannerPage == "Team") {

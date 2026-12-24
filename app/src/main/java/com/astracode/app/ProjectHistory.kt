@@ -162,16 +162,6 @@ internal fun recoverTransaction(storage: WorkspaceStorage, records: ProjectRecor
     return rollback
 }
 
-internal fun contextFor(task: String, files: Map<String,String>, focus: String?): String {
-    val terms = Regex("""[\p{L}\p{N}_]{3,}""").findAll(task.lowercase()).take(32).map { it.value }.toSet()
-    val scores = files.map { (path,text) ->
-        val name = path.lowercase()
-        val body = text.take(5000).lowercase()
-        val score = (if (path == focus) 50 else 0) + (if (path.endsWith("gradle.kts")) 2 else 0) +
-            terms.count { it in name } * 5 + terms.count { it in body }
-        path to score
-    }
-    return scores.sortedByDescending { it.second }.take(8).joinToString("\n") {
-        it.first + "\n" + files.getValue(it.first).take(1400)
-    }.take(10000)
-}
+internal fun contextFor(task:String,files:Map<String,String>,focus:String?):String =
+    buildTaskSourceEvidence(task,files,focus).excerpts
+

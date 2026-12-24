@@ -4,6 +4,7 @@ import com.astracode.ui.theme.*
 
 import android.content.SharedPreferences
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,28 +17,42 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.astracode.connectors.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class ChatRoute(val provider: AiProvider, val model: String, val cli: LocalAgent? = null) {
+internal data class ChatRoute(val provider: AiProvider, val model: String, val cli: LocalAgent? = null,val reviewedEndpointId:String?=null) {
     val id get() = cli?.let { "cli-" + it.name } ?: provider.id
     val label get() = cli?.title ?: provider.displayName
     val modelLabel get() = model.ifBlank { if (cli != null) "Default" else "Choose model" }
 
+    /** Called only after an explicit selection in the model picker, never during automatic send or branch. */
+    fun withReviewedEndpoint(prefs:SharedPreferences):ChatRoute {
+        if(cli!=null||!provider.customEndpoint)return copy(reviewedEndpointId=null)
+        val exact=providerEndpointIdentity(provider,prefs.getString("base_url_"+provider.id,"").orEmpty())
+        require(reviewedEndpointId==null||reviewedEndpointId==exact){"Custom endpoint changed during selection; review the route again."}
+        return copy(reviewedEndpointId=exact)
+    }
+
     fun persist(prefs: SharedPreferences, thread: String?) {
         val edit = prefs.edit().putString("chat_route", id).putString("model_$id", model)
         if (cli == null) edit.putString("provider", provider.id)
+        val binding=reviewedEndpointId?.takeIf{cli==null&&provider.customEndpoint&&it.matches(Regex("[a-f0-9]{64}"))}
+        if(binding==null)edit.remove("chat_reviewed_endpoint") else edit.putString("chat_reviewed_endpoint",binding)
         if (thread != null) {
             edit.putString("chat_route_$thread", id).putString("chat_model_$thread", model)
+            if(binding==null)edit.remove("chat_reviewed_endpoint_$thread") else edit.putString("chat_reviewed_endpoint_$thread",binding)
         }
         edit.apply()
     }
@@ -59,12 +74,24 @@ internal data class ChatRoute(val provider: AiProvider, val model: String, val c
                 return ChatRoute(migrated, prefs.getString("model_${migrated.id}", "").orEmpty())
             }
             val local = cli(id)
-            return ChatRoute(AiProvider.fromId(if (local != null) prefs.getString("provider", "openai") else id),
-                model ?: prefs.getString("model_$id", "").orEmpty(), local)
+            val binding=(if(thread==null)prefs.getString("chat_reviewed_endpoint",null) else if(saved!=null)prefs.getString("chat_reviewed_endpoint_$thread",null)else null)
+                ?.takeIf{it.matches(Regex("[a-f0-9]{64}"))}
+            val destination=AiProvider.fromId(if(local!=null)prefs.getString("provider","openai")else id)
+            return ChatRoute(destination,model ?: prefs.getString("model_$id", "").orEmpty(),local,binding?.takeIf{local==null&&destination.customEndpoint})
         }
     }
 }
 
+/** Old or changed custom endpoint routes cannot share chat history until explicitly reselected. */
+internal fun chatRouteEndpointReviewRequired(prefs:SharedPreferences,threadId:String?,route:ChatRoute):Boolean{
+    if(route.cli!=null||!route.provider.customEndpoint)return false
+    val current=runCatching{providerEndpointIdentity(route.provider,prefs.getString("base_url_"+route.provider.id,"").orEmpty())}.getOrNull()?:return true
+    val stored=prefs.getString(if(threadId==null)"chat_reviewed_endpoint"else"chat_reviewed_endpoint_$threadId",null)
+    return route.reviewedEndpointId!=current||stored!=current
+}
+
+private data class ModelEvidenceSelection(val raw:AiModelCapabilities,val base:String,val routeId:String,val catalogFresh:Boolean)
+private data class LegacyKeyReview(val provider:AiProvider,val base:String,val routeId:String)
 @Composable
 internal fun ChatModels(
     current: ChatRoute,
@@ -74,43 +101,191 @@ internal fun ChatModels(
     onSelect: (ChatRoute) -> Unit,
     onDismiss: () -> Unit,
     startProviders: Boolean = false,
+    workspaceId:String?=null,
 ) {
     val scope = rememberCoroutineScope()
+    val context=LocalContext.current
+    // Isolate the diagnostic transport from unrelated chat and development operations.
+    val diagnostic=remember(context){WorkspaceAiAssistant(context)}
+    DisposableEffect(diagnostic){onDispose{diagnostic.cancelActiveRequests()}}
     var provider by remember { mutableStateOf(current.provider) }
     var cli by remember { mutableStateOf(current.cli) }
     var providers by remember { mutableStateOf(startProviders) }
     var connecting by remember { mutableStateOf(startConnection) }
     var refresh by remember { mutableIntStateOf(0) }
     var query by remember(provider, cli) { mutableStateOf("") }
+    var filter by remember(provider,cli){mutableStateOf(ModelEvidenceFilter.ALL)}
     var manual by remember(provider, cli) { mutableStateOf(false) }
-    var catalog by remember(provider, cli, refresh) { mutableStateOf(emptyList<AiModelCapabilities>()) }
-    var loading by remember(provider, cli, refresh) { mutableStateOf(false) }
-    var failure by remember(provider, cli, connecting, refresh) { mutableStateOf("") }
-    val connected by rememberConnections(assistant, refresh)
+    var loading by remember { mutableStateOf(false) }
+    var failure by remember(provider,cli){mutableStateOf("")}
+    var details by remember{mutableStateOf<ModelEvidenceSelection?>(null)}
+    var presets by remember{mutableStateOf(false)}
+    var presetCandidate by remember{mutableStateOf<ChatRoute?>(null)}
+    var legacyReview by remember{mutableStateOf<LegacyKeyReview?>(null)}
+    val connected = rememberConnections(assistant, refresh).value
     val local = cli
     val id = local?.let { "cli-" + it.name } ?: provider.id
-    var custom by remember(id) { mutableStateOf(if (current.id == id) current.model else prefs.getString("model_$id", "").orEmpty()) }
+    val savedModel=if(current.id==id)current.model else prefs.getString("model_$id","").orEmpty()
+    var custom by remember(id){mutableStateOf("")}
+    var customTouched by remember(id){mutableStateOf(false)}
     val approved = connected?.contains(provider) == true
     val base = prefs.getString("base_url_" + provider.id, "").orEmpty()
+    val savedRevision=diagnostic.modelSafetyRevisionId()
+    var savedModelSafe by remember(id,savedModel,base,savedRevision){mutableStateOf<Boolean?>(if(savedModel.isBlank())true else null)}
+    LaunchedEffect(id,savedModel,base,savedRevision){
+        val target=provider
+        val valid=savedModel.isBlank()||withContext(Dispatchers.IO){diagnostic.providerModelIdIsSafe(target,savedModel,if(local==null)base else "")}
+        if(provider==target&&cli==local){
+            savedModelSafe=valid
+            if(!customTouched)custom=if(valid)savedModel else ""
+        }
+    }
+    val endpoint=remember(provider,base){runCatching{providerEndpointDisplay(provider,base)}.getOrNull()}
+    var routeReady by remember(id,base,refresh){mutableStateOf(false)}
+    var legacyEligible by remember(id,base,refresh){mutableStateOf(false)}
+    var snapshot by remember(id,base){mutableStateOf<AiObservedModelCatalog?>(null)}
+    var catalog by remember(id,base){mutableStateOf(emptyList<AiModelCapabilities>())}
+    var catalogEvidenceId by remember(id,base){mutableStateOf<String?>(null)}
+    fun routeEvidenceId(target:AiProvider,shownBase:String)=runCatching{diagnostic.providerEvidenceRouteId(target,shownBase)}.getOrNull()
+    fun evidenceStillCurrent(target:AiProvider,shownBase:String,expected:String?):Boolean =
+        expected!=null&&routeEvidenceId(target,shownBase)==expected&&
+            routeEvidenceId(target,prefs.getString("base_url_"+target.id,"").orEmpty())==expected
+    fun openLegacyReview(){
+        val expected=routeEvidenceId(provider,base)
+        if(expected!=null&&evidenceStillCurrent(provider,base,expected))legacyReview=LegacyKeyReview(provider,base,expected)
+        else failure="Configured endpoint changed. Review the connection again."
+    }
+    var cooldowns by remember{mutableStateOf<List<ProviderCooldown>>(emptyList())}
+    val cooldown=cooldowns.firstOrNull{it.providerId==provider.id&&it.active(System.currentTimeMillis())}
     var starred by remember(id) { mutableStateOf(prefs.getStringSet("starred_$id", emptySet()).orEmpty().toSet()) }
-    val filtered = remember(catalog, query, starred, current) {
-        catalog.asSequence().filter { it.displayName.contains(query, true) || it.modelId.contains(query, true) }
+    val filtered = remember(catalog, query, starred, current,filter,id) {
+        catalog.asSequence().filter { filter.accepts(it)&&(it.displayName.contains(query,true)||it.modelId.contains(query,true)) }
             .sortedBy { if (current.id == id && current.model == it.modelId) 0 else if (it.modelId in starred) 1 else 2 }
             .toList()
     }
-    LaunchedEffect(id, approved, connecting, refresh, providers) {
-        if (!approved || local != null || connecting || providers) return@LaunchedEffect
-        loading = true
-        val destination = provider
-        try {
-            assistant.beginOperation()
-            catalog = withContext(Dispatchers.IO) { assistant.fetchModelCatalog(destination, base, refresh > 0) }
-            if (catalog.isEmpty()) failure = "No models listed. Enter a model ID."
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            failure = e.message ?: "Cannot load models"
-        } finally { loading = false }
+    // Merely opening or picking a provider reads local metadata/preferences only.
+    LaunchedEffect(id,approved,base,refresh){
+        val target=provider
+        val expected=routeEvidenceId(target,base)
+        val localEvidence=withContext(Dispatchers.IO){
+            val pauses=runCatching{ProviderCooldownStore(context).active()}.getOrDefault(emptyList())
+            val available=approved&&local==null&&diagnostic.hasApiKeyForEndpoint(target,base)
+            val migration=approved&&local==null&&diagnostic.canConfirmLegacyApiKeyEndpoint(target,base)
+            val cached=if(available)runCatching{diagnostic.cachedModelCatalog(target,base)}.getOrNull()else null
+            val effective=cached?.models?.map{runCatching{diagnostic.applyUserCapabilityOverrides(it,base)}.getOrDefault(it)}.orEmpty()
+            Triple(available,cached,effective) to (pauses to migration)
+        }
+        if(provider==target&&cli==local&&evidenceStillCurrent(target,base,expected)){
+            routeReady=localEvidence.first.first
+            snapshot=localEvidence.first.second
+            catalog=localEvidence.first.third
+            catalogEvidenceId=expected
+            legacyEligible=localEvidence.second.second
+        }else{
+            routeReady=false;snapshot=null;catalog=emptyList();catalogEvidenceId=null;legacyEligible=false
+        }
+        cooldowns=localEvidence.second.first
+    }
+    fun requestModelCatalog(){
+        if(loading||!routeReady||endpoint==null||AstraOfflineNetwork.enabled||cooldown!=null)return
+        val destination=provider;val destinationBase=base
+        val expected=routeEvidenceId(destination,destinationBase)
+        if(!evidenceStillCurrent(destination,destinationBase,expected)){failure="Provider route changed. Review it again.";return}
+        loading=true;failure=""
+        scope.launch{
+            try{
+                diagnostic.beginOperation()
+                // This picker owns a separate diagnostic assistant, never the
+                // active chat transport. Cancel its blocking request immediately
+                // when the picker coroutine is cancelled/dismissed.
+                val evidence=cancellableProviderRequest(diagnostic::cancelActiveRequests){
+                    diagnostic.fetchModelCatalog(destination,destinationBase,true,expectedEvidenceRouteId=expected)
+                    val fresh=diagnostic.cachedModelCatalog(destination,destinationBase)
+                    fresh to fresh?.models?.map{diagnostic.applyUserCapabilityOverrides(it,destinationBase)}.orEmpty()
+                }
+                if(provider==destination&&cli==null&&evidenceStillCurrent(destination,destinationBase,expected)){
+                    snapshot=evidence.first;catalog=evidence.second;catalogEvidenceId=expected
+                    if(catalog.isEmpty())failure="No compatible model IDs listed. Enter an exact model ID manually."
+                }else if(provider==destination){
+                    snapshot=null;catalog=emptyList();catalogEvidenceId=null
+                    failure="Provider endpoint or credential changed during catalog retrieval. Refresh the exact route."
+                }
+            }catch(cancel:CancellationException){throw cancel}
+            catch(e:Exception){failure=providerCatalogError(e)}
+            finally{loading=false;refresh++}
+        }
+    }
+    fun selectExact(chosen:ChatRoute,expectedEvidenceId:String?=null){
+        if(loading)return
+        try{
+            if(chosen.cli==null){
+                require(safeProviderModelId(chosen.model)){"Choose a valid model ID."}
+                val reviewed=chosen.withReviewedEndpoint(prefs)
+                val chosenBase=prefs.getString("base_url_"+chosen.provider.id,"").orEmpty()
+                val expected=expectedEvidenceId?:routeEvidenceId(chosen.provider,chosenBase)
+                require(evidenceStillCurrent(chosen.provider,chosenBase,expected)){"Provider endpoint or credential changed; review the exact route."}
+                loading=true
+                scope.launch{
+                    try{
+                        val (safeModel,bound)=withContext(Dispatchers.IO){
+                            diagnostic.providerModelIdIsSafe(chosen.provider,chosen.model,chosenBase) to
+                                (!chosen.provider.customEndpoint||diagnostic.hasApiKeyForEndpoint(chosen.provider,chosenBase))
+                        }
+                        if(!evidenceStillCurrent(chosen.provider,chosenBase,expected)){
+                            failure="Configured endpoint or credential changed. Review the route again."
+                        }else if(!safeModel)failure="Enter an exact model ID without API key or endpoint data."
+                        else if(bound)onSelect(reviewed.withReviewedEndpoint(prefs))
+                        else{
+                            provider=chosen.provider;cli=null;connecting=true
+                            failure="Confirm the original saved key or re-enter the key for this exact HTTPS endpoint."
+                        }
+                    }catch(cancel:CancellationException){throw cancel}
+                    catch(_:Exception){failure="Configured endpoint changed. Review the route again."}
+                    finally{loading=false}
+                }
+            }else if(chosen.model.isBlank())onSelect(chosen)
+            else{
+                loading=true
+                scope.launch{
+                    try{
+                        val safe=withContext(Dispatchers.IO){diagnostic.providerModelIdIsSafe(chosen.provider,chosen.model,"")}
+                        if(safe)onSelect(chosen)else failure="Enter an exact CLI model ID without saved API key data."
+                    }catch(cancel:CancellationException){throw cancel}
+                    catch(_:Exception){failure="Could not verify the CLI model ID."}
+                    finally{loading=false}
+                }
+            }
+        }catch(_:Exception){
+            failure="Review the configured HTTPS endpoint and exact model ID first."
+            if(chosen.provider.customEndpoint){provider=chosen.provider;cli=null;connecting=true}
+        }
+    }
+    fun displayedRoute(target:AiProvider,model:String,shownBase:String):ChatRoute?{
+        val binding=if(target.customEndpoint){runCatching{providerEndpointIdentity(target,shownBase)}.getOrNull()?:return null}else null
+        return ChatRoute(target,model,reviewedEndpointId=binding)
+    }
+    fun selectDisplayed(target:AiProvider,model:String,shownBase:String,expectedEvidenceId:String?=null){
+        val chosen=displayedRoute(target,model,shownBase)
+        if(chosen==null){failure="Configure the exact HTTPS provider endpoint first.";provider=target;cli=null;connecting=true;return}
+        val expected=expectedEvidenceId?:routeEvidenceId(target,shownBase)
+        if(!evidenceStillCurrent(target,shownBase,expected)){failure="Provider endpoint or credential changed; refresh and review the exact route.";return}
+        selectExact(chosen,expected)
+    }
+    fun inspectModel(model:String,fromCatalog:Boolean=false){
+        if(!safeProviderModelId(model))return
+        val expected=routeEvidenceId(provider,base)
+        if(expected==null||!evidenceStillCurrent(provider,base,expected)||fromCatalog&&catalogEvidenceId!=expected){
+            failure="Provider endpoint or credential changed. Refresh the model evidence.";return
+        }
+        val observed=snapshot?.takeIf{catalogEvidenceId==expected}
+        val listed=observed?.models?.singleOrNull{it.modelId==model}
+        // Catalog rows were already screened with the exact credential. An entered
+        // or last-used ID needs the same local check before displaying evidence.
+        if(listed==null&&!diagnostic.providerModelIdIsSafe(provider,model,base)){
+            failure="Enter an exact model ID without API key or endpoint data.";return
+        }
+        val raw=listed?:AiModelCapabilities(provider,model,model)
+        details=ModelEvidenceSelection(raw,base,expected,observed?.isFresh()==true&&listed!=null)
     }
     val keyboard = LocalSoftwareKeyboardController.current
     Dialog(onDismissRequest = { if (providers) providers = false else onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -119,7 +294,7 @@ internal fun ChatModels(
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (providers) {
-                    ProviderPicker(prefs, provider, local, connected.orEmpty(), onBack = { providers = false }) { chosen, tool ->
+                    ProviderPicker(prefs, provider, local, connected.orEmpty(), onBack = { providers = false },cooldowns=cooldowns) { chosen, tool ->
                         keyboard?.hide()
                         provider = chosen
                         cli = tool
@@ -137,7 +312,7 @@ internal fun ChatModels(
                     IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close model selector") }
                 }
                 Surface({ keyboard?.hide(); providers = true }, Modifier.fillMaxWidth().glass(radius=18).testTag("ai-provider-$id"),
-                    shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
+                    enabled=!loading,shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                         Box(Modifier.size(44.dp).glass(radius=14),contentAlignment=Alignment.Center) {
@@ -147,8 +322,9 @@ internal fun ChatModels(
                             Text(local?.title ?: provider.displayName, style=MaterialTheme.typography.titleMedium)
                             Text(when {
                                 local!=null -> "Command line"
-                                connected==null -> "Checking connection"
-                                approved -> "API key saved"
+                                connected==null -> "Checking locally stored key"
+                                approved&&routeReady -> "API key saved for configured route"
+                                approved -> "Saved key · review configured endpoint"
                                 else -> "API key needed"
                             },style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -163,46 +339,45 @@ internal fun ChatModels(
                             return@Column
                         }
                         if (local == LocalAgent.DSH) Note("Uses the model configured in DeepSeek Harness.")
-                        else OutlinedTextField(custom, { custom = it.take(128) }, Modifier.fillMaxWidth(),
+                        else OutlinedTextField(custom, { custom = it.take(128);customTouched=true }, Modifier.fillMaxWidth(),
                             label = { Text("Model ID") }, placeholder = { Text("CLI default") }, singleLine = true)
-                        Button({ onSelect(ChatRoute(provider, custom.trim(), local)) }, Modifier.fillMaxWidth()) {
-                            Text("Use " + local.title)
+                        Button({ selectExact(ChatRoute(provider, custom.trim(), local)) }, Modifier.fillMaxWidth(),enabled=!loading) {
+                            Text(if(loading)"Checking model…" else "Use " + local.title)
                         }
+                        if(failure.isNotBlank())Note(failure)
                         Note("Sends this chat’s recent messages to the local CLI. Its provider and tools use your CLI settings.")
-                        CliAccounts(prefs, local) { onSelect(ChatRoute(provider, it, local)) }
+                        CliAccounts(prefs, local) { selectExact(ChatRoute(provider, it, local)) }
                     }
                 } else if (connecting) {
                     key(provider) {
                         var key by remember { mutableStateOf("") }
                         var url by remember { mutableStateOf(base) }
                         var saving by remember { mutableStateOf(false) }
+                        var removeReview by remember{mutableStateOf(false)}
                         fun save(remove: Boolean) {
                             val target = provider
                             val secret = key.trim()
                             val endpoint = url.trim().trimEnd('/')
-                            saving = true
+                            saving = true;loading=true
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) {
                                         if (remove) assistant.removeApiKey(target)
                                         else {
                                             if (target.customEndpoint) {
-                                                val parsed = java.net.URI(endpoint)
-                                                require(parsed.scheme == "https" && !parsed.host.isNullOrBlank() &&
-                                                    parsed.userInfo == null && parsed.query == null && parsed.fragment == null) {
-                                                    "Enter an HTTPS base URL without credentials, query or fragment"
-                                                }
+                                                providerEndpointIdentity(target,endpoint)
                                                 require(endpoint == base || secret.isNotEmpty()) { "Re-enter the key for a new endpoint" }
                                             }
-                                            if (secret.isNotBlank()) assistant.saveApiKey(target, secret)
-                                            if (target.customEndpoint) prefs.edit().putString("base_url_" + target.id, endpoint).apply()
+                                            if (secret.isNotBlank()) assistant.saveApiKey(target, secret, if(target.customEndpoint)endpoint else null)
+                                            if (target.customEndpoint) check(prefs.edit().putString("base_url_" + target.id, endpoint).commit()){"Endpoint was not saved; re-enter the key for the exact endpoint."}
                                         }
                                     }
                                     key = ""
                                     refresh++
                                     connecting = false
-                                } catch (e: Exception) { failure = e.message ?: "Could not update connection" }
-                                finally { saving = false }
+                                }catch(cancel:CancellationException){throw cancel}
+                                catch(e:Exception){failure="Could not update the reviewed connection. Check the HTTPS endpoint and re-enter the API key."}
+                                finally { saving = false;loading=false }
                             }
                         }
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -221,77 +396,157 @@ internal fun ChatModels(
                             }
                             if (provider == AiProvider.QWEN) Note("Use your Alibaba Cloud Model Studio workspace HTTPS endpoint ending in /compatible-mode/v1.")
                             if (provider.customEndpoint) OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(),
-                                label = { Text("HTTPS base URL") }, singleLine = true)
-                            OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth().testTag("connect-key"), singleLine = true,
+                                label = { Text("HTTPS base URL") }, singleLine = true,enabled=!saving)
+                            OutlinedTextField(key, { key = it.take(4096) }, Modifier.fillMaxWidth().testTag("connect-key"), singleLine = true,
                                 label = { Text(if (approved) "Replace API key" else provider.keyLabel) },
-                                visualTransformation = PasswordVisualTransformation())
+                                visualTransformation = PasswordVisualTransformation(),enabled=!saving,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,autoCorrectEnabled=false))
+                            if(legacyEligible)OutlinedButton(::openLegacyReview,enabled=!saving&&!loading,modifier=Modifier.fillMaxWidth()){
+                                Text("Review existing saved key endpoint")
+                            }
                             if (failure.isNotEmpty()) Text(failure, color = MaterialTheme.colorScheme.error)
-                            Row {
-                                Button({ save(false) }, enabled = !saving && key.isNotBlank()) { Text("Save") }
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                Button({ save(false) }, enabled = !saving && key.trim().length in 20..4096) { Text("Save") }
                                 TextButton(onDismiss, enabled = !saving) { Text("Cancel") }
-                                if (approved) TextButton({ save(true) }, enabled = !saving) { Text("Remove key") }
+                                if (approved) TextButton({ removeReview=true }, enabled = !saving) { Text("Remove key") }
                             }
                         }
+                        if(removeReview)AlertDialog(onDismissRequest={removeReview=false},title={Text("Remove saved API key?")},
+                            text={Note("This removes the local encrypted key and its saved catalog/diagnostic evidence for "+provider.displayName+". It does not revoke the key at the provider. Future requests require re-entering a valid key.")},
+                            confirmButton={TextButton({removeReview=false;save(true)}){Text("Remove local key")}},
+                            dismissButton={TextButton({removeReview=false}){Text("Cancel")}})
                     }
                 } else {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        item("model-controls"){
+                            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    if(endpoint!=null)Note("Configured API: "+endpoint)
+                    if(provider.customEndpoint)Note("Choosing an exact model here explicitly reviews this custom HTTPS route before sending chat context.")
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ connecting = true }, Modifier.weight(1f)) { Text(if (approved) "Manage key" else "Connect provider") }
-                        TextButton({ manual = !manual }, Modifier.testTag("ai-manual-model-toggle")) { Text("Custom ID") }
-                        IconButton({ refresh++ }, enabled = approved && !loading) { Icon(Icons.Filled.Refresh, "Refresh models") }
+                        TextButton({ connecting = true }, Modifier.weight(1f),enabled=!loading) { Text(if (approved) "Manage key" else "Connect provider") }
+                        TextButton({ manual = !manual }, Modifier.testTag("ai-manual-model-toggle"),enabled=!loading) { Text("Custom ID") }
+                        IconButton(::requestModelCatalog, enabled = routeReady && !loading && !AstraOfflineNetwork.enabled && cooldown==null) { Icon(Icons.Filled.Refresh, "Refresh models") }
                     }
-                    if (manual) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(custom, { custom = it.take(256) }, Modifier.weight(1f).testTag("ai-manual-model-input"),
-                                label = { Text("Model ID") }, singleLine = true)
-                            Button({ onSelect(ChatRoute(provider, custom.trim())) }, enabled = custom.isNotBlank()) { Text("Use") }
+                    if(legacyEligible)OutlinedButton(::openLegacyReview,enabled=!loading,modifier=Modifier.fillMaxWidth().testTag("provider-review-legacy-key")){
+                        Text("Review existing saved key endpoint")
+                    }
+                    if(manual){
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            OutlinedTextField(custom,{custom=it.take(256);customTouched=true},Modifier.weight(1f).testTag("ai-manual-model-input"),
+                                label={Text("Model ID")},singleLine=true,enabled=!loading)
+                            Button({selectDisplayed(provider,custom.trim(),base)},enabled=safeProviderModelId(custom.trim())&&!loading){Text("Use")}
                         }
+                        TextButton({inspectModel(custom.trim())},enabled=safeProviderModelId(custom.trim())&&!loading){Text("Inspect entered model")}
                     }
-                    val previous = prefs.getString("model_" + id, "").orEmpty()
-                    if (previous.isNotBlank() && !manual && query.isBlank() && current.id != id &&
-                        !loading && catalog.none { it.modelId == previous }) {
-                        ActionRow(previous, "Last used", { onSelect(ChatRoute(provider, previous)) })
+                    val previous=prefs.getString("model_"+id,"").orEmpty()
+                    val last=if(current.id==id)current.model else previous
+                    if(last.isNotBlank()&&!manual&&query.isBlank()&&catalog.none{it.modelId==last}){
+                        if(savedModelSafe==true)ActionRow(last,if(current.id==id)"Select exact route again"else"Last used",
+                            {selectDisplayed(provider,last,base)}){
+                            IconButton({inspectModel(last)},enabled=!loading){Icon(Icons.Filled.Info,"Inspect last-used model")}
+                        }else Note(if(savedModelSafe==null)"Checking saved model ID…" else "Saved model ID hidden. Enter an exact model ID.")
                     }
-                    if (approved) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().testTag("ai-model-search"),
-                        singleLine = true, placeholder = { Text("Search models") }, leadingIcon = { Icon(Icons.Filled.Search, null) })
-                    if (loading || connected == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (failure.isNotBlank()) Text(failure, color = MaterialTheme.colorScheme.error)
-                    if (approved && !loading && query.isNotBlank() && filtered.isEmpty()) Note("No matching models")
-                    if (current.id != id) Note("Your next message shares recent chat history with " + provider.displayName + ".")
+                    if(workspaceId!=null){
+                        OutlinedButton({
+                            val candidate=custom.trim().ifBlank{last}
+                            presetCandidate=if(diagnostic.providerModelIdIsSafe(provider,candidate,base))displayedRoute(provider,candidate,base)else null
+                            presets=true
+                        },enabled=!loading,modifier=Modifier.fillMaxWidth().testTag("provider-project-presets")){Text("Project model presets")}
+                    }
+                    if(approved&&routeReady){
+                        if(AstraOfflineNetwork.enabled)Note("AstraOffline is on; showing local catalog evidence only.")
+                        cooldown?.let{Note(if(it.manual)"Provider has an unresolved quota/rate pause."else"Provider cooldown until "+java.util.Date(requireNotNull(it.resumeAt)))}
+                        val observed=snapshot
+                        if(observed==null){
+                            Note("No locally observed catalog for this configured endpoint/key. Load metadata explicitly; no inference request is made.")
+                            Button(::requestModelCatalog,Modifier.fillMaxWidth().testTag("provider-load-catalog"),enabled=!loading&&!AstraOfflineNetwork.enabled&&cooldown==null){Text("Load provider model catalog")}
+                        }else{
+                            Note(observed.models.size.toString()+" model entries observed · "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(observed.observedAtEpochMillis))+
+                                (if(observed.isFresh())" · recent evidence"else" · stale evidence, refresh before relying on current limits/prices"))
+                        }
+                        if(catalog.isNotEmpty()){
+                            OutlinedTextField(query,{query=it.take(256)},Modifier.fillMaxWidth().testTag("ai-model-search"),
+                                singleLine=true,placeholder={Text("Search models")},leadingIcon={Icon(Icons.Filled.Search,null)},enabled=!loading)
+                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                                ModelEvidenceFilter.entries.forEach{item->FilterChip(filter==item,{filter=item},{Text(item.title)},enabled=!loading)}
+                            }
+                            if(filtered.isEmpty()&&!loading)Note("No models match these known-capability filters.")
+                        }
+                    }else if(approved&&connected!=null)Note("Saved credential is not ready for this exact configured endpoint. Review the connection before requesting metadata.")
+                    if(loading){
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        TextButton({diagnostic.cancelActiveRequests()}){Text("Cancel catalog request")}
+                    }
+                    if(failure.isNotBlank())Text(failure,color=MaterialTheme.colorScheme.error)
+                    if(current.id!=id)Note("Your next message may share chat context with "+provider.displayName+" after exact route selection.")
+                            }
+                        }
                     if (!approved && !manual && connected != null) {
-                        val alternatives = AiProvider.entries.filter { it != provider }
-                            .sortedByDescending { it in connected.orEmpty() }
-                        SectionHeading("Switch provider")
-                        LazyColumn(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(alternatives,key = { it.id }) { destination ->
-                                val last = prefs.getString("model_" + destination.id,"").orEmpty()
-                                ActionRow(destination.displayName, last.ifBlank {
-                                    if (destination in connected.orEmpty()) "Key saved" else "API"
-                                }, { provider = destination })
-                            }
+                        val alternatives=AiProvider.entries.filter{it!=provider}.sortedByDescending{it in connected.orEmpty()}
+                        item("switch-heading"){SectionHeading("Switch provider")}
+                        items(alternatives,key={"alt-"+it.id}){destination->
+                            ActionRow(destination.displayName,if(destination in connected.orEmpty())"Key saved"else"API",{if(!loading)provider=destination})
                         }
-                    } else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(filtered, key = { it.modelId }) { item ->
-                            val active = item.provider == current.provider && item.modelId == current.model && current.cli == null
-                            val details = listOfNotNull(
-                                item.modelId.takeIf { it != item.displayName },
-                                item.contextWindowTokens?.let { if (it >= 1000) "${it / 1000}k context" else "$it tokens" },
-                                "Tools".takeIf { item.supportsToolCalling == AiCapabilitySupport.SUPPORTED },
-                                "Streaming".takeIf { item.supportsStreaming == AiCapabilitySupport.SUPPORTED },
-                            ).joinToString(" · ")
-                            ActionRow(item.displayName.ifBlank { item.modelId }, details,
-                                { onSelect(ChatRoute(provider, item.modelId)) }) {
-                                if (active) Icon(Icons.Filled.Check, "Selected model", tint = MaterialTheme.colorScheme.primary)
-                                IconButton({
-                                    starred = if (item.modelId in starred) starred - item.modelId else starred + item.modelId
-                                    prefs.edit().putStringSet("starred_$id", starred).apply()
-                                }) {
-                                    Icon(if (item.modelId in starred) Icons.Filled.Star else Icons.Filled.StarBorder, "Favorite model")
-                                }
-                            }
+                    }else items(filtered,key={it.modelId}){item->
+                        val active=item.provider==current.provider&&item.modelId==current.model&&current.cli==null
+                        val summary=listOfNotNull(item.modelId.takeIf{it!=item.displayName},
+                            item.contextWindowTokens?.let{if(it>=1000)(it/1000).toString()+"k context"else it.toString()+" tokens"},
+                            "Tools".takeIf{item.supportsToolCalling==AiCapabilitySupport.SUPPORTED},
+                            "Streaming".takeIf{item.supportsStreaming==AiCapabilitySupport.SUPPORTED}).joinToString(" · ")
+                        ActionRow(item.displayName.ifBlank{item.modelId},summary,{
+                            val expected=catalogEvidenceId
+                            if(expected==null||!evidenceStillCurrent(provider,base,expected))failure="Provider route changed. Refresh the model catalog."
+                            else selectDisplayed(provider,item.modelId,base,expected)
+                        }){
+                            if(active)Icon(Icons.Filled.Check,"Selected model",tint=MaterialTheme.colorScheme.primary)
+                            IconButton({inspectModel(item.modelId,true)},enabled=!loading){Icon(Icons.Filled.Info,"Inspect model evidence")}
+                            IconButton({
+                                starred=if(item.modelId in starred)starred-item.modelId else starred+item.modelId
+                                prefs.edit().putStringSet("starred_$id",starred).apply()
+                            },enabled=!loading){Icon(if(item.modelId in starred)Icons.Filled.Star else Icons.Filled.StarBorder,"Favorite model")}
                         }
                     }
+                }
+
                 }
             }
         }
     }
+    details?.let{selection->
+        val raw=selection.raw
+        val sameRoute={evidenceStillCurrent(raw.provider,selection.base,selection.routeId)}
+        ProviderModelDetails(raw,selection.base,diagnostic,routeReady&&sameRoute(),cooldown,selection.catalogFresh,
+            onUse={details=null;selectDisplayed(raw.provider,raw.modelId,selection.base,selection.routeId)},
+            onChanged={refresh++},
+            onPreset=if(workspaceId!=null)({
+                if(sameRoute()){presetCandidate=displayedRoute(raw.provider,raw.modelId,selection.base);details=null;presets=true}
+                else{details=null;failure="Provider route changed. Review the preset again."}
+            })else null,
+            onDismiss={details=null},expectedEvidenceRouteId=selection.routeId,routeStillCurrent=sameRoute)
+    }
+    if(presets&&workspaceId!=null){
+        ProviderProjectPresets(workspaceId,prefs,connected.orEmpty(),presetCandidate,
+            onUse={chosen->presets=false;selectExact(chosen)},onDismiss={presets=false})
+    }
+    legacyReview?.let{review->AlertDialog(onDismissRequest={legacyReview=null},title={Text("Confirm the original saved custom key?")},
+        text={Column{
+            Note(review.provider.displayName+" · "+providerEndpointDisplay(review.provider,review.base))
+            Note("This is a local one-time migration of the existing saved key. Confirm only if you originally saved that key for this exact endpoint. If unsure, cancel and re-enter the correct key. No provider request or secret display occurs.")
+        }},confirmButton={TextButton({
+            legacyReview=null
+            if(!evidenceStillCurrent(review.provider,review.base,review.routeId)){failure="Configured endpoint changed. Review the original key again.";return@TextButton}
+            loading=true
+            scope.launch{
+                try{
+                    withContext(Dispatchers.IO){
+                        check(evidenceStillCurrent(review.provider,review.base,review.routeId)){"Provider route changed"}
+                        assistant.confirmLegacyApiKeyEndpoint(review.provider,review.base)
+                    }
+                    failure="";connecting=false;refresh++
+                }catch(cancel:CancellationException){throw cancel}
+                catch(_:Exception){failure="Saved key could not be bound. Re-enter the key for this exact endpoint."}
+                finally{loading=false}
+            }
+        },enabled=legacyEligible&&evidenceStillCurrent(review.provider,review.base,review.routeId)){Text("Confirm original endpoint")}},dismissButton={TextButton({legacyReview=null}){Text("Cancel")}})}
+
+
 }

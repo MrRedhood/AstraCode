@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.astracode.connectors.AiProvider
 import com.astracode.connectors.WorkspaceAiAssistant
+import com.astracode.connectors.ProviderCooldown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -36,7 +37,7 @@ internal fun rememberConnections(assistant: WorkspaceAiAssistant, refresh: Any):
 @Composable
 internal fun ColumnScope.ProviderPicker(
     prefs: SharedPreferences, current: AiProvider, local: LocalAgent?, connected: Set<AiProvider>,
-    onBack: () -> Unit, onPick: (AiProvider, LocalAgent?) -> Unit,
+    onBack: () -> Unit, cooldowns:List<ProviderCooldown> = emptyList(),onPick: (AiProvider, LocalAgent?) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     val recent = remember(prefs) {
@@ -68,8 +69,9 @@ internal fun ColumnScope.ProviderPicker(
             if (apis.isEmpty() && agents.isEmpty()) Note("No matching providers")
             if (apis.isNotEmpty()) SectionHeading("API")
             apis.forEach { api ->
+                val paused=cooldowns.firstOrNull{it.providerId==api.id&&it.active(System.currentTimeMillis())}
                 ProviderRow(api.id, api.displayName, recent[api.id].orEmpty(), local == null && current == api,
-                    api in connected) { onPick(api, null) }
+                    api in connected,paused) { onPick(api, null) }
             }
             if (agents.isNotEmpty()) SectionHeading("Command line")
             agents.forEach { agent ->
@@ -81,7 +83,7 @@ internal fun ColumnScope.ProviderPicker(
 }
 
 @Composable
-private fun ProviderRow(id: String, label: String, detail: String, selected: Boolean, savedKey: Boolean, onPick: () -> Unit) {
+private fun ProviderRow(id: String, label: String, detail: String, selected: Boolean, savedKey: Boolean, cooldown:ProviderCooldown?=null,onPick: () -> Unit) {
     Surface(onClick = onPick, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).glass(selected,radius=18).testTag("provider-option-" + id),
         shape = MaterialTheme.shapes.medium,
         color = androidx.compose.ui.graphics.Color.Transparent) {
@@ -95,6 +97,7 @@ private fun ProviderRow(id: String, label: String, detail: String, selected: Boo
                 Text(label, style = MaterialTheme.typography.titleMedium)
                 if (detail.isNotEmpty()) Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                cooldown?.let{Text(if(it.manual)"Rate/quota pause"else"Retry-After pause",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.tertiary)}
             }
             if (savedKey) Column(horizontalAlignment=Alignment.CenterHorizontally){Icon(Icons.Filled.Key, "Key saved", Modifier.size(18.dp), tint=MaterialTheme.colorScheme.secondary);Text("Saved",style=MaterialTheme.typography.labelSmall)}
             if (selected) Icon(Icons.Filled.Check, "Current provider", tint = MaterialTheme.colorScheme.primary)

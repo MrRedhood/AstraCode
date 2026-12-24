@@ -97,7 +97,11 @@ data class AiModelCapabilities(
             toolCallingConfirmed || streamingConfirmed
         if (!hasConfirmation) return this
         return copy(
-            contextWindowTokens = verifiedContextWindowTokens ?: contextWindowTokens,
+            contextWindowTokens = when {
+                verifiedContextWindowTokens==null -> contextWindowTokens
+                contextWindowTokens==null -> verifiedContextWindowTokens
+                else -> minOf(contextWindowTokens,verifiedContextWindowTokens)
+            },
             supportsToolCalling = when {
                 supportsToolCalling == AiCapabilitySupport.UNSUPPORTED -> AiCapabilitySupport.UNSUPPORTED
                 toolCallingConfirmed -> AiCapabilitySupport.SUPPORTED

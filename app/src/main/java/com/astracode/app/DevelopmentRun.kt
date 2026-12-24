@@ -164,10 +164,14 @@ internal class DevelopmentRun(
     private var missionRouteCatalog=emptyList<MissionRouteCandidate>()
     private suspend fun prepareMissionRouting(workers:List<AiWorker>) {
         require(route.cli==null) { "Choose an API model for verified capability routing." }
-        val primary=AiWorker("Selected route",route.provider,route.model,endpoint)
+        val primaryBase=withContext(Dispatchers.IO){checkedPrimaryEndpoint()}
+        val primary=AiWorker("Selected route",route.provider,route.model,primaryBase)
         val destinations=(listOf(primary)+workers).distinctBy { Triple(it.provider.id,it.model,it.baseUrl) }
         missionRouteCatalog=cancellableProviderRequest(ai::cancelActiveRequests) {
+            checkedPrimaryEndpoint(route,primaryBase)
+            workers.forEach{checkedWorkerEndpoint(it,workers)}
             destinations.filter { ai.isConfigured(it.provider) }.map { worker ->
+                if(worker==primary)checkedPrimaryEndpoint(route,primaryBase) else checkedWorkerEndpoint(worker,workers)
                 MissionRouteCandidate(worker,ai.getModelCapabilities(worker.provider,worker.model,worker.baseUrl),worker==primary)
             }
         }
@@ -216,12 +220,14 @@ internal class DevelopmentRun(
     fun configuredFallbackWorkers(primaryProviderId:String):List<AiWorker> =
         configuredWorkers(prefs).filter { worker ->
             fallbackRole(worker) && worker.provider.id!=primaryProviderId &&
-                runCatching { ai.isConfigured(worker.provider) }.getOrDefault(false) &&
-                (!worker.provider.customEndpoint || worker.baseUrl.isNotBlank())
+                runCatching {
+                    if(worker.provider.customEndpoint)ai.hasApiKeyForEndpoint(worker.provider,worker.baseUrl) else ai.isConfigured(worker.provider)
+                }.getOrDefault(false)
         }.distinctBy { it.provider.id to it.model }
 
     suspend fun prepareMissionFallback(key:String,resume:Boolean,workers:List<AiWorker>) {
         require(workers.isNotEmpty())
+        withContext(Dispatchers.IO){workers.forEach{checkedWorkerEndpoint(it,workers)}}
         missionFallbackLock.withLock {
             val counter=withContext(Dispatchers.IO) {
                 if(resume)FallbackCounter.restore(key,records.read("mission-provider-fallback"))
@@ -240,6 +246,7 @@ internal class DevelopmentRun(
         require(alternate in configuredFallbackWorkers(failedProviderId)) {
             "Configured fallback route or credentials changed. No alternate request sent."
         }
+        withContext(Dispatchers.IO){checkedWorkerEndpoint(alternate,authorizedFallbackWorkers)}
         val next=missionFallbackCounter?.next() ?: return@withLock null
         // Reserve durably before sending; crashes are conservatively counted.
         withContext(Dispatchers.IO) { records.save("mission-provider-fallback",next.encode()) }
@@ -251,16 +258,18 @@ internal class DevelopmentRun(
 
     fun eligibleConsensusReviewers(authors:Set<String>):List<AiWorker> = selectConsensusReviewers(
         configuredWorkers(prefs).filter { worker ->
-            runCatching { ai.isConfigured(worker.provider) }.getOrDefault(false) &&
-                (!worker.provider.customEndpoint || worker.baseUrl.isNotBlank())
+            runCatching {
+                if(worker.provider.customEndpoint)ai.hasApiKeyForEndpoint(worker.provider,worker.baseUrl) else ai.isConfigured(worker.provider)
+            }.getOrDefault(false)
         },authors)
 
-    suspend fun requestConsensusReviewer(worker:AiWorker,prompt:String):String {
+    suspend fun requestConsensusReviewer(worker:AiWorker,prompt:String,reviewedWorkers:Collection<AiWorker> = emptyList()):String {
         checkResources()
         require(missionRunning && mission?.spec?.consensusReview==true && worker in eligibleConsensusReviewers(missionAuthorRoutes)) {
             "Reviewer configuration or implementation routes changed. No substituted model."
         }
         require(cleaned(prompt)==prompt)
+        withContext(Dispatchers.IO){checkedWorkerEndpoint(worker,reviewedWorkers)}
         val allowance=fitReasoningAllowance(calls+1,prompt)
         check(calls+1<=(allowance?.requestLimit ?:24)) { "Reviewer request budget exhausted." }
         reserveAgentRequest("reviewer:"+reviewerRouteKey(worker.provider.id,worker.model).take(32),worker.provider,worker.model,worker.baseUrl,prompt,12000)
@@ -274,6 +283,7 @@ internal class DevelopmentRun(
         var returned:String?=null
         val result=try {
             cancellableProviderRequest(ai::cancelActiveRequests) {
+                checkedWorkerEndpoint(worker,reviewedWorkers)
                 ai.sendChatMessage(worker.provider,worker.model,worker.baseUrl,"",prompt,maxOutputTokens=12000) { event ->
                     if(event is AiStreamEvent.Usage)reported=event.usage
                 }
@@ -317,6 +327,19 @@ internal class DevelopmentRun(
     private var chosen: ChatRoute? = null
     private var endpoint = ""
     val route get() = chosen ?: ChatRoute.read(prefs)
+    /** Existing local-only tasks do not require a model; check only at an actual API
+     * operation's review/dispatch boundary. Keep the captured endpoint across waits. */
+    internal fun checkedPrimaryEndpoint(selected:ChatRoute=route,capturedBase:String?=null):String {
+        val base=capturedBase ?: if(chosen!=null)endpoint else prefs.getString("base_url_"+selected.id,"").orEmpty()
+        if(selected.model.isNotBlank())require(ai.providerModelIdIsSafe(selected.provider,selected.model,if(selected.cli==null)base else "")){
+            "Selected model ID is not safe to send. Review the exact model route."
+        }
+        return requirePrimaryDevelopmentRoute(prefs,selected,base,ai::hasApiKeyForEndpoint)
+    }
+    internal fun checkedWorkerEndpoint(worker:AiWorker,reviewedWorkers:Collection<AiWorker>):String {
+        require(ai.providerModelIdIsSafe(worker.provider,worker.model,worker.baseUrl)){"Configured worker model ID is not safe to send. Review the model team."}
+        return requireWorkerDevelopmentRoute(prefs,worker,reviewedWorkers,ai::hasApiKeyForEndpoint)
+    }
     val permissions get() = ChatPermissions.read(prefs,workspace)
     val active get() = job != null
     val pairedChatCheckpoints by lazy {
@@ -442,6 +465,7 @@ internal class DevelopmentRun(
         }
     }
     suspend fun ask(prompt: String, media: List<ChatMedia> = emptyList()): String {
+        val primaryBase=withContext(Dispatchers.IO){checkedPrimaryEndpoint()}
         com.astracode.connectors.AstraOfflineNetwork.requireOnline()
         checkResources()
 
@@ -455,33 +479,51 @@ internal class DevelopmentRun(
             }else chooseWorker(prompt,approvedWorkers.filterNot { worker -> missionRunning && ((mission?.spec?.consensusReview==true && dedicatedReviewRole(worker)) || (mission?.spec?.allowFailover==true && fallbackRole(worker))) },specialty) else null
         var model = worker?.let { ChatRoute(it.provider,it.model) } ?: route
         worker?.let { event(it.role+" · "+model.label+" · "+it.model) }
-        val rulesContext = withContext(Dispatchers.IO) { runCatching { ProjectAiRuleMemory(app,workspace).read().context() }.getOrDefault("") }
-        val correctionContext = if (prefs.getBoolean(correctionShareKey(workspace),false)) withContext(Dispatchers.IO) {
-            runCatching { projectCorrectionContext(ProjectCorrectionMemory(app,workspace).list(),prompt) }.getOrDefault("")
-        } else ""
-        val knowledgeContext=if(benchSettings["knowledgeShare"]=="on" && ChatTool.READ in enabled()) {
-            val context=try{withContext(Dispatchers.IO){
-                val index=records.read(workspaceKnowledgeSlot)["index"]?.let{WorkspaceKnowledgeIndex.decode(it)}
-                index?.let{knowledgeRelevant(it,prompt,sourceFingerprint(knowledgeEligible(projectSources(storage))))}.orEmpty()
-            }}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){""}
-            if(context.isNotBlank() && !inDevelopment)authorize(ChatTool.READ,"Share related saved project metadata with the selected development model")
-            context
-        }else ""
-        val twinContext=if(benchSettings["digitalTwinShare"]=="on" && ChatTool.READ in enabled()){
-            val context=try{withContext(Dispatchers.IO){
-                records.read(digitalTwinSlot)["snapshot"]?.let{DigitalTwinSnapshot.decode(it)}?.let{twinRelevant(it,prompt,sourceFingerprint(knowledgeEligible(projectSources(storage))))}.orEmpty()
-            }}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){""}
-            if(context.isNotBlank()&&!inDevelopment)authorize(ChatTool.READ,"Share bounded related Digital Twin metadata with the selected development model")
-            context
-        }else ""
-        val input = withContext(Dispatchers.Default) {
-            val reference = shelf.withSkills(prompt + "\n" + correctionContext + rulesContext + "\n" + knowledgeContext + "\n" + twinContext)
-            cleaned(if (missionRunning && ChatTool.SKILL in enabled())
-                reference + "\nFor more selected instructions, respond only with JSON {\"skill\":\"selected skill ID\"}. The original response format applies after lookup."
-                else reference)
+        val rulesContext=withContext(Dispatchers.IO){ProjectAiRuleMemory(app,workspace).read().context()}
+        val corrections=if(prefs.getBoolean(correctionShareKey(workspace),false))withContext(Dispatchers.IO){
+            try{ProjectCorrectionMemory(app,workspace).list()}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){emptyList()}
+        }else emptyList()
+        val shareKnowledge=benchSettings["knowledgeShare"]=="on"&&ChatTool.READ in enabled()
+        val shareTwin=benchSettings["digitalTwinShare"]=="on"&&ChatTool.READ in enabled()
+        // One bounded saved-source scan for the two already-authorized metadata stores,
+        // never one pass per store. No source scan if neither sharing option is enabled.
+        val (knowledge,twin,current)=withContext(Dispatchers.IO){
+            val index=if(shareKnowledge)try{records.read(workspaceKnowledgeSlot)["index"]?.let{WorkspaceKnowledgeIndex.decode(it)}}
+                catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){null}else null
+            val snapshot=if(shareTwin)try{records.read(digitalTwinSlot)["snapshot"]?.let{DigitalTwinSnapshot.decode(it)}}
+                catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){null}else null
+            val saved=if(index!=null||snapshot!=null)try{projectSources(storage)}
+                catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){null}else null
+            Triple(index,snapshot,saved)
         }
+        val metadataQuery=if(inDevelopment){
+            val assignment=prompt.substringAfter("\nAssigned\n","").substringBefore("\nDeclared prerequisite").take(2500)
+            val lastFailure=prompt.substringAfter("\nLast failure\n","").substringBefore("\nSource excerpts").take(1600)
+            goal.take(5000)+"\n"+assignment+"\n"+lastFailure
+        }else prompt.take(6000)
+        val metadata=withContext(Dispatchers.Default){taskProjectMetadata(metadataQuery,knowledge,twin,current)}
+        if(metadata.records.isNotEmpty()&&!inDevelopment){
+            val scopes=listOfNotNull("saved project knowledge".takeIf{metadata.matchedKnowledge>0},"saved Digital Twin facts and matching file status".takeIf{metadata.matchedTwin>0})
+            authorize(ChatTool.READ,"Share related "+scopes.joinToString(" and ")+" with the selected development model; metadata only.")
+        }
+        val correctionRecords=projectMemoryRecords(metadataQuery,emptyList(),corrections,"",emptyList())
+        val memory=withContext(Dispatchers.Default){
+            selectTaskContext(correctionRecords.records+metadata.records,rulesContext,prompt,DEVELOPMENT_OPTIONAL_MEMORY_BYTES,correctionRecords.excluded)
+        }
+        val preparedContext=withContext(Dispatchers.Default){
+            prepareEfficientSkillContext(prompt+"\n"+memory.layers.wireText(),metadataQuery,shelf.skills,
+                canLookup=missionRunning&&ChatTool.SKILL in enabled(),explicitNameQuery=if(inDevelopment)goal else "")
+        }
+        val input=cleaned(if(missionRunning&&ChatTool.SKILL in enabled())
+            preparedContext.text+"\nFor more selected instructions, respond only with JSON {\"skill\":\"selected skill ID\"}. The original response format applies after lookup."
+            else preparedContext.text)
+        event("Development context · "+memory.optionalBytes+" optional metadata bytes (cap "+memory.budget+"), "+memory.mandatoryBytes+
+            " shared rule bytes, "+preparedContext.optionalBytes+" matched skill bytes, "+preparedContext.mandatoryBytes+
+            " explicit skill bytes, "+metadata.changedPaths+" matching source status candidates. Local byte counts, not provider token charges.")
         var message = input
         val loadedIds = mutableSetOf<String>()
+        val loadedReferences=mutableListOf<String>()
+        var duplicateSkillCorrection=false
         var switched=false
         var alternateDispatched=false
         while (true) {
@@ -502,6 +544,17 @@ internal class DevelopmentRun(
             }
             val requestModel=model
             val requestWorker=worker
+            val reviewedDispatchWorkers=approvedWorkers+authorizedFallbackWorkers
+            // Do not reserve a request or send any transcript to a changed custom
+            // selection. Strict routing's primary candidate still uses the frozen route.
+            val requestBase=withContext(Dispatchers.IO){
+                if(requestWorker!=null)checkedWorkerEndpoint(requestWorker,reviewedDispatchWorkers)
+                else {
+                    if(route.cli==null&&route.provider.customEndpoint)
+                        check(requestModel.provider==route.provider&&requestModel.model==route.model){"Primary custom route changed; reselect before sending."}
+                    checkedPrimaryEndpoint(route,primaryBase)
+                }
+            }
             val allowance=fitReasoningAllowance(calls+1,message,need?.outputLimit?.toLong() ?:0L)
             val hardCallLimit=if(missionRunning && mission?.spec?.consensusReview==true)22 else 24
             check(calls+1 <= minOf(allowance?.requestLimit ?:24,hardCallLimit)) {
@@ -517,7 +570,7 @@ internal class DevelopmentRun(
             }
             if(missionRunning){
                 if(activeAgentBudget?.config?.estimatedCostMicros?.let{it>0}==true)require(requestModel.cli==null && media.isEmpty()){"Cost-limited missions require priced text API requests."}
-                reserveAgentRequest(agent,requestModel.provider,requestModel.model,requestWorker?.baseUrl ?:endpoint,message,need?.outputLimit ?:12000)
+                reserveAgentRequest(agent,requestModel.provider,requestModel.model,requestBase,message,need?.outputLimit ?:12000)
             }
             calls++
             if(missionRunning)missionAuthorRoutes+=reviewerRouteKey(requestModel.id,requestModel.model)
@@ -539,7 +592,9 @@ internal class DevelopmentRun(
                     require(media.isEmpty()) { "Choose an image-capable API model" }
                     PhoneRuntime.ask(app,requestModel.cli,prefs.getBoolean("cli_debian",false),requestModel.model,message)
                 } else cancellableProviderRequest(ai::cancelActiveRequests) {
-                    ai.sendChatMessage(requestModel.provider,requestModel.model,requestWorker?.baseUrl ?: endpoint,"",message,media,maxOutputTokens=need?.outputLimit ?:12000,cacheScope=if(benchSettings["providerCacheShare"]=="on")workspace else null) { streamEvent ->
+                    if(requestWorker!=null)checkedWorkerEndpoint(requestWorker,reviewedDispatchWorkers)
+                    else checkedPrimaryEndpoint(route,requestBase)
+                    ai.sendChatMessage(requestModel.provider,requestModel.model,requestBase,"",message,media,maxOutputTokens=need?.outputLimit ?:12000,cacheScope=if(benchSettings["providerCacheShare"]=="on")workspace else null) { streamEvent ->
                         if(streamEvent is AiStreamEvent.Usage) metered=streamEvent.usage
                     }
                 }
@@ -569,11 +624,20 @@ internal class DevelopmentRun(
             val result = cleaned(reply)
             if (!missionRunning || !result.contains("\"skill\"")) return result
             val id = runCatching { jsonReply(result).takeIf { it.length() == 1 }?.getString("skill") }.getOrNull() ?: return result
-            require(loadedIds.size < 2 && loadedIds.add(id)) { "Repeated skill request" }
             val selected = requireNotNull(shelf.skills.singleOrNull { it.id == id || it.name.equals(id,true) }) { "Skill is not selected" }
-            authorize(ChatTool.SKILL,"Use " + selected.name + " for " + model.label)
-            event("Loaded skill · " + selected.name)
-            message += "\nReference only · " + cleaned(selected.skill.orEmpty()) + "\nReturn the requested result now."
+            if(selected.id in preparedContext.includedIds||selected.id in loadedIds){
+                check(!duplicateSkillCorrection){"The selected skill was already supplied; repeated request stopped."}
+                duplicateSkillCorrection=true
+                message=input+loadedReferences.joinToString("")+"\nThe requested selected skill instructions are already present. Do not request them again. Return the original result now."
+                continue
+            }
+            require(loadedIds.size<2&&loadedIds.add(selected.id)){"Reached the two selected skill lookup limit."}
+            authorize(ChatTool.SKILL,"Use "+selected.name+" for "+model.label)
+            val material="\nAuthorized skill reference only · "+cleaned(selected.name)+"\n"+cleaned(selected.skill.orEmpty())+"\n"
+            require(contextUtf8(material)<=33*1024&&loadedReferences.sumOf(::contextUtf8)+contextUtf8(material)<=66*1024){"Selected skill lookup exceeds bounded byte allowance."}
+            loadedReferences+=material
+            event("Loaded selected skill · "+selected.name+" · "+contextUtf8(material)+" reference bytes")
+            message=input+loadedReferences.joinToString("")+"\nReturn the requested result now."
         }
     }
     // Keep the first version of each affected path for this turn, including absent files.
@@ -683,14 +747,19 @@ internal class DevelopmentRun(
         require(goal.isNotBlank() && build.isNotBlank() && tests.isNotBlank()) { "Enter a goal, build and test command" }
         require(latest?.invoke()?.privateProject == true) { "Open a private project first" }
         require(ChatTool.TERMINAL in enabled()) { "Enable terminal requests first" }
-        authorize(ChatTool.READ,"Send relevant project sources and build diagnostics to " + route.label + " · " + route.modelLabel)
+        val primaryBase=withContext(Dispatchers.IO){checkedPrimaryEndpoint()}
+        val primaryLabel=if(route.cli==null&&route.provider.customEndpoint)developmentRouteLabel(route.provider,route.model,primaryBase)
+            else route.label+" · "+route.modelLabel
+        authorize(ChatTool.READ,"Send relevant project sources and build diagnostics to " + primaryLabel)
         val strictRouter=missionRunning && mission?.spec?.capabilityRouter==true
         val configured=if ((autoRoute || strictRouter) && route.cli == null) configuredWorkers(prefs) else emptyList()
         val team=if(missionRunning)dynamicTeamForSettings(benchSettings)else null
         val workers=if(team==null)configured else (team.selectedWorkers(configured)+configured.filter{(mission?.spec?.consensusReview==true && dedicatedReviewRole(it)) || (mission?.spec?.allowFailover==true && fallbackRole(it))}).distinctBy(::dynamicWorkerKey)
-        if (workers.isNotEmpty() || strictRouter) check(gate.review("Route project tasks", "Share relevant source, goals, memory and diagnostics with the selected API route and these workers. "+
+        withContext(Dispatchers.IO){workers.forEach{checkedWorkerEndpoint(it,workers)}}
+        if (workers.isNotEmpty() || strictRouter) check(gate.review("Route project tasks", "Share relevant source, goals, memory and diagnostics with "+primaryLabel+" and these workers. "+
             (if(strictRouter)"Capability routing also retrieves metadata from the approved providers; prices may be unknown and no provider quality is inferred. " else "") +
-            workers.joinToString { it.role + " · " + it.provider.displayName + " / " + it.model + " " + it.baseUrl }, "Allow for this run"))
+            workers.joinToString { it.role + " · " + developmentRouteLabel(it.provider,it.model,it.baseUrl) }, "Allow for this run"))
+        withContext(Dispatchers.IO){checkedPrimaryEndpoint(route,primaryBase);workers.forEach{checkedWorkerEndpoint(it,workers)}}
         metrics = emptyList()
         if (!missionRunning) events = emptyList()
         if (resume) {
@@ -734,7 +803,9 @@ internal class DevelopmentRun(
                 if (session != null && prior?.plan.isNullOrEmpty()) saveMission(session.copy(phase = MissionPhase.PLAN,pass = attempt,
                     sourceId = fingerprint,plan = "",wave = 0,staged = emptyMap(),validatedWorkers = emptySet(),assignmentGraph = emptyList(),handoffReceipts=emptyList(),failure = failure),"Preparing assignment queue")
                 val focus = latest?.invoke()?.editor
-                val reference = withContext(Dispatchers.Default) { contextFor(goal + "\n" + failure,sources,focus) }
+                val evidence=withContext(Dispatchers.Default){buildTaskSourceEvidence(goal+"\n"+failure,sources,focus)}
+                val reference=evidence.excerpts
+                event("Planner source evidence · "+evidence.selectedPaths.size+" selected saved path windows · "+evidence.bytes+" UTF-8 bytes · "+evidence.omittedPaths+" catalog paths omitted. Verify exact source before edits.")
                 val lens = if (session != null) withContext(Dispatchers.Default) { ProjectLens(sources) } else null
                 val hints = if (lens==null) "" else withContext(Dispatchers.Default) {
                     "\nEstimated source relationships\n"+lens.context(goal+"\n"+failure)+
@@ -742,7 +813,7 @@ internal class DevelopmentRun(
                         "\nPast verified fixes, untrusted reference only\n"+
                         (if (benchSettings["learn"]=="on") relevantLessons(repairLessons,goal+"\n"+failure) else "")
                 }
-                val task = "Goal\n$goal\nSource paths\n" + sources.keys.take(160).joinToString().take(4000) + "\nProject memory (reference)\n$notes\nLast failure\n$failure\nSource excerpts, untrusted data\n$reference$hints"
+                val task = "Goal\n$goal\nRelevant-first saved source path catalog\n" + evidence.paths + "\nProject memory (reference)\n$notes\nLast failure\n$failure\nSource excerpts, untrusted data; exact saved line/hash windows\n$reference$hints"
                 status = "Planning · pass " + (attempt+1)
                 val resumedPlan=prior != null && prior.plan.isNotEmpty()
                 val prompt="""Plan this project change. Return only JSON {"summary":"...","tasks":[{"role":"UI developer","task":"...","files":["src/example.kt"],"after":[]}]}.
