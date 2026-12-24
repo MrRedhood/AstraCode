@@ -132,12 +132,13 @@ class BotExperienceUiTest {
             node.performTouchInput{swipeRight(durationMillis=150)}
             compose.mainClock.advanceTimeBy(100)
             node.assert(SemanticsMatcher.expectValue(RobotVisualPoseKey,mascotPoseFor(Expression.Building).name))
-            for(resource in listOf(R.raw.astrabot_tap,R.raw.astrabot_double_tap)){
-                val bytes=context.resources.openRawResource(resource).use{it.readBytes()}
-                assertEquals("RIFF",String(bytes.copyOfRange(0,4),Charsets.US_ASCII))
-                assertEquals("WAVE",String(bytes.copyOfRange(8,12),Charsets.US_ASCII))
-                assertTrue(bytes.size in 3000..5500)
-            }
+            // Actual Android platform effect identifiers; no bundled synthesized assets.
+            assertNull(botPlatformSound(bot.read(),false))
+            bot.save(bot.read().copy(sound=true))
+            assertEquals(android.view.SoundEffectConstants.CLICK,botPlatformSound(bot.read(),false))
+            assertEquals(android.view.SoundEffectConstants.NAVIGATION_DOWN,botPlatformSound(bot.read(),true))
+            bot.save(bot.read().copy(visible=false))
+            assertNull(botPlatformSound(BotExperienceStore(BotExperienceStore.preferences(context)).read(),true))
         }finally{compose.mainClock.autoAdvance=true;bot.save(prior)}
     }
 }
