@@ -7,7 +7,7 @@ import org.json.JSONObject
 internal fun roomTeamEnabledKey(thread:String) = "chat-room-team-enabled-" + thread
 
 internal fun roomAgentIdentity(agent: ChatAgent): String {
-    require(agent.route.cli == null && agent.agent.route.model.isNotBlank()) { "Only configured API agents can be saved in a room." }
+    require(agent.route.cli == null && agent.route.model.isNotBlank()) { "Only configured API agents can be saved in a room." }
     require(listOf(agent.role,agent.route.model).all { it.length in 1..160 && cleaned(it)==it && it.none(Char::isISOControl) })
     val identity = JSONArray(listOf(agent.role,agent.route.provider.id,agent.route.model,agent.baseUrl)).toString()
     return contentId(identity.toByteArray(Charsets.UTF_8))
