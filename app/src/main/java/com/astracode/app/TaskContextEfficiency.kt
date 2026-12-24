@@ -187,21 +187,31 @@ internal fun prepareEfficientSkillContext(task:String,query:String,skills:List<D
     val references=mutableListOf<String>()
     val included=linkedSetOf<String>();val suppliedBodies=linkedSetOf<String>()
     val required=StringBuilder();val optional=StringBuilder();val catalog=StringBuilder()
+    val explicitBodyOwners=linkedMapOf<String,DeveloperExtension>()
     var noMatch=0;var tooLarge=0;var duplicate=0
     fun singleLine(value:String)=contextClean(value).replace('\n',' ').replace('\t',' ').trim()
-    fun body(skill:DeveloperExtension)="\n["+singleLine(skill.name)+" · "+singleLine(skill.id)+"]\n"+contextClean(skill.skill.orEmpty())+"\n"
-    fun label(skill:DeveloperExtension)=singleLine(skill.name).take(100)
+    fun skillIdentity(skill:DeveloperExtension)=singleLine(skill.name)+" · "+singleLine(skill.id)
+    fun body(skill:DeveloperExtension)="\n["+skillIdentity(skill)+"]\n"+contextClean(skill.skill.orEmpty())+"\n"
+    fun label(skill:DeveloperExtension)=singleLine(skill.name).take(100)+" · "+singleLine(skill.id).take(80)
+    fun appendRequired(value:String){
+        require(contextUtf8(skillReferenceHeading+required.toString()+value)<=EXPLICIT_SKILL_BYTES) {
+            "Explicit selected skill instructions exceed the "+EXPLICIT_SKILL_BYTES+"-byte limit. Reduce this turn's selected skills; no incomplete explicit skill is sent."
+        }
+        required.append(value)
+    }
     mandatory.forEach{skill->
         val safe=contextExactKey(contextClean(skill.skill.orEmpty()))
-        if(safe in suppliedBodies){
+        val owner=explicitBodyOwners[safe]
+        if(owner!=null){
+            // Identical instructions appear once, while all explicitly selected
+            // identities remain in the mandatory wire and inspection receipt.
+            appendRequired("\n["+skillIdentity(skill)+"]\nSame selected instructions already supplied for ["+skillIdentity(owner)+"].\n")
             included+=skill.id;duplicate++
             references+="Explicit selected skill duplicates supplied body · "+label(skill)
         }else{
-            val value=body(skill)
-            require(contextUtf8(required.toString()+value)<=EXPLICIT_SKILL_BYTES) {
-                "Explicit selected skill instructions exceed the "+EXPLICIT_SKILL_BYTES+"-byte limit. Reduce this turn's selected skills; no incomplete explicit skill is sent."
-            }
-            suppliedBodies+=safe;included+=skill.id;required.append(value)
+            appendRequired(body(skill))
+            explicitBodyOwners[safe]=skill
+            suppliedBodies+=safe;included+=skill.id
             references+="Explicit selected skill instructions · "+label(skill)
         }
     }

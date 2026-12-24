@@ -14,6 +14,9 @@ Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five Git
 
 ### Additional overnight desktop-class candidate workflows
 
+- Skill context deduplication: preserve all explicit selected skill IDs as compact mandatory aliases while sending identical instruction body once. Count actual UTF-8 header/alias/body bytes against hard cap; distinct oversized explicit skills fail clearly without silently dropping them. Regression covers identical-body dedup and genuinely distinct oversized skills.
+
+
 - Compiler integration repair: imported coroutine launch for the asynchronous exact team route selection. Existing scope, model checks and all tests remain unchanged.
 
 

@@ -56,7 +56,16 @@ class TaskContextEfficiencyTest{
         assertEquals("Fix invoice",noLookup.text)
         assertEquals(0,noLookup.catalogBytes)
         val huge=(1..4).map{i->DeveloperExtension("Explicit $i","1","big-$i",skill="界".repeat(8192))}
-        assertTrue(runCatching{prepareEfficientSkillContext("Work","Work",huge,huge.map{it.id}.toSet())}.isFailure)
+        val identical=prepareEfficientSkillContext("Work","Work",huge,huge.map{it.id}.toSet())
+        assertEquals(huge.map{it.id}.toSet(),identical.includedIds)
+        assertTrue(huge.all{skill->identical.mandatoryReference.contains(skill.id)})
+        assertTrue(huge.all{skill->identical.references.any{it.contains(skill.id)}})
+        val duplicateBody=huge.first().skill!!
+        assertTrue(identical.mandatoryReference.contains(duplicateBody))
+        assertEquals(identical.mandatoryReference.indexOf(duplicateBody),identical.mandatoryReference.lastIndexOf(duplicateBody))
+        assertTrue(identical.mandatoryBytes<=EXPLICIT_SKILL_BYTES)
+        val distinctHuge=(1..4).map{i->DeveloperExtension("Explicit $i","1","distinct-$i",skill="$i"+"界".repeat(8191))}
+        assertTrue(runCatching{prepareEfficientSkillContext("Work","Work",distinctHuge,distinctHuge.map{it.id}.toSet())}.isFailure)
     }
 
     @Test fun onlyMatchingSharedArchiveAndCorrectionRecordsAndNotCrossThread(){
