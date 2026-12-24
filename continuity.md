@@ -12,6 +12,10 @@ Workstations now has independent endpoint routes for AstraTerminal Pro, AstraGit
 
 Exact main commit `14553bced05d87d941f007c9deec5c3777866eb5` passed all five GitHub Actions workflows: Android CI 51639194063, Testing Systems 51639194109, API26 instrumentation 51639194092 (194 passed, one compatible-plugin prerequisite skip), API36 UI 51639194099 (193 passed), Android APKs 51639194015. Direct and standard owner-signed build jobs and device smoke passed. This is an interim verified checkpoint, not the final overnight delivery. Supported scopes, compatible runtimes and explicit authorization requirements remain in the detailed ledger; physical-device and live third-party service testing are distinct.
 
+### Verified first overnight feature batch — 2026-12-24
+
+Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows: Testing Systems 51656856345, Android CI 51656856306, API26 instrumentation 51656856396 (235 passed, one compatibility skip), API36 UI 51656856298 (217 passed), Android APKs 51656856384 (including direct/local Java and owner-signed standard installation). This is an interim gate, not final delivery.
+
 ### Additional overnight desktop-class candidate workflows
 
 - Android UI regression repair: delayed streaming fixture observes actual second wire callback while paused, resumes and proves tail marker before final latch release, then exact persisted response and send-ready. Wait for real request/disposal before closing SQLite; production follow behavior unchanged absent crash evidence. Both Android test workflows capture bounded crash-buffer diagnostics before the emulator shuts down on failure and retain exact original exit status.
