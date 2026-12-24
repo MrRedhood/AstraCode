@@ -8,6 +8,7 @@ import org.junit.runners.Suite
 @RunWith(Suite::class)
 @Suite.SuiteClasses(
     FileManagementSystemAndroidTest::class,
+    StandaloneDocumentRecoveryUiTest::class,
     AdvancedFilesExperienceAndroidTest::class,
     TerminalCommandRunnerAndroidTest::class,
     TerminalWorkspaceSessionsAndroidTest::class,

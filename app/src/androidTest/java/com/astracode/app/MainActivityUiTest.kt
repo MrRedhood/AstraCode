@@ -775,6 +775,39 @@ class MainActivityUiTest {
 
 
     @Test
+    fun managedWorkspaceCannotBeMistakenForExternalSyncDestination(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences=context.getSharedPreferences("astracode_workspace",android.content.Context.MODE_PRIVATE)
+        val privateCopy=File(context.filesDir,"workspace/index.html")
+        privateCopy.parentFile?.mkdirs()
+        privateCopy.writeText("Private copy must remain intact")
+        composeRule.onNodeWithTag("bottom-nav-editor").performClick()
+        composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
+        composeRule.onNodeWithTag("starter-WEB").performScrollTo().performClick()
+        composeRule.onNodeWithTag("workspace-create-name").performTextInput("Managed mirror safety")
+        composeRule.onNodeWithTag("workspace-create-confirm").performClick()
+        composeRule.waitUntil(10_000){
+            preferences.getString("active_workspace_id",null)?.startsWith("managed-")==true&&
+                composeRule.onAllNodesWithTag("workspace-create-name").fetchSemanticsNodes().isEmpty()
+        }
+        val managed=File(context.filesDir,"named-workspaces/"+preferences.getString("active_workspace_id",null)+"/index.html")
+        val before=managed.readText()
+        val linksBefore=preferences.getString("workspace_sync_links",null)
+        composeRule.onNodeWithTag("bottom-nav-files").performClick()
+        composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithContentDescription("Inspect index.html").assertIsDisplayed()}.isSuccess}
+        composeRule.onNodeWithContentDescription("Inspect index.html").performClick()
+        composeRule.onNodeWithText("Sync").performScrollTo().performClick()
+        composeRule.waitUntil(10_000){
+            composeRule.onAllNodesWithText("App-managed projects are not external folders",substring=true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("sync-app-to-external").assertDoesNotExist()
+        composeRule.onNodeWithTag("sync-external-to-app").assertDoesNotExist()
+        assertEquals("Private copy must remain intact",privateCopy.readText())
+        assertEquals(before,managed.readText())
+        assertEquals(linksBefore,preferences.getString("workspace_sync_links",null))
+    }
+
+    @Test
     fun syncFolderPickerReviewsEveryOpenWorkspaceDraftBeforeLaunching(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val prefs=context.getSharedPreferences("astracode_ai_preferences",android.content.Context.MODE_PRIVATE)
@@ -808,48 +841,6 @@ class MainActivityUiTest {
         }finally{prefs.edit().putBoolean("editor_auto_save",oldAuto).commit()}
     }
 
-
-    @Test
-    fun standaloneAuthorizedProviderSaveChecksRawBytesAndStrictOfflineGate(){
-        val context=InstrumentationRegistry.getInstrumentation().targetContext
-        val network=com.astracode.connectors.AstraOfflineNetwork
-        val previousOffline=network.enabled
-        val root=File(context.cacheDir,"preview-apks").also{it.mkdirs()}
-        val file=File.createTempFile("standalone-save-", ".txt", root)
-        val uri=androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".previewfiles",file)
-        try{
-            network.setOffline(context,false)
-            val original=byteArrayOf(0xEF.toByte(),0xBB.toByte(),0xBF.toByte(),0xFF.toByte(),65)
-            file.writeBytes(original)
-            val loaded=readStandaloneDocument(context,uri)
-            assertTrue(loaded.wasRepaired)
-            val newer=byteArrayOf(0xEF.toByte(),0xBB.toByte(),0xBF.toByte(),0xFE.toByte(),65)
-            val stamp=Files.getLastModifiedTime(file.toPath())
-            file.writeBytes(newer);Files.setLastModifiedTime(file.toPath(),stamp)
-            // Both raw files decode to the same repaired text and have the
-            // same size/time. The real ContentResolver must still refuse.
-            assertEquals(loaded.text,readStandaloneDocument(context,uri).text)
-            val stale=runCatching{writeStandaloneDocument(context,uri,"fixture.txt","draft",loaded.sourceSha256)}.exceptionOrNull()
-            assertTrue(stale is com.astracode.filesystem.WorkspaceTextConflictException)
-            assertArrayEquals(newer,file.readBytes())
-
-            file.writeBytes(original)
-            val saved=writeStandaloneDocument(context,uri,"fixture.txt",loaded.text,loaded.sourceSha256)
-            assertArrayEquals(saved.text.toByteArray(Charsets.UTF_8),file.readBytes())
-            assertEquals(saved.sha256,readStandaloneDocument(context,uri).sourceSha256)
-
-            network.setOffline(context,true)
-            // This app's preview provider isn't a declared Android local
-            // document authority. The production unknown-provider gate must
-            // reject before either reading or opening the destructive output.
-            assertTrue(runCatching{readStandaloneDocument(context,uri)}.exceptionOrNull() is com.astracode.connectors.AstraOfflineException)
-            assertTrue(runCatching{writeStandaloneDocument(context,uri,"fixture.txt","blocked",saved.sha256)}.exceptionOrNull() is com.astracode.connectors.AstraOfflineException)
-            assertArrayEquals(saved.text.toByteArray(Charsets.UTF_8),file.readBytes())
-        }finally{
-            network.setOffline(context,previousOffline)
-            file.delete()
-        }
-    }
 
     @Test
     fun extensionlessNewFilesBecomeTxtAndInspectorShowsReadableFormat() {

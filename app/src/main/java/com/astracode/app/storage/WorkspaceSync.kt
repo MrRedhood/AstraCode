@@ -16,9 +16,63 @@ internal data class WorkspaceSyncLink(
     val externalPath: String,
 )
 
+/** The manual folder mirror is only defined between the actual Private app
+ * workspace and a selected, saved SAF tree. App-managed workspaces are not
+ * aliases for either side. Keep the reviewed paths and link snapshot immutable. */
+internal data class ManualWorkspaceSyncPlan(
+    val privatePath:String,
+    val externalTreeUri:String,
+    val externalPath:String,
+    val appToExternal:Boolean,
+    val originalLinks:List<WorkspaceSyncLink>,
+    val updatedLinks:List<WorkspaceSyncLink>,
+)
+
+internal fun isExternalWorkspaceSyncUri(value:String):Boolean=runCatching{
+    val parsed=java.net.URI(value)
+    parsed.scheme=="content"&&!parsed.authority.isNullOrBlank()
+}.getOrDefault(false)
+
+internal fun reviewManualWorkspaceSync(
+    activeWorkspaceId:String,
+    activePrivateStorage:Boolean,
+    activeExternalTreeUri:String?,
+    selectedExternalUri:String,
+    savedExternalUris:Set<String>,
+    entryPath:String,
+    links:List<WorkspaceSyncLink>,
+    appToExternal:Boolean,
+):ManualWorkspaceSyncPlan {
+    val privateActive=activeWorkspaceId=="private"&&activePrivateStorage&&activeExternalTreeUri==null
+    val externalActive=activeWorkspaceId!="private"&&!activePrivateStorage&&
+        activeExternalTreeUri==activeWorkspaceId&&activeExternalTreeUri==selectedExternalUri
+    require(privateActive||externalActive){"Manual sync is supported only between the Private workspace and an authorized external folder."}
+    require(isExternalWorkspaceSyncUri(selectedExternalUri)&&selectedExternalUri in savedExternalUris){"Choose a saved external folder."}
+    val path=WorkspaceSafety.validatePath(entryPath)
+    val matching=links.filter{it.externalTreeUri==selectedExternalUri}.filter{
+        if(privateActive)path==it.privatePath||path.startsWith(it.privatePath+"/")
+        else path==it.externalPath||path.startsWith(it.externalPath+"/")
+    }.maxByOrNull{if(privateActive)it.privatePath.length else it.externalPath.length}
+    val privatePath=if(privateActive)path else matching?.let{mapBetweenWorkspacePaths(it.externalPath,it.privatePath,path)}?:path
+    val externalPath=if(!privateActive)path else matching?.let{mapBetweenWorkspacePaths(it.privatePath,it.externalPath,path)}?:path
+    WorkspaceSafety.validatePath(privatePath)
+    WorkspaceSafety.validatePath(externalPath)
+    val existingParent=links.any{
+        it.externalTreeUri==selectedExternalUri&&
+            (privatePath==it.privatePath||privatePath.startsWith(it.privatePath+"/"))&&
+            (externalPath==it.externalPath||externalPath.startsWith(it.externalPath+"/"))
+    }
+    val updated=if(existingParent)links else links.filterNot{
+        it.externalTreeUri==selectedExternalUri&&
+            (it.privatePath==privatePath||it.privatePath.startsWith(privatePath+"/")||
+                it.externalPath==externalPath||it.externalPath.startsWith(externalPath+"/"))
+    }+WorkspaceSyncLink(privatePath,selectedExternalUri,externalPath)
+    return ManualWorkspaceSyncPlan(privatePath,selectedExternalUri,externalPath,appToExternal,links.toList(),updated.toList())
+}
+
 /** Reject stale or malformed persisted links before they can trigger a filesystem operation. */
 internal fun normalizeWorkspaceSyncLink(link: WorkspaceSyncLink): WorkspaceSyncLink? {
-    if (link.externalTreeUri.isBlank()) return null
+    if (!isExternalWorkspaceSyncUri(link.externalTreeUri)) return null
     return runCatching {
         link.copy(
             privatePath = WorkspaceSafety.validatePath(link.privatePath),

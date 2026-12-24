@@ -1,6 +1,13 @@
 package com.astracode.app
 
 import android.content.Context
+import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
+import java.nio.file.Files
+import java.io.File
+import com.astracode.app.storage.SafWorkspaceStorage
+import com.astracode.app.storage.guardedDocumentTreeAccess
+import com.astracode.filesystem.FileSystemOptions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -65,5 +72,93 @@ class AstraOfflineModeUiTest{
             compose.onNodeWithText("Disable offline mode").performClick()
             compose.runOnIdle{assertFalse(AstraOfflineNetwork.enabled)}
         }finally{AstraOfflineNetwork.setOffline(context,false)}
+    }
+
+    @Test fun managedSafTreeOperationsGuardTheProviderBeforeMetadataReadOrMutation(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val network=AstraOfflineNetwork
+        val prior=network.enabled
+        val unknown=Uri.parse("content://example.remote.documents/tree/root")
+        val local=Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AAstraFixture")
+        var factoryCalls=0
+        val baseline=network.activeExternalCount
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"saf-offline-fixture").toFile()
+        val file=File(root,"x.txt").apply{writeText("original")}
+        fun open(uri:Uri,external:Boolean)=SafWorkspaceStorage(context,uri,FileSystemOptions()){_,_->
+            factoryCalls++
+            if(external)assertTrue(network.activeExternalCount>baseline)
+            else assertEquals(baseline,network.activeExternalCount)
+            // Real DocumentFile operations over a local private fixture. The
+            // URI controls policy only, so no test contacts a remote provider.
+            DocumentFile.fromFile(root)
+        }
+        try{
+            network.setOffline(context,true)
+            assertTrue(runCatching{open(unknown,true)}.exceptionOrNull() is AstraOfflineException)
+            assertEquals(0,factoryCalls)
+            assertTrue(runCatching{guardedDocumentTreeAccess(unknown){error("must not query remote bookmark")}}.exceptionOrNull() is AstraOfflineException)
+            open(local,false).use{storage->
+                assertEquals(root.name,storage.displayName)
+                assertEquals("folder",storage.createDirectory("folder").path)
+                assertTrue(storage.exists("folder"))
+                assertTrue(storage.listDirectory("").any{it.name=="folder"})
+                assertEquals("renamed",storage.move("folder","renamed").path)
+                storage.delete("renamed")
+                assertEquals(listOf("x.txt"),storage.scanTree(4).map{it.path})
+                assertEquals("original",storage.readText("x.txt").text)
+            }
+            assertEquals(baseline,network.activeExternalCount)
+            network.setOffline(context,false)
+            assertEquals("reviewed metadata",guardedDocumentTreeAccess(unknown){
+                assertEquals(baseline+1,network.activeExternalCount)
+                "reviewed metadata"
+            })
+            assertTrue(runCatching{guardedDocumentTreeAccess(unknown){error("provider fixture failure")}}.isFailure)
+            assertEquals(baseline,network.activeExternalCount)
+            open(unknown,true).use{storage->
+                assertEquals(baseline,network.activeExternalCount)
+                var observed=false
+                storage.addChangeListener{
+                    observed=true
+                    assertTrue("The mutation must still hold its external lease",network.activeExternalCount>baseline)
+                    assertTrue("Offline switch must be blocked while the provider operation is active",
+                        runCatching{network.setOffline(context,true)}.isFailure)
+                }.use{
+                    assertEquals("folder",storage.createDirectory("folder").path)
+                    assertTrue(observed)
+                }
+                assertFalse(network.enabled)
+                assertTrue(storage.exists("folder"))
+                assertTrue(storage.scanTree(4).any{it.name=="folder"})
+                assertEquals("original",storage.readText("x.txt").text)
+                assertEquals(baseline,network.activeExternalCount)
+                network.setOffline(context,true)
+                // Cached label remains usable on Home while all provider-facing
+                // calls fail before even their first DocumentFile query.
+                assertEquals(root.name,storage.displayName)
+                val operations:List<()->Any?> = listOf(
+                    {storage.exists("folder")},{storage.listDirectory("")},
+                    {storage.createDirectory("other")},{storage.readText("x.txt")},
+                    {storage.readTextFresh("x.txt")},{storage.readBytes("x.txt")},
+                    {storage.writeText("x.txt","new")},{storage.writeTextIfUnchanged("x.txt","new","a".repeat(64))},
+                    {storage.writeBytes("x.txt",byteArrayOf(1))},{storage.move("folder","other")},
+                    {storage.delete("folder",true)},{storage.scanTree(4)}
+                )
+                operations.forEach{action->
+                    assertTrue(runCatching{action()}.exceptionOrNull() is AstraOfflineException)
+                    assertTrue(File(root,"folder").isDirectory)
+                    assertFalse(File(root,"other").exists())
+                    assertEquals("original",file.readText())
+                }
+                assertEquals(baseline,network.activeExternalCount)
+                network.setOffline(context,false)
+                storage.delete("folder")
+                assertEquals(listOf("x.txt"),storage.listDirectory("").map{it.path})
+            }
+            assertEquals(baseline,network.activeExternalCount)
+        }finally{
+            root.deleteRecursively()
+            network.setOffline(context,prior)
+        }
     }
 }

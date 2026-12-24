@@ -196,13 +196,16 @@ import com.astracode.buildengine.BuildTaskKind
 import com.astracode.buildengine.BuildCancellationToken
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.astracode.app.storage.SafWorkspaceStorage
+import com.astracode.app.storage.guardedDocumentTreeAccess
 import com.astracode.app.storage.WorkspaceArchive
 import com.astracode.app.storage.WorkspaceSafety
 import com.astracode.app.storage.WorkspaceTrashRecord
 import com.astracode.app.storage.WorkspaceSyncLink
 import com.astracode.app.ui.drawer.*
 import com.astracode.app.storage.loadWorkspaceSyncLinks
-import com.astracode.app.storage.mapBetweenWorkspacePaths
+import com.astracode.app.storage.ManualWorkspaceSyncPlan
+import com.astracode.app.storage.reviewManualWorkspaceSync
+import com.astracode.app.storage.isExternalWorkspaceSyncUri
 import com.astracode.app.storage.propagateWorkspaceChange
 import com.astracode.app.storage.propagateWorkspaceBatchChanges
 import com.astracode.app.storage.saveWorkspaceSyncLinks
@@ -371,7 +374,9 @@ class MainActivity : ComponentActivity() {
             }.onSuccess {
                 resolvedActiveId = requestedActiveId
             }.onFailure { error ->
-                restoreNotice = "Could not restore the saved folder: " +
+                restoreNotice = if(error is com.astracode.connectors.AstraOfflineException)
+                    "AstraOffline blocked the saved external folder. Opened the Private workspace instead. The saved folder and its permission remain; turn off AstraOffline to reopen it."
+                else "Could not restore the saved folder: " +
                     (error.message ?: "permission denied") +
                     ". Open Saved workspaces to try again."
             }.getOrNull() ?: createPrivateWorkspace()
@@ -720,7 +725,9 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                     previous.close()
                     workspaceNotice = "Opened " + nextStorage.displayName
                 }.onFailure { error ->
-                    workspaceNotice = "Could not open saved folder: " +
+                    workspaceNotice = if(error is com.astracode.connectors.AstraOfflineException)
+                        "AstraOffline blocks this external folder. Keep working here, choose a local folder or turn off AstraOffline to reopen it."
+                    else "Could not open saved folder: " +
                         (error.message ?: "permission denied") +
                         ". You can add the folder again to restore access."
                 }
@@ -840,11 +847,13 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                     val alreadySaved = savedWorkspaceFolders.any { it.uri == uri }
                     val alreadyGranted = contentResolver.persistedUriPermissions.any { it.uri == uri }
                     runCatching {
-                        contentResolver.takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                        )
-                        SafWorkspaceStorage(applicationContext, uri)
+                        guardedDocumentTreeAccess(uri){
+                            contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                            )
+                            SafWorkspaceStorage(applicationContext, uri)
+                        }
                     }.onSuccess { nextStorage ->
                         val bookmark = WorkspaceBookmark(
                             uri,
@@ -874,7 +883,9 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                         }
                     }.onFailure { error ->
                         if (!alreadySaved && !alreadyGranted) releasePersistedTreePermission(uri)
-                        workspaceNotice = "Could not add folder: " +
+                        workspaceNotice = if(error is com.astracode.connectors.AstraOfflineException)
+                            "AstraOffline blocks this external folder. Choose a known local Android folder to continue offline."
+                        else "Could not add folder: " +
                             (error.message ?: "permission denied")
                     }
                 }
@@ -1035,8 +1046,10 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
     }
 
     private fun createWorkspaceBookmark(uri: Uri, nameOverride: String? = null): WorkspaceBookmark {
-        val providerName = runCatching {
-            androidx.documentfile.provider.DocumentFile.fromTreeUri(applicationContext, uri)?.name
+        val providerName = if(!nameOverride.isNullOrBlank())null else runCatching {
+            guardedDocumentTreeAccess(uri){
+                androidx.documentfile.provider.DocumentFile.fromTreeUri(applicationContext, uri)?.name
+            }
         }.getOrNull()
         val readableName = providerName
             ?.takeIf { it.isNotBlank() }
@@ -1597,6 +1610,11 @@ private fun FileManagementScreen(
     var syncEntry by remember(storage) { mutableStateOf<FileEntry?>(null) }
     var syncExternalUri by remember(storage) { mutableStateOf("") }
     var syncLinks by remember(context) { mutableStateOf(loadWorkspaceSyncLinks(context)) }
+    var manualSyncBusy by remember { mutableStateOf(false) }
+    val currentSyncStorage by rememberUpdatedState(storage)
+    val currentSyncWorkspace by rememberUpdatedState(activeWorkspaceId)
+    val currentSyncSavedUris by rememberUpdatedState(savedWorkspaceFolders.map{it.id}.toSet())
+    val currentSyncLinks by rememberUpdatedState(syncLinks)
     var selectionMode by remember(storage) { mutableStateOf(false) }
     var selectedPaths by remember(storage) { mutableStateOf(emptySet<String>()) }
     var bulkActionKind by remember(storage) { mutableStateOf<String?>(null) }
@@ -2447,7 +2465,10 @@ private fun FileManagementScreen(
         if (buildBusy) return
         // Every new request clears prior result evidence, even if local preflight rejects it.
         buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
-        if(development.active||terminalBusy||aiBusy||bulkActionInProgress||savingEditorPath!=null||editorTabs.any{!it.isLoading&&it.text!=it.savedText}){
+        if(development.active||terminalBusy||aiBusy||bulkActionInProgress||
+            nativeSaveOrRecoveryBlocksMutation(development.pending,workspaceSaveCount,savingEditorPath,autosaveInProgress,standaloneSaveInProgress)||
+            editorTabs.any{it.isLoading||it.text!=it.savedText}||
+            (selectedDocument!=null&&standaloneEditorText!=standaloneSavedText)){
             buildMessage="Finish running project tasks and save open drafts before building."
             return
         }
@@ -2726,9 +2747,9 @@ private fun FileManagementScreen(
 
         // Quick Run is an arbitrary shell command, not a provably read-only
         // action. A dirty draft must never compete with its disk writes.
-        if(storage is FileManagementSystem && (development.pending||workspaceSaveCount>0||savingEditorPath!=null||autosaveInProgress||
+        if(storage is FileManagementSystem && (nativeSaveOrRecoveryBlocksMutation(development.pending,workspaceSaveCount,savingEditorPath,autosaveInProgress,standaloneSaveInProgress)||
             editorTabs.any{it.isLoading||it.text!=it.savedText}||
-            (selectedDocument!=null&&(standaloneEditorText!=standaloneSavedText||standaloneSaveInProgress))||
+            (selectedDocument!=null&&standaloneEditorText!=standaloneSavedText)||
             aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false))){
             val blocked="Save open drafts, finish recovery and leave Plan mode before running a project command."
             terminalOutput=(terminalOutput+"\n"+blocked+"\n").takeLast(96*1024)
@@ -4399,9 +4420,19 @@ private fun FileManagementScreen(
     }
 
     fun prepareWorkspaceSync(entry: FileEntry) {
-        val linked = if (activeWorkspaceId == PRIVATE_WORKSPACE_ID) {
+        val privateActive=activeWorkspaceId==PRIVATE_WORKSPACE_ID&&storage is FileManagementSystem
+        val externalActive=storage is SafWorkspaceStorage&&storage.treeUri.toString()==activeWorkspaceId&&
+            savedWorkspaceFolders.any{it.id==activeWorkspaceId}
+        if(!privateActive&&!externalActive){
+            notify("Manual sync is available only between the Private workspace and a saved external folder. App-managed projects are not external folders.")
+            return
+        }
+        if(workspaceSwitchBlocked()){notify("Finish the current workspace action before syncing.");return}
+        val savedIds=savedWorkspaceFolders.map{it.id}.filter(::isExternalWorkspaceSyncUri).toSet()
+        val linked = if (privateActive) {
             syncLinks.filter {
-                entry.path == it.privatePath || entry.path.startsWith(it.privatePath + "/")
+                it.externalTreeUri in savedIds&&
+                    (entry.path == it.privatePath || entry.path.startsWith(it.privatePath + "/"))
             }.maxByOrNull { it.privatePath.length }
         } else {
             syncLinks.filter {
@@ -4409,10 +4440,83 @@ private fun FileManagementScreen(
                     (entry.path == it.externalPath || entry.path.startsWith(it.externalPath + "/"))
             }.maxByOrNull { it.externalPath.length }
         }
-        syncExternalUri = linked?.externalTreeUri
-            ?: if (activeWorkspaceId != PRIVATE_WORKSPACE_ID) activeWorkspaceId
-            else savedWorkspaceFolders.firstOrNull()?.id.orEmpty()
+        syncExternalUri = linked?.externalTreeUri ?: if(externalActive)activeWorkspaceId else savedIds.firstOrNull().orEmpty()
         syncEntry = entry
+    }
+
+    fun reviewManualSync(appToExternal:Boolean):ManualWorkspaceSyncPlan? {
+        val entry=syncEntry?:return null
+        return runCatching{
+            reviewManualWorkspaceSync(activeWorkspaceId,storage is FileManagementSystem,(storage as? SafWorkspaceStorage)?.treeUri?.toString(),
+                syncExternalUri,savedWorkspaceFolders.map{it.id}.toSet(),entry.path,syncLinks,appToExternal)
+        }.onFailure{notify(it.message?:"Review the sync target again.")}.getOrNull()
+    }
+
+    fun executeReviewedManualSync(plan:ManualWorkspaceSyncPlan){
+        if(manualSyncBusy||workspaceSwitchBlocked()||development.pending||
+            editorTabs.any{it.isLoading||it.text!=it.savedText}||
+            (selectedDocument!=null&&standaloneEditorText!=standaloneSavedText)||
+            aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false)){
+            notify("Finish current tasks, save open drafts and leave Plan mode before syncing.");return
+        }
+        if(reviewManualSync(plan.appToExternal)!=plan){notify("The reviewed sync target changed. Choose the current paths again.");return}
+        val expectedStorage=storage
+        val expectedWorkspace=activeWorkspaceId
+        val privateActive=expectedWorkspace==PRIVATE_WORKSPACE_ID
+        manualSyncBusy=true
+        bulkActionInProgress=true
+        scope.launch{
+            try{
+                fun checkScope(){
+                    check(currentSyncStorage===expectedStorage&&currentSyncWorkspace==expectedWorkspace&&
+                        plan.externalTreeUri in currentSyncSavedUris&&currentSyncLinks==plan.originalLinks){
+                        "The reviewed sync workspace or link changed."
+                    }
+                    check(loadWorkspaceSyncLinks(context)==plan.originalLinks){"Saved sync links changed; review the current paths again."}
+                }
+                val result=runCatchingCancellable{
+                    kotlinx.coroutines.runInterruptible(Dispatchers.IO){
+                        checkScope()
+                        val uri=Uri.parse(plan.externalTreeUri)
+                        fun checkGrant(){
+                            check(context.contentResolver.persistedUriPermissions.any{it.uri==uri&&it.isReadPermission&&it.isWritePermission}){
+                                "Read/write access to the reviewed external folder is no longer available."
+                            }
+                        }
+                        checkGrant()
+                        standaloneDocumentAccess(uri){
+                            val privateStorage=if(privateActive)expectedStorage else FileManagementSystem(context.filesDir.toPath().resolve("workspace"))
+                            try{
+                                val externalStorage=if(privateActive)SafWorkspaceStorage(context,uri) else expectedStorage
+                                try{
+                                    checkScope()
+                                    checkGrant()
+                                    if(plan.appToExternal)syncWorkspaceEntry(privateStorage,plan.privatePath,externalStorage,plan.externalPath,overwriteExisting=true)
+                                    else syncWorkspaceEntry(externalStorage,plan.externalPath,privateStorage,plan.privatePath,overwriteExisting=true)
+                                    checkScope()
+                                    checkGrant()
+                                    saveWorkspaceSyncLinks(context,plan.updatedLinks)
+                                }finally{if(privateActive)externalStorage.close()}
+                            }finally{if(!privateActive)privateStorage.close()}
+                        }
+                    }
+                }
+                if(currentSyncStorage===expectedStorage&&currentSyncWorkspace==expectedWorkspace){
+                    result.onSuccess{
+                        syncLinks=plan.updatedLinks
+                        syncEntry=null
+                        refreshKey++
+                        notify(if(plan.appToExternal)"Synced Private workspace to external storage." else "Synced external storage to Private workspace.")
+                    }.onFailure{error->
+                        refreshKey++
+                        notify("Sync failed: "+(error.message?:"Unknown error")+". Review both copies before retrying.")
+                    }
+                }
+            }finally{
+                manualSyncBusy=false
+                bulkActionInProgress=false
+            }
+        }
     }
 
     LaunchedEffect(storage, currentDirectory, refreshKey) {
@@ -5041,8 +5145,9 @@ private fun FileManagementScreen(
     }
     var markBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     fun canExplorerPlannerMutation():Boolean=
-        storage is FileManagementSystem && storage===development.storage && !development.active && !development.pending &&
-            !terminalBusy && !buildBusy && !aiBusy && savingEditorPath==null &&
+        storage is FileManagementSystem && storage===development.storage && !development.active &&
+            !terminalBusy && !buildBusy && !aiBusy &&
+            !nativeSaveOrRecoveryBlocksMutation(development.pending,workspaceSaveCount,savingEditorPath,autosaveInProgress,standaloneSaveInProgress) &&
             editorTabs.none{!it.isLoading&&it.text!=it.savedText} &&
             (selectedDocument==null||standaloneEditorText==standaloneSavedText) &&
             (!bulkActionInProgress||explorerPlannerLease) &&
@@ -6874,206 +6979,20 @@ private fun FileManagementScreen(
 
 
         syncEntry?.let { entry ->
-            val externalUri = if (activeWorkspaceId == PRIVATE_WORKSPACE_ID) syncExternalUri else activeWorkspaceId
-            AlertDialog(
-                onDismissRequest = { syncEntry = null },
-                title = { Text("Sync " + entry.name) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (activeWorkspaceId == PRIVATE_WORKSPACE_ID) {
-                            Text("Choose an external folder, then choose which side should replace the other.")
-                            if (savedWorkspaceFolders.isEmpty()) {
-                                Text("Add an external folder before syncing.")
-                                TextButton(
-                                    onClick = {
-                                        syncEntry = null
-                                        requestWorkspaceSwitch(onAddWorkspace)
-                                    },
-                                    modifier = Modifier.fillMaxWidth().testTag("sync-add-external-folder"),
-                                ) { Text("Add external folder") }
-                            } else {
-                                savedWorkspaceFolders.forEach { bookmark ->
-                                    TextButton(
-                                        onClick = { syncExternalUri = bookmark.id },
-                                        modifier = Modifier.fillMaxWidth().testTag("sync-target-" + bookmark.name),
-                                    ) {
-                                        Text((if (externalUri == bookmark.id) "✓ " else "") + bookmark.name)
-                                    }
-                                }
-                            }
-                        } else {
-                            Text("External folder: " + storage.displayName)
-                        }
-                        Button(
-                            onClick = {
-                                val selectedEntry = syncEntry ?: return@Button
-                                if (externalUri.isBlank()) {
-                                    notify("Choose or add an external folder first.")
-                                    return@Button
-                                }
-                                val usePrivateActive = activeWorkspaceId == PRIVATE_WORKSPACE_ID
-                                val matching = if (usePrivateActive) {
-                                    syncLinks.filter { it.externalTreeUri == externalUri }
-                                        .filter { selectedEntry.path == it.privatePath ||
-                                            selectedEntry.path.startsWith(it.privatePath + "/") }
-                                        .maxByOrNull { it.privatePath.length }
-                                } else {
-                                    syncLinks.filter { it.externalTreeUri == externalUri }
-                                        .filter { selectedEntry.path == it.externalPath ||
-                                            selectedEntry.path.startsWith(it.externalPath + "/") }
-                                        .maxByOrNull { it.externalPath.length }
-                                }
-                                val privatePath = if (usePrivateActive) selectedEntry.path else {
-                                    matching?.let {
-                                        mapBetweenWorkspacePaths(it.externalPath, it.privatePath, selectedEntry.path)
-                                    } ?: selectedEntry.path
-                                }
-                                val externalPath = if (usePrivateActive) {
-                                    matching?.let {
-                                        mapBetweenWorkspacePaths(it.privatePath, it.externalPath, selectedEntry.path)
-                                    } ?: selectedEntry.path
-                                } else selectedEntry.path
-                                val linksSnapshot = syncLinks
-                                scope.launch {
-                                    val result = runCatchingCancellable {
-                                        withContext(Dispatchers.IO) {
-                                            val temporaryPrivate = !usePrivateActive
-                                            val temporaryExternal = usePrivateActive
-                                            val privateStorage: WorkspaceStorage = if (usePrivateActive) storage
-                                                else FileManagementSystem(context.filesDir.toPath().resolve("workspace"))
-                                            val externalStorage: WorkspaceStorage = if (!usePrivateActive) storage
-                                                else SafWorkspaceStorage(context, Uri.parse(externalUri))
-                                            try {
-                                                syncWorkspaceEntry(
-                                                    sourceStorage = privateStorage,
-                                                    sourcePath = privatePath,
-                                                    targetStorage = externalStorage,
-                                                    targetPath = externalPath,
-                                                    overwriteExisting = true,
-                                                )
-                                                val existingParent = linksSnapshot.any {
-                                                    it.externalTreeUri == externalUri &&
-                                                        (privatePath == it.privatePath || privatePath.startsWith(it.privatePath + "/")) &&
-                                                        (externalPath == it.externalPath || externalPath.startsWith(it.externalPath + "/"))
-                                                }
-                                                val updatedLinks = if (existingParent) {
-                                                    linksSnapshot
-                                                } else {
-                                                    val rest = linksSnapshot.filterNot {
-                                                        it.externalTreeUri == externalUri &&
-                                                            (it.privatePath == privatePath ||
-                                                                it.privatePath.startsWith(privatePath + "/") ||
-                                                                it.externalPath == externalPath ||
-                                                                it.externalPath.startsWith(externalPath + "/"))
-                                                    }
-                                                    rest + WorkspaceSyncLink(privatePath, externalUri, externalPath)
-                                                }
-                                                saveWorkspaceSyncLinks(context, updatedLinks)
-                                                updatedLinks
-                                            } finally {
-                                                if (temporaryPrivate) privateStorage.close()
-                                                if (temporaryExternal) externalStorage.close()
-                                            }
-                                        }
-                                    }
-                                    result.onSuccess { updatedLinks ->
-                                        syncLinks = updatedLinks
-                                        syncEntry = null
-                                        refreshKey++
-                                        notify("Synced app copy to external storage.")
-                                    }.onFailure { error ->
-                                        notify("Sync failed: " + (error.message ?: "unknown error"))
-                                    }
-                                }
-                            },
-                            enabled = externalUri.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth().testTag("sync-app-to-external"),
-                        ) { Text("App → external storage") }
-                        Button(
-                            onClick = {
-                                // The same pair of copies is used; the direction is shown explicitly.
-                                val selectedEntry = syncEntry ?: return@Button
-                                if (externalUri.isBlank()) {
-                                    notify("Choose or add an external folder first.")
-                                    return@Button
-                                }
-                                val usePrivateActive = activeWorkspaceId == PRIVATE_WORKSPACE_ID
-                                val matching = if (usePrivateActive) {
-                                    syncLinks.filter { it.externalTreeUri == externalUri }
-                                        .filter { selectedEntry.path == it.privatePath ||
-                                            selectedEntry.path.startsWith(it.privatePath + "/") }
-                                        .maxByOrNull { it.privatePath.length }
-                                } else {
-                                    syncLinks.filter { it.externalTreeUri == externalUri }
-                                        .filter { selectedEntry.path == it.externalPath ||
-                                            selectedEntry.path.startsWith(it.externalPath + "/") }
-                                        .maxByOrNull { it.externalPath.length }
-                                }
-                                val privatePath = if (usePrivateActive) selectedEntry.path else {
-                                    matching?.let { mapBetweenWorkspacePaths(it.externalPath, it.privatePath, selectedEntry.path) }
-                                        ?: selectedEntry.path
-                                }
-                                val externalPath = if (usePrivateActive) {
-                                    matching?.let { mapBetweenWorkspacePaths(it.privatePath, it.externalPath, selectedEntry.path) }
-                                        ?: selectedEntry.path
-                                } else selectedEntry.path
-                                val linksSnapshot = syncLinks
-                                scope.launch {
-                                    val result = runCatchingCancellable {
-                                        withContext(Dispatchers.IO) {
-                                            val temporaryPrivate = !usePrivateActive
-                                            val temporaryExternal = usePrivateActive
-                                            val privateStorage: WorkspaceStorage = if (usePrivateActive) storage
-                                                else FileManagementSystem(context.filesDir.toPath().resolve("workspace"))
-                                            val externalStorage: WorkspaceStorage = if (!usePrivateActive) storage
-                                                else SafWorkspaceStorage(context, Uri.parse(externalUri))
-                                            try {
-                                                syncWorkspaceEntry(
-                                                    sourceStorage = externalStorage,
-                                                    sourcePath = externalPath,
-                                                    targetStorage = privateStorage,
-                                                    targetPath = privatePath,
-                                                    overwriteExisting = true,
-                                                )
-                                                val existingParent = linksSnapshot.any {
-                                                    it.externalTreeUri == externalUri &&
-                                                        (privatePath == it.privatePath || privatePath.startsWith(it.privatePath + "/")) &&
-                                                        (externalPath == it.externalPath || externalPath.startsWith(it.externalPath + "/"))
-                                                }
-                                                val updatedLinks = if (existingParent) linksSnapshot else {
-                                                    val rest = linksSnapshot.filterNot {
-                                                        it.externalTreeUri == externalUri &&
-                                                            (it.privatePath == privatePath ||
-                                                                it.privatePath.startsWith(privatePath + "/") ||
-                                                                it.externalPath == externalPath ||
-                                                                it.externalPath.startsWith(externalPath + "/"))
-                                                    }
-                                                    rest + WorkspaceSyncLink(privatePath, externalUri, externalPath)
-                                                }
-                                                saveWorkspaceSyncLinks(context, updatedLinks)
-                                                updatedLinks
-                                            } finally {
-                                                if (temporaryPrivate) privateStorage.close()
-                                                if (temporaryExternal) externalStorage.close()
-                                            }
-                                        }
-                                    }
-                                    result.onSuccess { updatedLinks ->
-                                        syncLinks = updatedLinks
-                                        syncEntry = null
-                                        refreshKey++
-                                        notify("Synced external storage to app copy.")
-                                    }.onFailure { error ->
-                                        notify("Sync failed: " + (error.message ?: "unknown error"))
-                                    }
-                                }
-                            },
-                            enabled = externalUri.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth().testTag("sync-external-to-app"),
-                        ) { Text("External storage → app") }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { syncEntry = null }) { Text("Cancel") } },
+            val folders=savedWorkspaceFolders.filter{isExternalWorkspaceSyncUri(it.id)}
+            ManualWorkspaceSyncDialog(
+                entryName=entry.name,
+                privateActive=activeWorkspaceId==PRIVATE_WORKSPACE_ID,
+                externalFolders=folders.map{it.id to it.name},
+                selectedUri=syncExternalUri,
+                externalName=folders.firstOrNull{it.id==syncExternalUri}?.name.orEmpty(),
+                selectedTargetValid=syncExternalUri.isNotBlank()&&folders.any{it.id==syncExternalUri},
+                busy=manualSyncBusy,
+                selectTarget={if(!manualSyncBusy)syncExternalUri=it},
+                addTarget={if(!manualSyncBusy){syncEntry=null;requestWorkspaceSwitch(onAddWorkspace)}},
+                review=::reviewManualSync,
+                execute=::executeReviewedManualSync,
+                dismiss={if(!manualSyncBusy)syncEntry=null},
             )
         }
 

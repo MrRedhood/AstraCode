@@ -6,6 +6,8 @@ import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
 import com.astracode.app.normalizeNewTextFileName
+import com.astracode.app.localDevelopmentDocumentAuthority
+import com.astracode.connectors.AstraOfflineNetwork
 import com.astracode.filesystem.FileChangeEvent
 import com.astracode.filesystem.FileChangeType
 import com.astracode.filesystem.FileEntry
@@ -25,6 +27,15 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
+/** Keep one lease for the complete managed provider operation. The exact
+ * built-in local authorities are already shared with standalone document and
+ * archive reads; selecting a document is not permission to bypass AstraOffline. */
+internal inline fun <T> guardedDocumentTreeAccess(uri:Uri,action:()->T):T{
+    require(uri.scheme==ContentResolver.SCHEME_CONTENT&&!uri.authority.isNullOrBlank()){"Choose a valid Android document tree."}
+    return if(localDevelopmentDocumentAuthority(uri.authority))action()
+    else AstraOfflineNetwork.beginExternal().use{action()}
+}
+
 /**
  * Workspace adapter for a tree selected with ACTION_OPEN_DOCUMENT_TREE.
  *
@@ -32,32 +43,45 @@ import java.util.concurrent.CopyOnWriteArrayList
  * do not promise atomic replacement, so this adapter does not claim that saving
  * is atomic (unlike the private-filesystem implementation).
  */
-class SafWorkspaceStorage(
+class SafWorkspaceStorage internal constructor(
     context: Context,
     val treeUri: Uri,
-    private val options: FileSystemOptions = FileSystemOptions(),
+    private val options: FileSystemOptions,
+    rootFactory:(Context,Uri)->DocumentFile?,
 ) : WorkspaceStorage {
+    constructor(context:Context,treeUri:Uri,options:FileSystemOptions=FileSystemOptions()):
+        this(context,treeUri,options,{ctx,uri->DocumentFile.fromTreeUri(ctx,uri)})
     private val appContext = context.applicationContext
     private val resolver: ContentResolver = appContext.contentResolver
-    private val root: DocumentFile =
-        DocumentFile.fromTreeUri(appContext, treeUri)
-            ?: throw IOException("The selected URI is not an accessible document tree.")
+    private val root: DocumentFile
+    override val displayName:String
     private val listeners = CopyOnWriteArrayList<(FileChangeEvent) -> Unit>()
 
     @Volatile
     private var closed = false
 
     init {
-        if (!root.exists() || !root.isDirectory) {
-            throw IOException("The selected workspace folder no longer exists.")
+        val opened=guardedDocumentTreeAccess(treeUri){
+            val chosen=rootFactory(appContext,treeUri)
+                ?:throw IOException("The selected URI is not an accessible document tree.")
+            if (!chosen.exists() || !chosen.isDirectory) {
+                throw IOException("The selected workspace folder no longer exists.")
+            }
+            if (!chosen.canRead()) {
+                throw SecurityException("AstraCode no longer has permission to read this folder. Select it again.")
+            }
+            chosen to (chosen.name?.takeIf { it.isNotBlank() } ?: "External folder")
         }
-        if (!root.canRead()) {
-            throw SecurityException("AstraCode no longer has permission to read this folder. Select it again.")
-        }
+        root=opened.first
+        // No provider query in Compose rendering or navigation while offline.
+        // A changed external folder name is refreshed on the next explicit open.
+        displayName=opened.second
     }
 
-    override val displayName: String
-        get() = root.name?.takeIf { it.isNotBlank() } ?: "External folder"
+    private inline fun <T> providerAccess(action:()->T):T{
+        ensureOpen()
+        return guardedDocumentTreeAccess(treeUri,action)
+    }
 
     override val storageType: WorkspaceStorageType
         get() = WorkspaceStorageType.DOCUMENT_TREE
@@ -69,89 +93,97 @@ class SafWorkspaceStorage(
     }
 
     override fun exists(relativePath: String): Boolean {
-        ensureOpen()
-        return find(relativePath) != null
+        return providerAccess{
+            ensureOpen()
+            return@providerAccess find(relativePath) != null
+        }
     }
 
     override fun listDirectory(relativePath: String): List<FileEntry> {
-        ensureOpen()
-        val directory = resolve(relativePath)
-        if (!directory.isDirectory) {
-            throw IOException("Not a directory: " + relativePath.ifEmpty { displayName })
-        }
-        if (!directory.canRead()) throw SecurityException("Cannot read folder: $relativePath")
-
-        return directory.listFiles()
-            .map { child ->
-                val childName = child.name ?: child.uri.lastPathSegment ?: "unnamed"
-                describe(child, join(relativePath, childName))
+        return providerAccess{
+            ensureOpen()
+            val directory = resolve(relativePath)
+            if (!directory.isDirectory) {
+                throw IOException("Not a directory: " + relativePath.ifEmpty { displayName })
             }
-            .sortedWith(
-                compareBy<FileEntry> { it.type != FileEntryType.DIRECTORY }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
-            )
+            if (!directory.canRead()) throw SecurityException("Cannot read folder: $relativePath")
+
+            return@providerAccess directory.listFiles()
+                .map { child ->
+                    val childName = child.name ?: child.uri.lastPathSegment ?: "unnamed"
+                    describe(child, join(relativePath, childName))
+                }
+                .sortedWith(
+                    compareBy<FileEntry> { it.type != FileEntryType.DIRECTORY }
+                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
+                )
+        }
     }
 
     override fun createDirectory(relativePath: String): FileEntry {
-        ensureOpen()
-        val parts = segments(relativePath)
-        if (parts.isEmpty()) throw IllegalArgumentException("A subfolder name is required.")
-        val parent = resolveParent(parts, createParents = true)
-        val name = parts.last()
-        if (parent.findFile(name) != null) throw IOException("Path already exists: $relativePath")
-        val created = parent.createDirectory(name)
-            ?: throw IOException("The selected storage provider could not create folder '$name'.")
-        val canonicalPath = parts.joinToString("/")
-        publish(FileChangeEvent(FileChangeType.DIRECTORY_CREATED, canonicalPath))
-        return describe(created, canonicalPath)
+        return providerAccess{
+            ensureOpen()
+            val parts = segments(relativePath)
+            if (parts.isEmpty()) throw IllegalArgumentException("A subfolder name is required.")
+            val parent = resolveParent(parts, createParents = true)
+            val name = parts.last()
+            if (parent.findFile(name) != null) throw IOException("Path already exists: $relativePath")
+            val created = parent.createDirectory(name)
+                ?: throw IOException("The selected storage provider could not create folder '$name'.")
+            val canonicalPath = parts.joinToString("/")
+            publish(FileChangeEvent(FileChangeType.DIRECTORY_CREATED, canonicalPath))
+            return@providerAccess describe(created, canonicalPath)
+        }
     }
 
     override fun readText(relativePath: String): TextFileSnapshot {
-        ensureOpen()
-        val path = normalizedPath(relativePath)
-        val document = resolve(path)
-        if (document.isDirectory || !document.isFile || document.isVirtual) {
-            throw IOException("Not a readable text file: $path")
-        }
-        if (!document.canRead()) throw SecurityException("Cannot read file: $path")
-
-        val reportedSize = document.length().coerceAtLeast(0L)
-        if (reportedSize > options.maxFileBytes) {
-            throw FileTooLargeException(path, reportedSize, options.maxFileBytes)
-        }
-
-        val decoder = Utf8RepairDecoder(maxRepairSpans = options.maxRepairSpans)
-        val digest=MessageDigest.getInstance("SHA-256")
-        val text = StringBuilder(minOf(reportedSize, 64L * 1024L).toInt())
-        val window = ByteArray(options.defaultReadBufferSize)
-        var bytesRead = 0L
-        val input = resolver.openInputStream(document.uri)
-            ?: throw IOException("The storage provider could not open '$path' for reading.")
-        input.use { stream ->
-            while (true) {
-                val count = stream.read(window)
-                if (count < 0) break
-                if (count == 0) continue
-                bytesRead += count
-                if (bytesRead > options.maxFileBytes) {
-                    throw FileTooLargeException(path, bytesRead, options.maxFileBytes)
-                }
-                digest.update(window,0,count)
-                text.append(decoder.decode(window, 0, count))
+        return providerAccess{
+            ensureOpen()
+            val path = normalizedPath(relativePath)
+            val document = resolve(path)
+            if (document.isDirectory || !document.isFile || document.isVirtual) {
+                throw IOException("Not a readable text file: $path")
             }
-            text.append(decoder.decode(ByteArray(0), endOfInput = true))
-        }
+            if (!document.canRead()) throw SecurityException("Cannot read file: $path")
 
-        return TextFileSnapshot(
-            path = path,
-            text = text.toString(),
-            sourceByteLength = bytesRead,
-            modifiedAt = Instant.ofEpochMilli(document.lastModified().coerceAtLeast(0L)),
-            hadLeadingBom = decoder.hadLeadingBom,
-            repairedSpans = decoder.repairedSpans,
-            repairedSpansTruncated = decoder.repairedSpansTruncated,
-            sourceSha256=digest.digest().hexDigest(),
-        )
+            val reportedSize = document.length().coerceAtLeast(0L)
+            if (reportedSize > options.maxFileBytes) {
+                throw FileTooLargeException(path, reportedSize, options.maxFileBytes)
+            }
+
+            val decoder = Utf8RepairDecoder(maxRepairSpans = options.maxRepairSpans)
+            val digest=MessageDigest.getInstance("SHA-256")
+            val text = StringBuilder(minOf(reportedSize, 64L * 1024L).toInt())
+            val window = ByteArray(options.defaultReadBufferSize)
+            var bytesRead = 0L
+            val input = resolver.openInputStream(document.uri)
+                ?: throw IOException("The storage provider could not open '$path' for reading.")
+            input.use { stream ->
+                while (true) {
+                    val count = stream.read(window)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    bytesRead += count
+                    if (bytesRead > options.maxFileBytes) {
+                        throw FileTooLargeException(path, bytesRead, options.maxFileBytes)
+                    }
+                    digest.update(window,0,count)
+                    text.append(decoder.decode(window, 0, count))
+                }
+                text.append(decoder.decode(ByteArray(0), endOfInput = true))
+            }
+
+            return@providerAccess TextFileSnapshot(
+                path = path,
+                text = text.toString(),
+                sourceByteLength = bytesRead,
+                modifiedAt = Instant.ofEpochMilli(document.lastModified().coerceAtLeast(0L)),
+                hadLeadingBom = decoder.hadLeadingBom,
+                repairedSpans = decoder.repairedSpans,
+                repairedSpansTruncated = decoder.repairedSpansTruncated,
+                sourceSha256=digest.digest().hexDigest(),
+            )
+        }
     }
 
     override fun writeText(relativePath: String, text: String): TextFileWriteResult =
@@ -167,91 +199,97 @@ class SafWorkspaceStorage(
     private fun ByteArray.hexDigest()=joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
 
     private fun writeTextInternal(relativePath: String, text: String, expectedSourceSha256:String?): TextFileWriteResult {
-        ensureOpen()
-        val requestedParts = segments(relativePath)
-        if (requestedParts.isEmpty()) throw IllegalArgumentException("A file name is required.")
-        val parent = try{resolveParent(requestedParts, createParents = expectedSourceSha256==null)}
-            catch(error:Exception){
-                if(error is InterruptedException||error is java.util.concurrent.CancellationException)throw error
-                if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(relativePath,"could not be located before saving",error)
-                throw error
+        return providerAccess{
+            ensureOpen()
+            val requestedParts = segments(relativePath)
+            if (requestedParts.isEmpty()) throw IllegalArgumentException("A file name is required.")
+            val parent = try{resolveParent(requestedParts, createParents = expectedSourceSha256==null)}
+                catch(error:Exception){
+                    if(error is InterruptedException||error is java.util.concurrent.CancellationException)throw error
+                    if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(relativePath,"could not be located before saving",error)
+                    throw error
+                }
+            val requestedName = requestedParts.last()
+            val exactExisting = parent.findFile(requestedName)
+            if(expectedSourceSha256!=null&&(exactExisting==null||!exactExisting.isFile||exactExisting.isVirtual))
+                throw WorkspaceTextConflictException(relativePath,"was removed or is no longer a regular document")
+            val normalizedName = normalizeNewTextFileName(requestedName)
+            val normalizedExisting = if (exactExisting == null && normalizedName != requestedName) {
+                parent.findFile(normalizedName)
+            } else {
+                null
             }
-        val requestedName = requestedParts.last()
-        val exactExisting = parent.findFile(requestedName)
-        if(expectedSourceSha256!=null&&(exactExisting==null||!exactExisting.isFile||exactExisting.isVirtual))
-            throw WorkspaceTextConflictException(relativePath,"was removed or is no longer a regular document")
-        val normalizedName = normalizeNewTextFileName(requestedName)
-        val normalizedExisting = if (exactExisting == null && normalizedName != requestedName) {
-            parent.findFile(normalizedName)
-        } else {
-            null
+            val name = if (exactExisting != null) requestedName else normalizedName
+            val existing = exactExisting ?: normalizedExisting
+            val path = (requestedParts.dropLast(1) + name).joinToString("/")
+            val (persistedText, replacedCount) = replaceUnpairedSurrogates(text)
+            val bytes = persistedText.toByteArray(Charsets.UTF_8)
+            if (bytes.size.toLong() > options.maxFileBytes) {
+                throw FileTooLargeException(path, bytes.size.toLong(), options.maxFileBytes)
+            }
+            if (existing?.isDirectory == true || existing?.isVirtual == true) {
+                throw IOException("Cannot write text to a directory or virtual document: $path")
+            }
+            if (existing != null && !existing.canWrite()) {
+                throw SecurityException("The storage provider does not allow writing '$path'.")
+            }
+            val actualName = writeDocumentSafely(parent, name, mimeTypeFor(name), existing, bytes,expectedSourceSha256)
+            val actualPath = (requestedParts.dropLast(1) + actualName).joinToString("/")
+            publish(FileChangeEvent(if (existing != null) FileChangeType.MODIFIED else FileChangeType.CREATED, actualPath))
+            return@providerAccess TextFileWriteResult(actualPath, bytes.size.toLong(), persistedText, replacedCount,MessageDigest.getInstance("SHA-256").digest(bytes).hexDigest())
         }
-        val name = if (exactExisting != null) requestedName else normalizedName
-        val existing = exactExisting ?: normalizedExisting
-        val path = (requestedParts.dropLast(1) + name).joinToString("/")
-        val (persistedText, replacedCount) = replaceUnpairedSurrogates(text)
-        val bytes = persistedText.toByteArray(Charsets.UTF_8)
-        if (bytes.size.toLong() > options.maxFileBytes) {
-            throw FileTooLargeException(path, bytes.size.toLong(), options.maxFileBytes)
-        }
-        if (existing?.isDirectory == true || existing?.isVirtual == true) {
-            throw IOException("Cannot write text to a directory or virtual document: $path")
-        }
-        if (existing != null && !existing.canWrite()) {
-            throw SecurityException("The storage provider does not allow writing '$path'.")
-        }
-        val actualName = writeDocumentSafely(parent, name, mimeTypeFor(name), existing, bytes,expectedSourceSha256)
-        val actualPath = (requestedParts.dropLast(1) + actualName).joinToString("/")
-        publish(FileChangeEvent(if (existing != null) FileChangeType.MODIFIED else FileChangeType.CREATED, actualPath))
-        return TextFileWriteResult(actualPath, bytes.size.toLong(), persistedText, replacedCount,MessageDigest.getInstance("SHA-256").digest(bytes).hexDigest())
     }
 
     override fun readBytes(relativePath: String): ByteArray {
-        ensureOpen()
-        val path = normalizedPath(relativePath)
-        val document = resolve(path)
-        if (document.isDirectory || !document.isFile || document.isVirtual) {
-            throw IOException("Not a regular file: $path")
-        }
-        if (!document.canRead()) throw SecurityException("Cannot read file: $path")
-        val maximumArrayBytes = minOf(options.maxFileBytes, Int.MAX_VALUE.toLong())
-        val reportedSize = document.length().coerceAtLeast(0L)
-        if (reportedSize > maximumArrayBytes) {
-            throw FileTooLargeException(path, reportedSize, maximumArrayBytes)
-        }
-        val input = resolver.openInputStream(document.uri)
-            ?: throw IOException("The storage provider could not open '$path' for reading.")
-        val output = ByteArrayOutputStream(minOf(reportedSize, 64L * 1024L).toInt())
-        val buffer = ByteArray(options.defaultReadBufferSize)
-        var copied = 0L
-        input.use { stream ->
-            while (true) {
-                val count = stream.read(buffer)
-                if (count < 0) break
-                if (count == 0) continue
-                copied += count
-                if (copied > maximumArrayBytes) {
-                    throw FileTooLargeException(path, copied, maximumArrayBytes)
-                }
-                output.write(buffer, 0, count)
+        return providerAccess{
+            ensureOpen()
+            val path = normalizedPath(relativePath)
+            val document = resolve(path)
+            if (document.isDirectory || !document.isFile || document.isVirtual) {
+                throw IOException("Not a regular file: $path")
             }
+            if (!document.canRead()) throw SecurityException("Cannot read file: $path")
+            val maximumArrayBytes = minOf(options.maxFileBytes, Int.MAX_VALUE.toLong())
+            val reportedSize = document.length().coerceAtLeast(0L)
+            if (reportedSize > maximumArrayBytes) {
+                throw FileTooLargeException(path, reportedSize, maximumArrayBytes)
+            }
+            val input = resolver.openInputStream(document.uri)
+                ?: throw IOException("The storage provider could not open '$path' for reading.")
+            val output = ByteArrayOutputStream(minOf(reportedSize, 64L * 1024L).toInt())
+            val buffer = ByteArray(options.defaultReadBufferSize)
+            var copied = 0L
+            input.use { stream ->
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    copied += count
+                    if (copied > maximumArrayBytes) {
+                        throw FileTooLargeException(path, copied, maximumArrayBytes)
+                    }
+                    output.write(buffer, 0, count)
+                }
+            }
+            return@providerAccess output.toByteArray()
         }
-        return output.toByteArray()
     }
 
     override fun writeBytes(relativePath: String, bytes: ByteArray) {
-        ensureOpen()
-        val parts = segments(relativePath)
-        if (parts.isEmpty()) throw IllegalArgumentException("A file name is required.")
-        val path = parts.joinToString("/")
-        if (bytes.size.toLong() > options.maxFileBytes) throw FileTooLargeException(path, bytes.size.toLong(), options.maxFileBytes)
-        val parent = resolveParent(parts, createParents = true)
-        val existing = parent.findFile(parts.last())
-        if (existing?.isDirectory == true || existing?.isVirtual == true) throw IOException("Cannot write bytes to a directory or virtual document: $path")
-        if (existing != null && !existing.canWrite()) throw SecurityException("The storage provider does not allow writing '$path'.")
-        val actualName = writeDocumentSafely(parent, parts.last(), mimeTypeFor(parts.last()), existing, bytes)
-        val actualPath = (parts.dropLast(1) + actualName).joinToString("/")
-        publish(FileChangeEvent(if (existing != null) FileChangeType.MODIFIED else FileChangeType.CREATED, actualPath))
+        providerAccess{
+            ensureOpen()
+            val parts = segments(relativePath)
+            if (parts.isEmpty()) throw IllegalArgumentException("A file name is required.")
+            val path = parts.joinToString("/")
+            if (bytes.size.toLong() > options.maxFileBytes) throw FileTooLargeException(path, bytes.size.toLong(), options.maxFileBytes)
+            val parent = resolveParent(parts, createParents = true)
+            val existing = parent.findFile(parts.last())
+            if (existing?.isDirectory == true || existing?.isVirtual == true) throw IOException("Cannot write bytes to a directory or virtual document: $path")
+            if (existing != null && !existing.canWrite()) throw SecurityException("The storage provider does not allow writing '$path'.")
+            val actualName = writeDocumentSafely(parent, parts.last(), mimeTypeFor(parts.last()), existing, bytes)
+            val actualPath = (parts.dropLast(1) + actualName).joinToString("/")
+            publish(FileChangeEvent(if (existing != null) FileChangeType.MODIFIED else FileChangeType.CREATED, actualPath))
+        }
     }
 
     /**
@@ -459,71 +497,79 @@ class SafWorkspaceStorage(
         targetPath: String,
         replaceExisting: Boolean,
     ): FileEntry {
-        ensureOpen()
-        val sourceName = normalizedPath(sourcePath)
-        val targetParts = segments(targetPath)
-        if (targetParts.isEmpty()) throw IllegalArgumentException("A target file name is required.")
-        val source = resolve(sourceName)
-        val targetParent = resolveParent(targetParts, createParents = false)
-        val targetName = targetParts.last()
-        val sourceParent = source.parentFile
-            ?: throw IOException("The workspace root cannot be moved.")
+        return providerAccess{
+            ensureOpen()
+            val sourceName = normalizedPath(sourcePath)
+            val targetParts = segments(targetPath)
+            if (targetParts.isEmpty()) throw IllegalArgumentException("A target file name is required.")
+            val source = resolve(sourceName)
+            val targetParent = resolveParent(targetParts, createParents = false)
+            val targetName = targetParts.last()
+            val sourceParent = source.parentFile
+                ?: throw IOException("The workspace root cannot be moved.")
 
-        val target = targetParent.findFile(targetName)
-        if (target != null && target.uri != source.uri) {
-            if (!replaceExisting) throw IOException("Target already exists: $targetPath")
-            throw IOException(
-                "Safe replacement is not supported by this document provider; " +
-                    "the existing target was left untouched: $targetPath",
-            )
-        }
-        if (source.isDirectory && (targetParts.joinToString("/") == sourceName ||
-                targetParts.joinToString("/").startsWith(sourceName + "/"))) {
-            throw IOException("A folder cannot be moved inside itself.")
-        }
-
-        val canonicalTargetPath = targetParts.joinToString("/")
-        if (sourceParent.uri == targetParent.uri) {
-            if (!source.renameTo(targetName)) {
-                throw IOException("The storage provider does not support renaming '$sourceName'.")
+            val target = targetParent.findFile(targetName)
+            if (target != null && target.uri != source.uri) {
+                if (!replaceExisting) throw IOException("Target already exists: $targetPath")
+                throw IOException(
+                    "Safe replacement is not supported by this document provider; " +
+                        "the existing target was left untouched: $targetPath",
+                )
             }
-            val renamed = targetParent.findFile(targetName)
-                ?: throw IOException("The renamed document could not be found.")
-            publish(FileChangeEvent(FileChangeType.MOVED, canonicalTargetPath, sourceName))
-            return describe(renamed, canonicalTargetPath)
-        }
+            if (source.isDirectory && (targetParts.joinToString("/") == sourceName ||
+                    targetParts.joinToString("/").startsWith(sourceName + "/"))) {
+                throw IOException("A folder cannot be moved inside itself.")
+            }
 
-        // Some document providers cannot move between folders. Copy the complete
-        // tree first, then remove the source only after the copy fully succeeds.
-        finishProviderMove(sourceName,canonicalTargetPath,
-            copy = { syncWorkspaceEntry(this,sourceName,this,canonicalTargetPath,overwriteExisting = false) },
-            verifyCopy = { verifyWorkspaceMoveCopy(this,sourceName,canonicalTargetPath) },
-            removeSource = { delete(sourceName,recursive = true) },
-            refreshPartial = {
-                publish(FileChangeEvent(FileChangeType.MODIFIED,sourceName))
-                publish(FileChangeEvent(FileChangeType.MODIFIED,canonicalTargetPath))
-            },
-        )
-        val moved = resolve(canonicalTargetPath)
-        publish(FileChangeEvent(FileChangeType.MOVED, canonicalTargetPath, sourceName))
-        return describe(moved, canonicalTargetPath)
+            val canonicalTargetPath = targetParts.joinToString("/")
+            if (sourceParent.uri == targetParent.uri) {
+                if (!source.renameTo(targetName)) {
+                    throw IOException("The storage provider does not support renaming '$sourceName'.")
+                }
+                val renamed = targetParent.findFile(targetName)
+                    ?: throw IOException("The renamed document could not be found.")
+                publish(FileChangeEvent(FileChangeType.MOVED, canonicalTargetPath, sourceName))
+                return@providerAccess describe(renamed, canonicalTargetPath)
+            }
+
+            // Some document providers cannot move between folders. Copy the complete
+            // tree first, then remove the source only after the copy fully succeeds.
+            finishProviderMove(sourceName,canonicalTargetPath,
+                copy = { syncWorkspaceEntry(this,sourceName,this,canonicalTargetPath,overwriteExisting = false) },
+                verifyCopy = { verifyWorkspaceMoveCopy(this,sourceName,canonicalTargetPath) },
+                removeSource = { delete(sourceName,recursive = true) },
+                refreshPartial = {
+                    publish(FileChangeEvent(FileChangeType.MODIFIED,sourceName))
+                    publish(FileChangeEvent(FileChangeType.MODIFIED,canonicalTargetPath))
+                },
+            )
+            val moved = resolve(canonicalTargetPath)
+            publish(FileChangeEvent(FileChangeType.MOVED, canonicalTargetPath, sourceName))
+            return@providerAccess describe(moved, canonicalTargetPath)
+        }
     }
 
     override fun delete(relativePath: String, recursive: Boolean) {
-        ensureOpen()
-        val path = normalizedPath(relativePath)
-        val target = resolve(path)
-        if (target.uri == root.uri) throw IllegalArgumentException("The selected workspace root cannot be deleted.")
+        providerAccess{
+            ensureOpen()
+            val path = normalizedPath(relativePath)
+            val target = resolve(path)
+            if (target.uri == root.uri) throw IllegalArgumentException("The selected workspace root cannot be deleted.")
 
-        if (target.isDirectory) {
-            val children = target.listFiles()
-            if (!recursive && children.isNotEmpty()) {
-                throw java.nio.file.DirectoryNotEmptyException(path)
+            if (target.isDirectory) {
+                val children = target.listFiles()
+                if (!recursive && children.isNotEmpty()) {
+                    throw java.nio.file.DirectoryNotEmptyException(path)
+                }
+                if (recursive) children.forEach(::deleteDocumentRecursively)
             }
-            if (recursive) children.forEach(::deleteDocumentRecursively)
+            if (!target.delete()) throw IOException("The storage provider could not delete '$path'.")
+            publish(FileChangeEvent(FileChangeType.DELETED, path))
         }
-        if (!target.delete()) throw IOException("The storage provider could not delete '$path'.")
-        publish(FileChangeEvent(FileChangeType.DELETED, path))
+    }
+
+    override fun scanTree(maxDepth:Int):List<FileEntry> = providerAccess{
+        super<WorkspaceStorage>.scanTree(maxDepth)
     }
 
     override fun close() {

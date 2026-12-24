@@ -15,6 +15,39 @@ class WorkspaceSyncTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 
+    @Test fun manualSyncRejectsManagedLocalAndUnselectedOrUnapprovedExternalTrees(){
+        val first="content://documents.example/tree/first"
+        val second="content://documents.example/tree/second"
+        val saved=setOf(first,second)
+        fun rejects(workspace:String,local:Boolean,activeTree:String?,target:String,allowed:Set<String>){
+            assertTrue(runCatching{
+                reviewManualWorkspaceSync(workspace,local,activeTree,target,allowed,"src/Main.kt",emptyList(),true)
+            }.isFailure)
+        }
+        rejects("managed-123",true,null,first,saved)
+        rejects("managed-123",true,null,"managed-123",setOf("managed-123"))
+        rejects("private",false,null,first,saved)
+        rejects("private",true,null,second,setOf(first))
+        rejects(first,false,first,second,saved)
+        rejects(first,false,first,first,setOf(second))
+        assertEquals(null,normalizeWorkspaceSyncLink(WorkspaceSyncLink("src","managed-123","src")))
+    }
+
+    @Test fun reviewedManualSyncBindsBothDirectionsToSameSelectedTreeAndExactPaths(){
+        val first="content://documents.example/tree/first"
+        val second="content://documents.example/tree/second"
+        val links=listOf(WorkspaceSyncLink("project",first,"external-project"),WorkspaceSyncLink("project",second,"other-project"))
+        val fromPrivate=reviewManualWorkspaceSync("private",true,null,first,setOf(first,second),"project/src/Main.kt",links,true)
+        val fromExternal=reviewManualWorkspaceSync(first,false,first,first,setOf(first,second),"external-project/src/Main.kt",links,false)
+        assertEquals("project/src/Main.kt",fromPrivate.privatePath)
+        assertEquals("external-project/src/Main.kt",fromPrivate.externalPath)
+        assertEquals(fromPrivate.copy(appToExternal=false),fromExternal)
+        assertEquals(links,fromPrivate.updatedLinks)
+        val changed=reviewManualWorkspaceSync("private",true,null,second,setOf(first,second),"project/src/Main.kt",links,true)
+        assertEquals("other-project/src/Main.kt",changed.externalPath)
+        assertFalse(fromPrivate==changed)
+    }
+
     @Test fun copyFailureDoesNotPruneExistingDestinationChildren() {
         FileManagementSystem(temporaryFolder.newFolder("source-failure").toPath()).use { source ->
             FileManagementSystem(temporaryFolder.newFolder("target-failure").toPath()).use { actual ->
