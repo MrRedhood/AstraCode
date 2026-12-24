@@ -326,12 +326,14 @@ internal fun AiChatScreen(
 
     var route by remember(activeWorkspaceId) { mutableStateOf(ChatRoute.read(preferences)) }
     val routeDisplayBase=if(route.cli==null)preferences.getString("base_url_"+route.provider.id,"").orEmpty()else ""
-    val routeDisplayRevision=assistant.modelSafetyRevisionId()
+    val routeDisplayRevision by rememberCredentialDisplayEpoch(assistant)
     var routeDisplaySafe by remember(route,routeDisplayBase,routeDisplayRevision){mutableStateOf<Boolean?>(if(route.model.isBlank())true else null)}
     LaunchedEffect(route,routeDisplayBase,routeDisplayRevision){
+        val checkedRevision=routeDisplayRevision
+        if(checkedRevision.changing)return@LaunchedEffect
         val selected=route
         val valid=selected.model.isBlank()||withContext(Dispatchers.IO){assistant.providerModelIdIsSafe(selected.provider,selected.model,routeDisplayBase)}
-        if(route==selected)routeDisplaySafe=valid
+        if(route==selected&&assistant.modelSafetyDisplayEpoch()==checkedRevision)routeDisplaySafe=valid
     }
     val displayModelLabel=when(routeDisplaySafe){true->route.modelLabel;false->"Review model ID";null->"Checking model…"}
     val latestAccess by rememberUpdatedState(access)

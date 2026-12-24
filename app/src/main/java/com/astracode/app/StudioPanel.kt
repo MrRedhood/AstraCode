@@ -400,11 +400,14 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
     val scope=rememberCoroutineScope()
     var team by remember { mutableStateOf(configuredWorkers(prefs)) }
     var checking by remember{mutableStateOf(false)}
-    val modelRevision=assistant.modelSafetyRevisionId()
+    val modelRevision by rememberCredentialDisplayEpoch(assistant)
     var modelSafety by remember(team,modelRevision){mutableStateOf<Map<AiWorker,Boolean>>(emptyMap())}
     LaunchedEffect(team,modelRevision){
+        val checkedRevision=modelRevision
+        if(checkedRevision.changing)return@LaunchedEffect
         val rows=team
-        modelSafety=withContext(Dispatchers.IO){rows.associateWith{assistant.providerModelIdIsSafe(it.provider,it.model,it.baseUrl)}}
+        val result=withContext(Dispatchers.IO){rows.associateWith{assistant.providerModelIdIsSafe(it.provider,it.model,it.baseUrl)}}
+        if(assistant.modelSafetyDisplayEpoch()==checkedRevision)modelSafety=result
     }
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Int?>(null) }
@@ -413,15 +416,18 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
     var provider by remember(choices) { mutableStateOf(choices.firstOrNull() ?: AiProvider.OPENAI) }
     var model by remember(provider){mutableStateOf("")}
     var modelTouched by remember(provider){mutableStateOf(false)}
+    var prefillSafe by remember(provider,adding,modelRevision){mutableStateOf(false)}
     LaunchedEffect(provider,adding,modelRevision){
-        if(adding){
+        val checkedRevision=modelRevision
+        if(adding&&!checkedRevision.changing){
             val target=provider
             val saved=prefs.getString("model_"+target.id,"").orEmpty()
             val base=prefs.getString("base_url_"+target.id,"").orEmpty()
             val valid=saved.isBlank()||withContext(Dispatchers.IO){assistant.providerModelIdIsSafe(target,saved,base)}
-            if(provider==target&&adding&&!modelTouched)model=if(valid)saved else ""
+            if(provider==target&&adding&&!modelTouched&&assistant.modelSafetyDisplayEpoch()==checkedRevision){model=if(valid)saved else "";prefillSafe=valid}
         }
     }
+    val visibleModel=if(modelTouched||prefillSafe)model else ""
     var role by remember(team) { mutableStateOf(listOf("Developer", "Test engineer", "Reviewer", "Maintainer", "").get(team.size)) }
     var message by remember { mutableStateOf("") }
     fun update(next: List<AiWorker>) {
@@ -458,10 +464,10 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
                 choices.forEach { option -> FilterChip(provider == option, { provider = option }, { Text(option.displayName) },enabled=!checking) }
             }
             OutlinedTextField(role, { role = it.take(120) }, Modifier.fillMaxWidth(), label = { Text("Role") }, singleLine = true,enabled=!checking)
-            OutlinedTextField(model, { model = it.take(256);modelTouched=true }, Modifier.fillMaxWidth(), label = { Text("Model ID") }, singleLine = true,enabled=!checking)
+            OutlinedTextField(visibleModel, { model = it.take(256);modelTouched=true }, Modifier.fillMaxWidth(), label = { Text("Model ID") }, singleLine = true,enabled=!checking)
             if (message.isNotEmpty()) Note(message)
             Button({
-                val chosenProvider=provider;val chosenModel=model.trim();val chosenRole=role.trim()
+                val chosenProvider=provider;val chosenModel=visibleModel.trim();val chosenRole=role.trim()
                 val base = prefs.getString("base_url_" + chosenProvider.id, "").orEmpty()
                 val prior=team.toList()
                 checking=true;message=""
@@ -483,7 +489,7 @@ private fun WorkerSettings(prefs: SharedPreferences, assistant: WorkspaceAiAssis
                         }
                     }finally{checking=false}
                 }
-            }, enabled = model.isNotBlank() && role.isNotBlank()&&!checking) { Text(if(checking)"Checking model…" else "Add to team") }
+            }, enabled = visibleModel.isNotBlank() && role.isNotBlank()&&!checking&&!modelRevision.changing) { Text(if(checking)"Checking model…" else "Add to team") }
         }
         TextButton({ adding = false },enabled=!checking) { Text("Cancel") }
     }

@@ -2,6 +2,7 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.compose.ui.test.*
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.connectors.*
@@ -50,5 +51,37 @@ class ProviderEvidenceUiTest{
             assertEquals("Offline reviewer",ProjectModelPreset.decode(record).name)
             assertEquals(0,AstraOfflineNetwork.activeExternalCount)
         }finally{runCatching{ProjectRecords(context,workspace).save("chat-model-presets-v1",emptyMap())};assistant.removeApiKey(custom);AstraOfflineNetwork.setOffline(context,false);prefs.edit().clear().commit()}
+    }
+
+    @Test fun visibleRecentProviderModelIsHiddenWhenAnotherCredentialBecomesItsExactId(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prefs=context.getSharedPreferences("provider-display-epoch-fixture",Context.MODE_PRIVATE)
+        val model="another-fixture-key-"+"B".repeat(24)
+        prefs.edit().clear().putString("base_url_custom",endpoint).putString("model_custom",model).commit()
+        val assistant=WorkspaceAiAssistant(context)
+        val shown=mutableStateOf(true)
+        AstraOfflineNetwork.setOffline(context,true)
+        try{
+            assistant.removeApiKey(AiProvider.OPENAI)
+            assistant.saveApiKey(custom,keyFixture(),endpoint)
+            assertTrue(assistant.providerModelIdIsSafe(custom,model,endpoint))
+            val route=ChatRoute(custom,model).withReviewedEndpoint(prefs)
+            compose.setContent{AstraCodeTheme{if(shown.value){
+                ChatModels(route,prefs,assistant,false,onSelect={},onDismiss={},startProviders=true)
+            }}}
+            compose.waitUntil(10_000){compose.onAllNodesWithText(model,substring=false).fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithText(model,substring=false).performScrollTo().assertIsDisplayed()
+            // No picker navigation/reopen is needed for the changed credential.
+            assistant.saveApiKey(AiProvider.OPENAI,model)
+            compose.waitUntil(10_000){compose.onAllNodesWithText(model,substring=false).fetchSemanticsNodes().isEmpty()}
+            compose.onNodeWithText(model,substring=false).assertDoesNotExist()
+            assertFalse(assistant.providerModelIdIsSafe(custom,model,endpoint))
+            assertEquals(0,AstraOfflineNetwork.activeExternalCount)
+        }finally{
+            compose.runOnIdle{shown.value=false}
+            compose.waitForIdle()
+            assistant.removeApiKey(custom);assistant.removeApiKey(AiProvider.OPENAI)
+            AstraOfflineNetwork.setOffline(context,false);prefs.edit().clear().commit()
+        }
     }
 }

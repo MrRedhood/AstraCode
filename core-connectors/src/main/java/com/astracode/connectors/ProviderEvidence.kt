@@ -154,9 +154,36 @@ internal fun decodeObservedCatalog(identity:ProviderEvidenceIdentity,raw:String)
 }
 
 /** All persisted entries are bounded public model metadata or structured diagnostic counts, never credentials, prompt/response, raw provider error or query URLs. */
+/** Nonsecret, process-local rendering epoch. Authoritative credential revisions
+ * and transport checks still use the synchronized persisted identity. */
+data class ProviderCredentialDisplayEpoch(val sequence:Long,val changing:Boolean)
+
+internal class ProviderCredentialDisplayClock {
+    @Volatile private var value=ProviderCredentialDisplayEpoch(0,false)
+    private val observers=java.util.concurrent.CopyOnWriteArrayList<(ProviderCredentialDisplayEpoch)->Unit>()
+    fun current()=value
+    fun observe(observer:(ProviderCredentialDisplayEpoch)->Unit):AutoCloseable{
+        observers.add(observer)
+        runCatching{observer(value)}
+        return AutoCloseable{observers.remove(observer);Unit}
+    }
+    // Caller holds the credential mutation monitor; callbacks must be nonblocking.
+    fun <T> aroundMutation(change:()->T):T{
+        publish(ProviderCredentialDisplayEpoch(value.sequence+1,true))
+        try{return change()}
+        finally{publish(ProviderCredentialDisplayEpoch(value.sequence+1,false))}
+    }
+    private fun publish(next:ProviderCredentialDisplayEpoch){
+        value=next
+        observers.forEach{observer->runCatching{observer(next)}}
+    }
+}
+
 internal class ProviderEvidenceStore(context:Context){
     private val prefs=context.applicationContext.getSharedPreferences("astracode_provider_evidence_v2",Context.MODE_PRIVATE)
-    private companion object{val lock=Any()}
+    private companion object{val lock=Any();val displayClock=ProviderCredentialDisplayClock()}
+    fun displayEpoch()=displayClock.current()
+    fun observeDisplayEpoch(observer:(ProviderCredentialDisplayEpoch)->Unit)=displayClock.observe(observer)
     fun identity(provider:AiProvider,base:String):ProviderEvidenceIdentity=synchronized(lock){
         val revision=prefs.getString("revision_"+provider.id,"legacy")?.takeIf{it=="legacy"||it.matches(Regex("[a-f0-9]{32}"))}?:error("Provider evidence revision unavailable")
         ProviderEvidenceIdentity(provider,providerEndpointIdentity(provider,base),revision)
@@ -175,7 +202,7 @@ internal class ProviderEvidenceStore(context:Context){
         if(pending)edit.putString("credential_endpoint_"+provider.id,"pending")
         check(edit.commit()){"Could not reset prior provider evidence."}
     }
-    fun changeCredential(provider:AiProvider,base:String?,removing:Boolean=false,change:()->Unit):Unit=synchronized(lock){
+    fun changeCredential(provider:AiProvider,base:String?,removing:Boolean=false,change:()->Unit):Unit=synchronized(lock){displayClock.aroundMutation{
         val endpoint=if(provider.customEndpoint&&!removing)providerEndpointIdentity(provider,requireNotNull(base){"Review the custom HTTPS endpoint when saving this key."})else null
         invalidate(provider,provider.customEndpoint)
         change()
@@ -185,7 +212,7 @@ internal class ProviderEvidenceStore(context:Context){
             check(final.commit()){"Custom key endpoint update incomplete. Re-enter the key safely."}
         }
         Unit
-    }
+    }}
     fun <T> readCredential(provider:AiProvider,base:String,read:()->T):T=synchronized(lock){
         if(provider.customEndpoint){
             val currentEndpoint=providerEndpointIdentity(provider,base)
@@ -199,12 +226,12 @@ internal class ProviderEvidenceStore(context:Context){
         providerEndpointIdentity(provider,base)
         prefs.getString("credential_endpoint_"+provider.id,null)==null
     }
-    fun confirmLegacyCredential(provider:AiProvider,base:String,hasKey:()->Boolean)=synchronized(lock){
+    fun confirmLegacyCredential(provider:AiProvider,base:String,hasKey:()->Boolean)=synchronized(lock){displayClock.aroundMutation{
         require(provider.customEndpoint&&prefs.getString("credential_endpoint_"+provider.id,null)==null&&hasKey()){"Only an existing unbound legacy key can be confirmed."}
         val endpoint=providerEndpointIdentity(provider,base)
         invalidate(provider,false)
         check(prefs.edit().putString("credential_endpoint_"+provider.id,endpoint).commit()){"Could not bind the saved key to its reviewed endpoint."}
-    }
+    }}
     private fun current(identity:ProviderEvidenceIdentity):Boolean=
         prefs.getString("revision_"+identity.provider.id,"legacy")==identity.revision
     fun catalog(identity:ProviderEvidenceIdentity):AiObservedModelCatalog?=synchronized(lock){

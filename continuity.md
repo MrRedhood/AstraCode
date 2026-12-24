@@ -18,6 +18,9 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 
 ### Additional overnight desktop-class candidate workflows
 
+- Streaming display hot-path safety: observable nonsecret volatile credential-display epoch updates before/after real credential mutations without locking live Compose frames on KeyStore/JSON work. Revision-keyed asynchronous exact safety checks hide stale unsafe/recent/model labels while preserving authoritative exact dispatch/credential guards. Catalog/detail receipts invalidate on rotation. Actual host blocked-mutation epoch fixture and Android fake-key visibility regression included; no live provider traffic.
+
+
 - Historical requirement integrity: a completed saved mission with explicit deterministic criteria must retain the exact normalized ordered per-item result and evidence, including full criterion hash/ordinal for newly recorded long rows. Historical missing/partial/duplicate/reordered/wrong or unsupported rows cannot falsely badge Verified; genuine short legacy records and exact new evidence remain supported.
 
 

@@ -296,4 +296,25 @@ class ProviderEvidenceAndroidTest{
             assistant.removeApiKey(custom);assistant.removeApiKey(AiProvider.OPENAI);AstraOfflineNetwork.setOffline(context,false)
         }
     }
+
+    @Test fun displayEpochTracksActualPrivateCredentialChangesAcrossAssistants(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val assistant=WorkspaceAiAssistant(context)
+        val second=WorkspaceAiAssistant(context)
+        val observed=mutableListOf<ProviderCredentialDisplayEpoch>()
+        val subscription=second.observeModelSafetyDisplayEpoch{observed+=it}
+        val before=assistant.modelSafetyDisplayEpoch()
+        try{
+            assistant.saveApiKey(custom,keyFixture(),endpoint)
+            val saved=assistant.modelSafetyDisplayEpoch()
+            assertEquals(before.sequence+2,saved.sequence)
+            assertFalse(saved.changing)
+            assertEquals(saved,second.modelSafetyDisplayEpoch())
+            assertEquals(ProviderCredentialDisplayEpoch(before.sequence+1,true),observed[1])
+            assertFalse(second.providerModelIdIsSafe(custom,keyFixture(),endpoint))
+            assistant.removeApiKey(custom)
+            assertEquals(ProviderCredentialDisplayEpoch(saved.sequence+2,false),second.modelSafetyDisplayEpoch())
+            assertTrue(observed[observed.lastIndex-1].changing)
+        }finally{subscription.close();assistant.removeApiKey(custom)}
+    }
 }

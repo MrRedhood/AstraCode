@@ -102,12 +102,15 @@ internal fun ChatTeamPicker(
     }
     var selectionError by remember(route,external){mutableStateOf(if(selected.isNotEmpty()&&pending.size!=selected.size)
         "A previously selected destination changed. Review the current exact team." else "")}
-    val modelRevision=checker.modelSafetyRevisionId()
+    val modelRevision by rememberCredentialDisplayEpoch(checker)
     var modelSafety by remember(choices,modelRevision){mutableStateOf<Map<ChatAgent,Boolean>>(emptyMap())}
     var validating by remember{mutableStateOf(false)}
     LaunchedEffect(choices,modelRevision){
+        val checkedRevision=modelRevision
+        if(checkedRevision.changing)return@LaunchedEffect
         val checked=choices
-        modelSafety=withContext(Dispatchers.IO){checked.associateWith(::safeModel)}
+        val result=withContext(Dispatchers.IO){checked.associateWith(::safeModel)}
+        if(checker.modelSafetyDisplayEpoch()==checkedRevision)modelSafety=result
     }
 
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Compare answers") },

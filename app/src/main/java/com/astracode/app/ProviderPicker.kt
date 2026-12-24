@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.astracode.connectors.AiProvider
@@ -37,12 +38,31 @@ internal fun rememberConnections(assistant: WorkspaceAiAssistant, refresh: Any):
 @Composable
 internal fun ColumnScope.ProviderPicker(
     prefs: SharedPreferences, current: AiProvider, local: LocalAgent?, connected: Set<AiProvider>,
-    onBack: () -> Unit, cooldowns:List<ProviderCooldown> = emptyList(),onPick: (AiProvider, LocalAgent?) -> Unit,
+    onBack: () -> Unit, cooldowns:List<ProviderCooldown> = emptyList(),assistant:WorkspaceAiAssistant?=null,onPick: (AiProvider, LocalAgent?) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    val recent = remember(prefs) {
-        (AiProvider.entries.map { it.id } + LocalAgent.entries.map { "cli-" + it.name })
-            .associateWith { prefs.getString("model_" + it, "").orEmpty() }
+    val context=LocalContext.current
+    val checker=remember(context,assistant){assistant?:WorkspaceAiAssistant(context)}
+    val displayEpoch by rememberCredentialDisplayEpoch(checker)
+    var recent by remember(prefs,current,displayEpoch){mutableStateOf<Map<String,String>>(emptyMap())}
+    LaunchedEffect(prefs,current,displayEpoch){
+        val checkedEpoch=displayEpoch
+        if(checkedEpoch.changing)return@LaunchedEffect
+        val screened=withContext(Dispatchers.IO){
+            buildMap{
+                AiProvider.entries.forEach{api->
+                    val model=prefs.getString("model_"+api.id,"").orEmpty()
+                    val base=prefs.getString("base_url_"+api.id,"").orEmpty()
+                    if(model.isNotBlank()&&checker.providerModelIdIsSafe(api,model,base))put(api.id,model)
+                }
+                LocalAgent.entries.forEach{agent->
+                    val id="cli-"+agent.name
+                    val model=prefs.getString("model_"+id,"").orEmpty()
+                    if(model.isNotBlank()&&checker.providerModelIdIsSafe(current,model,""))put(id,model)
+                }
+            }
+        }
+        if(checker.modelSafetyDisplayEpoch()==checkedEpoch)recent=screened
     }
     val term = query.trim()
     val apis = AiProvider.entries.filter {

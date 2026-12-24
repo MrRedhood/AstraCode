@@ -235,6 +235,8 @@ class WorkspaceAiAssistant(context: Context) {
 
     /** Nonsecret revision for invalidating displayed model-safety receipts locally. */
     fun modelSafetyRevisionId():String=providerEvidence.credentialSafetyRevision()
+    fun modelSafetyDisplayEpoch():ProviderCredentialDisplayEpoch=providerEvidence.displayEpoch()
+    fun observeModelSafetyDisplayEpoch(observer:(ProviderCredentialDisplayEpoch)->Unit):AutoCloseable=providerEvidence.observeDisplayEpoch(observer)
 
     private fun otherSavedCredentialGuards(provider:AiProvider):List<ProviderReflectionGuard> =
         vaults.entries.mapNotNull{(other,vault)->

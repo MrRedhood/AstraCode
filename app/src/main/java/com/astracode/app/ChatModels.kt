@@ -107,6 +107,7 @@ internal fun ChatModels(
     val context=LocalContext.current
     // Isolate the diagnostic transport from unrelated chat and development operations.
     val diagnostic=remember(context){WorkspaceAiAssistant(context)}
+    val savedRevision by rememberCredentialDisplayEpoch(diagnostic)
     DisposableEffect(diagnostic){onDispose{diagnostic.cancelActiveRequests()}}
     var provider by remember { mutableStateOf(current.provider) }
     var cli by remember { mutableStateOf(current.cli) }
@@ -118,11 +119,11 @@ internal fun ChatModels(
     var manual by remember(provider, cli) { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var failure by remember(provider,cli){mutableStateOf("")}
-    var details by remember{mutableStateOf<ModelEvidenceSelection?>(null)}
+    var details by remember(savedRevision){mutableStateOf<ModelEvidenceSelection?>(null)}
     var presets by remember{mutableStateOf(false)}
-    var presetCandidate by remember{mutableStateOf<ChatRoute?>(null)}
-    var legacyReview by remember{mutableStateOf<LegacyKeyReview?>(null)}
-    val connected = rememberConnections(assistant, refresh).value
+    var presetCandidate by remember(savedRevision){mutableStateOf<ChatRoute?>(null)}
+    var legacyReview by remember(savedRevision){mutableStateOf<LegacyKeyReview?>(null)}
+    val connected = rememberConnections(assistant, refresh to (savedRevision.sequence/2)).value
     val local = cli
     val id = local?.let { "cli-" + it.name } ?: provider.id
     val savedModel=if(current.id==id)current.model else prefs.getString("model_$id","").orEmpty()
@@ -130,22 +131,25 @@ internal fun ChatModels(
     var customTouched by remember(id){mutableStateOf(false)}
     val approved = connected?.contains(provider) == true
     val base = prefs.getString("base_url_" + provider.id, "").orEmpty()
-    val savedRevision=diagnostic.modelSafetyRevisionId()
     var savedModelSafe by remember(id,savedModel,base,savedRevision){mutableStateOf<Boolean?>(if(savedModel.isBlank())true else null)}
     LaunchedEffect(id,savedModel,base,savedRevision){
+        val checkedRevision=savedRevision
+        if(!customTouched)custom=""
+        if(checkedRevision.changing)return@LaunchedEffect
         val target=provider
         val valid=savedModel.isBlank()||withContext(Dispatchers.IO){diagnostic.providerModelIdIsSafe(target,savedModel,if(local==null)base else "")}
-        if(provider==target&&cli==local){
+        if(provider==target&&cli==local&&diagnostic.modelSafetyDisplayEpoch()==checkedRevision){
             savedModelSafe=valid
             if(!customTouched)custom=if(valid)savedModel else ""
         }
     }
+    val visibleCustom=if(customTouched||savedModelSafe==true)custom else ""
     val endpoint=remember(provider,base){runCatching{providerEndpointDisplay(provider,base)}.getOrNull()}
-    var routeReady by remember(id,base,refresh){mutableStateOf(false)}
-    var legacyEligible by remember(id,base,refresh){mutableStateOf(false)}
-    var snapshot by remember(id,base){mutableStateOf<AiObservedModelCatalog?>(null)}
-    var catalog by remember(id,base){mutableStateOf(emptyList<AiModelCapabilities>())}
-    var catalogEvidenceId by remember(id,base){mutableStateOf<String?>(null)}
+    var routeReady by remember(id,base,refresh,savedRevision){mutableStateOf(false)}
+    var legacyEligible by remember(id,base,refresh,savedRevision){mutableStateOf(false)}
+    var snapshot by remember(id,base,savedRevision){mutableStateOf<AiObservedModelCatalog?>(null)}
+    var catalog by remember(id,base,savedRevision){mutableStateOf(emptyList<AiModelCapabilities>())}
+    var catalogEvidenceId by remember(id,base,savedRevision){mutableStateOf<String?>(null)}
     fun routeEvidenceId(target:AiProvider,shownBase:String)=runCatching{diagnostic.providerEvidenceRouteId(target,shownBase)}.getOrNull()
     fun evidenceStillCurrent(target:AiProvider,shownBase:String,expected:String?):Boolean =
         expected!=null&&routeEvidenceId(target,shownBase)==expected&&
@@ -164,7 +168,9 @@ internal fun ChatModels(
             .toList()
     }
     // Merely opening or picking a provider reads local metadata/preferences only.
-    LaunchedEffect(id,approved,base,refresh){
+    LaunchedEffect(id,approved,base,refresh,savedRevision){
+        val checkedRevision=savedRevision
+        if(checkedRevision.changing)return@LaunchedEffect
         val target=provider
         val expected=routeEvidenceId(target,base)
         val localEvidence=withContext(Dispatchers.IO){
@@ -175,7 +181,7 @@ internal fun ChatModels(
             val effective=cached?.models?.map{runCatching{diagnostic.applyUserCapabilityOverrides(it,base)}.getOrDefault(it)}.orEmpty()
             Triple(available,cached,effective) to (pauses to migration)
         }
-        if(provider==target&&cli==local&&evidenceStillCurrent(target,base,expected)){
+        if(provider==target&&cli==local&&diagnostic.modelSafetyDisplayEpoch()==checkedRevision&&evidenceStillCurrent(target,base,expected)){
             routeReady=localEvidence.first.first
             snapshot=localEvidence.first.second
             catalog=localEvidence.first.third
@@ -294,7 +300,7 @@ internal fun ChatModels(
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (providers) {
-                    ProviderPicker(prefs, provider, local, connected.orEmpty(), onBack = { providers = false },cooldowns=cooldowns) { chosen, tool ->
+                    ProviderPicker(prefs, provider, local, connected.orEmpty(), onBack = { providers = false },cooldowns=cooldowns,assistant=diagnostic) { chosen, tool ->
                         keyboard?.hide()
                         provider = chosen
                         cli = tool
@@ -339,9 +345,9 @@ internal fun ChatModels(
                             return@Column
                         }
                         if (local == LocalAgent.DSH) Note("Uses the model configured in DeepSeek Harness.")
-                        else OutlinedTextField(custom, { custom = it.take(128);customTouched=true }, Modifier.fillMaxWidth(),
+                        else OutlinedTextField(visibleCustom, { custom = it.take(128);customTouched=true }, Modifier.fillMaxWidth(),
                             label = { Text("Model ID") }, placeholder = { Text("CLI default") }, singleLine = true)
-                        Button({ selectExact(ChatRoute(provider, custom.trim(), local)) }, Modifier.fillMaxWidth(),enabled=!loading) {
+                        Button({ selectExact(ChatRoute(provider, visibleCustom.trim(), local)) }, Modifier.fillMaxWidth(),enabled=!loading) {
                             Text(if(loading)"Checking model…" else "Use " + local.title)
                         }
                         if(failure.isNotBlank())Note(failure)
@@ -431,11 +437,11 @@ internal fun ChatModels(
                     }
                     if(manual){
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            OutlinedTextField(custom,{custom=it.take(256);customTouched=true},Modifier.weight(1f).testTag("ai-manual-model-input"),
+                            OutlinedTextField(visibleCustom,{custom=it.take(256);customTouched=true},Modifier.weight(1f).testTag("ai-manual-model-input"),
                                 label={Text("Model ID")},singleLine=true,enabled=!loading)
-                            Button({selectDisplayed(provider,custom.trim(),base)},enabled=safeProviderModelId(custom.trim())&&!loading){Text("Use")}
+                            Button({selectDisplayed(provider,visibleCustom.trim(),base)},enabled=safeProviderModelId(visibleCustom.trim())&&!loading){Text("Use")}
                         }
-                        TextButton({inspectModel(custom.trim())},enabled=safeProviderModelId(custom.trim())&&!loading){Text("Inspect entered model")}
+                        TextButton({inspectModel(visibleCustom.trim())},enabled=safeProviderModelId(visibleCustom.trim())&&!loading){Text("Inspect entered model")}
                     }
                     val previous=prefs.getString("model_"+id,"").orEmpty()
                     val last=if(current.id==id)current.model else previous
@@ -447,7 +453,7 @@ internal fun ChatModels(
                     }
                     if(workspaceId!=null){
                         OutlinedButton({
-                            val candidate=custom.trim().ifBlank{last}
+                            val candidate=visibleCustom.trim().ifBlank{last}
                             presetCandidate=if(diagnostic.providerModelIdIsSafe(provider,candidate,base))displayedRoute(provider,candidate,base)else null
                             presets=true
                         },enabled=!loading,modifier=Modifier.fillMaxWidth().testTag("provider-project-presets")){Text("Project model presets")}
