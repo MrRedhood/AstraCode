@@ -127,6 +127,8 @@ internal fun AstraLocalEndpointPreview(url:String,onClose:()->Unit){
     var scripts by remember(url){mutableStateOf(false)}
     var review by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
+    var rendererLost by remember(origin){mutableStateOf(false)}
+    var reloadEpoch by remember(origin){mutableIntStateOf(0)}
     var lease by remember(origin){mutableStateOf<java.io.Closeable?>(null)}
     var leaseChecked by remember(origin){mutableStateOf(false)}
     DisposableEffect(origin){
@@ -136,7 +138,7 @@ internal fun AstraLocalEndpointPreview(url:String,onClose:()->Unit){
     }
     if(!leaseChecked){Dialog(onDismissRequest=onClose){Surface{Text("Preparing local browser",Modifier.padding(24.dp))}};return}
     if(lease==null){OfflineLocalTextPreview(origin,onClose);return}
-    val view=remember(origin,scripts){
+    val view=remember(origin,scripts,reloadEpoch){
         WebView(context).apply{
             settings.javaScriptEnabled=scripts
             settings.domStorageEnabled=scripts
@@ -156,11 +158,24 @@ internal fun AstraLocalEndpointPreview(url:String,onClose:()->Unit){
                 override fun onReceivedError(v:WebView,request:WebResourceRequest,e:android.webkit.WebResourceError){
                     if(request.isForMainFrame)error=e.description.toString().take(140)
                 }
+                override fun onRenderProcessGone(v:WebView,detail:android.webkit.RenderProcessGoneDetail):Boolean{
+                    rendererLost=true
+                    error="Local browser renderer stopped. Reload explicitly; trusted scripts will stay disabled."
+                    return true
+                }
             }
             loadUrl(origin.toASCIIString())
         }
     }
-    DisposableEffect(view){onDispose{view.stopLoading();(view.parent as? android.view.ViewGroup)?.removeView(view);view.destroy()}}
+    val released=remember(view){java.util.concurrent.atomic.AtomicBoolean(false)}
+    fun releaseView(v:WebView){
+        if(released.compareAndSet(false,true)){
+            if(!rendererLost)runCatching{v.stopLoading()}
+            runCatching{(v.parent as? android.view.ViewGroup)?.removeView(v)}
+            runCatching{v.destroy()}
+        }
+    }
+    DisposableEffect(view){onDispose{releaseView(view)}}
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)){
         Surface(Modifier.fillMaxSize()){
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp)){
@@ -168,11 +183,14 @@ internal fun AstraLocalEndpointPreview(url:String,onClose:()->Unit){
                 Note(origin.toASCIIString())
                 Note("Loopback only. Ordinary requests outside this origin are blocked. Scripts are disabled by default: only enable for trusted local development pages; script/network isolation is not a general sandbox.")
                 Row{
-                    TextButton({view.reload()}){Text("Reload")}
-                    TextButton({if(scripts)scripts=false else review=true}){Text(if(scripts)"Disable scripts" else "Review enable scripts")}
+                    TextButton({
+                        if(rendererLost){scripts=false;error="";reloadEpoch++;rendererLost=false}
+                        else view.reload()
+                    }){Text("Reload")}
+                    TextButton({if(scripts)scripts=false else review=true},enabled=!rendererLost){Text(if(scripts)"Disable scripts" else "Review enable scripts")}
                 }
                 if(error.isNotBlank())Note(error)
-                AndroidView(factory={view},modifier=Modifier.fillMaxWidth().weight(1f))
+                if(!rendererLost)AndroidView(factory={view},onRelease={releaseView(it)},modifier=Modifier.fillMaxWidth().weight(1f))
             }
         }
     }

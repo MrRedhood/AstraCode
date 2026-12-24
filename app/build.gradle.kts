@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -112,13 +113,49 @@ kotlin {
     }
 }
 
+// Exact upstream parser artifacts: local and checksum-verified for network-independent builds.
+val parserChecksums = linkedMapOf(
+    file("libs/parsers/snakeyaml-engine-2.9.jar") to "2f7a957461b6d70c0005e2c35b78a1c97bef6c446704c0ee9393ce98e4958ba8",
+    file("libs/parsers/tomlj-1.1.1.jar") to "383b7c66966c42ee4913ec977a7b6573631866bddc5318ec4a6215b688dd0d6c",
+    file("libs/parsers/antlr4-runtime-4.11.1.jar") to "e06c6553c1ccc14d36052ec4b0fc6f13b808cf957b5b1dc3f61bf401996ada59",
+    file("libs/parsers/checker-qual-3.21.2.jar") to "7e8554c902b9b839e61396cfe3a64c84ecabfb8eb652c410bfd8e4f5c1a8ece8",
+)
+val parserLicense = file("src/main/assets/licenses/advanced-preview-parsers.txt")
+val verifyVendoredParserDependencies by tasks.registering {
+    inputs.files(parserChecksums.keys)
+    inputs.file(parserLicense)
+    doLast {
+        parserChecksums.forEach { (artifact, expected) ->
+            val digest = MessageDigest.getInstance("SHA-256")
+            artifact.inputStream().buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            val observed = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            check(observed == expected) { "Vendored parser integrity mismatch: " + artifact.name }
+        }
+        check(parserLicense.isFile && parserLicense.length() > 0) { "Parser redistribution notices missing." }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(verifyVendoredParserDependencies) }
+
+// File dependencies have no module coordinates; avoid a second copy if Guava or
+// another app dependency declares these runtime annotation/parser artifacts.
+configurations.configureEach {
+    exclude(group = "org.checkerframework", module = "checker-qual")
+    exclude(group = "org.antlr", module = "antlr4-runtime")
+}
+
 dependencies {
     implementation("androidx.javascriptengine:javascriptengine:1.0.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.18.3")
-    // Safe local data-only validators with input/depth/alias limits in Editor X.
-    implementation("org.snakeyaml:snakeyaml-engine:2.9")
-    implementation("org.tomlj:tomlj:1.1.1")
+    // Safe local data-only validators; no Maven access needed for these pinned binaries.
+    implementation(files(parserChecksums.keys))
     implementation("org.smali:dexlib2:2.5.2")
     implementation(project(":core-filesystem"))
     implementation(project(":feature-editor"))

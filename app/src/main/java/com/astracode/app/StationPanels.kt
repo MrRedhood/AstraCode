@@ -174,6 +174,7 @@ internal fun StudioSettings(
                                     Text("AstraCode",Modifier.weight(1f).padding(start = 6.dp),fontWeight = FontWeight.Bold)
                                     Note("v" + version)
                                 }
+                                ParserLicenseNotice()
                                 OutlinedTextField(name, { rename(it.take(30)) },Modifier.fillMaxWidth(),label = { Text("Display name") },singleLine = true)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("Auto Save",Modifier.weight(1f))

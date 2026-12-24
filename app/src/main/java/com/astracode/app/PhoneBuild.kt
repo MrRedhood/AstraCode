@@ -183,6 +183,7 @@ internal suspend fun verifyReturnedBuildArchive(file: File, extension: String) {
         "aab" -> setOf("BundleConfig.pb", "base/manifest/AndroidManifest.xml")
         else -> error("Unsupported build artifact")
     }
+    preflightLocalZip(file,20_000,16L*1024*1024)
     ZipFile(file).use { zip ->
         check(zip.size() in 1..20_000) { "Invalid build artifact entry count" }
         val names = HashSet<String>()
