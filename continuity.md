@@ -18,6 +18,9 @@ Exact main `2a2ba53a222fd2b081130f4493609fa766f4404b` passed all five workflows:
 
 ### Additional overnight desktop-class candidate workflows
 
+- Android test compile repair: use SemanticsNodeInteraction.assertDoesNotExist as its existing member method, not a nonexistent import. Actual screenshot save/reopen/compare assertions remain intact.
+
+
 - API36 screenshot regression fixture: preserve actual offline save, fresh reopen, changed-image comparison and visible baseline result, explicitly remove the real composed panel and wait idle before reopening and before cleanup/Activity destruction. Previous failure stack was Compose runtime disposal, with no demonstrated application-thread mutation. No production comparison or acceptance assertions weakened.
 
 
