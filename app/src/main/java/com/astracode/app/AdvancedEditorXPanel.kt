@@ -1,5 +1,6 @@
 package com.astracode.app
 
+import com.astracode.connectors.ActivityKind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -377,7 +378,7 @@ private fun Bench.editorXConflictPanel(){
             if(ChatTool.READ !in run.enabled()){current=null;note="Project read is disabled.";break}
             try{
                 current=withContext(Dispatchers.IO){
-                    require((findWorkspaceEntry(run.storage,selected.path)?.sizeBytes?:0)<=128000){"Incoming source exceeds live draft size"}
+                    require((findWorkspaceEntry(run.storage,selected.path)?.sizeBytes?:0L)<=128000){"Incoming source exceeds live draft size"}
                     projectText(run.storage,selected.path)
                 }
                 note=if(current==null)"File missing; this panel will not recreate it." else if(current!=selected.text)"Saved file changed outside this draft." else "Saved file matches the loaded base."

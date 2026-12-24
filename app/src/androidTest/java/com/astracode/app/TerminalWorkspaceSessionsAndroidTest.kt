@@ -29,4 +29,31 @@ class TerminalWorkspaceSessionsAndroidTest {
             assertEquals(1,group.sessions.size)
         }finally{primary.closeWorkspace();root.deleteRecursively()}
     }
+    @Test fun reviewedLaunchLayoutRestoresNamesAndDirectoriesWithoutReplayingProcesses(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"terminal-recovery").toFile()
+        java.io.File(root,"src").mkdir()
+        val primary=EmbeddedTerminal(context,root)
+        try{
+            val group=primary.workspaceSessions
+            val second=group.create();group.rename(second,"Tests");group.split(1)
+            group.saveReviewedLayout(listOf(TerminalSessionDraft(1,"Shell 1","src"),TerminalSessionDraft(second,"Tests","")))
+            primary.proStore.saveEnvironment(mapOf("APP_VARIANT" to "debug"))
+            primary.proStore.saveBookmarks(listOf(CommandBookmark("List","ls {{arg}}")))
+            primary.closeWorkspace()
+            val restored=EmbeddedTerminal(context,root)
+            try{
+                val loaded=restored.workspaceSessions
+                assertEquals(listOf("Shell 1","Tests"),loaded.sessions.map{it.label})
+                assertEquals(second,loaded.active)
+                assertEquals(1,loaded.secondary)
+                assertTrue(loaded.sessions.all{it.terminal.session==null})
+                assertEquals("src",loaded.sessions.first().terminal.reviewedDirectory().first)
+                assertEquals("debug",restored.proStore.environment()["APP_VARIANT"])
+                assertEquals("List",restored.proStore.bookmarks().single().name)
+                loaded.forgetLayout()
+                assertNull(restored.proStore.layout())
+            }finally{restored.closeWorkspace()}
+        }finally{primary.closeWorkspace();root.deleteRecursively()}
+    }
 }

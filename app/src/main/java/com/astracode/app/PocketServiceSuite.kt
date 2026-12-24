@@ -246,6 +246,7 @@ private fun pocketWs(input:InputStream,out:OutputStream,r:PocketRequest,room:Poc
 /** One private gateway + dependency services. All sockets bind only explicit IPv4 loopback, not an OS sandbox. */
 internal class PocketServiceSuite(private val config:PocketServiceConfig,private val sqliteHandler:((PocketRequest)->PocketReply)?=null):Closeable{
     private val token=pocketToken()
+    private val portsId=java.util.UUID.randomUUID().toString()
     private val closed=AtomicBoolean(false)
     private val objects=PocketObjectStore()
     private val room=PocketWsRoom()
@@ -266,7 +267,10 @@ internal class PocketServiceSuite(private val config:PocketServiceConfig,private
                 catch(e:Exception){socket.close();throw e}
             }
             require(config.upstreamPort==null || listeners.values.none{it.localPort==config.upstreamPort}){"Proxy self-loop not allowed."}
-            listeners.forEach{(kind,socket)->executor.execute{accept(kind,socket)}}
+            listeners.forEach{(kind,socket)->
+                AdvancedManagedPorts.register(portsId+kind.name,"Pocket "+kind.name,socket.localPort){!closed.get()&&!socket.isClosed}
+                executor.execute{accept(kind,socket)}
+            }
             expiry.schedule({close()},180,TimeUnit.SECONDS)
         }catch(e:Exception){close();throw e}
     }
@@ -285,7 +289,7 @@ internal class PocketServiceSuite(private val config:PocketServiceConfig,private
                     catch(_:RejectedExecutionException){clients-=socket;socket.close()}
                 }else serveClient(kind,server,socket)
             }
-        }catch(_:IOException){ }finally{runCatching{server.close()}}
+        }catch(_:IOException){ }finally{runCatching{server.close()};AdvancedManagedPorts.unregister(portsId+kind.name)}
     }
     private fun serveClient(kind:PocketServiceKind,server:ServerSocket,socket:Socket){
         try{socket.use{client->
@@ -349,6 +353,7 @@ internal class PocketServiceSuite(private val config:PocketServiceConfig,private
     @Synchronized override fun close(){
         if(closed.compareAndSet(false,true)){
             listeners.values.toList().asReversed().forEach{runCatching{it.close()}}
+            listeners.keys.forEach{AdvancedManagedPorts.unregister(portsId+it.name)}
             clients.forEach{runCatching{it.close()}}
             clients.clear()
             executor.shutdownNow();websocketWorkers.shutdownNow();expiry.shutdownNow();objects.clear()

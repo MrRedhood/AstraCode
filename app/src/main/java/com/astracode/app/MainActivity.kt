@@ -1376,6 +1376,7 @@ private fun FileManagementScreen(
     var smartTabMetadata by remember(storage){mutableStateOf(SmartTabMetadata())}
     var restoringSmartTabs by remember(storage){mutableStateOf(false)}
     val editorBuffers = remember(storage) { mutableMapOf<String, EditorBuffer>() }
+    val editorTabCarets = remember(storage){ mutableMapOf<String,Int>() }
     DisposableEffect(storage) {
         onDispose { lspManager?.close() }
     }
@@ -3803,6 +3804,11 @@ private fun FileManagementScreen(
 
     fun openFile(path: String, expectedSizeBytes: Long? = null) {
         if (editorTabs.any { it.path == path }) {
+            if(openedFile!=path && goToLineRequest==null && selectedDocument==null){
+                val tab=editorTabs.firstOrNull{it.path==path&&!it.isLoading}
+                val position=editorTabCarets[path]
+                if(tab!=null&&position!=null)goToLineRequest=smartTabCaret(path,position,tab.text)
+            }
             currentDirectory = parentPath(path)
             openedFile = path
             recordRecentFile(path)
@@ -3856,10 +3862,18 @@ private fun FileManagementScreen(
         val paths=editorTabs.filterNot{it.isLoading}.map{it.path}
         if(paths.isEmpty()){notify("Open saved workspace files first.");return}
         val session=runCatching{SmartTabSession(paths,openedFile?.takeIf{it in paths},smartTabMetadata.limited(paths))}.getOrElse{notify(it.message?:"Invalid tab session");return}
+        val cleanTabs=editorTabs.filter{!it.isLoading&&it.text==it.savedText}
+        val positions=editorTabCarets.toMap()
         val records=development.records
         scope.launch{
-            try{withContext(Dispatchers.IO){SmartTabStore.save(records,session)}
-                notify("Saved ${paths.size} tab paths, pins and groups (not unsaved drafts).")
+            try{
+                val persisted=withContext(Dispatchers.IO){
+                    val carets=cleanTabs.mapNotNull{tab->positions[tab.path]?.takeIf{it in 0..tab.savedText.length}?.let{offset->
+                        tab.path to SmartTabCaret(offset,contentId(tab.savedText.toByteArray(Charsets.UTF_8)))
+                    }}.toMap()
+                    session.copy(carets=carets).also{SmartTabStore.save(records,it)}
+                }
+                notify("Saved ${paths.size} tab paths, pins/groups and ${persisted.carets.size} unchanged-file cursor locations; no drafts stored.")
             }catch(cancel:CancellationException){throw cancel}
             catch(error:Exception){notify(error.message?:"Could not save tab session")}
         }
@@ -3900,8 +3914,18 @@ private fun FileManagementScreen(
                     smartTabMetadata.groups+saved.metadata.groups.filterKeys{it in matching})
                 val order=(matching+current.filterNot{it in matching})
                 editorTabs=order.mapNotNull{path->editorTabs.firstOrNull{it.path==path}}
-                saved.active?.takeIf{path->editorTabs.any{it.path==path&&!it.isLoading}}?.let{openFile(it)}
-                notify("Restored $restored of ${saved.paths.size} saved tab paths; existing drafts preserved.")
+                val candidates=editorTabs.filter{!it.isLoading&&it.text==it.savedText&&it.path in saved.carets}
+                val restoredPositions=withContext(Dispatchers.IO){candidates.mapNotNull{tab->
+                    saved.carets[tab.path]?.let{currentSmartTabCaret(it,tab.savedText)}?.let{tab.path to it}
+                }.toMap()}
+                val currentMatches=candidates.filter{old->editorTabs.any{it.path==old.path&&!it.isLoading&&it.savedText==old.savedText&&it.text==it.savedText}}
+                currentMatches.forEach{tab->restoredPositions[tab.path]?.let{editorTabCarets[tab.path]=it}}
+                saved.active?.takeIf{path->editorTabs.any{it.path==path&&!it.isLoading}}?.let{path->
+                    openFile(path)
+                    val active=currentMatches.firstOrNull{it.path==path}
+                    if(active!=null)restoredPositions[path]?.let{goToLineRequest=smartTabCaret(path,it,active.text)}
+                }
+                notify("Restored $restored of ${saved.paths.size} saved tab paths; matching saved cursor locations restored, existing drafts preserved.")
             }catch(cancel:CancellationException){throw cancel}
             catch(error:Exception){notify(error.message?:"Could not restore tab session")}
             finally{restoringSmartTabs=false}
@@ -4944,7 +4968,13 @@ private fun FileManagementScreen(
                                     }
                                     if (sameDocument) updateCurrentEditorHistory(panelPath, redo) else null
                                 },
-                                onCaretChanged = { textIndex -> editorCaretTextIndex = textIndex },
+                                onCaretChanged = { textIndex ->
+                                    if(panelDocumentId==null && openedFile==panelPath){
+                                        editorTabCarets.keys.retainAll(editorTabs.mapTo(hashSetOf()){it.path})
+                                        editorTabCarets[panelPath]=textIndex
+                                    }
+                                    if((panelDocumentId!=null&&selectedDocument?.id==panelDocumentId)||(panelDocumentId==null&&openedFile==panelPath))editorCaretTextIndex=textIndex
+                                },
                                 onLspAction = { findReferences ->
                                     if (findReferences) requestLspReferences() else requestLspDefinition()
                                 },
@@ -5012,7 +5042,7 @@ private fun FileManagementScreen(
                             onOpenExternalFile = { requestNavigation(onOpenStandaloneFile) },
                             onWorkspaces = { showWorkspaceManager = true },
                             buildState = when { buildBusy -> HomeOperationState.Working; buildVerifiedAt != null && buildArtifacts.any { it.valid } -> HomeOperationState.ArtifactReady; buildMessage != null -> HomeOperationState.ResultAvailable; else -> HomeOperationState.Idle },
-                            terminalState = when { terminalBusy -> HomeOperationState.Working; embeddedTerminal.session != null && !embeddedTerminal.ended -> HomeOperationState.SessionOpen; terminalOutput.isNotBlank() -> HomeOperationState.ResultAvailable; else -> HomeOperationState.Idle },
+                            terminalState = when { terminalBusy -> HomeOperationState.Working; embeddedTerminal.workspaceSessions.sessions.any { it.terminal.session != null && !it.terminal.ended } -> HomeOperationState.SessionOpen; terminalOutput.isNotBlank() -> HomeOperationState.ResultAvailable; else -> HomeOperationState.Idle },
                         )
                         Screen.Files -> AstraScreenDesign(designStore[DesignScreen.Explorer]) { FilesScreen(
                             navigate = ::navigate,

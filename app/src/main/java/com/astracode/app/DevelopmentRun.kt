@@ -622,6 +622,11 @@ internal class DevelopmentRun(
             }
         }
     }
+    /** Shared project mutation queue for reviewed local binary transactions. */
+    suspend fun <T> withGuardedLocalMutation(block:suspend ()->T):T = queue.withLock {
+        check(latest?.invoke()?.privateProject==true && !dirty() && !pending) { "Save drafts and recover pending changes first in a private workspace" }
+        block()
+    }
     suspend fun applyBatch(batch: List<Revision>, aiEdit: Boolean) {
         if (aiEdit) withContext(Dispatchers.IO) { ProjectAiRuleMemory(app,workspace).read().checkMutation(batch.map { it.path }) }
         if (aiEdit) for (edit in batch) {

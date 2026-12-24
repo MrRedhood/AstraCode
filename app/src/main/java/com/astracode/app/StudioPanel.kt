@@ -197,7 +197,7 @@ internal fun StudioPanel(
                             }
                         }
                         if (job == null) when (page) {
-                            StudioPage.WORKBENCH -> Workbench(run,owner,access) { page=it }
+                            StudioPage.WORKBENCH -> Workbench(run,owner,access,openTerminal=openShell) { page=it }
                             StudioPage.INSPECT -> { ApiTester(); DeviceInspection(run,owner); PackageInspector(run,access); OfflineDroidArtifactPanel(); DroidHeapAnalyzerPanel() }
                             StudioPage.VISUAL -> VisualStudio(run,owner,access)
                             StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)

@@ -168,6 +168,7 @@ internal fun Bench.pocketRuntimePage(){
             require(projectText(storage,exactPath)==source){"Source changed after review."}
             check(withContext(Dispatchers.IO){pocketPortAvailable(exactPort)}){"Port is occupied or unavailable."}
             status="Starting approved local process…"
+            val portsId=java.util.UUID.randomUUID().toString()
             try{
                 coroutineScope{
                     val runtime=async{command(commandText,privateOutput=true)}
@@ -177,6 +178,7 @@ internal fun Bench.pocketRuntimePage(){
                         delay(400)
                         if(withContext(Dispatchers.IO){pocketRuntimeHealthy(exactPort,if(selected==PocketRuntimeKind.NODE)"node" else  "python",plan?.healthPath?:"/health")}){
                             observed=true
+                            AdvancedManagedPorts.register(portsId,"Pocket runtime "+selected.name,exactPort){!runtime.isCompleted}
                             status=if(plan!=null)"Observed healthy private backend. Keep URL secret: "+plan.endpoint else "Observed healthy local endpoint: http://127.0.0.1:"+exactPort+"/health"
                             break
                         }
@@ -185,7 +187,7 @@ internal fun Bench.pocketRuntimePage(){
                     val result=runtime.await()
                     report=if(result.ok)"Local runtime command ended." else "Local runtime command stopped or failed; check compatible installed runtime and timeout."
                 }
-            }finally{status=""}
+            }finally{AdvancedManagedPorts.unregister(portsId);status=""}
         }
     }
     if(status.isNotBlank()){SelectionContainer{Text(status)};TextButton(run::cancel){Text("Stop runtime server")}}

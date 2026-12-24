@@ -17,6 +17,7 @@ import com.astracode.connectors.AstraOfflineNetwork
 import com.astracode.ui.theme.glass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -178,6 +179,10 @@ internal fun Bench.advancedBenchmarkPage(){
     var sample by remember(run.workspace){mutableStateOf<PocketResourceSample?>(null)}
     var initialSample by remember(run.workspace){mutableStateOf<PocketResourceSample?>(null)}
     var operations by remember(run.workspace){mutableStateOf<List<AstraOperation>>(emptyList())}
+    var queue by remember(run.workspace){mutableStateOf<List<PocketBuildJob>>(emptyList())}
+    var frameResult by remember { mutableStateOf<String?>(null) }
+    var samplingFrames by remember { mutableStateOf(false) }
+    val scope=rememberCoroutineScope()
     task("Run short local benchmark"){
         val before=withContext(Dispatchers.IO){pocketResourceSample(app)}
         val allocation=pocketBuildAllocation(before,pocketLowMemoryEnabled(prefs,workspace))
@@ -185,6 +190,7 @@ internal fun Bench.advancedBenchmarkPage(){
         val result=withContext(Dispatchers.IO){runWorkstationBenchmark(app.cacheDir,before.appPssKiB.toLong(),{pocketResourceSample(app).appPssKiB.toLong()})}
         initialSample=before;measured=result;sample=withContext(Dispatchers.IO){pocketResourceSample(app)}
         operations=operationLedger.read()
+        queue=pocketQueue()
         "Measured private app cache I/O and SHA-256. Temporary probe removed."
     }
     measured?.let{m->
@@ -200,6 +206,30 @@ internal fun Bench.advancedBenchmarkPage(){
             sample?.let{s->val policy=pocketBuildAllocation(s,pocketLowMemoryEnabled(run.prefs,run.workspace));Note("Battery before/after: ${initialSample?.battery?:"unknown"} / ${s.battery?:"unknown"}% · thermal ${initialSample?.thermal?:"unknown"} / ${s.thermal?:"unknown"} · recommended workers ${policy.workers}. Short sample; not battery energy attribution.")}
             Note("Run times from actual activity are available below; task duration is not a compiler-only benchmark.")
             operations.filter{it.elapsed!=null}.take(8).forEach{row->Note(row.label+" · "+row.phase.name+" · "+row.elapsed+" ms")}
+        }
+    }
+    button("Measure live interface frame intervals",!samplingFrames){
+        samplingFrames=true;frameResult=null
+        scope.launch {
+            try{
+                val frames=mutableListOf<Long>()
+                var prior=withFrameNanos{it}
+                repeat(30){val next=withFrameNanos{it};frames+=(next-prior).coerceAtLeast(0);prior=next}
+                frameResult=String.format(Locale.ROOT,"%.1f ms average · %.1f ms slowest frame interval",frames.average()/1_000_000,frames.max()/1_000_000.0)
+            }finally{samplingFrames=false}
+        }
+    }
+    frameResult?.let{Note(it+". Current station frame cadence only; not a typing latency or sustained editor performance claim.")}
+    if(samplingFrames)Note("Sampling 30 real display frame intervals…")
+    task("Load local build measurements"){
+        queue=pocketQueue()
+        "Loaded "+queue.size+" retained queue entries."
+    }
+    queue.filter{it.receipt.contains("Measured local run:")}.takeLast(8).forEach{job->
+        Column(Modifier.fillMaxWidth().glass(radius=14).padding(10.dp)){
+            Text(job.target.label+" · "+job.phase.name,style=MaterialTheme.typography.titleSmall)
+            Note(job.receipt.substringAfter("Measured local run:").trim())
+            Note(if(job.receipt.contains("exact matching prior verified bytes"))"Verified prior output bytes matched; no cache-hit claim." else "New/changed output or separate evidence.")
         }
     }
     pocketResourcePanel()

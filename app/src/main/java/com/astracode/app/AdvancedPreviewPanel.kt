@@ -34,6 +34,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 @Composable
 internal fun Bench.advancedPreviewPanel(privateProject:Boolean){
@@ -112,6 +113,7 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
     val storage=run.storage
     val origin=remember(storage,entry){"https://"+UUID.randomUUID()+".invalid"}
     val host=origin.substringAfter("https://")
+    val tracked=remember(storage,entry){ConcurrentHashMap<String,String>()}
     var view by remember{mutableStateOf<WebView?>(null)}
     var scripts by remember(requestedRevision){mutableStateOf(false)}
     var reload by remember{mutableIntStateOf(0)}
@@ -132,6 +134,25 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
         onDispose{subscription.close()}
     }
     LaunchedEffect(change){if(change!=0){delay(350);reload++}}
+    // App-managed saves emit direct change events. Also check a small set of
+    // previously rendered resources for ordinary external tool writes.
+    LaunchedEffect(storage,entry){
+        while(isActive){
+            delay(3000)
+            if(ChatTool.READ !in run.enabled())continue
+            val changed=withContext(Dispatchers.IO){
+                tracked.entries.toList().take(32).fold(false){result,resource->
+                    val next=runCatching{
+                        findWorkspaceEntry(storage,resource.key)?.let{it.sizeBytes.toString()+":"+it.modifiedAt}.orEmpty()
+                    }.getOrDefault("")
+                    val altered=next!=resource.value
+                    if(altered)tracked.replace(resource.key,resource.value,next)
+                    result||altered
+                }
+            }
+            if(changed)reload++
+        }
+    }
     LaunchedEffect(visibleDraft){
         delay(250);cssShown=visibleDraft;reload++
     }
@@ -180,12 +201,14 @@ private fun Bench.advancedWebPanel(entry:String,device:PreviewDevice,dark:Boolea
                                 override fun shouldInterceptRequest(v:WebView,request:WebResourceRequest):WebResourceResponse{
                                     return try{
                                         val uri=request.url
-                                        require(uri.scheme=="https"&&uri.host==host&&uri.port==-1&&request.method=="GET")
+                                        require(uri.scheme=="https"&&uri.host==host&&uri.port==-1&&request.method=="GET"&&ChatTool.READ in run.enabled())
                                         val file=advancedPreviewPath(uri.path.orEmpty().removePrefix("/"))
                                         require(previewResourceAllowed(entry,file))
                                         val ext=file.substringAfterLast('.').lowercase()
                                         val mime=advancedPreviewMime.getValue(ext)
                                         var bytes=advancedPreviewResource(storage,entry,file)
+                                        val fingerprint=findWorkspaceEntry(storage,file)?.let{it.sizeBytes.toString()+":"+it.modifiedAt}.orEmpty()
+                                        synchronized(tracked){if(tracked.size<32||tracked.containsKey(file))tracked[file]=fingerprint}
                                         val changed=appliedCss
                                         if(ext=="css"&&changed?.path==file)bytes=changed.draft.toByteArray()
                                         if(ext in setOf("html","htm"))bytes=themedPreviewDocument(bytes.toString(Charsets.UTF_8),dark).toByteArray()

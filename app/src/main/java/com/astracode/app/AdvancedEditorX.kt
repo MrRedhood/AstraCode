@@ -28,7 +28,7 @@ internal object EditorX {
     fun readBytes(storage:WorkspaceStorage,path:String,encoding:Boolean=false):ByteArray {
         require(storage is FileManagementSystem){"Use a private local project"}
         val safe=bytePath(path,encoding)
-        require((findWorkspaceEntry(storage,safe)?.sizeBytes ?: -1) in 0L..MAX_BYTES.toLong()){"File must exist and be no larger than 512 KiB"}
+        require((findWorkspaceEntry(storage,safe)?.sizeBytes ?: -1L) in 0L..MAX_BYTES.toLong()){"File must exist and be no larger than 512 KiB"}
         return storage.readBytes(safe).also{require(it.size<=MAX_BYTES)}
     }
     fun hex(bytes:ByteArray)=bytes.joinToString(" "){String.format(Locale.ROOT,"%02X",it.toInt() and 255)}

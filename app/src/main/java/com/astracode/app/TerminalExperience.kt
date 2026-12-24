@@ -16,6 +16,27 @@ internal class TerminalWorkspaceSessions(private val primary:EmbeddedTerminal){
     var secondary by mutableStateOf<Int?>(null)
         private set
     private var nextId=2
+    init { primary.proStore.layout()?.let(::loadLayout) }
+    private fun loadLayout(layout:TerminalLayoutDraft){
+        sessions.forEach{it.terminal.close()}
+        sessions=layout.sessions.map { draft ->
+            val terminal=if(draft.id==1)primary else primary.newSibling()
+            terminal.restoreStartDirectory(draft.relative)
+            NamedTerminalSession(draft.id,draft.name,terminal)
+        }
+        active=layout.active;secondary=layout.secondary
+        nextId=(sessions.maxOf{it.id}+1).coerceAtMost(999990)
+    }
+    fun savedLayout():TerminalLayoutDraft?=primary.proStore.layout()
+    fun saveReviewedLayout(drafts:List<TerminalSessionDraft>){
+        require(drafts.map{it.id}==sessions.map{it.id}&&drafts.map{it.name}==sessions.map{it.label}){"Session names changed. Review again."}
+        primary.proStore.saveLayout(TerminalLayoutDraft(drafts,active,secondary))
+    }
+    fun forgetLayout()=primary.proStore.clearLayout()
+    fun restoreSavedLayout(){
+        require(sessions.none{it.terminal.session?.isRunning==true}){"End active shells before restoring a saved layout."}
+        loadLayout(requireNotNull(savedLayout()){"No saved layout"})
+    }
     fun select(id:Int){
         require(sessions.any{it.id==id})
         if(secondary==id)secondary=active

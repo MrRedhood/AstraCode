@@ -35,6 +35,25 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
     TerminalSessionClient, TerminalViewClient {
     private val workspace = root.canonicalFile
     private val app = context.applicationContext
+    internal val proStore = TerminalProStore(app,workspace)
+    internal fun projectDirectory()=workspace
+    private var restoredDirectory: String? = null
+    private var lastStartRelative: String? = null
+    internal fun restoreStartDirectory(relative:String){ lastStartRelative=null;restoredDirectory=runCatching{proStore.directory(relative).relativeTo(workspace).invariantSeparatorsPath}.getOrNull() }
+    internal fun reviewedDirectory():Pair<String,Boolean>{
+        val active=session
+        if(active!=null && active.isRunning && active.pid>0){
+            val observed=runCatching {
+                val cwd=File("/proc/"+active.pid+"/cwd").canonicalFile
+                require(cwd.isDirectory&&(cwd==workspace||cwd.path.startsWith(workspace.path+File.separator)))
+                val relative=cwd.relativeTo(workspace).invariantSeparatorsPath
+                proStore.directory(relative);relative
+            }.getOrNull()
+            if(observed!=null)return observed to true
+        }
+        val fallback=lastStartRelative?:restoredDirectory.orEmpty()
+        return (if(runCatching{proStore.directory(fallback)}.isSuccess)fallback else "") to false
+    }
     private val workspaceGroup = lazy { TerminalWorkspaceSessions(this) }
     val workspaceSessions get() = workspaceGroup.value
     fun newSibling() = EmbeddedTerminal(app, workspace,true)
@@ -74,15 +93,25 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
         try {
             if(additionalShell){val info=android.app.ActivityManager.MemoryInfo();requireNotNull(app.getSystemService(android.app.ActivityManager::class.java)).getMemoryInfo(info);check(!info.lowMemory&&info.availMem>=64L*1024*1024){"Not enough memory for another terminal session. Close other shells."}}
             val runtime = TermuxShell.get(app)
-            val cwd = File(directory).canonicalFile
+            val cwd = restoredDirectory?.let{runCatching{proStore.directory(it)}.getOrNull()}?:File(directory).canonicalFile
             require(cwd.isDirectory && (cwd == workspace || cwd.path.startsWith(workspace.path + "/")))
-            val env = runtime.environment(workspace).map { (key,value) -> "$key=$value" }
+            val profile=proStore.profile()
+            val shell=File(runtime.prefix,"bin/"+profile.tool)
+            require(shell.canExecute()){"Selected shell is not installed. Open Terminal Pro to select Bash."}
+            val args=when(profile){
+                TerminalShellProfile.BASH->arrayOf("bash","--noprofile","--rcfile",runtime.init,"-i")
+                TerminalShellProfile.SH->arrayOf("sh","-i")
+                TerminalShellProfile.ZSH->arrayOf("zsh","-f","-i")
+                TerminalShellProfile.FISH->arrayOf("fish","--no-config","-i")
+            }
+            val env = (runtime.environment(workspace)+proStore.environment()+mapOf("SHELL" to shell.path)).map { (key,value) -> "$key=$value" }
             ended = false
             outputStamp = 0L
-            val next = TerminalSession(runtime.bash,cwd.path,
-                arrayOf("bash","--noprofile","--rcfile",runtime.init,"-i"),env.toTypedArray(),scrollback.coerceIn(1_000,5_000),this)
+            val next = TerminalSession(shell.path,cwd.path,args,env.toTypedArray(),scrollback.coerceIn(1_000,5_000),this)
             next.updateSize(80,24,9,18)
             session = next
+            lastStartRelative=cwd.relativeTo(workspace).invariantSeparatorsPath
+            restoredDirectory=null
             captureRunId=java.util.UUID.randomUUID().toString()
         } catch (e: Exception) { failure = e.message ?: "Could not prepare terminal" }
     }
@@ -171,7 +200,7 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
     val active = terminal.session
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Column(modifier.padding(if(compact)4.dp else 8.dp),verticalArrangement=Arrangement.spacedBy(if(compact)3.dp else 6.dp)) {
-        Row(Modifier.fillMaxWidth().glass(radius=8).padding(horizontal=10.dp,vertical=if(compact)4.dp else 8.dp),
+        Row(Modifier.fillMaxWidth().glass(radius=16).padding(horizontal=10.dp,vertical=if(compact)4.dp else 8.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Outlined.Terminal,null,tint=MaterialTheme.colorScheme.secondary)
             Column(Modifier.weight(1f)) {
@@ -185,17 +214,17 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
         }
         PtyOutputPulse(terminal)
         if (active == null) {
-            Note("Termux Bash runs inside AstraCode. Use pkg list-all for the offline catalog.")
+            Note("A local shell runs inside AstraCode. Open Terminal Pro to select an installed shell.")
             terminal.failure?.let { Text(it) }
             Button({ terminal.start(directory, options.terminalScrollback) },Modifier.fillMaxWidth().testTag("start-pty")) { Text("Start shell") }
         } else {
             key(active) {
                 AndroidView(factory = { ctx -> TerminalView(ctx, null).also { terminal.attach(it,active) } },
-                    modifier = Modifier.fillMaxWidth().weight(1f).glass(radius=8).padding(2.dp).background(Color.Black).testTag("embedded-terminal"),
+                    modifier = Modifier.fillMaxWidth().weight(1f).glass(radius=16).padding(2.dp).background(Color.Black).testTag("embedded-terminal"),
                     onRelease = { terminal.detach(it) },
                     update = { terminal.applyTextPreference(it, textPixels) })
             }
-            Row(Modifier.fillMaxWidth().glass(radius=8).padding(horizontal=4.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.fillMaxWidth().glass(radius=16).padding(horizontal=4.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
                 if (terminal.ended) TextButton({ terminal.start(directory) }) { Text("Restart") }
                 else if (options.terminalQuickKeys) {
                     listOf("Ctrl+C" to "\u0003","Tab" to "\t","Esc" to "\u001b","↑" to "\u001b[A",

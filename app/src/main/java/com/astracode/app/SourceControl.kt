@@ -24,14 +24,15 @@ import kotlinx.coroutines.*
 @Composable
 internal fun SourceControl(storage: WorkspaceStorage, dirty: Boolean,initialGitDiff:AstraLink.GitDiff?=null) {
     var page by remember { mutableStateOf("Git") }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("Git", "GitHub", "SSH").forEach { name ->
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("Git", "Git Pro", "GitHub", "SSH").forEach { name ->
             FilterChip(page == name, { page = name }, { Text(name) })
         }
     }
     when (page) {
         "Git" -> if (storage is FileManagementSystem) LocalGit(storage, dirty,initialGitDiff)
             else Note("Local Git needs a private project folder.")
+        "Git Pro" -> if(storage is FileManagementSystem)GitProPanel(storage.rootDirectory.toFile(),dirty) else Note("Git Pro needs a private project folder.")
         "GitHub" -> GitHubBrowser()
         "SSH" -> SshProfiles()
     }
@@ -42,6 +43,7 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("git_identity", Context.MODE_PRIVATE) }
     val git = remember(storage) { WorkspaceGit(storage.rootDirectory.toFile()) }
+    val hooks = remember(storage) { GitProHooks(context,storage.rootDirectory.toFile()) }
     var summary by remember { mutableStateOf<GitSummary?>(null) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
@@ -97,10 +99,19 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(state.branch, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            IconButton({ refresh() }, enabled = !busy) { Icon(Icons.Filled.Refresh, "Refresh Git") }
-            Button({ commit = true }, enabled = !busy && state.staged.isNotEmpty() && state.conflicts.isEmpty()) { Text("Commit") }
+        OutlinedCard(shape=androidx.compose.foundation.shape.RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)){Text(state.branch, style = MaterialTheme.typography.titleMedium);Text("Local branch",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                    IconButton({ refresh() }, enabled = !busy) { Icon(Icons.Filled.Refresh, "Refresh Git") }
+                    Button({ commit = true }, enabled = !busy && state.staged.isNotEmpty() && state.conflicts.isEmpty()) { Text("Commit") }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Surface(shape=androidx.compose.foundation.shape.RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.surfaceVariant){Text(state.staged.size.toString()+" staged",Modifier.padding(8.dp),style=MaterialTheme.typography.labelMedium)}
+                    Surface(shape=androidx.compose.foundation.shape.RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.surfaceVariant){Text(state.changed.size.toString()+" changes",Modifier.padding(8.dp),style=MaterialTheme.typography.labelMedium)}
+                    if(state.conflicts.isNotEmpty())Text(state.conflicts.size.toString()+" conflicts",color=MaterialTheme.colorScheme.error)
+                }
+            }
         }
         if (state.conflicts.isNotEmpty()) Text("Conflicts · " + state.conflicts.take(20).joinToString(), color = MaterialTheme.colorScheme.error)
         if (state.staged.isEmpty() && state.changed.isEmpty() && state.conflicts.isEmpty()) Note("Working tree clean")
@@ -141,9 +152,12 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
                 commit = false
                 val values = Triple(author, mail, title)
                 refresh {
+                    hooks.beforeCommit(git,state)
                     val id = git.commit(state, values.first, values.second, values.third)
+                    // A receipt persistence failure cannot turn a verified commit into a retryable commit failure.
+                    val receiptStored=runCatching{hooks.afterCommit(id)}.getOrDefault(false)
                     prefs.edit().putString("name", values.first).putString("email", values.second).apply()
-                    "Committed " + id.take(8)
+                    "Committed " + id.take(8)+if(receiptStored)"" else " · optional receipt could not be saved"
                 }
                 title = ""
             }, enabled = title.isNotBlank() && author.isNotBlank() && '@' in mail) { Text("Commit locally") } },

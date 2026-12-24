@@ -25,16 +25,18 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
     var name by remember{mutableStateOf("")}
     var error by remember{mutableStateOf("")}
     var captureShell by remember{mutableStateOf<NamedTerminalSession?>(null)}
+    var proOpen by remember{mutableStateOf(false)}
     val active=workspace.sessions.firstOrNull{it.id==workspace.active}?:workspace.sessions.first()
     val secondary=workspace.sessions.firstOrNull{it.id==workspace.secondary&&it.id!=active.id}
     Column(modifier){
-        Row(Modifier.fillMaxWidth().glass(radius=8).padding(horizontal=6.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        Row(Modifier.fillMaxWidth().glass(radius=16).padding(horizontal=6.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             workspace.sessions.forEach{s->
                 FilterChip(active.id==s.id,{workspace.select(s.id)},label={Text(s.label)},modifier=Modifier.testTag("pty-session-"+s.id))
             }
             TextButton({workspace.create()},enabled=workspace.sessions.size<4,modifier=Modifier.testTag("pty-new-session")){Text("New shell")}
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
+            FilledTonalButton({proOpen=true},modifier=Modifier.testTag("terminal-pro-open")){Text("Terminal Pro")}
             TextButton({renaming=active.id;name=active.label}){Text("Rename")}
             if(records!=null)TextButton({captureShell=active},modifier=Modifier.testTag("pty-capture-open")){Text("Session recorder")}
             if(active.id!=1)TextButton({if(active.terminal.session?.isRunning==true&&!active.terminal.ended)closing=active.id else workspace.remove(active.id)}){Text("Close named shell")}
@@ -66,6 +68,7 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
             }
         }
     }
+    if(proOpen)TerminalProDialog(primary,{proOpen=false})
     if(records!=null)captureShell?.let{selected->PtyCaptureDialog(selected,records){captureShell=null}}
     closing?.let{id->AlertDialog(onDismissRequest={closing=null},title={Text("End active named shell?")},text={Text("Its running command may be interrupted. Other sessions are unaffected.")},confirmButton={TextButton({workspace.remove(id);closing=null}){Text("End shell")}},dismissButton={TextButton({closing=null}){Text("Cancel")}})}
     renaming?.let{id->
@@ -79,13 +82,16 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
 @Composable
 internal fun TerminalCompletionRow(terminal:EmbeddedTerminal,directory:String,command:String,edit:(String)->Unit,busy:Boolean){
     var paths by remember(directory){mutableStateOf(emptyList<String>())}
+    var commandTools by remember{mutableStateOf(false)}
     LaunchedEffect(directory,command.substringBefore(' ')){
         paths=withContext(Dispatchers.IO){runCatching{terminal.completionNames(directory)}.getOrDefault(emptyList())}
     }
     val options=remember(command,paths){localTerminalCompletions(command,paths)}
-    if(options.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
+        FilledTonalButton({commandTools=true},enabled=!busy,modifier=Modifier.testTag("terminal-pro-command-tools")){Text("Command tools")}
         options.forEach{text->TextButton({edit(text)},enabled=!busy){Text(text)}}
     }
+    if(commandTools)TerminalProDialog(terminal,{commandTools=false},command,edit)
 }
 
 @Composable
@@ -157,7 +163,7 @@ internal fun TerminalBlocksPanel(book:TerminalRecordBook,busy:Boolean,openLink:(
         if(expanded==index){
             if(block.recorded)Note("Recorded for optional output export")
             if(block.truncated)Note("Output truncated")
-            SelectionContainer{Text(block.output,style=MaterialTheme.typography.bodySmall)}
+            TerminalVisualOutputPanel(block)
             if(openLocal!=null)astraTerminalLocalLinks(block.output).forEach{link->TextButton({openLocal(link.url)}){Text("Open local URL "+link.url)}}
             if(openLink!=null)safeTerminalLinks(block.output,block.relativeDirectory).forEach{link->
                 TextButton({openLink(link.path,link.line)}){Text("Open "+link.path+":"+link.line)}

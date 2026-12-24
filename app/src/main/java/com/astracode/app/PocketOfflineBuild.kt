@@ -202,12 +202,20 @@ internal suspend fun DevelopmentRun.runPocketBuild(id:String,update:(List<Pocket
     }
     save(PocketBuildPhase.RUNNING,"Starting reviewed local build")
     try{
+        val resourceBefore=withContext(Dispatchers.IO){pocketResourceSample(app)}
+        var peakThermal=resourceBefore.thermal
+        var lowestAvailable=resourceBefore.availableMiB
+        var peakPss=resourceBefore.appPssKiB
+        val taskStarted=android.os.SystemClock.elapsedRealtime()
         val before=withContext(Dispatchers.IO){File(root,request.output).let{if(it.isFile&&it.canonicalFile==it.absoluteFile&&it.length() in 1..cacheArtifactLimit)it.inputStream().use{cacheDigest(it)} else null}}
         val result=coroutineScope{
             val watch=launch{
                 while(isActive){
                     delay(2500)
-                    val sample=pocketResourceSample(app)
+                    val sample=withContext(Dispatchers.IO){pocketResourceSample(app)}
+                    lowestAvailable=minOf(lowestAvailable,sample.availableMiB)
+                    peakPss=maxOf(peakPss,sample.appPssKiB)
+                    sample.thermal?.let{temperature->peakThermal=maxOf(temperature,peakThermal?:temperature)}
                     val now=pocketBuildAllocation(sample,request.low)
                     check(now.blocked==null){now.blocked.orEmpty()}
                     check(now.workers>=allocation.workers&&(!request.low||now.heapMiB>=allocation.heapMiB)){"Device resource envelope reduced. Stop and requeue under the new policy."}
@@ -216,6 +224,11 @@ internal suspend fun DevelopmentRun.runPocketBuild(id:String,update:(List<Pocket
             try{command(script)}finally{watch.cancelAndJoin()}
         }
         check(result.ok&&result.text.lines().any{it.trim()=="ASTRA_OFFLINE_COMMANDS_OK"}){"Build/test failed; output not verified."}
+        val taskElapsed=(android.os.SystemClock.elapsedRealtime()-taskStarted).coerceAtLeast(0L)
+        val resourceAfter=withContext(Dispatchers.IO){pocketResourceSample(app)}
+        lowestAvailable=minOf(lowestAvailable,resourceAfter.availableMiB)
+        peakPss=maxOf(peakPss,resourceAfter.appPssKiB)
+        resourceAfter.thermal?.let{temperature->peakThermal=maxOf(temperature,peakThermal?:temperature)}
         val receipt=withContext(Dispatchers.IO){
             require(artifactInputFingerprint(root).digest==request.source){"Checked input files changed during build; output not verified."}
             val file=File(root,request.output)
@@ -227,7 +240,8 @@ internal suspend fun DevelopmentRun.runPocketBuild(id:String,update:(List<Pocket
             require(digest!=before||matchingPrior){"Existing artifact bytes unchanged and no matching verified prior queue receipt. Inspect or relocate the old output before retrying; no fresh artifact claim."}
             "Build and test commands exited successfully. Output SHA-256 "+digest+
                 (if(request.target==PocketTarget.CMAKE)" · user-selected generated CMake artifact" else " · expected target output")+
-                if(digest==before)" · exact matching prior verified bytes; no fresh compile claim." else " · new/changed output bytes."
+                (if(digest==before)" · exact matching prior verified bytes; no fresh compile claim." else " · new/changed output bytes.")+
+                "\nMeasured local run: "+taskElapsed+" ms · "+allocation.workers+" workers · minimum sampled free RAM "+lowestAvailable+" MiB · peak sampled app PSS "+peakPss/1024+" MiB · battery "+(resourceBefore.battery?:"unknown")+" / "+(resourceAfter.battery?:"unknown")+"% · peak thermal "+(peakThermal?:"unknown")+". Device-wide readings are not build-only energy or compiler-memory attribution."
         }
         save(PocketBuildPhase.COMPLETE,receipt)
     }catch(cancelled:CancellationException){

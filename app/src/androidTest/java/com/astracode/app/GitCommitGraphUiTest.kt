@@ -58,4 +58,39 @@ class GitCommitGraphUiTest {
             }
         } finally { root.deleteRecursively() }
     }
+    @Test fun gitProHooksAreAnIndependentRealLocalControl(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"git-pro-local-ui").toFile()
+        try{
+            val git=WorkspaceGit(root);git.initialize()
+            val hooks=GitProHooks(context,root)
+            hooks.set(true,true)
+            val file=java.io.File(root,"Demo.kt")
+            file.writeText("class Demo \n");git.stage("Demo.kt")
+            org.junit.Assert.assertTrue(runCatching{hooks.beforeCommit(git,git.summary())}.isFailure)
+            file.writeText("class Demo\n");git.stage("Demo.kt")
+            val state=git.summary()
+            hooks.beforeCommit(git,state)
+            val id=git.commit(state,"Fixture","fixture@example.invalid","Hook checked")
+            org.junit.Assert.assertTrue(hooks.afterCommit(id))
+            org.junit.Assert.assertTrue(hooks.lastReceipt().startsWith(id))
+            FileManagementSystem(root.toPath()).use{storage->
+                val visible=mutableStateOf(true)
+                compose.setContent{
+                    AstraCodeTheme {
+                        if(visible.value)Column(Modifier.verticalScroll(rememberScrollState())){
+                            SourceControl(storage,false)
+                        }
+                    }
+                }
+                try{
+                    compose.onNodeWithText("Git Pro").performScrollTo().performClick()
+                    compose.onNodeWithTag("git-pro-hooks").performScrollTo().performClick()
+                    compose.onNodeWithText("Local commit hooks").performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithTag("git-pro-hook-save").performScrollTo().performClick()
+                    compose.onNodeWithText("Commit policies saved.").performScrollTo().assertIsDisplayed()
+                }finally{compose.runOnIdle{visible.value=false};compose.waitForIdle()}
+            }
+        }finally{root.deleteRecursively()}
+    }
 }

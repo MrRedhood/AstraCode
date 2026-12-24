@@ -101,4 +101,42 @@ class AdvancedPreviewEditorAndroidTest {
             }
         }finally{root.deleteRecursively()}
     }
+
+    @Test fun actualLocalWebPreviewExecutesExplicitlyEnabledScripts(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"advanced-local-web").toFile()
+        val prefs=context.getSharedPreferences("advanced-local-web-fixture",Context.MODE_PRIVATE)
+        val id=UUID.randomUUID().toString()
+        ChatPermissions(AccessLevel.FULL).save(prefs,id)
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+                storage.writeText("index.html","""<!doctype html><html><head><title>Initial fixture</title></head><body><button>Local</button><script src="fixture.js"></script></body></html>""")
+                storage.writeText("fixture.js","document.title='Verified local fixture';")
+                val run=DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex()).apply{loaded=true}
+                run.latest={ChatAccess(null,root.path,{error("Unexpected online action")},{},shelf=run.shelf)}
+                compose.setContent{
+                    AstraCodeTheme{
+                        val scope=rememberCoroutineScope()
+                        val bench=remember(run){Bench(run,scope)}
+                        Column(Modifier.verticalScroll(rememberScrollState())){bench.advancedPreviewPanel(true)}
+                        run.gate.pending?.let{ReviewTool(it)}
+                    }
+                }
+                compose.onNodeWithText("Open local preview").performScrollTo().performClick()
+                compose.waitUntil(20000){!run.active&&run.status.startsWith("Completed")}
+                compose.waitUntil(15000){compose.onAllNodesWithText("Loaded · index.html").fetchSemanticsNodes().isNotEmpty()}
+                compose.onNodeWithTag("advanced-preview-render").assertExists()
+                compose.onNodeWithText("Enable local scripts").performScrollTo().performClick()
+                compose.onNodeWithText("Enable scripts",substring=false).performClick()
+                compose.waitUntil(20000){!run.active&&run.status.startsWith("Completed")}
+                compose.waitUntil(15000){compose.onAllNodesWithText("Loaded · index.html").fetchSemanticsNodes().isNotEmpty()}
+                compose.onNodeWithText("Evaluate expression").performScrollTo().performClick()
+                compose.waitUntil(10000){compose.onAllNodesWithText("Verified local fixture",substring=true).fetchSemanticsNodes().isNotEmpty()}
+                compose.onNodeWithText("Inspect rendered DOM").performScrollTo().performClick()
+                compose.waitUntil(10000){compose.onAllNodesWithText("BUTTON",substring=true).fetchSemanticsNodes().isNotEmpty()}
+                assertEquals("document.title='Verified local fixture';",storage.readText("fixture.js").text)
+                run.detach()
+            }
+        }finally{root.deleteRecursively()}
+    }
 }

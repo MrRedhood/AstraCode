@@ -88,7 +88,7 @@ internal fun DevelopmentRun.backend(folder:String):Map<String,String> {
 }
 
 @Composable
-internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,open:(StudioPage)->Unit) {
+internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,openTerminal:()->Unit=access.openTerminal,open:(StudioPage)->Unit) {
     val experience=rememberAstraExperience()
     var category by rememberSaveable(run.workspace){mutableStateOf("All")}
     var query by rememberSaveable(run.workspace){mutableStateOf("")}
@@ -136,7 +136,8 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
         WorkbenchDirectory(experience,category,query,{category=it},{query=it},canOpen,
             open={feature->
                 val destination=feature.studio
-                if(destination!=null)open(destination)
+                if(feature==WorkbenchFeature.TERMINAL_PRO)openTerminal()
+                else if(destination!=null)open(destination)
                 else {activeId=feature.id;legacyPage=null}
             },legacy=::showLegacy)
         return
@@ -174,6 +175,11 @@ internal fun Workbench(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess
             WorkbenchFeature.VAULT->b.vaultPage(experience,open)
             WorkbenchFeature.AUTOMATION->b.offlineAutomationPanel()
             WorkbenchFeature.OPERATING->{b.operatingLayerPage(::showLegacy);b.unlimitedWorkflowPage()}
+            WorkbenchFeature.NETWORK_PRO->b.advancedNetworkPanel()
+            WorkbenchFeature.TOOLCHAIN_PRO->b.advancedToolchainPanel()
+            WorkbenchFeature.DEVICE_PRO->b.advancedDevicePage(access)
+            WorkbenchFeature.WORKSPACE_PRO->b.advancedWorkspacePage(access)
+            WorkbenchFeature.TERMINAL_PRO,WorkbenchFeature.GIT_PRO->Unit // direct terminal and source-control screens
             WorkbenchFeature.PREVIEW_PRO->b.advancedPreviewPanel(access.privateProject)
             WorkbenchFeature.EDITOR_X->b.advancedEditorXPanel(access.privateProject)
             WorkbenchFeature.ASSETS->b.advancedAssetsPanel(access)
