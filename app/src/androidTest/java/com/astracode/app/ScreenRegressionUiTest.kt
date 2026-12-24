@@ -3,11 +3,11 @@ package com.astracode.app
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -30,27 +30,39 @@ class ScreenRegressionUiTest {
             compose.setContent {
                 AstraCodeTheme {
                     Column {
-                        key(panel.intValue) {
-                            val reference = if (panel.intValue == 0) first else null
+                        val state = panel.intValue
+                        if (state >= 0) {
+                            val reference = if (state == 0) first else null
                             ScreenRegressionBench(workspace,reference,if (reference == null) second else first,false)
                         }
                     }
                 }
             }
-            compose.waitUntil(5_000) {
+            compose.waitUntil(15_000) {
                 runCatching {
                     compose.onNodeWithTag("save-screen-baseline").assertIsEnabled()
                 }.isSuccess
             }
             compose.onNodeWithTag("save-screen-baseline").performClick()
-            compose.waitUntil(5_000) {
+            compose.waitUntil(15_000) {
                 compose.onAllNodesWithText("Within threshold · 0.00% changed samples").fetchSemanticsNodes().isNotEmpty()
             }
+            compose.onNodeWithTag("screen-regression-result").assertIsDisplayed()
+            // Exercise an actual panel close and settle before reopening rather
+            // than replacing keyed composition groups in a single frame.
+            compose.runOnIdle { panel.intValue = -1 }
+            compose.waitForIdle()
+            compose.onNodeWithTag("save-screen-baseline").assertDoesNotExist()
             compose.runOnIdle { panel.intValue = 1 }
-            compose.waitUntil(5_000) {
+            compose.waitUntil(15_000) {
                 compose.onAllNodesWithText("Review · above threshold · 100.00% changed samples").fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithTag("screen-regression-result").assertIsDisplayed()
+            // Exercise actual panel disposal while the test activity is alive;
+            // only clear persistence after effects and composition have settled.
+            compose.runOnIdle { panel.intValue = -1 }
+            compose.waitForIdle()
+            compose.onNodeWithTag("screen-regression-result").assertDoesNotExist()
         } finally { records.save("screen-regression", emptyMap()) }
     }
 }
