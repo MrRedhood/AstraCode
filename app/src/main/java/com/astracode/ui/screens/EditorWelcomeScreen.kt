@@ -56,6 +56,7 @@ internal fun EditorWelcomeScreen(
     }
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val narrow = maxWidth < 380.dp
+        val tileColumns = if (maxWidth < 510.dp) 2 else 3
         Column(Modifier.widthIn(max = 660.dp).fillMaxWidth().verticalScroll(rememberScrollState())
             .imePadding().padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.Start) {
             BlueprintLabel("WORKBENCH · START", Modifier.padding(bottom = 8.dp))
@@ -154,7 +155,7 @@ internal fun EditorWelcomeScreen(
             }
             Spacer(Modifier.height(16.dp))
             BlueprintLabel("QUICK ACCESS",Modifier.padding(bottom=8.dp))
-            tiles.chunked(if(maxWidth < 510.dp) 2 else 3).forEach { group ->
+            tiles.chunked(tileColumns).forEach { group ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 9.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     group.forEach { tile ->
                         Row(Modifier.weight(1f).heightIn(min = 66.dp).glass(tint = tile.tint,radius = 12)
