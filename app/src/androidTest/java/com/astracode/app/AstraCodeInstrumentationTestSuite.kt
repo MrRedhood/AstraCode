@@ -80,6 +80,10 @@ import org.junit.runners.Suite
     ProjectTransferUiTest::class,
     HybridParallelQueueUiTest::class,
     UniversalSearchAndroidTest::class,
+    BatchRenameAndroidTest::class,
+    OfflineExperiencePersistenceAndroidTest::class,
+    AstraQuickActionsAndroidTest::class,
+    DroidHeapArtFixtureTest::class,
     ProductionTaskUiTest::class,
     SandboxPluginEngineUiTest::class,
 )

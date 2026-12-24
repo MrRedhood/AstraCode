@@ -12,7 +12,7 @@ class LocalTextMatePersistenceTest{
         val prior=LocalTextMateGrammars.current()
         try {
             LocalTextMateGrammars.reset(context)
-            LocalTextMateGrammars.save(context,"""{"scopeName":"source.fixture","fileTypes":["tmpgrammar"],"patterns":[{"name":"keyword.x","match":"hello"}]}""")
+            LocalTextMateGrammars.save(context,"""{"scopeName":"source.fixture","patterns":[{"match":"(hello)","captures":{"1":{"name":"keyword.x"}}}]}""",listOf("tmpgrammar"))
             LocalTextMateGrammars.installForTest(emptyList())
             LocalTextMateGrammars.load(context)
             assertEquals("source.fixture",LocalTextMateGrammars.match("x.tmpgrammar")?.scope)

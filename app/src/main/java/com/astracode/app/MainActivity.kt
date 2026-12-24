@@ -306,9 +306,13 @@ private data class StandaloneDocumentContent(
 
 class MainActivity : ComponentActivity() {
     private var activeStorage: WorkspaceStorage? = null
+    private var astraQuickRequest by mutableStateOf<AstraQuickRequest?>(null)
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);astraQuickRequest=AstraQuickAction.parse(intent.action)?.let{AstraQuickRequest(it,android.os.SystemClock.elapsedRealtimeNanos())}}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        astraQuickRequest=AstraQuickAction.parse(intent.action)?.let{AstraQuickRequest(it,android.os.SystemClock.elapsedRealtimeNanos())}
+        installAstraQuickShortcuts(this)
         LocalSyntaxGrammars.load(applicationContext)
         LocalTextMateGrammars.load(applicationContext)
         val preferences = getSharedPreferences("astracode_workspace", MODE_PRIVATE)
@@ -912,6 +916,7 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                         onProtectedLeaseAction = ::protectedLeaseAction,
                         onRenameWorkspaceEntry = { entry, name -> renameWorkspaceEntry(entry, name) },
                         onDeleteWorkspaceEntry = { entry -> deleteWorkspaceEntry(entry) },
+                        pendingQuickAction=astraQuickRequest,consumeQuickAction={astraQuickRequest=null},
                     )
                 }
                 }
@@ -1244,6 +1249,7 @@ private fun FileManagementScreen(
     onProtectedLeaseAction: suspend (ProtectedLeaseRequest) -> ProtectedLeaseResult,
     onRenameWorkspaceEntry: (WorkspaceTreeWorkspace, String) -> Boolean,
     onDeleteWorkspaceEntry: (WorkspaceTreeWorkspace) -> Unit,
+    pendingQuickAction:AstraQuickRequest?=null,consumeQuickAction:()->Unit={},
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -1554,7 +1560,10 @@ private fun FileManagementScreen(
     var selectedPaths by remember(storage) { mutableStateOf(emptySet<String>()) }
     var bulkActionKind by remember(storage) { mutableStateOf<String?>(null) }
     var showAdvancedFiles by remember(storage){mutableStateOf(false)}
+    var associationPreviewPath by remember(storage){mutableStateOf<String?>(null)}
     var archiveBrowsePath by remember(storage){mutableStateOf<String?>(null)}
+    var renameRecovery by remember(storage){mutableStateOf<List<BatchRenameStep>>(emptyList())}
+    var showRenameRecovery by remember(storage){mutableStateOf(false)}
     var bulkInput by remember(storage) { mutableStateOf("") }
     var pendingNavigation by remember(storage) { mutableStateOf<(() -> Unit)?>(null) }
     var showDiscardDialog by remember(storage) { mutableStateOf(false) }
@@ -3594,6 +3603,9 @@ private fun FileManagementScreen(
             return
         }
 
+        if(kind=="rename"&&(storage !is FileManagementSystem||runCatching{reviewBatchPrefixRename(paths.toSet(),input)}.isFailure)){
+            notify("Use a safe prefix and regular files in a private workspace");return
+        }
         val requestedStorage = storage
         val requestedWorkspaceId = activeWorkspaceId
         val requestedDirectory = currentDirectory
@@ -3602,6 +3614,7 @@ private fun FileManagementScreen(
             var completed = 0
             var sourceTypes: Map<String, FileEntryType> = emptyMap()
             val completedMoves = mutableListOf<Pair<String, String>>()
+            var renameVerified=false
             val removedPaths = linkedSetOf<String>()
             try {
                 sourceTypes = withContext(Dispatchers.IO) {
@@ -3643,6 +3656,15 @@ private fun FileManagementScreen(
                 }
 
                 when (kind) {
+                    "rename"->{
+                        val outcome=withContext(Dispatchers.IO){applyReviewedBatchRename(requestedStorage,development.records,paths.toSet(),input)}
+                        completedMoves+=outcome.moved;completed=outcome.moved.size
+                        if(outcome.success){
+                            renameVerified=true
+                            outcome.moved.forEach{(old,new)->syncLinks=propagateChangedPath(old,movedTo=new)}
+                            notify(outcome.message)
+                        }else error(outcome.message)
+                    }
                     "zip" -> {
                         val outputPath = joinPath(requestedDirectory, archiveName)
                         withContext(Dispatchers.IO) {
@@ -3749,6 +3771,9 @@ private fun FileManagementScreen(
                 if (storage === requestedStorage && activeWorkspaceId == requestedWorkspaceId) {
                     completedMoves.forEach { (sourcePath, destinationPath) ->
                         updateWorkspacePathReferences(sourcePath, destinationPath)
+                    }
+                    if(renameVerified&&kind=="rename"){
+                        runCatching{withContext(Dispatchers.IO){acknowledgeBatchRename(development.records)}}.onFailure{notify("Rename completed; recovery journal retained")}
                     }
                     removedPaths.forEach { path ->
                         removeWorkspacePathReferences(path, sourceTypes[path] == FileEntryType.DIRECTORY)
@@ -4010,6 +4035,7 @@ private fun FileManagementScreen(
                     }
                     FileEntryType.FILE -> {
                         when(fileAssociations.get(selected.name)){
+                            LocalFileAssociation.PREVIEW -> associationPreviewPath=selected.path
                             LocalFileAssociation.ARCHIVE -> archiveBrowsePath=selected.path
                             LocalFileAssociation.PROPERTIES -> inspectorEntry=selected
                             LocalFileAssociation.TEXT -> openFile(selected.path, selected.sizeBytes)
@@ -4059,6 +4085,7 @@ private fun FileManagementScreen(
             }
             FileEntryType.FILE -> {
                 when(fileAssociations.get(selected.name)){
+                    LocalFileAssociation.PREVIEW -> {openedFile=null;associationPreviewPath=selected.path}
                     LocalFileAssociation.ARCHIVE -> {openedFile=null;archiveBrowsePath=selected.path}
                     LocalFileAssociation.PROPERTIES -> {openedFile=null;inspectorEntry=selected}
                     LocalFileAssociation.TEXT -> {if(returnToEditor)activeMainScreen=Screen.Editor;openFile(selected.path,selected.sizeBytes)}
@@ -4387,7 +4414,7 @@ private fun FileManagementScreen(
         pendingDeleteWorkspaceEntry != null || showDiscardDialog || showEditorTabDiscardDialog ||
         showWorkspaceManager || showSavedDocuments || showWorkspaceSafety ||
         inspectorEntry != null || bufferedLargePath!=null || showLspHoverDialog || showLspReferencesDialog || lspPeekReceipt!=null || showLspConfigureDialog ||
-        bulkActionKind != null || bulkActionInProgress || showAdvancedFiles || archiveBrowsePath != null ||
+        bulkActionKind != null || bulkActionInProgress || showAdvancedFiles || archiveBrowsePath != null || associationPreviewPath!=null || showRenameRecovery ||
         showAiWorkspacePlanner || showAiChat || showTerminalPanel || showBuildPanel
     val canNavigateBack = inspectorEntry != null || openedFile != null || selectedDocument != null ||
         activeMainScreen != Screen.Editor || screenBackStack.isNotEmpty() || currentDirectory.isNotEmpty() || selectionMode
@@ -4612,6 +4639,21 @@ private fun FileManagementScreen(
             Destination.TERMINAL -> showTerminalPanel = true
             Destination.TREE -> showWorkspaceTree = true
             else -> homeOverlay = target
+        }
+    }
+    LaunchedEffect(pendingQuickAction){
+        val request=pendingQuickAction?:return@LaunchedEffect
+        consumeQuickAction()
+        if(aiBusy||terminalBusy||bulkActionInProgress||development.active||buildBusy){
+            notify("Finish the current action before opening a shortcut");return@LaunchedEffect
+        }
+        requestNavigation {
+            when(request.action){
+                AstraQuickAction.TERMINAL->navigate(Destination.TERMINAL)
+                AstraQuickAction.BUILD->navigate(Destination.BUILD)
+                AstraQuickAction.SEARCH->{experienceInitialPage="Search";showExperienceHub=true}
+                AstraQuickAction.NEW_PROJECT->{projectStarter=ProjectStarter.EMPTY;newWorkspaceName="";showCreateWorkspaceDialog=true}
+            }
         }
     }
     fun openAstraLink(link:AstraLink){
@@ -6670,12 +6712,45 @@ private fun FileManagementScreen(
     }
 
 
+    LaunchedEffect(showAdvancedFiles,storage,refreshKey){
+        if(showAdvancedFiles)renameRecovery=withContext(Dispatchers.IO){runCatching{pendingBatchRename(development.records)}.getOrElse{emptyList()}}
+    }
+    if(showRenameRecovery)AlertDialog(onDismissRequest={showRenameRecovery=false},title={Text("Review pending rename rollback")},
+        text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
+            renameRecovery.forEach{Text(it.to+" → "+it.from)}
+            Text("Restores only unchanged verified bytes, never overwrites conflicting files. Linked copies are not restored automatically.")
+        }},confirmButton={TextButton({
+            showRenameRecovery=false
+            if(storage is FileManagementSystem&&dirtyWorkspaceBufferCount==0&&!bulkActionInProgress){
+                val requested=storage
+                val expected=renameRecovery
+                scope.launch{
+                    bulkActionInProgress=true
+                    try{
+                        val result=withContext(Dispatchers.IO){
+                            require(pendingBatchRename(development.records)==expected){"Rename plan changed"}
+                            rollbackReviewedBatchRename(requested,development.records)
+                        }
+                        if(requested===storage){
+                            result.moved.forEach{(old,new)->updateWorkspacePathReferences(old,new)}
+                            if(result.success){
+                                expected.forEach{updateWorkspacePathReferences(it.to,it.from)}
+                                withContext(Dispatchers.IO){acknowledgeBatchRename(development.records)}
+                            }
+                            notify(result.message);refreshKey++
+                        }
+                    }catch(e:CancellationException){throw e}catch(e:Exception){notify(e.message.orEmpty())}
+                    finally{bulkActionInProgress=false}
+                }
+            }else notify("Save dirty edits before reviewing recovery")
+        }){Text("Restore unchanged originals")}},dismissButton={TextButton({showRenameRecovery=false}){Text("Cancel")}})
     if(showAdvancedFiles) AdvancedWorkspaceFiles(storage,currentDirectory,fileAssociations,uiOptions.explorerDotfiles,
         onOpen={path->showAdvancedFiles=false;openWorkspaceEntry(path)},
         onProperties={path->showAdvancedFiles=false;inspectExplorerItem(path,false)},
         onBrowse={path->showAdvancedFiles=false;archiveBrowsePath=path},
         onBatch={paths,dest,kind->showAdvancedFiles=false;selectedPaths=paths;selectionMode=true;bulkInput=dest;bulkActionKind=kind},
-        onDismiss={showAdvancedFiles=false})
+        onDismiss={showAdvancedFiles=false},pendingRename=renameRecovery,onRollback={showAdvancedFiles=false;showRenameRecovery=true})
+    associationPreviewPath?.let{path->AssociatedOfflinePreview(storage,path){associationPreviewPath=null}}
     archiveBrowsePath?.let{path->VirtualArchiveBrowser(storage,path){archiveBrowsePath=null}}
 
     bulkActionKind?.let { kind ->
@@ -6696,6 +6771,7 @@ private fun FileManagementScreen(
                     Text(when (kind) {
                         "copy" -> "Copy $selected item(s)"
                         "move" -> "Move $selected item(s)"
+                        "rename" -> "Rename $selected item(s)"
                         else -> "Move $selected item(s) to Trash?"
                     })
                 },
@@ -6704,13 +6780,15 @@ private fun FileManagementScreen(
                         Text(when (kind) {
                             "copy" -> "Copy all selected items into a destination folder that already exists."
                             "move" -> "Move all selected items into a destination folder that already exists. Synced copies are moved too."
+                            "rename" -> "Add a prefix to selected regular files. Linked copies are moved only after local success."
                             else -> "Move selected items and their contents to Trash. Linked copies are not changed by this bulk action."
                         })
+                        if(kind=="rename")Column(Modifier.heightIn(max=160.dp).verticalScroll(rememberScrollState())){runCatching{reviewBatchPrefixRename(selectedPaths,bulkInput)}.getOrNull()?.forEach{Text(it.first+" → "+it.second)}}
                         if (kind != "delete") {
                             OutlinedTextField(
                                 value = bulkInput,
                                 onValueChange = { bulkInput = it },
-                                label = { Text("Destination folder path") },
+                                label = { Text(if(kind=="rename")"Prefix" else "Destination folder path") },
                                 modifier = Modifier.fillMaxWidth().testTag("workspace-bulk-input"),
                                 enabled = !bulkActionInProgress,
                             )
@@ -6720,12 +6798,13 @@ private fun FileManagementScreen(
                 confirmButton = {
                     TextButton(
                         onClick = { startBulkAction(kind) },
-                        enabled = !bulkActionInProgress,
+                        enabled = !bulkActionInProgress&&(kind!="rename"||runCatching{reviewBatchPrefixRename(selectedPaths,bulkInput)}.isSuccess),
                         modifier = Modifier.testTag("confirm-workspace-bulk-action"),
                     ) {
                         Text(when (kind) {
                             "copy" -> "Copy"
                             "move" -> "Move"
+                            "rename" -> "Rename"
                             else -> "Move to Trash"
                         })
                     }

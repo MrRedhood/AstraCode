@@ -28,7 +28,8 @@ class LocalTextMateGrammarTest{
         listOf(
             """{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"include":"source.js"}]}""",
             """{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"include":"#a"}],"repository":{"a":{"include":"#a"}}}""",
-            """{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"name":"keyword.x","match":"x","captures":{}}]}"""
+            """{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"name":"keyword.x","match":"x","captures":{"1":{"name":"keyword.invalid"}}}]}""",
+            """{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"match":"x","captures":{"0":{"patterns":[{"match":"x","name":"keyword.x"}]}}}]}"""
         ).forEach{assertTrue(runCatching{LocalTextMateGrammars.parse(it)}.isFailure)}
         val costly=LocalTextMateGrammars.parse("""{"scopeName":"source.x","fileTypes":["x"],"patterns":[{"name":"keyword.x","match":"(a+)+$"}]}""")
         assertNull(LocalTextMateGrammars.render(costly,"a".repeat(14000)+"!"))

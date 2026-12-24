@@ -9,7 +9,7 @@ import java.util.regex.Pattern
 /**
  * Bounded data-only TextMate JSON grammar subset (Java regex dialect).
  * Supports local repository includes, ordered match and begin/end rules with
- * nested patterns. Unsupported Oniguruma constructs/captures are refused.
+ * nested patterns, consuming recursive includes and named capture scopes. Unsupported Oniguruma constructs are refused.
  */
 internal object LocalTextMateGrammars {
     const val GRAMMAR_LIMIT=32768
@@ -17,8 +17,33 @@ internal object LocalTextMateGrammars {
     private const val MAX_RULES=96
     private const val MAX_SPANS=2500
     private const val ACCESS_LIMIT=350000
-    data class Rule(val scope:String,val begin:Pattern,val end:Pattern?=null,val children:List<Rule> = emptyList())
-    data class Grammar(val scope:String,val name:String,val extensions:List<String>,val rules:List<Rule>,val raw:String)
+    sealed interface Entry
+    data class Reference(val key:String):Entry
+    data class Group(val entries:List<Entry>):Entry
+    data class Rule(val id:Int,val scope:String?,val begin:Pattern,val end:Pattern?=null,
+                    val children:List<Entry> = emptyList(),val contentScope:String?=null,
+                    val beginCaptures:Map<Int,String> = emptyMap(),val endCaptures:Map<Int,String> = emptyMap()):Entry
+    data class Grammar(val scope:String,val name:String,val extensions:List<String>,val rules:List<Entry>,
+                       val repository:Map<String,Entry>,val raw:String)
+    // Expand only non-consuming indirections. A terminal begin/end rule stops the
+    // expansion; recursive child contexts can be entered only after consuming text.
+    private fun flatten(entries:List<Entry>,repository:Map<String,Entry>):List<Rule>{
+        val output=mutableListOf<Rule>()
+        var expanded=0
+        fun visit(entry:Entry,chain:Set<String>,depth:Int){
+            require(depth<=8 && ++expanded<=MAX_RULES*4){"Grammar include expansion limit exceeded"}
+            when(entry){
+                is Rule->{require(output.size<MAX_RULES);output+=entry}
+                is Group->entry.entries.forEach{visit(it,chain,depth+1)}
+                is Reference->{
+                    require(entry.key !in chain){"Non-consuming recursive include"}
+                    visit(repository[entry.key]?:error("Missing repository include"),chain+entry.key,depth+1)
+                }
+            }
+        }
+        entries.forEach{visit(it,emptySet(),0)}
+        return output
+    }
     @Volatile private var state:List<Grammar> = emptyList()
     private val scopeName=Regex("[A-Za-z0-9_.-]{1,96}")
     private val extension=Regex("[A-Za-z0-9_+-]{1,24}(?:[.][A-Za-z0-9_+-]{1,24}){0,2}")
@@ -32,7 +57,7 @@ internal object LocalTextMateGrammars {
         if(!isEnd)require(!compiled.matcher("").find()){"A match or begin pattern must consume text"}
         return compiled
     }
-    fun parse(raw:String):Grammar{
+    fun parse(raw:String, selectedFileTypes:List<String> = emptyList()):Grammar{
         require(raw.toByteArray(Charsets.UTF_8).size<=GRAMMAR_LIMIT)
         val obj=ContractJson(raw,GRAMMAR_LIMIT).parse() as? Map<*,*>?:error("Expected a TextMate grammar object")
         val allowed=setOf("scopeName","name","fileTypes","patterns","repository","uuid","comment","information_for_contributors")
@@ -41,7 +66,9 @@ internal object LocalTextMateGrammars {
         require(scopeName.matches(scope))
         val label=(obj["name"] as? String?:scope)
         require(label.length in 1..80 && label.none{it.isISOControl()})
-        val names=obj["fileTypes"] as? List<*>?:error("A local grammar needs fileTypes")
+        val names=if(obj.containsKey("fileTypes"))obj["fileTypes"] as? List<*>?:error("Invalid fileTypes")
+            else selectedFileTypes
+        require(names.isNotEmpty()){"Choose file extensions for a grammar without fileTypes"}
         require(names.size in 1..12)
         val extensions=names.map{
             val value=(it as? String?:error("Invalid file type")).lowercase(Locale.ROOT)
@@ -50,39 +77,87 @@ internal object LocalTextMateGrammars {
         require(extensions.distinct().size==extensions.size)
         val repo=if(obj.containsKey("repository"))obj["repository"] as? Map<*,*>?:error("Invalid repository") else emptyMap<Any,Any>()
         require(repo.size<=32 && repo.keys.all{it is String&&scopeName.matches(it)})
+        fun captures(value:Any?, compiled:Pattern):Map<Int,String>{
+            val map=value as? Map<*,*>?:error("Expected capture object")
+            require(map.size<=16){"Too many captures"}
+            val groupCount=compiled.matcher("").groupCount()
+            return map.entries.associate{(key,value)->
+                require(key is String && Regex("0|[1-9][0-9]?").matches(key)){"Invalid capture group index"}
+                val index=key.toInt()
+                require(index<=groupCount){"Capture refers to a missing regex group"}
+                val fields=value as? Map<*,*>?:error("Invalid capture")
+                require(fields.keys==setOf("name")){"Only named capture scopes are supported"}
+                val name=fields["name"] as? String?:error("Invalid capture scope")
+                require(scopeName.matches(name))
+                index to name
+            }
+        }
         var count=0
-        fun expand(value:Any?,chain:Set<String>,depth:Int):List<Rule>{
-            require(depth<=8 && ++count<=MAX_RULES){"Grammar expansion exceeds allowed rules or depth"}
+        fun parseEntry(value:Any?,depth:Int):Entry{
+            require(depth<=8 && ++count<=MAX_RULES){"Grammar exceeds allowed rules or depth"}
+            val id=count
             val rule=value as? Map<*,*>?:error("Expected rule object")
-            require(rule.keys.all{it in setOf("include","match","begin","end","name","patterns","comment")}){"Unsupported rule field (captures, while or injections not supported)"}
+            require(rule.keys.all{it in setOf("include","match","begin","end","name","patterns","comment","captures","beginCaptures","endCaptures","contentName")}){"Unsupported rule field (while or injections not supported)"}
             if(rule.containsKey("include")){
                 require(rule.keys.all{it in setOf("include","comment")})
                 val include=rule["include"] as? String?:error("Invalid include")
                 require(include.startsWith("#")){"Only local repository includes are supported"}
                 val key=include.drop(1)
-                require(key !in chain && repo.containsKey(key)){"Missing or cyclic repository include"}
-                return expand(repo[key],chain+key,depth+1)
+                require(repo.containsKey(key)){"Missing repository include"}
+                return Reference(key)
             }
             if(!rule.containsKey("match")&&!rule.containsKey("begin")){
                 require(rule.keys.all{it in setOf("patterns","comment")})
                 val patterns=rule["patterns"] as? List<*>?:error("Empty rule")
-                return patterns.flatMap{expand(it,chain,depth+1)}
+                require(patterns.isNotEmpty())
+                return Group(patterns.map{parseEntry(it,depth+1)})
             }
-            val name=rule["name"] as? String?:error("A colored rule requires name")
-            require(scopeName.matches(name))
+            fun optionalScope(key:String):String?{
+                if(!rule.containsKey(key))return null
+                val name=rule[key] as? String?:error("Invalid scope")
+                require(scopeName.matches(name));return name
+            }
+            val name=optionalScope("name")
             if(rule.containsKey("match")){
-                require(rule.keys.all{it in setOf("match","name","comment")}){"A match rule cannot contain begin/end"}
-                return listOf(Rule(name,pattern(rule["match"],false)))
+                require(rule.keys.all{it in setOf("match","name","comment","captures")}){"A match rule cannot contain begin/end"}
+                val compiled=pattern(rule["match"],false)
+                val groups=if(rule.containsKey("captures"))captures(rule["captures"],compiled) else emptyMap()
+                require(name!=null||groups.isNotEmpty()){"A match rule needs a scope or named captures"}
+                return Rule(id,name,compiled,beginCaptures=groups)
             }
             require(rule.containsKey("end"))
+            val begin=pattern(rule["begin"],false)
+            val end=pattern(rule["end"],true)
             val patterns=if(rule.containsKey("patterns"))rule["patterns"] as? List<*>?:error("Invalid child patterns") else emptyList<Any>()
-            return listOf(Rule(name,pattern(rule["begin"],false),pattern(rule["end"],true),patterns.flatMap{expand(it,chain,depth+1)}))
+            val common=rule.containsKey("captures")
+            fun groups(key:String,compiled:Pattern):Map<Int,String> = when{
+                rule.containsKey(key)->captures(rule[key],compiled)
+                common->captures(rule["captures"],compiled)
+                else->emptyMap()
+            }
+            // Validate common captures even when delimiter-specific fields override them.
+            if(common){captures(rule["captures"],begin);captures(rule["captures"],end)}
+            return Rule(id,name,begin,end,patterns.map{parseEntry(it,depth+1)},optionalScope("contentName"),
+                groups("beginCaptures",begin),groups("endCaptures",end))
         }
         val patterns=obj["patterns"] as? List<*>?:error("Missing patterns")
         require(patterns.isNotEmpty())
-        val rules=patterns.flatMap{expand(it,emptySet(),0)}
-        require(rules.isNotEmpty())
-        return Grammar(scope,label,extensions,rules,raw)
+        val repository=repo.entries.associate{(key,value)->(key as String) to parseEntry(value,0)}
+        val rules=patterns.map{parseEntry(it,0)}
+        val validated=mutableSetOf<Int>()
+        fun validate(entries:List<Entry>){
+            flatten(entries,repository).forEach{rule->
+                if(validated.add(rule.id)&&rule.children.isNotEmpty())validate(rule.children)
+            }
+        }
+        validate(rules);repository.values.forEach{validate(listOf(it))}
+        require(flatten(rules,repository).isNotEmpty())
+        // Persist an explicit local file association even when upstream grammar
+        // gets its extension from an external extension manifest.
+        val stored=if(obj.containsKey("fileTypes"))raw else
+            raw.trimEnd().dropLast(1)+",\"fileTypes\":["+extensions.joinToString(","){"\"$it\""}+"]}"
+        require(stored.toByteArray(Charsets.UTF_8).size<=GRAMMAR_LIMIT)
+        return Grammar(scope,label,extensions,rules,repository,stored)
     }
     fun match(path:String):Grammar?{
         val file=path.replace('\\','/').substringAfterLast('/').lowercase(Locale.ROOT)
@@ -104,8 +179,8 @@ internal object LocalTextMateGrammars {
             checked(saved.map{parse(it as? String?:error("Invalid grammar"))})
         }.getOrElse{emptyList()}
     }
-    fun save(context:Context,raw:String){
-        val grammar=parse(raw)
+    fun save(context:Context,raw:String,selectedFileTypes:List<String> = emptyList()){
+        val grammar=parse(raw,selectedFileTypes)
         val next=checked(state.filterNot{it.scope==grammar.scope}+grammar)
         persist(context,next)
     }
@@ -141,9 +216,12 @@ internal object LocalTextMateGrammars {
         scope.startsWith("entity.name.tag")->SyntaxPalette.Tag
         scope.startsWith("entity.other.attribute-name")->SyntaxPalette.Attribute
         scope.startsWith("variable") ->SyntaxPalette.Property
+        scope.startsWith("punctuation") ->SyntaxPalette.Annotation
         else->SyntaxPalette.Markup
     })
-    data class Hit(val rule:Rule,val start:Int,val end:Int)
+    private data class Captured(val group:Int,val start:Int,val end:Int,val scope:String)
+    private data class Located(val start:Int,val end:Int,val captures:List<Captured>)
+    private data class Hit(val rule:Rule,val found:Located)
     /** Null means budget/unsupported match failure; the caller uses normal lexer fallback. */
     fun render(grammar:Grammar,text:String):List<SyntaxHighlightSpan>?{
         if(text.length>160000)return null
@@ -155,36 +233,50 @@ internal object LocalTextMateGrammars {
                 require(output.size<MAX_SPANS){"Too many TextMate spans"}
                 output+=SyntaxHighlightSpan(start,end,style(scope))
             }
-            fun locate(pattern:Pattern,from:Int,to:Int):Pair<Int,Int>?{
+            fun locate(pattern:Pattern,from:Int,to:Int,captures:Map<Int,String>):Located?{
                 val matcher=pattern.matcher(guarded).region(from,to).useAnchoringBounds(false)
-                return if(matcher.find())matcher.start() to matcher.end() else null
+                if(!matcher.find())return null
+                val start=matcher.start();val end=matcher.end()
+                val ranges=captures.mapNotNull{(group,scope)->
+                    val a=matcher.start(group);val b=matcher.end(group)
+                    if(a>=start&&b<=end&&b>a)Captured(group,a,b,scope) else null
+                }
+                return Located(start,end,ranges)
+            }
+            fun emitMatched(hit:Located,scope:String?){
+                val points=(listOf(hit.start,hit.end)+hit.captures.flatMap{listOf(it.start,it.end)}).distinct().sorted()
+                points.zipWithNext().forEach{(a,b)->
+                    val captured=hit.captures.filter{it.start<=a&&it.end>=b}.maxByOrNull{it.group}
+                    emit(a,b,captured?.scope?:scope)
+                }
             }
             var steps=0
-            fun scan(rules:List<Rule>,from:Int,to:Int,outer:String?,stop:Pattern?,depth:Int):Int{
-                require(depth<=8)
+            fun scan(entries:List<Entry>,from:Int,to:Int,outer:String?,stop:Rule?,depth:Int):Int{
+                require(depth<=8){"Recursive grammar depth exceeded"}
+                val rules=flatten(entries,grammar.repository)
                 var at=from
                 while(at<to){
                     require(++steps<=MAX_SPANS*4){"Grammar evaluation step limit exceeded"}
-                    val closing=stop?.let{locate(it,at,to)}
+                    val closing=stop?.let{rule->rule.end?.let{locate(it,at,to,rule.endCaptures)}}
                     var hit:Hit?=null
                     for(rule in rules){
-                        val result=locate(rule.begin,at,to)?:continue
-                        if(hit==null||result.first<hit.start)hit=Hit(rule,result.first,result.second)
-                        if(hit?.start==at)break
+                        val result=locate(rule.begin,at,to,rule.beginCaptures)?:continue
+                        if(hit==null||result.start<hit.found.start)hit=Hit(rule,result)
+                        if(hit?.found?.start==at)break
                     }
                     val selected=hit
-                    if(closing!=null&&(selected==null||closing.first<=selected.start)){
-                        emit(at,closing.first,outer)
-                        emit(closing.first,closing.second,outer)
-                        return closing.second
+                    if(closing!=null&&(selected==null||closing.start<=selected.found.start)){
+                        emit(at,closing.start,outer)
+                        emitMatched(closing,stop?.scope)
+                        return closing.end
                     }
                     if(selected==null){emit(at,to,outer);return to}
-                    require(selected.end>selected.start){"Zero-width rule is unsupported"}
-                    emit(at,selected.start,outer)
+                    val found=selected.found
+                    require(found.end>found.start){"Zero-width rule is unsupported"}
+                    emit(at,found.start,outer)
                     val rule=selected.rule
-                    val terminal=rule.end
-                    emit(selected.start,selected.end,rule.scope)
-                    at=if(terminal==null)selected.end else scan(rule.children,selected.end,to,rule.scope,terminal,depth+1)
+                    emitMatched(found,rule.scope)
+                    at=if(rule.end==null)found.end else scan(rule.children,found.end,to,rule.contentScope?:rule.scope,rule,depth+1)
                 }
                 return at
             }

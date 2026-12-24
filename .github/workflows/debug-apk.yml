@@ -51,7 +51,7 @@ jobs:
     name: Direct release and on-device Java compilation
     runs-on: ubuntu-24.04
     if: github.event_name != 'pull_request'
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -183,6 +183,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Offline journey - fresh Kotlin compile test and sign with isolated host network
+        if: github.event_name != 'pull_request'
+        run: bash tools/ci/airplane_journey_build.sh
+
       - name: Enable KVM group permissions
         if: github.event_name != 'pull_request'
         run: |
@@ -201,7 +205,7 @@ jobs:
           # Direct software renderer; this image reported a bad color-buffer handle on the deprecated indirect renderer.
           emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: bash tools/ci/test_apk_installs.sh
+          script: bash tools/ci/test_apk_installs.sh && bash tools/ci/airplane_journey_install.sh
 
       - name: Upload standard owner-signed release APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

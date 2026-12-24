@@ -24,7 +24,7 @@ import kotlinx.coroutines.*
 @Composable
 internal fun AdvancedWorkspaceFiles(storage:WorkspaceStorage,initialDirectory:String,associations:WorkspaceFileAssociations,
     showDotfiles:Boolean,onOpen:(String)->Unit,onProperties:(String)->Unit,onBrowse:(String)->Unit,
-    onBatch:(Set<String>,String,String)->Unit,onDismiss:()->Unit){
+    onBatch:(Set<String>,String,String)->Unit,onDismiss:()->Unit,pendingRename:List<BatchRenameStep> = emptyList(),onRollback:(()->Unit)?=null){
     var left by remember(storage,initialDirectory){mutableStateOf(initialDirectory)}
     var right by remember(storage,initialDirectory){mutableStateOf("")}
     var side by remember{mutableStateOf("Left")}
@@ -33,10 +33,11 @@ internal fun AdvancedWorkspaceFiles(storage:WorkspaceStorage,initialDirectory:St
     var hidden by remember(showDotfiles){mutableStateOf(showDotfiles)}
     var association by remember{mutableStateOf<FileEntry?>(null)}
     var review by remember{mutableStateOf<String?>(null)}
+    var renamePrefix by remember{mutableStateOf("")}
     var note by remember{mutableStateOf("")}
     val destination=if(side=="Left")right else left
     fun batch(kind:String){
-        runCatching{reviewAdvancedBatch(selected,destination,kind)}.onSuccess{review=kind}.onFailure{note=it.message.orEmpty()}
+        runCatching{if(kind=="rename")reviewBatchPrefixRename(selected,renamePrefix) else reviewAdvancedBatch(selected,destination,kind)}.onSuccess{review=kind}.onFailure{note=it.message.orEmpty()}
     }
     Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false)){
         Surface(Modifier.fillMaxSize()){
@@ -58,6 +59,9 @@ internal fun AdvancedWorkspaceFiles(storage:WorkspaceStorage,initialDirectory:St
                     TextButton({batch("delete")},enabled=selected.isNotEmpty()){Text("Trash selected")}
                     if(selected.isNotEmpty())TextButton({selected=emptySet()}){Text("Clear "+selected.size)}
                 }
+                if(pendingRename.isNotEmpty()){Note("An interrupted rename is awaiting review.");TextButton({onRollback?.invoke()}){Text("Review rollback")}}
+                OutlinedTextField(renamePrefix,{renamePrefix=it.take(24)},label={Text("Batch rename prefix")},singleLine=true)
+                TextButton({batch("rename")},enabled=selected.isNotEmpty()&&renamePrefix.isNotBlank()&&pendingRename.isEmpty()){Text("Batch rename")}
                 if(note.isNotBlank())Note(note)
                 BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)){
                     @Composable fun pane(label:String,path:String,update:(String)->Unit,mod:Modifier){
@@ -97,7 +101,7 @@ internal fun AdvancedWorkspaceFiles(storage:WorkspaceStorage,initialDirectory:St
         },confirmButton={TextButton({association=null}){Text("Close")}})
     }
     review?.let{kind->
-        val plan=runCatching{reviewAdvancedBatch(selected,destination,kind)}.getOrNull()
+        val plan=runCatching{if(kind=="rename")reviewBatchPrefixRename(selected,renamePrefix) else reviewAdvancedBatch(selected,destination,kind)}.getOrNull()
         AlertDialog(onDismissRequest={review=null},title={Text("Review "+kind+" of "+selected.size+" items")},text={
             Column(Modifier.heightIn(max=350.dp).verticalScroll(rememberScrollState())){
                 if(plan==null)Note("Selection or destination is invalid.")
@@ -105,7 +109,7 @@ internal fun AdvancedWorkspaceFiles(storage:WorkspaceStorage,initialDirectory:St
                 Note("The existing operation confirmation rechecks destination, saves dirty tabs and never overwrites existing entries. Cancel there to leave files unchanged.")
             }
         },confirmButton={TextButton({
-            if(plan!=null){review=null;onBatch(plan.map{it.first}.toSet(),destination,kind)}
+            if(plan!=null){review=null;onBatch(plan.map{it.first}.toSet(),if(kind=="rename")renamePrefix else destination,kind)}
         },enabled=plan!=null){Text("Continue to file review")}},dismissButton={TextButton({review=null}){Text("Cancel")}})
     }
 }

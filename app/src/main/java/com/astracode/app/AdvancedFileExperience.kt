@@ -14,12 +14,13 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.ZipFile
 import org.json.JSONObject
 
-internal enum class LocalFileAssociation { DEFAULT, TEXT, PROPERTIES, ARCHIVE }
+internal enum class LocalFileAssociation { DEFAULT, TEXT, PROPERTIES, ARCHIVE, PREVIEW }
 internal fun localAssociationKey(name:String)=if(name.endsWith(".tar.gz",true))"tar.gz" else name.substringAfterLast('.',"").lowercase()
 internal fun isVirtualArchiveName(name:String)=localAssociationKey(name) in setOf("zip","apk","aab","jar","aar","tar","tar.gz","tgz")
 internal fun allowedFileAssociations(name:String)=buildList{
     add(LocalFileAssociation.DEFAULT)
     if(isAiWorkspaceTextFile(name)&&!isSigningMaterial(name))add(LocalFileAssociation.TEXT)
+    if(OfflineDocumentPreview.supports(name)&&isAiWorkspaceTextFile(name)&&!isSigningMaterial(name))add(LocalFileAssociation.PREVIEW)
     add(LocalFileAssociation.PROPERTIES)
     if(isVirtualArchiveName(name))add(LocalFileAssociation.ARCHIVE)
 }

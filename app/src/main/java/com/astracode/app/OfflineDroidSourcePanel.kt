@@ -79,18 +79,18 @@ internal fun Bench.offlineDroidSourcePanel(privateProject:Boolean){
         }
         if(selected.second==next){preview=null;"No change"}else{
             val change=Revision(selected.first,selected.second,next)
-            require(droidExactReviewFits(change)){"Change is too large for exact review; make a smaller edit"}
+            exactDroidReviewDiff(change)
             preview=change
             "Source diff is ready. Review before saving."
         }
     }
     preview?.let{change->
-        SelectionContainer{Text(change.diff(),style=MaterialTheme.typography.bodySmall)}
+        SelectionContainer{Text(exactDroidReviewDiff(change),style=MaterialTheme.typography.bodySmall)}
         task("Review and save Android source"){
             val exact=preview?:error("Preview first")
             check(exact==change&&base==saved){"Change no longer current"}
             check(withContext(Dispatchers.IO){projectText(storage,change.path)==change.before}){"Source changed; load again"}
-            check(gate.review("Apply reviewed Android source edit?",change.diff()+"\n\nManifest permissions/export settings may change application exposure. This does not verify assembly or runtime.","Apply"))
+            check(gate.review("Apply reviewed Android source edit?",exactDroidReviewDiff(change)+"\n\nManifest permissions/export settings may change application exposure. This does not verify assembly or runtime.","Apply"))
             checkpoint()
             applyBatch(listOf(change),false)
             base=null;fields=emptyList();draft="";preview=null
