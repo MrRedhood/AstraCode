@@ -37,6 +37,7 @@ data class GitGraphCommit(
 data class GitGraphChange(val operation: String, val path: String)
 
 data class GitBlameLine(val line:Int,val commit:String,val author:String,val epochSeconds:Long,val summary:String)
+data class GitBlamePage(val head:String,val lines:List<GitBlameLine>)
 data class GitMergeInputs(val head:String,val base:String,val incoming:String,val ours:String?=null,val conflictSignature:String?=null)
 
 /** Local index and object database operations. No implicit network or shell commands. */
@@ -141,25 +142,59 @@ class WorkspaceGit(directory: File) {
             git.repository.open(walk.getObjectId(0),Constants.OBJ_BLOB).getBytes(512*1024)
         }
     }
-    /** Read one committed source line. No fetch, working-tree/index edits, or implicit rename traversal. */
-    fun blameLine(path:String,line:Int,expected:String):GitBlameLine = read { git ->
+    private fun requireSavedBlameSource(path:String,bytes:ByteArray){
         validate(path)
-        require(line in 1..100000 && expected.toByteArray().size<=524288)
+        val file=File(root,path)
+        require(file.isFile&&file.length()==bytes.size.toLong()){"Saved source changed"}
+        Files.newInputStream(file.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS).use{input->
+            val buffer=ByteArray(8192);var offset=0
+            while(offset<bytes.size){
+                val count=input.read(buffer,0,minOf(buffer.size,bytes.size-offset))
+                require(count>0){"Saved source changed"}
+                for(i in 0 until count)require(buffer[i]==bytes[offset+i]){"Saved source changed"}
+                offset+=count
+            }
+            require(input.read()==-1){"Saved source changed"}
+        }
+        validate(path)
+    }
+    /** Lightweight stale receipt check; no blame rerun or history traversal. */
+    fun blamePageStillCurrent(path:String,expectedHead:String,expected:String):Boolean=runCatching{
+        read{git->
+            val bytes=expected.toByteArray(Charsets.UTF_8)
+            require(bytes.size<=524288)
+            require(git.repository.resolve(Constants.HEAD)?.name==expectedHead)
+            requireSavedBlameSource(path,bytes)
+            require(git.repository.resolve(Constants.HEAD)?.name==expectedHead)
+            true
+        }
+    }.getOrDefault(false)
+    /** One explicit bounded batch, no fetch or working-tree/index changes. */
+    fun blamePage(path:String,firstLine:Int,maximumLines:Int,expected:String):GitBlamePage=read{git->
+        validate(path)
+        val bytes=expected.toByteArray(Charsets.UTF_8)
+        require(firstLine in 1..100000 && maximumLines in 1..24&&bytes.size<=524288)
+        requireSavedBlameSource(path,bytes)
         val head=requireNotNull(git.repository.resolve(Constants.HEAD)){"No committed history"}
-        // Bound commit traversal rather than silently hanging a mobile editor.
         require(git.log().add(head).setMaxCount(501).call().count()<=500){"History exceeds inline blame limit of 500 commits"}
         RevWalk(git.repository).use{walk->
             val commit=walk.parseCommit(head)
-            val blob=readBlob(git,commit,path)
-            require(blob.contentEquals(expected.toByteArray(Charsets.UTF_8))){"Save and commit the exact source before viewing committed blame"}
+            require(readBlob(git,commit,path).contentEquals(bytes)){"Save and commit the exact source before viewing committed blame"}
             val result=git.blame().setFilePath(path).setStartCommit(head).setFollowFileRenames(false).call()
                 ?:error("No blame result for this file")
-            require(line<=result.resultContents.size()){"Line is outside committed source"}
-            val origin=result.getSourceCommit(line-1)?:error("No committed origin at this line")
-            GitBlameLine(line,origin.name,AiSecretRedactor.redact(origin.authorIdent.name).content.replace('\n',' ').take(80),
-                origin.commitTime.toLong(),AiSecretRedactor.redact(origin.shortMessage).content.replace('\n',' ').take(150))
+            require(firstLine<=result.resultContents.size()){"Line is outside committed source"}
+            val rows=(firstLine..minOf(firstLine+maximumLines-1,result.resultContents.size())).mapNotNull{line->
+                val origin=result.getSourceCommit(line-1)?:return@mapNotNull null
+                GitBlameLine(line,origin.name,AiSecretRedactor.redact(origin.authorIdent.name).content.replace('\n',' ').replace('\r',' ').take(80),
+                    origin.commitTime.toLong(),AiSecretRedactor.redact(origin.shortMessage).content.replace('\n',' ').replace('\r',' ').take(150))
+            }
+            require(rows.isNotEmpty()){"No committed origins"}
+            requireSavedBlameSource(path,bytes)
+            require(git.repository.resolve(Constants.HEAD)==head){"Git HEAD changed during blame"}
+            GitBlamePage(head.name,rows)
         }
     }
+    fun blameLine(path:String,line:Int,expected:String):GitBlameLine=blamePage(path,line,1,expected).lines.single()
     /** Exact known common ancestor and incoming file bytes; does not merge or change any ref. */
     fun mergeInputs(path:String,baseId:String,incomingId:String):GitMergeInputs=read{git->
         validate(path)

@@ -39,7 +39,7 @@ internal fun AdvancedEditorToolbar(
         LocalEditorCommand("Language server go to definition",true){lsp(false)},
         LocalEditorCommand("Language server references",true){lsp(true)},
         LocalEditorCommand("Language server peek definition",true,peek),
-        LocalEditorCommand("Show Git blame for current committed line",blameAvailable,blame),
+        LocalEditorCommand("Toggle inline Git blame from current committed line",blameAvailable,blame),
         LocalEditorCommand("Toggle live offline document preview",OfflineDocumentPreview.supports(path),preview),
         LocalEditorCommand("Code annotations / bookmarks / TODOs",noteRecords!=null&&isAiWorkspaceTextFile(path)&&smallBuffer){showCodeNotes=true},
         LocalEditorCommand("Toggle word wrap",true,wrap),

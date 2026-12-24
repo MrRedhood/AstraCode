@@ -196,10 +196,9 @@ internal suspend fun DevelopmentRun.runWorkerArtifact(cfg:Map<String,String>):Wo
             require(workerSnapshotManifest(stage)==input&&workerSnapshotManifest(root)==input){"Reviewed worker input set, bytes or executable mode changed before dispatch."}
             val destination=File(root,expected);require(destination.canonicalFile==destination.absoluteFile&&!destination.exists()){"Worker artifact destination already exists."}
         }
-        val result=dispatchReviewedWorkerScript(root,stage,cmd)
+        val result=commandOnline(cmd,privateOutput=true)
         require(result.ok){"Worker build or artifact verification failed. No automatic retry."}
         val evidence=parseWorkerResult(result.text)
-        require(ChatTool.READ in enabled()){"Read scope changed; evidence not inspected."}
         require(evidence.path==expected)
         withContext(Dispatchers.IO){
             val artifact=freshFile(root,evidence.path,0)

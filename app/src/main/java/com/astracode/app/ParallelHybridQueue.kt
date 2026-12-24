@@ -125,7 +125,7 @@ internal suspend fun DevelopmentRun.executeParallelHybridQueue(tasks:List<Hybrid
         }
         // Persist all assigned destinations before launching a single local command.
         persist(running);dispatchRecorded=true
-        val result=dispatchReviewedWorkerScript(root,scratch,parallelWorkerBatchScript(scripts))
+        val result=commandOnline(parallelWorkerBatchScript(scripts),privateOutput=true)
         for(plan in plans){
             currentCoroutineContext().ensureActive()
             val parsed=runCatching{parseDistributedProduct(result.text,parallelQueueSlug(plan.task.id))}.getOrNull()

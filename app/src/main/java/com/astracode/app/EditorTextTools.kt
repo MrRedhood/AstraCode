@@ -161,6 +161,7 @@ internal fun codeFoldingVisualTransformation(
     analysisHighlights: List<SyntaxHighlightSpan> = emptyList(),
     inlayHints: List<EditorInlayHint> = emptyList(),
     codeLenses: List<EditorCodeLens> = emptyList(),
+    blameHints: List<EditorBlameHint> = emptyList(),
 ): VisualTransformation = VisualTransformation { input ->
     val text = input.text
     val displayText=appearance.glyphs(text)
@@ -236,6 +237,8 @@ internal fun codeFoldingVisualTransformation(
         emitHint(end)
     }
     val lensByLine=codeLenses.filter{it.line in 1..lineCount}.associateBy{it.line}
+    val blameByLine=blameHints.filter{it.line in 1..lineCount}.associateBy{it.line}
+    val blameVirtualRanges=mutableListOf<Triple<Int,Int,Int>>()
     var hiddenThrough = 0
     for (lineIndex in starts.indices) {
         val line = lineIndex + 1
@@ -258,6 +261,13 @@ internal fun codeFoldingVisualTransformation(
             output.append(" │ ")
         }
         appendStyledSource(start, end)
+        val blameStart=output.length
+        blameByLine[line]?.let{annotation->
+            output.pushStyle(androidx.compose.ui.text.SpanStyle(color=androidx.compose.ui.graphics.Color(0xFF92A3BA),
+                fontStyle=androidx.compose.ui.text.font.FontStyle.Italic))
+            output.append("  · "+annotation.text.take(100));output.pop()
+        }
+        if(output.length>blameStart)blameVirtualRanges+=Triple(blameStart,output.length,end)
         val foldEnd = collapsedEnds[line]
         if (foldEnd != null && foldEnd > line) {
             output.append(" … ")
@@ -265,10 +275,10 @@ internal fun codeFoldingVisualTransformation(
             output.append(" lines folded …")
             hiddenThrough = maxOf(hiddenThrough, foldEnd)
         }
-        offsets[end] = output.length
+        offsets[end] = if(blameByLine.containsKey(line))blameStart else output.length
         if (hasNewline) output.append('\n')
     }
-    offsets[text.length] = output.length
+    if(blameVirtualRanges.none{it.third==text.length})offsets[text.length] = output.length
     selectionHighlights.forEach { selected ->
         if (selected.min in 0..text.length && selected.max in selected.min..text.length) {
             val from=offsets[selected.min];val to=offsets[selected.max]
@@ -288,6 +298,7 @@ internal fun codeFoldingVisualTransformation(
             offsets[offset.coerceIn(0, text.length)]
         override fun transformedToOriginal(offset: Int): Int {
             val target = offset.coerceIn(0, transformed.length)
+            blameVirtualRanges.firstOrNull{target in it.first..it.second}?.let{return it.third}
             var low = 0
             var high = offsets.lastIndex
             while (low < high) {

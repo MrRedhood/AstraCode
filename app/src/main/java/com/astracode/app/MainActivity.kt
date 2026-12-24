@@ -221,6 +221,8 @@ import com.astracode.ui.theme.Brand
 import com.astracode.ui.theme.Sky
 import com.astracode.ui.theme.glass
 import com.astracode.ui.screens.Destination
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -3221,7 +3223,9 @@ private fun FileManagementScreen(
         contentToSave: String,
     ): Result<EditorTabSaveOutcome> {
         val requestedStorage = storage
-        val formatEnabled = aiPreferences.getBoolean(offlineFormatKey(activeWorkspaceId), false) && requestedStorage is FileManagementSystem
+        val formatterWorkspace=activeWorkspaceId
+        val localFormatter= requestedStorage is FileManagementSystem
+        val formatEnabled = aiPreferences.getBoolean(offlineFormatKey(formatterWorkspace), false) && localFormatter
         val saved = try {
             editorSaveMutex.lock()
             savingEditorPath = path
@@ -3241,7 +3245,13 @@ private fun FileManagementScreen(
                             check(imported.original.path == path) { "The file moved. Reopen it before importing edits." }
                             imported.original.checkDisk(requestedStorage)
                         }
-                        val persistedDraft = if(imported==null) offlineJsonOnSave(path,contentToSave,formatEnabled) else contentToSave
+                        val persistedDraft = if(imported==null) {
+                            val json=offlineJsonOnSave(path,contentToSave,formatEnabled)
+                            if(localFormatter && json==contentToSave){
+                                val operation=currentCoroutineContext()
+                                installedOfflineFormatOnSave(context,aiPreferences,formatterWorkspace,path,tabBeforeSave.savedText,contentToSave){operation.ensureActive()}
+                            }else json
+                        } else contentToSave
                         requestedStorage.writeText(path, persistedDraft)
                     }
                 } ?: return Result.failure(
@@ -4944,8 +4954,13 @@ private fun FileManagementScreen(
                                 editorNoteRecords=if(panelDocumentId==null)development.records else null,
                                 gitBlameProvider = if(panelDocumentId==null && storage is FileManagementSystem) { expected,line ->
                                     val local=storage as FileManagementSystem
-                                    withContext(Dispatchers.IO){com.astracode.connectors.WorkspaceGit(local.rootDirectory.toFile()).blameLine(panelPath,line,expected)}
+                                    withContext(Dispatchers.IO){com.astracode.connectors.WorkspaceGit(local.rootDirectory.toFile()).blamePage(panelPath,line,12,expected)}
                                 } else null,
+                                gitBlameValidity = if(panelDocumentId==null && storage is FileManagementSystem) { head,expected ->
+                                    val local=storage as FileManagementSystem
+                                    withContext(Dispatchers.IO){com.astracode.connectors.WorkspaceGit(local.rootDirectory.toFile()).blamePageStillCurrent(panelPath,head,expected)}
+                                } else null,
+                                gitBlameOwner=storage,
                                 lspCompletionReceipt=lspCompletionReceipt?.takeIf { selectedDocument==null && panelPath==lspDocumentPath },
                                 projectCompletionReceipt=projectCompletionReceipt?.takeIf { selectedDocument==null && panelPath==it.path },
                                 lspDiagnosticReceipt=lspDiagnosticReceipt?.takeIf { selectedDocument==null && panelPath==it.expected.path },
@@ -8975,7 +8990,9 @@ private fun EditorPanel(
     onLspAction: (Boolean) -> Unit,
     onLspPeek:()->Unit = {},
     editorNoteRecords:ProjectRecords?=null,
-    gitBlameProvider:(suspend (String,Int)->com.astracode.connectors.GitBlameLine)? = null,
+    gitBlameProvider:(suspend (String,Int)->com.astracode.connectors.GitBlamePage)? = null,
+    gitBlameValidity:(suspend (String,String)->Boolean)? = null,
+    gitBlameOwner:Any?=null,
     lspCompletionReceipt:ProjectCompletionReceipt?=null,
     projectCompletionReceipt:ProjectCompletionReceipt?=null,
     lspDiagnosticReceipt:LiveLspDiagnosticReceipt?=null,
@@ -9000,8 +9017,24 @@ private fun EditorPanel(
     var firstEditorVisibleLine by remember(path){mutableIntStateOf(1)}
     var localPeek by remember(path){mutableStateOf<Pair<SemanticEditorReceipt,Int>?>(null)}
     val blameScope=rememberCoroutineScope()
-    var inlineBlame by remember(path){mutableStateOf<Pair<String,com.astracode.connectors.GitBlameLine>?>(null)}
+    var inlineBlame by remember(path,gitBlameOwner){mutableStateOf<Pair<String,com.astracode.connectors.GitBlamePage>?>(null)}
+    var blameLoading by remember(path,gitBlameOwner){mutableStateOf(false)}
     val useVirtualizedEditor = shouldUseVirtualizedEditor(editorFieldValue.text.length)
+    val currentBlame=inlineBlame?.takeIf{!useVirtualizedEditor&&it.first==editorFieldValue.text}
+    val blameValidity by rememberUpdatedState(gitBlameValidity)
+    LaunchedEffect(path,gitBlameOwner,editorFieldValue.text,useVirtualizedEditor){
+        if(inlineBlame?.first!=editorFieldValue.text||useVirtualizedEditor)inlineBlame=null
+    }
+    LaunchedEffect(path,gitBlameOwner,currentBlame){
+        val receipt=currentBlame?:return@LaunchedEffect
+        while(true){
+            val valid=try{blameValidity?.invoke(receipt.second.head,receipt.first)==true}
+                catch(cancel:CancellationException){throw cancel}catch(error:Exception){false}
+            if(!valid){if(inlineBlame==receipt)inlineBlame=null;break}
+            delay(2000)
+        }
+    }
+    val blameHints=remember(currentBlame){currentBlame?.let{editorBlameHints(it.first,it.second)}.orEmpty()}
     LaunchedEffect(path,editorFieldValue.text,editorAppearance){
         localPeek=null;editorSemantic=null
         if(!useVirtualizedEditor && (editorAppearance.semantic||editorAppearance.rainbow||editorAppearance.sticky||
@@ -9037,15 +9070,21 @@ private fun EditorPanel(
     var editorToolMessage by remember(path) { mutableStateOf("") }
     fun requestInlineBlame(){
         val provider=gitBlameProvider?:return
+        if(blameLoading)return
+        if(inlineBlame!=null){inlineBlame=null;return}
+        if(useVirtualizedEditor){editorToolMessage="Inline blame uses standard-size committed source.";return}
         val source=editorFieldValue.text
         val caret=editorFieldValue.selection.end
         val line=source.take(caret).count{it=='\n'}+1
+        blameLoading=true
         blameScope.launch{
             try{
                 val receipt=provider(source,line)
-                if(editorFieldValue.text==source&&editorFieldValue.selection.end==caret)inlineBlame=source to receipt
+                if(editorFieldValue.text==source&&blameValidity?.invoke(receipt.head,source)==true&&editorFieldValue.text==source)
+                    inlineBlame=source to receipt
             }catch(cancel:CancellationException){throw cancel}
             catch(error:Exception){editorToolMessage=error.message?:"Cannot inspect committed blame"}
+            finally{blameLoading=false}
         }
     }
     var languageSymbolReference by remember(path) { mutableStateOf<LanguageSymbolReference?>(null) }
@@ -9096,7 +9135,7 @@ private fun EditorPanel(
             editorFieldValue.text.getOrNull(it)?.let{c->c!='\n' && c!='\r' && !Character.isSurrogate(c)}==true
     }
     val editorVisualTransformation = remember(
-        foldableRegions, collapsedFoldStarts, path, syntaxHighlightLines, expandedEditor, advancedEditor.multi,editorAppearance,cursorCell,editorTint,currentSemantic,editorCodeLenses,
+        foldableRegions, collapsedFoldStarts, path, syntaxHighlightLines, expandedEditor, advancedEditor.multi,editorAppearance,cursorCell,editorTint,currentSemantic,editorCodeLenses,blameHints,
     ) {
         codeFoldingVisualTransformation(
             foldableRegions,
@@ -9111,6 +9150,7 @@ private fun EditorPanel(
                 (if(editorAppearance.semantic)it.semantic else emptyList())+(if(editorAppearance.rainbow)it.rainbow else emptyList())
             }.orEmpty(),
             inlayHints = currentSemantic?.hints?.takeIf{editorAppearance.inlays}.orEmpty(),
+            blameHints = blameHints,
             codeLenses = editorCodeLenses,
             selectionHighlights = advancedEditor.multi?.let { multi ->
                 multi.ranges.filterIndexed { index,_ -> index!=multi.primary }.map { it.selection() }
@@ -9210,9 +9250,12 @@ private fun EditorPanel(
             },
             {runCatching{editorFocusRequester.requestFocus()}},{editorToolMessage=it},
         )
-        inlineBlame?.takeIf{it.first==editorFieldValue.text&&it.second.line==editorFieldValue.text.take(editorFieldValue.selection.end).count{c->c=='\n'}+1}?.let{(_,blame)->
-            Text("Line ${blame.line} · ${blame.author} · ${blame.commit.take(8)} · ${blame.summary}",
-                style=MaterialTheme.typography.labelSmall)
+        if(blameLoading)Text("Reading committed line origins…",style=MaterialTheme.typography.labelSmall)
+        currentBlame?.let{(_,blame)->
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text("Committed blame · HEAD ${blame.head.take(8)} · lines ${blame.lines.first().line}–${blame.lines.last().line}",style=MaterialTheme.typography.labelSmall)
+                TextButton({inlineBlame=null}){Text("Hide blame")}
+            }
         }
         if(editorAppearance.sticky && !useVirtualizedEditor){
             currentSemantic?.scopeAt(firstEditorVisibleLine)?.let{node->

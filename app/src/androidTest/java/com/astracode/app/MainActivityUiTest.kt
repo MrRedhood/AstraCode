@@ -89,6 +89,39 @@ class MainActivityUiTest {
         .text
 
     @Test
+    fun committedBlamePageIsOptInAndClearsWhenEditing() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(context.filesDir,"workspace")
+        root.mkdirs()
+        val git=com.astracode.connectors.WorkspaceGit(root);git.initialize()
+        val file=root.resolve("BlameFixture.kt")
+        val content="val first=1\nval second=2"
+        file.writeText(content)
+        git.stage(file.name)
+        val head=git.commit(git.summary(),"Fixture","fixture@example.test","Commit source")
+        recreateToFiles()
+        composeRule.waitUntil(timeoutMillis=10000){
+            runCatching{composeRule.onNodeWithTag("entry-BlameFixture.kt").assertIsDisplayed()}.isSuccess
+        }
+        composeRule.onNodeWithTag("entry-BlameFixture.kt").performClick()
+        composeRule.waitUntil(timeoutMillis=10000){
+            runCatching{composeRule.onNodeWithTag("file-editor-input").assertIsDisplayed()}.isSuccess
+        }
+        composeRule.onNodeWithTag("file-editor-input").performSemanticsAction(SemanticsActions.SetSelection){it(0,0,true)}
+        composeRule.onNodeWithTag("editor-command-palette").performClick()
+        composeRule.onNodeWithTag("editor-command-search").performTextInput("inline Git blame")
+        composeRule.onNodeWithText("Toggle inline Git blame from current committed line").performClick()
+        composeRule.waitUntil(timeoutMillis=15000){
+            composeRule.onAllNodesWithText("Committed blame · HEAD "+head.take(8)+" · lines 1–2").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(content,file.readText())
+        composeRule.onNodeWithTag("file-editor-input").performTextReplacement("val first=3")
+        composeRule.waitUntil(timeoutMillis=10000){
+            composeRule.onAllNodesWithText("Committed blame · HEAD "+head.take(8)+" · lines 1–2").fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
     fun canCreateEditSaveAndReopenAWorkspaceFile() {
         composeRule.onNodeWithText("AstraCode").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Add workspace folder").assertIsDisplayed()

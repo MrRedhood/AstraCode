@@ -11,6 +11,7 @@ internal fun Bench.offlineRepairPanel(){
     var enabled by remember(run.workspace){mutableStateOf(run.prefs.getBoolean(offlineFormatKey(run.workspace),false))}
     var path by remember(run.workspace){mutableStateOf("")}
     var proposal by remember(run.workspace){mutableStateOf<Revision?>(null)}
+    installedFormatterPanel()
     SectionHeading("Deterministic offline code repairs")
     Note("Supported JSON formatting changes only insignificant whitespace and never blocks saving invalid drafts. Trailing comma repair only when strict parsing identifies a repairable JSON file; preview and approve before writing.")
     Row{
