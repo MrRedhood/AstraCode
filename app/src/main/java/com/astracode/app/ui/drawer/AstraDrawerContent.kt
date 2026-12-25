@@ -20,6 +20,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.astracode.app.Note
 import com.astracode.app.SectionHeading
+import com.astracode.ui.theme.Brand
+import com.astracode.ui.theme.glass
+import androidx.compose.foundation.background
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -36,12 +39,11 @@ fun AstraDrawerContent(
     Surface(modifier = modifier, color = colors.surfaceContainerLow, shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)) {
         Column(Modifier.safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Code, null, tint = colors.primary)
-                Text("AstraCode", Modifier.weight(1f).padding(start = 10.dp), fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium)
+                Brand(Modifier.weight(1f))
                 IconButton(onClose) { Icon(Icons.Filled.Close, "Close drawer") }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=6.dp).glass(radius=16).padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 DrawerSection.entries.forEach { section ->
                     val label = when (section) {
                         DrawerSection.Files -> "Files"
@@ -54,7 +56,7 @@ fun AstraDrawerContent(
                         selected = active, onClick = { onEvent(DrawerEvent.SectionSelected(section)) },
                         modifier = Modifier.weight(if (section == DrawerSection.Prefs) 1.3f else 1f)
                             .heightIn(min = 48.dp).testTag("drawer-$label"),
-                        color = if (active) colors.primaryContainer else colors.surfaceContainerLow,
+                        color = if (active) colors.primaryContainer else colors.surfaceContainer,
                         contentColor = if (active) colors.primary else colors.onSurfaceVariant,
                         shape = MaterialTheme.shapes.medium,
                     ) {
@@ -75,13 +77,14 @@ fun AstraDrawerContent(
                             }
                         }
                         items(state.workspaces, key = { "workspace-" + it.id }) { ws ->
-                            Surface(shape = MaterialTheme.shapes.medium, color = if (ws.isActive) colors.primaryContainer else colors.surfaceContainerLow) {
+                            Surface(shape=MaterialTheme.shapes.medium,color=if(ws.isActive)colors.primaryContainer else colors.surfaceContainer) {
                                 Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
                                     .combinedClickable(onClick = { onEvent(DrawerEvent.WorkspaceClicked(ws.id)) },
                                         onLongClick = { onEvent(DrawerEvent.WorkspaceLongPressed(ws.id)) })
                                     .testTag("drawer-workspace-" + ws.id).padding(start = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(if (ws.isActive) Icons.Filled.FolderOpen else Icons.Filled.Folder, null, tint = colors.primary)
+                                    Icon(if (ws.isActive) Icons.Filled.FolderOpen else Icons.Filled.Folder, null,
+                                        tint=if(ws.isActive)colors.primary else colors.onSurfaceVariant)
                                     Text(ws.name, Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     IconButton({ onEvent(DrawerEvent.WorkspaceLongPressed(ws.id)) }) {
                                         Icon(Icons.Filled.MoreVert, "Options for " + ws.name)
@@ -168,7 +171,8 @@ fun AstraDrawerContent(
                 }
             }
             HorizontalDivider(color = colors.outlineVariant)
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=4.dp).glass(radius=16),
+                horizontalArrangement = Arrangement.SpaceEvenly) {
                 IconButton({ run(DrawerAction.OpenTerminal) }) { Icon(Icons.Filled.Terminal, "Open terminal") }
                 IconButton({ run(DrawerAction.Build) }) { Icon(Icons.Filled.PlayArrow, "Build project") }
                 IconButton({ run(DrawerAction.Chat) }) { Icon(Icons.Filled.AutoAwesome, "Open AI chat") }
@@ -179,10 +183,13 @@ fun AstraDrawerContent(
 
 @Composable
 private fun Link(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.medium) {
+    Surface(onClick=onClick,color=MaterialTheme.colorScheme.surfaceContainer,shape=MaterialTheme.shapes.medium) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Icon(icon, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(Modifier.size(30.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh,MaterialTheme.shapes.small),
+                contentAlignment=Alignment.Center){
+                Icon(icon,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.secondary)
+            }
             Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
         }
     }

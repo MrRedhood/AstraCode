@@ -1820,8 +1820,10 @@ internal fun AiChatScreen(
                 Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=3.dp).testTag("chat-project-scope-unavailable"),
                 style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             boundAccess?.workspaceLabel?.let { project ->
-                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=2.dp).testTag("chat-active-project"),
-                    verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=2.dp).chatPane(10)
+                    .testTag("chat-active-project").padding(horizontal=8.dp,vertical=4.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.FolderOpen,null,Modifier.size(16.dp),tint=MaterialTheme.colorScheme.secondary)
                     Text("Project · "+project,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,
                         maxLines=1,overflow=TextOverflow.Ellipsis)
                     Text(if (enabledTools.none{it in setOf(ChatTool.LIST,ChatTool.READ,ChatTool.FIND,ChatTool.CREATE,ChatTool.WRITE,
@@ -1842,11 +1844,20 @@ internal fun AiChatScreen(
             ) {
                 if (renderedWelcome) {
                     item(key="chat-welcome") {
-                        Column(Modifier.fillMaxWidth().padding(top = 66.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            TextButton(onClick={showChatActions=true},enabled=!opening,
-                                modifier=Modifier.testTag("chat-actions")) { Text("Open chat controls") }
-                            Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge)
+                        Column(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=14.dp).chatPane(22)
+                            .padding(horizontal=16.dp,vertical=18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(50.dp).chatPane(14,true),contentAlignment=Alignment.Center){
+                                AstraMark(Modifier.size(30.dp))
+                            }
+                            Text("What’s on your mind?", style = MaterialTheme.typography.titleLarge,
+                                textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                            Text("Ask a question or work with your project.",style=MaterialTheme.typography.bodyMedium,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                            OutlinedButton(onClick={showChatActions=true},enabled=!opening,
+                                modifier=Modifier.heightIn(min=48.dp).testTag("chat-actions")) {
+                                Icon(Icons.Outlined.Tune,null,Modifier.size(17.dp));Spacer(Modifier.width(6.dp));Text("Open chat controls")
+                            }
                         }
                     }
                 }
@@ -2842,8 +2853,8 @@ private fun AssistantReplyCard(content:@Composable androidx.compose.foundation.l
 
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.AssistantReplyIdentity(label:String){
-    Box(Modifier.size(32.dp).glass(radius=10),contentAlignment=Alignment.Center){
-        Icon(Icons.Outlined.Forum,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.secondary)
+    Box(Modifier.size(34.dp).chatPane(10,true),contentAlignment=Alignment.Center){
+        AstraMark(Modifier.size(21.dp))
     }
     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(1.dp)){
         Text("Assistant",color=MaterialTheme.colorScheme.onSurface,
@@ -2858,7 +2869,7 @@ private fun androidx.compose.foundation.layout.RowScope.AssistantReplyIdentity(l
 private fun PendingChatUserBubble(text:String){
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.Top){
         Box(Modifier.weight(1f,false).padding(start=46.dp,end=6.dp)){
-            Text(text,color=MaterialTheme.colorScheme.onSurface,fontSize=15.sp,lineHeight=21.sp,
+            Text(text,color=MaterialTheme.colorScheme.onPrimaryContainer,style=MaterialTheme.typography.bodyLarge,
                 modifier=Modifier.chatPane(20,true).padding(horizontal=12.dp,vertical=8.dp)
                     .testTag("chat-pending-user-message"))
         }
@@ -2913,9 +2924,10 @@ private fun LiveAssistantReplyCard(
  */
 @Composable
 private fun InlineReplyStatus(label:String,running:Boolean,allowMotion:Boolean,visualOnly:Boolean=false){
-    Row(Modifier.fillMaxWidth().testTag("streaming-status"),
+    Row(Modifier.fillMaxWidth().chatPane(9).testTag("streaming-status").padding(horizontal=8.dp,vertical=4.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
         if(running&&allowMotion) ReplyActivityDots(label)
+        else Icon(Icons.Outlined.Info,null,Modifier.size(15.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
         if(!visualOnly||!allowMotion||!running)Text(label,modifier=Modifier.weight(1f),
             style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -2964,7 +2976,7 @@ private fun ChatMessageItem(
     if (isUser) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Top) {
             Box(Modifier.weight(1f, false).padding(start = 46.dp, end = 6.dp)) {
-                Text(message.content, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, lineHeight = 21.sp,
+                Text(message.content, color = MaterialTheme.colorScheme.onPrimaryContainer, style=MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.chatPane(20, true).combinedClickable(onClick = {}, onLongClick = { menuExpanded = true })
                         .padding(horizontal = 12.dp, vertical = 8.dp))
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
@@ -3093,10 +3105,11 @@ private fun ChatComposer(
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).chatPane(22).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            IconButton(onAttach,Modifier.size(48.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh,MaterialTheme.shapes.small),enabled = enabled) {
+            IconButton(onAttach,Modifier.size(48.dp).chatPane(12),enabled = enabled) {
                 Icon(Icons.Filled.Add, "Attach text or dictate",Modifier.size(22.dp))
             }
-            Row(Modifier.weight(1f).padding(start = 4.dp),verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).background(MaterialTheme.colorScheme.surfaceContainer,MaterialTheme.shapes.medium)
+                .padding(start=8.dp),verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     if(value.isNotBlank()||hasFiles)Text(scopeLabel,style=MaterialTheme.typography.labelSmall,
                         color=MaterialTheme.colorScheme.secondary,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.testTag("chat-scope-indicator"))
@@ -3109,18 +3122,23 @@ private fun ChatComposer(
                 }
                 IconButton(onVoice,Modifier.size(48.dp),enabled = enabled) { Icon(Icons.Filled.Mic,"Dictate message",Modifier.size(19.dp)) }
             }
-            IconButton(if (sending) onStop else onSend,Modifier.size(48.dp).background(Nova,MaterialTheme.shapes.small),
-                enabled = sending || enabled && (value.isNotBlank() || hasFiles)) {
+            val canSend=sending||enabled&&(value.isNotBlank()||hasFiles)
+            val colors=MaterialTheme.colorScheme
+            IconButton(if (sending) onStop else onSend,Modifier.size(48.dp).background(
+                if(sending)colors.errorContainer else if(canSend)colors.primary else colors.surfaceContainerHigh,MaterialTheme.shapes.medium),
+                enabled=canSend) {
                 Icon(if (sending) Icons.Filled.Stop else Icons.Outlined.Send, if (sending) "Stop response" else "Send message",
-                    Modifier.size(19.dp),tint = Color.White)
+                    Modifier.size(20.dp),tint=if(sending)colors.onErrorContainer else if(canSend)colors.onPrimary else colors.onSurfaceVariant)
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             @Composable fun chip(label: String, icon: ImageVector, action: () -> Unit,tag:String="",available:Boolean=enabled) {
-                Row(Modifier.then(if(tag.isBlank())Modifier else Modifier.testTag(tag)).clickable(enabled = available,onClick = action).heightIn(min = 48.dp).glass(radius=12)
-                    .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon,null,Modifier.size(15.dp),tint = if (label == "Tools" && toolsEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(label,Modifier.padding(start = 4.dp),fontSize = 12.sp, lineHeight = 16.sp)
+                val active=(label=="Tools"&&toolsEnabled)||label=="Plan ✓"
+                val ink=if(active)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                Row(Modifier.then(if(tag.isBlank())Modifier else Modifier.testTag(tag)).clickable(enabled=available,onClick=action)
+                    .heightIn(min=48.dp).chatPane(12,active).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Icon(icon,null,Modifier.size(15.dp),tint=ink)
+                    Text(label,Modifier.padding(start=4.dp),style=MaterialTheme.typography.labelMedium,color=ink)
                 }
             }
             chip(permissionLabel, Icons.Filled.Tune, onPermissions)

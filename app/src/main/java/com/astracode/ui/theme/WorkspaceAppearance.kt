@@ -7,7 +7,7 @@ import androidx.compose.ui.platform.LocalContext
 import org.json.JSONObject
 import java.io.InputStream
 
-internal enum class Palette(val label: String) { HARBOR("Blueprint"), PLUM("Ember"), INK("Ink") }
+internal enum class Palette(val label: String) { HARBOR("Sapphire"), PLUM("Ember"), INK("Ink") }
 
 internal val LocalAppearance = staticCompositionLocalOf { WorkspaceAppearance() }
 

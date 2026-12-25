@@ -4,6 +4,14 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.astracode.ui.theme.glass
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -23,7 +31,14 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
     var sha by remember{mutableStateOf("")}
     var known by remember(run.workspace){mutableStateOf<List<PocketGradleDistribution>>(emptyList())}
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){archive=it}
-    OutlinedButton({opened=!opened},enabled=idle){Text(if(opened)"Hide local compiler & SDK manager" else "Local compiler & SDK manager")}
+    OutlinedButton({opened=!opened},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)
+        .semantics{ stateDescription=if(opened)"Expanded" else "Collapsed" },enabled=idle,
+        shape=MaterialTheme.shapes.large){
+        Icon(Icons.Outlined.Build,null,Modifier.size(20.dp))
+        Text(if(opened)"Hide local compiler & SDK manager" else "Local compiler & SDK manager",
+            Modifier.weight(1f).padding(horizontal=10.dp),style=MaterialTheme.typography.titleSmall)
+        Icon(if(opened)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null)
+    }
     if(!opened)return
     Note("Inspect supported installed compilers and cached tools locally. The existing Offline development packs and Shared verified dependency pool manage APT and Python package closure. In AstraOffline, choose an archive from a known built-in local document provider; other providers may need internet. This manager adds verified local Gradle distribution ZIP import, wrapper-cache reuse and reviewed pinned Android SDK downloads/cache restore.")
     task("Probe installed compiler versions"){
@@ -83,10 +98,16 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
     else if(!ToolTransfers.canStart())Note("Finish, resume or cancel the previous transfer before downloading another component.")
     if(downloadNotice.isNotBlank())Note(downloadNotice)
     pocketSdkComponents.forEach{component->
-        Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            ToolIcon("Android SDK")
-            Column(Modifier.weight(1f)){ Text(component.destination); Note("Google repository · SHA-256 pinned") }
-            TextButton({download=component},enabled=idle&&!AstraOfflineNetwork.enabled&&ToolTransfers.canStart()){Text("Download")}
+        Column(Modifier.fillMaxWidth().glass(radius=18).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                ToolIcon("Android SDK")
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                    Text(component.destination,style=MaterialTheme.typography.titleSmall)
+                    Note("Google repository · SHA-256 pinned")
+                }
+            }
+            OutlinedButton({download=component},Modifier.fillMaxWidth().heightIn(min=48.dp),
+                enabled=idle&&!AstraOfflineNetwork.enabled&&ToolTransfers.canStart()){Text("Download")}
         }
     }
     download?.let{component->

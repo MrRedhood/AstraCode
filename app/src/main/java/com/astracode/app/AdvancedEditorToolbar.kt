@@ -13,6 +13,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import com.astracode.ui.theme.glass
 
 private data class LocalEditorCommand(val name:String,val enabled:Boolean,val perform:()->Unit)
 @Composable
@@ -59,10 +60,13 @@ internal fun AdvancedEditorToolbar(
         LocalEditorCommand("Replay local macro",writable&&!session.recording&&session.macro.isNotEmpty()){session.playback(value,commit)},
         LocalEditorCommand("End multi-selection or placeholder mode",session.multi!=null||session.placeholders!=null){session.resetSelections()}
     )
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
-        TextButton({session.palette=true},Modifier.testTag("editor-command-palette")){Text("Commands")}
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=3.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+        OutlinedButton({session.palette=true},Modifier.heightIn(min=48.dp).testTag("editor-command-palette"),
+            contentPadding=PaddingValues(horizontal=12.dp)){Text("Commands")}
         if(smallBuffer){
-            TextButton({perform{session.begin(value,false,commit)}},enabled=writable,modifier=Modifier.testTag("editor-multi-select")){Text("Multi")}
+            TextButton({perform{session.begin(value,false,commit)}},enabled=writable,
+                modifier=Modifier.heightIn(min=48.dp).then(if(session.multi!=null)Modifier.glass(true,radius=10)else Modifier).testTag("editor-multi-select")){Text("Multi")}
             session.multi?.let { active ->
                 Text("${active.ranges.size} selections")
                 TextButton({session.resetSelections()},Modifier.testTag("editor-multi-end")){Text("End")}
@@ -93,7 +97,7 @@ internal fun AdvancedEditorToolbar(
             val gestureThreshold=with(density){42.dp.toPx()}
             var dragValue by remember { mutableStateOf<TextFieldValue?>(null) }
             Surface(shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Box(Modifier.width(110.dp).height(38.dp).testTag("editor-cursor-pad").pointerInput(path,cursorThreshold,gestureThreshold) {
+                Box(Modifier.width(110.dp).height(48.dp).glass(radius=10).testTag("editor-cursor-pad").pointerInput(path,cursorThreshold,gestureThreshold) {
                     var horizontal=0f;var vertical=0f;var fired=false
                     detectDragGestures(onDragStart={dragValue=latestValue;horizontal=0f;vertical=0f;fired=false;session.resetSelections()},
                         onDragEnd={dragValue=null},onDragCancel={dragValue=null}){change,delta->

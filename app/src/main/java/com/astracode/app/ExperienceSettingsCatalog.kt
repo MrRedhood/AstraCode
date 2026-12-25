@@ -16,7 +16,7 @@ internal val experienceSettingCatalog=listOf(
     ExperienceSettingEntry("Shortcut row","Appearance","keyboard shortcuts toolbar programming keys"),
     ExperienceSettingEntry("Floating editor tools","Appearance","quick actions source snippets toolbar"),
     ExperienceSettingEntry("Editor base font","Appearance","text size typography display readability"),
-    ExperienceSettingEntry("Theme palette","Appearance","Blueprint Ember Ink dark theme colors Nebula Plum"),
+    ExperienceSettingEntry("Theme palette","Appearance","Sapphire Midnight Blueprint Ember Ink dark theme colors Nebula Plum"),
     ExperienceSettingEntry("Appearance import and export","Appearance","JSON portable theme preferences restore"),
     ExperienceSettingEntry("CLI accounts","Account","Antigravity sign in model vendor login"),
     ExperienceSettingEntry("Tab indentation","Workspace controls","spaces tab keyboard indent formatting"),

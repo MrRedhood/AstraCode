@@ -2,10 +2,10 @@
 <resources>
     <style name="Theme.AstraCode" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#F1BC90</item>
-        <item name="android:statusBarColor">#0B151A</item>
-        <item name="android:navigationBarColor">#0B151A</item>
+        <item name="android:colorAccent">#8CB9FF</item>
+        <item name="android:statusBarColor">#0A0D14</item>
+        <item name="android:navigationBarColor">#0A0D14</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowBackground">#0B151A</item>
+        <item name="android:windowBackground">#0A0D14</item>
     </style>
 </resources>

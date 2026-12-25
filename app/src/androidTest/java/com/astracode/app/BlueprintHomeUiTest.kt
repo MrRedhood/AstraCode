@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertTrue
@@ -27,6 +29,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import com.astracode.ui.screens.*
+import com.astracode.ui.models.AtelierSearchResult
+import com.astracode.ui.models.AtelierPreview
 import com.astracode.ui.theme.AstraCodeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -127,9 +131,13 @@ class BlueprintHomeUiTest {
                 }
             }
         }
-        compose.onNodeWithTag("home-new-project").performScrollTo().assertIsDisplayed().performClick()
+        val files=compose.onNodeWithTag("home-project-files").performScrollTo().assertIsDisplayed()
+        val newProject=compose.onNodeWithTag("home-new-project").performScrollTo().assertIsDisplayed()
+        assertTrue("An active project's files are the first workspace action",
+            files.getUnclippedBoundsInRoot().bottom <= newProject.getUnclippedBoundsInRoot().top)
+        newProject.performClick()
         compose.runOnIdle { assertEquals("new",action) }
-        compose.onNodeWithTag("home-project-files").performScrollTo().assertIsDisplayed().performClick()
+        files.performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("TREE",action) }
         compose.onNodeWithTag("home-manage-projects").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("manage",action) }
@@ -179,6 +187,57 @@ class BlueprintHomeUiTest {
         compose.runOnIdle { assertEquals("Debug",action); assertEquals("Keep my request",prompt) }
         compose.onNodeWithTag("home-git").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("GIT",action) }
+    }
+
+    @Test fun compactSearchRoutesFiltersPreviewAndDuplicateActionsRemainReachable() {
+        val hit=AtelierSearchResult("src/main.kt","main.kt","KT",27,"")
+        var preview by mutableStateOf<AtelierPreview?>(null)
+        var busy by mutableStateOf(false)
+        var queryReceipt:List<Any> = emptyList()
+        var action=""
+        compose.setContent {
+            val density=LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,2f)) {
+                AstraCodeTheme {
+                    Box(Modifier.width(240.dp).fillMaxHeight()) {
+                        SearchScreen(hits=listOf(hit),busy=busy,statusMessage=null,
+                            duplicates=emptyList(),duplicatesScanned=false,skippedDuplicateFiles=0,preview=preview,
+                            onSearch={q,ext,min,max,hidden->queryReceipt=listOf(q,ext,min,max,hidden)},
+                            onFindDuplicates={action="duplicates"},
+                            onOpenPath={action=it},
+                            onPreviewPath={preview=AtelierPreview(it,27,"Local preview","fun main() {}")},
+                            onClosePreview={preview=null})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Search & inspect").assertIsDisplayed()
+        val filters=compose.onNodeWithTag("workspace-search-filters").performScrollTo().assertIsNotSelected()
+        filters.performClick().assertIsSelected()
+        val minimum=compose.onNodeWithTag("workspace-search-min").performScrollTo().assertIsDisplayed()
+        val maximum=compose.onNodeWithTag("workspace-search-max").performScrollTo().assertIsDisplayed()
+        assertTrue("Large-text size filters use readable stacked layout",
+            maximum.getUnclippedBoundsInRoot().top>=minimum.getUnclippedBoundsInRoot().bottom)
+        compose.onNodeWithTag("workspace-search-hidden").performScrollTo().performClick()
+        val query=compose.onNodeWithTag("workspace-search-query").performScrollTo()
+        query.performTextInput("main")
+        query.performImeAction()
+        compose.runOnIdle { assertEquals(listOf("main","","","",true),queryReceipt) }
+        val submit=compose.onNodeWithTag("workspace-search-submit").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle{busy=true}
+        submit.assertIsNotEnabled()
+        compose.runOnIdle{busy=false}
+        submit.performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("main","","","",true),queryReceipt) }
+        compose.onNodeWithTag("workspace-search-preview-"+hit.path).performScrollTo().performClick()
+        compose.onNodeWithText("READ-ONLY PREVIEW").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("fun main() {}").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("workspace-search-close-preview").performScrollTo().performClick()
+        compose.onNodeWithText("READ-ONLY PREVIEW").assertDoesNotExist()
+        compose.onNodeWithTag("workspace-search-open-"+hit.path).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(hit.path,action) }
+        compose.onNodeWithTag("workspace-search-duplicates").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("duplicates",action) }
     }
 
 }

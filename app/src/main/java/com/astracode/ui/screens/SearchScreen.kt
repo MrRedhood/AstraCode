@@ -2,25 +2,38 @@ package com.astracode.ui.screens
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Divider
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -30,11 +43,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.astracode.app.LocalAstraMotionAllowed
 import com.astracode.ui.models.AtelierDuplicateGroup
 import com.astracode.ui.models.AtelierPreview
 import com.astracode.ui.models.AtelierSearchResult
@@ -56,159 +76,204 @@ fun SearchScreen(
     onClosePreview: () -> Unit,
 ) {
     val filters = remember { androidx.compose.runtime.mutableStateOf(false) }
-    var query = remember { androidx.compose.runtime.mutableStateOf("") }
-    var extension = remember { androidx.compose.runtime.mutableStateOf("") }
-    var minimumSize = remember { androidx.compose.runtime.mutableStateOf("") }
-    var maximumSize = remember { androidx.compose.runtime.mutableStateOf("") }
-    var includeHidden = remember { androidx.compose.runtime.mutableStateOf(false) }
+    val query = remember { androidx.compose.runtime.mutableStateOf("") }
+    val extension = remember { androidx.compose.runtime.mutableStateOf("") }
+    val minimumSize = remember { androidx.compose.runtime.mutableStateOf("") }
+    val maximumSize = remember { androidx.compose.runtime.mutableStateOf("") }
+    val includeHidden = remember { androidx.compose.runtime.mutableStateOf(false) }
     val previewBitmap = remember(preview?.imageBytes) {
         preview?.imageBytes?.let { bytes ->
             runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
         }
     }
-
+    val colors=MaterialTheme.colorScheme
+    val focus=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
+    fun dismissInput(){focus.clearFocus(force=true);keyboard?.hide()}
+    fun submitSearch(){
+        if(!busy){dismissInput();onSearch(query.value,extension.value,minimumSize.value,maximumSize.value,includeHidden.value)}
+    }
     Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier = modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Search & inspect", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            SearchIconPlate(Icons.Outlined.Search,primary=true)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                Text("Search & inspect", color=colors.onSurface,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold)
+                Text("Find files in the current workspace.",color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+            }
         }
-
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SearchCard(featured=true) {
+            OutlinedTextField(
+                value=query.value,onValueChange={query.value=it},
+                modifier=Modifier.fillMaxWidth().testTag("workspace-search-query"),
+                leadingIcon={Icon(Icons.Outlined.Search,null,tint=colors.secondary)},
+                label={Text("Name or path contains")},singleLine=true,shape=RoundedCornerShape(12.dp),
+                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={submitSearch()}),
+            )
+            FilterChip(
+                selected=filters.value,onClick={dismissInput();filters.value=!filters.value},
+                leadingIcon={Icon(Icons.Outlined.Tune,null)},
+                label={Text(if(filters.value)"Hide filters" else "File type & size")},
+                modifier=Modifier.heightIn(min=48.dp).testTag("workspace-search-filters"),
+            )
+            if(filters.value) {
                 OutlinedTextField(
-                    value = query.value,
-                    onValueChange = { query.value = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Name or path contains") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    value=extension.value,onValueChange={extension.value=it.removePrefix(".")},
+                    modifier=Modifier.fillMaxWidth().testTag("workspace-search-extension"),
+                    label={Text("Extension (optional, e.g. kt)")},singleLine=true,shape=RoundedCornerShape(12.dp),
+                    keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={dismissInput()}),
                 )
-                TextButton(onClick = { filters.value = !filters.value }) {
-                    Text(if (filters.value) "Hide filters" else "File type & size")
-                }
-                if (filters.value) {
-                    OutlinedTextField(
-                        value = extension.value,
-                        onValueChange = { extension.value = it.removePrefix(".") },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Extension (optional, e.g. kt)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = minimumSize.value,
-                            onValueChange = { minimumSize.value = it.filter(Char::isDigit) },
-                            modifier = Modifier.weight(1f),
-                            label = { Text("Min bytes") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                        )
-                        OutlinedTextField(
-                            value = maximumSize.value,
-                            onValueChange = { maximumSize.value = it.filter(Char::isDigit) },
-                            modifier = Modifier.weight(1f),
-                            label = { Text("Max bytes") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = includeHidden.value, onCheckedChange = { includeHidden.value = it })
-                        Text("Include hidden files and folders", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val narrow=maxWidth/LocalDensity.current.fontScale.coerceAtLeast(1f)<280.dp
+                    if(narrow) Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        SearchSizeField(minimumSize.value,{minimumSize.value=it},"Min bytes","workspace-search-min",Modifier.fillMaxWidth())
+                        SearchSizeField(maximumSize.value,{maximumSize.value=it},"Max bytes","workspace-search-max",Modifier.fillMaxWidth())
+                    } else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        SearchSizeField(minimumSize.value,{minimumSize.value=it},"Min bytes","workspace-search-min",Modifier.weight(1f))
+                        SearchSizeField(maximumSize.value,{maximumSize.value=it},"Max bytes","workspace-search-max",Modifier.weight(1f))
                     }
                 }
-                Button(
-                    onClick = { onSearch(query.value, extension.value, minimumSize.value, maximumSize.value, includeHidden.value) },
-                    enabled = !busy,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    IconSearchLabel("Search workspace")
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(checked=includeHidden.value,onCheckedChange={includeHidden.value=it},
+                        modifier=Modifier.testTag("workspace-search-hidden"))
+                    Text("Include hidden files and folders",color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,
+                        modifier=Modifier.weight(1f))
                 }
             }
-        }
-
-        if (!statusMessage.isNullOrBlank()) {
-            Text(statusMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("RESULTS", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.3.sp, modifier = Modifier.weight(1f))
-                Text(hits.size.toString(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            Button(
+                onClick={submitSearch()},
+                enabled=!busy,
+                shape=RoundedCornerShape(14.dp),
+                modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("workspace-search-submit"),
+            ) { IconSearchLabel("Search workspace") }
+            if(busy) {
+                Text("Workspace operation in progress",color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                if(LocalAstraMotionAllowed.current) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp),color=colors.secondary)
             }
-            if (hits.isEmpty() && !statusMessage.isNullOrBlank() && !busy) {
-                Text("No matching items yet. Refine the query or search again.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        if(!statusMessage.isNullOrBlank()) {
+            Surface(color=colors.surfaceContainerLow,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
+                Text(statusMessage,color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(10.dp))
+            }
+        }
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("RESULTS",color=colors.onSurfaceVariant,style=MaterialTheme.typography.labelMedium,modifier=Modifier.weight(1f))
+                Surface(color=colors.secondaryContainer,shape=RoundedCornerShape(9.dp)) {
+                    Text(hits.size.toString(),color=colors.onSecondaryContainer,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=11.dp,vertical=5.dp))
+                }
+            }
+            if(hits.isEmpty()&&!statusMessage.isNullOrBlank()&&!busy) {
+                SearchCard {
+                    Text("No matching items yet. Refine the query or search again.",color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                }
             }
             hits.forEach { hit ->
-                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(hit.name, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(hit.path, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(hit.kind + " · " + formatSize(hit.sizeBytes) + if (hit.modifiedLabel.isNotBlank()) " · " + hit.modifiedLabel else "", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { onPreviewPath(hit.path) }, enabled = !busy) { Text("Preview") }
-                            TextButton(onClick = { onOpenPath(hit.path) }, enabled = !busy) { Text("Open") }
+                SearchCard {
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        SearchIconPlate(Icons.Outlined.Description)
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                            Text(hit.name,color=colors.onSurface,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            Text(hit.path,color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        }
+                    }
+                    Text(hit.kind+" · "+formatSize(hit.sizeBytes)+if(hit.modifiedLabel.isNotBlank())" · "+hit.modifiedLabel else "",
+                        color=colors.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick={dismissInput();onPreviewPath(hit.path)},enabled=!busy,
+                            modifier=Modifier.weight(1f).heightIn(min=48.dp).testTag("workspace-search-preview-"+hit.path),
+                            shape=RoundedCornerShape(12.dp),contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=6.dp,vertical=8.dp)) {
+                            Text("Preview")
+                        }
+                        Button(onClick={dismissInput();onOpenPath(hit.path)},enabled=!busy,
+                            modifier=Modifier.weight(1f).heightIn(min=48.dp).testTag("workspace-search-open-"+hit.path),
+                            shape=RoundedCornerShape(12.dp),contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=6.dp,vertical=8.dp)) {
+                            Text("Open")
                         }
                     }
                 }
+                // Keep the read-only preview next to its actual result rather than
+                // below an unrelated duplicate scan; the existing close action remains.
+                if(preview!=null&&preview.path==hit.path) SearchPreviewCard(preview,previewBitmap,onClosePreview)
             }
+            if(preview!=null&&hits.none{it.path==preview.path}) SearchPreviewCard(preview,previewBitmap,onClosePreview)
         }
-
-        Divider(color = MaterialTheme.colorScheme.outlineVariant)
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Exact duplicate analysis", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("Files are grouped by SHA-256 hash. Nothing is deleted automatically.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                Button(
-                    onClick = onFindDuplicates,
-                    enabled = !busy,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(if (busy) "Scanning…" else "Scan for duplicates") }
-                if (duplicatesScanned && duplicates.isEmpty()) {
-                    Text("No exact duplicate groups found. Files skipped: $skippedDuplicateFiles.", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
-                }
-                duplicates.forEachIndexed { index, group ->
-                    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text("Group ${index + 1} · ${formatSize(group.sizeBytes)} each", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-                            Text(group.sha256, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            group.paths.forEach { path ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(path, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    TextButton(onClick = { onOpenPath(path) }, enabled = !busy) { Text("Open") }
-                                }
+        SearchCard(featured=true) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                SearchIconPlate(Icons.Outlined.ContentCopy)
+                Text("Exact duplicate analysis",color=colors.onSurface,style=MaterialTheme.typography.titleMedium,
+                    fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+            }
+            Text("Files are grouped by SHA-256 hash. Nothing is deleted automatically.",color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick={dismissInput();onFindDuplicates()},enabled=!busy,shape=RoundedCornerShape(14.dp),
+                modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("workspace-search-duplicates")) {
+                Text(if(busy)"Scanning…" else "Scan for duplicates")
+            }
+            if(duplicatesScanned&&duplicates.isEmpty()) {
+                Text("No exact duplicate groups found. Files skipped: $skippedDuplicateFiles.",color=colors.secondary,style=MaterialTheme.typography.bodySmall)
+            }
+            duplicates.forEachIndexed { index,group ->
+                Surface(color=colors.surfaceContainerLowest,shape=RoundedCornerShape(12.dp),
+                    border=BorderStroke(1.dp,colors.outlineVariant),modifier=Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                        Text("Group ${index+1} · ${formatSize(group.sizeBytes)} each",color=colors.onSurface,fontWeight=FontWeight.SemiBold)
+                        Text(group.sha256,color=colors.onSurfaceVariant,style=MaterialTheme.typography.labelSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        group.paths.forEach { path ->
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Text(path,color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,modifier=Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis)
+                                TextButton(onClick={onOpenPath(path)},enabled=!busy,modifier=Modifier.heightIn(min=48.dp)) { Text("Open") }
                             }
                         }
                     }
                 }
-                if (duplicatesScanned) {
-                    Text("Files skipped during scan: $skippedDuplicateFiles", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                }
             }
+            if(duplicatesScanned) Text("Files skipped during scan: $skippedDuplicateFiles",color=colors.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
         }
+    }
+}
 
-        preview?.let { item ->
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("READ-ONLY PREVIEW", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.2.sp)
-                    Text(item.path, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-                    Text(item.message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    if (previewBitmap != null) {
-                        Image(bitmap = previewBitmap, contentDescription = "Read-only preview of ${item.path}", modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp))
-                    } else if (item.text != null) {
-                        Text(item.text.take(12000), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = onClosePreview) { Text("Close preview") }
-                }
-            }
+@Composable
+private fun SearchSizeField(value:String,onChange:(String)->Unit,label:String,tag:String,modifier:Modifier) {
+    val focus=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
+    OutlinedTextField(value=value,onValueChange={onChange(it.filter(Char::isDigit))},modifier=modifier.testTag(tag),
+        label={Text(label)},singleLine=true,shape=RoundedCornerShape(12.dp),
+        keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={focus.clearFocus(force=true);keyboard?.hide()}))
+}
+
+@Composable
+private fun SearchCard(featured:Boolean=false,content:@Composable ColumnScope.()->Unit) {
+    val colors=MaterialTheme.colorScheme
+    Surface(color=if(featured)colors.surfaceContainer else colors.surfaceContainerLow,
+        shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,colors.outlineVariant),modifier=Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+    }
+}
+
+@Composable
+private fun SearchIconPlate(icon:androidx.compose.ui.graphics.vector.ImageVector,primary:Boolean=false) {
+    val colors=MaterialTheme.colorScheme
+    Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
+        .background(if(primary)colors.primaryContainer else colors.surfaceContainerHigh),contentAlignment=Alignment.Center) {
+        Icon(icon,null,tint=if(primary)colors.onPrimaryContainer else colors.secondary,modifier=Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun SearchPreviewCard(item:AtelierPreview,bitmap:ImageBitmap?,onClose:()->Unit) {
+    val colors=MaterialTheme.colorScheme
+    SearchCard(featured=true) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.Visibility,null,tint=colors.secondary)
+            Text("READ-ONLY PREVIEW",color=colors.secondary,style=MaterialTheme.typography.labelMedium)
         }
+        Text(item.path,color=colors.onSurface,fontWeight=FontWeight.SemiBold)
+        Text(item.message,color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+        if(bitmap!=null) Image(bitmap=bitmap,contentDescription="Read-only preview of ${item.path}",modifier=Modifier.fillMaxWidth().heightIn(max=260.dp))
+        else if(item.text!=null) Text(item.text.take(12000),color=colors.onSurface,style=MaterialTheme.typography.bodySmall)
+        TextButton(onClick=onClose,modifier=Modifier.heightIn(min=48.dp).testTag("workspace-search-close-preview")){Text("Close preview")}
     }
 }
 

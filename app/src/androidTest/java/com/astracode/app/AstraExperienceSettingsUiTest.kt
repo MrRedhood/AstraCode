@@ -2,6 +2,13 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.astracode.ui.theme.Palette
+import com.astracode.ui.theme.WorkspaceAppearance
+import com.astracode.app.ui.drawer.AppearanceSettings
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -94,4 +101,39 @@ class AstraExperienceSettingsUiTest{
             compose.waitUntil(7000){color==Color(0xFFA0EED2)}
         }finally{AstraExperienceStore.save(context,previous)}
     }
+    @Test fun premiumPaletteCardsKeepSelectionAndDurableIdsOnNarrowLargeText(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prefs=context.getSharedPreferences("astracode_editor_preferences",Context.MODE_PRIVATE)
+        val previous=WorkspaceAppearance.read(prefs)
+        try{
+            previous.copy(palette=Palette.HARBOR).write(prefs)
+            compose.setContent{
+                val density=LocalDensity.current.density
+                CompositionLocalProvider(LocalDensity provides Density(density,2f)){
+                    AstraCodeTheme{
+                        Box(Modifier.width(240.dp)){
+                            Column(Modifier.verticalScroll(rememberScrollState())){AppearanceSettings()}
+                        }
+                    }
+                }
+            }
+            val sapphire=compose.onNodeWithTag("appearance-palette-HARBOR").performScrollTo().assertIsDisplayed().assertIsSelected()
+            sapphire.assertTextContains(Palette.HARBOR.label)
+            val bounds=sapphire.getUnclippedBoundsInRoot()
+            assertTrue("Theme cards offer full-width, reachable targets",bounds.right-bounds.left>=160.dp&&bounds.bottom-bounds.top>=48.dp)
+            compose.onNodeWithTag("appearance-palette-PLUM").performScrollTo().assertIsDisplayed().assertIsNotSelected().performClick()
+            compose.onNodeWithTag("appearance-palette-PLUM").assertIsSelected()
+            compose.runOnIdle{
+                assertEquals(Palette.PLUM,WorkspaceAppearance.read(prefs).palette)
+                assertEquals("PLUM",prefs.getString("palette",null))
+            }
+            sapphire.performScrollTo().performClick().assertIsSelected()
+            compose.runOnIdle{
+                assertEquals("HARBOR",prefs.getString("palette",null))
+                assertEquals(previous.fontSize,WorkspaceAppearance.read(prefs).fontSize)
+                assertEquals(previous.wrap,WorkspaceAppearance.read(prefs).wrap)
+            }
+        }finally{previous.write(prefs)}
+    }
+
 }

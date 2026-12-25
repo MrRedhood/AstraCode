@@ -1,6 +1,16 @@
 package com.astracode.app
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.astracode.ui.theme.AstraCodeTheme
@@ -41,6 +51,43 @@ class ManagedToolTransferUiTest{
         compose.onNodeWithTag("resume-tool-transfer").assertDoesNotExist()
         compose.onNodeWithTag("tool-transfer-percentage").assertTextContains("20.0%",substring=true)
         compose.runOnIdle{assertEquals(1,paused);assertEquals(1,resumed);assertEquals(1,cancelled)}
+    }
+
+    @Test fun compactLargeTextTransferActionsRemainReachableAndTruthful(){
+        val spec=ToolTransferSpec.sdk(pocketSdkComponents.first())
+        val phase=mutableStateOf(ToolTransferPhase.DOWNLOADING)
+        var actions=0
+        compose.setContent {
+            val density=LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,2f)){
+                AstraCodeTheme {
+                    Box(Modifier.width(240.dp).verticalScroll(rememberScrollState())){
+                        ToolTransferCard(ToolTransferState(spec,phase.value,61000,resumeAllowed=phase.value==ToolTransferPhase.PAUSED),
+                            if(phase.value==ToolTransferPhase.DOWNLOADING)ToolTransferProgress(18.0,180,1000) else null,
+                            61000,
+                            {actions++;phase.value=ToolTransferPhase.PAUSED},
+                            {actions++;phase.value=ToolTransferPhase.DOWNLOADING},
+                            {actions++;phase.value=ToolTransferPhase.CANCELLED})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("tool-transfer-elapsed").performScrollTo().assertTextEquals("Elapsed 01:01")
+        compose.onNodeWithTag("tool-transfer-percentage").performScrollTo().assertTextContains("18.0%",substring=true)
+        fun control(tag:String):SemanticsNodeInteraction {
+            val node=compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().assertIsEnabled()
+            val bounds=node.getUnclippedBoundsInRoot()
+            assertTrue("Full-width large-font transfer control "+tag,
+                bounds.right-bounds.left>=180.dp&&bounds.bottom-bounds.top>=48.dp)
+            return node
+        }
+        control("pause-tool-transfer").performClick()
+        compose.onNodeWithTag("tool-transfer-percentage").assertDoesNotExist()
+        control("resume-tool-transfer").performClick()
+        control("cancel-tool-transfer").performClick()
+        compose.onNodeWithTag("resume-tool-transfer").assertDoesNotExist()
+        compose.onNodeWithTag("pause-tool-transfer").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(3,actions) }
     }
 
     @Test fun failedNativeInstallOffersLocalInspectionInsteadOfFakeResume(){

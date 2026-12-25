@@ -12,6 +12,16 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import com.astracode.ui.theme.glass
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -234,8 +244,12 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         message = "Tap Install and launch to continue."
     }
-    if (!expanded) OutlinedButton({ show = !show },Modifier.fillMaxWidth().testTag("preview-built-app")) {
-        Text("Preview built app")
+    if (!expanded) OutlinedButton({ show = !show },Modifier.fillMaxWidth().heightIn(min=48.dp)
+        .semantics{stateDescription=if(show)"Expanded" else "Collapsed"}.testTag("preview-built-app"),
+        shape=MaterialTheme.shapes.large) {
+        Icon(Icons.Outlined.PhoneAndroid,null,Modifier.size(20.dp))
+        Text("Preview built app",Modifier.weight(1f).padding(horizontal=10.dp),style=MaterialTheme.typography.titleSmall)
+        Icon(if(show)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null)
     }
     if (!show) return
     LaunchedEffect(onlyArtifact, artifact) {
@@ -256,10 +270,18 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
             (listOfNotNull(cache) + outputs).distinct()
         }
     }
-    Note("Runs the real app through Android. A new installation or update stays on this device. Only install builds you trust.")
-    if (!onlyArtifact) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        TextButton({ picker.launch(arrayOf("*/*")) },enabled = !busy && !installing) { Text("Choose APK") }
-        TextButton({ refresh++ },enabled = !busy && !installing) { Text("Rescan builds") }
+    Column(Modifier.fillMaxWidth().glass(radius=18).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.PhoneAndroid,null,tint=MaterialTheme.colorScheme.secondary)
+            Text("On-device preview",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+        }
+        Note("Runs the real app through Android. A new installation or update stays on this device. Only install builds you trust.")
+        if (!onlyArtifact) {
+            OutlinedButton({ picker.launch(arrayOf("*/*")) },Modifier.fillMaxWidth().heightIn(min=48.dp),
+                enabled = !busy && !installing) { Text("Choose APK") }
+            TextButton({ refresh++ },Modifier.fillMaxWidth().heightIn(min=48.dp),
+                enabled = !busy && !installing) { Text("Rescan builds") }
+        }
     }
     if (!onlyArtifact && results.isEmpty()) Note("Build a debug APK or choose a signed APK from storage.")
     val root = (storage as? FileManagementSystem)?.rootDirectory?.toFile()
@@ -278,10 +300,19 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
     BlueprintActivityStrip(busy || installing,if(installing)"Installing reviewed APK…" else "Inspecting build…",tag="apk-preview-activity")
     if (message.isNotBlank()) Note(message)
     app?.let { item ->
-        Text(item.packageName + " · " + item.version,style = MaterialTheme.typography.titleMedium)
-        Note("SHA-256 · " + item.digest)
-        Note("Version code · " + item.identity.versionCode)
-        Note(update.explanation)
+        Column(Modifier.fillMaxWidth().glass(radius=20).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text("APK identity",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.secondary)
+        SelectionContainer {
+            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text(item.packageName + " · " + item.version,style = MaterialTheme.typography.titleMedium)
+                Text("SHA-256 · " + item.digest,style=MaterialTheme.typography.bodySmall,fontFamily=FontFamily.Monospace)
+                Note("Version code · " + item.identity.versionCode)
+            }
+        }
+        Surface(shape=MaterialTheme.shapes.medium,color=if(update.blocked)MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLowest) {
+            Text(update.explanation,Modifier.fillMaxWidth().padding(10.dp),style=MaterialTheme.typography.bodyMedium,
+                color=if(update.blocked)MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface)
+        }
         TextButton({
             pendingReport = apkReviewReport(item.packageName, item.version, item.digest, item.file.length(), item.identity, update)
             saveReport.launch("AstraCode-APK-review.txt")
@@ -303,7 +334,8 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
                     installer.launch(intent)
                 }
             }.onFailure { installing = false; message = "Android could not open the installer. Check device restrictions." }
-        } }, enabled = !busy && !installing && !update.blocked) { Text("Install and launch") }
-        TextButton({ launchVerified() },enabled = !busy && !installing) { Text("Launch build") }
+        } }, modifier=Modifier.fillMaxWidth().heightIn(min=48.dp), enabled = !busy && !installing && !update.blocked) { Text("Install and launch") }
+        TextButton({ launchVerified() },Modifier.fillMaxWidth().heightIn(min=48.dp),enabled = !busy && !installing) { Text("Launch build") }
+        }
     }
 }

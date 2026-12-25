@@ -2,6 +2,16 @@ package com.astracode.app
 
 import android.os.Build
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.astracode.ui.theme.glass
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -47,12 +57,22 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
     var setupStarted by remember(run.workspace){mutableLongStateOf(0)}
     LaunchedEffect(run.active){if(!run.active)activeSetup=null}
     val label = if (tools) "Local environments" else "GitHub Actions fallback"
-    OutlinedButton({ expanded = !expanded },Modifier.fillMaxWidth()) { Text(label) }
+    OutlinedButton({ expanded = !expanded },Modifier.fillMaxWidth().heightIn(min=48.dp)
+        .semantics { stateDescription=if(expanded)"Expanded" else "Collapsed" },
+        shape=MaterialTheme.shapes.large) {
+        Icon(if(tools)Icons.Outlined.Terminal else Icons.Outlined.Cloud,null,Modifier.size(20.dp))
+        Text(label,Modifier.weight(1f).padding(horizontal=10.dp),style=MaterialTheme.typography.titleSmall)
+        Icon(if(expanded)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null)
+    }
     if (!expanded) return
     val idle = !run.active && run.loaded
     if (tools) {
-        Note("Android " + Build.VERSION.RELEASE + " · " + Build.SUPPORTED_ABIS.joinToString() +
-            "\nInstallations use the in-app package repository. Some SDKs and native binaries depend on your CPU and available packages.")
+        Column(Modifier.fillMaxWidth().glass(radius=18).padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Text("Device runtime",style=MaterialTheme.typography.titleMedium)
+            Text("Android "+Build.VERSION.RELEASE,style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
+            Text(Build.SUPPORTED_ABIS.joinToString(),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Note("Installations use the in-app package repository. Some SDKs and native binaries depend on your CPU and available packages.")
+        }
         Note("Gradle reuses the private cache. Python projects can use .venv/bin/python. SDK archive downloads resume on retry.")
         NativeBinaryScanner(run,owner)
         var inventory by remember(run.workspace) { mutableStateOf("") }
@@ -70,20 +90,32 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
         if(ToolTransfers.state?.recoveryRequired==true)Note("Inspect the interrupted native installation in Toolchains before starting another package setup.")
         environments.keys.forEach { name ->
             val localOnly=name=="Check environment"||name.startsWith("Use installed JDK")
-            TextButton({confirm=name},enabled=idle&&(name=="Check environment"||run.latest?.invoke()?.developer==true)&&
+            val enabled=idle&&(name=="Check environment"||run.latest?.invoke()?.developer==true)&&
                 (localOnly||!AstraOfflineNetwork.enabled)&&
-                (environments[name]?.startsWith("pkg install")!=true||ToolTransfers.canStartApt())){
-                ToolIcon(name);Spacer(Modifier.width(10.dp));Text(name)
+                (environments[name]?.startsWith("pkg install")!=true||ToolTransfers.canStartApt())
+            Surface(onClick={confirm=name},enabled=enabled,shape=MaterialTheme.shapes.medium,
+                color=MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier=Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(10.dp),
+                    horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+                    ToolIcon(name)
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text(name,style=MaterialTheme.typography.titleSmall)
+                        Text(if(localOnly)"Installed tools only" else "Review setup command",
+                            style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.Outlined.ChevronRight,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         if(run.active)activeSetup?.let{OpaqueToolProgress("Running "+it,"This setup script does not expose aggregate download totals. An installation cannot be paused safely; managed Toolchains downloads provide pause and resume.",setupStarted)}
 
     } else {
         Note("Runs a dispatchable workflow on a GitHub ref. Local edits stay on this device. Push changes before building them remotely. The connected token needs Actions write access.")
-        OutlinedTextField(repo,{ repo = it.trim(); last = 0 },label = { Text("owner/repository") },singleLine = true,enabled = idle)
-        OutlinedTextField(workflow,{ workflow = it.trim() },label = { Text("Workflow file") },singleLine = true,enabled = idle)
-        OutlinedTextField(ref,{ ref = it.trim() },label = { Text("Branch or tag") },singleLine = true,enabled = idle)
-        Button({ confirm = "Start remote build" },enabled = idle && ProjectClone.githubUrl(repo) != null) { Text("Start remote build") }
+        OutlinedTextField(repo,{ repo = it.trim(); last = 0 },Modifier.fillMaxWidth(),label = { Text("owner/repository") },singleLine = true,enabled = idle)
+        OutlinedTextField(workflow,{ workflow = it.trim() },Modifier.fillMaxWidth(),label = { Text("Workflow file") },singleLine = true,enabled = idle)
+        OutlinedTextField(ref,{ ref = it.trim() },Modifier.fillMaxWidth(),label = { Text("Branch or tag") },singleLine = true,enabled = idle)
+        Button({ confirm = "Start remote build" },Modifier.fillMaxWidth().heightIn(min=48.dp),enabled = idle && ProjectClone.githubUrl(repo) != null) { Text("Start remote build") }
         if (last > 0) {
             val link = ProjectClone.githubUrl(repo)?.removeSuffix(".git") + "/actions/runs/$last"
             TextButton({ context.openBrowser(link) }) { Text("Run $last · logs and artifacts") }
@@ -96,8 +128,11 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
         TextButton(run::cancel) { Text(if (tools) "Stop" else "Stop monitoring") }
     if(run.active&&tools&&activeSetup?.let{environments[it]?.startsWith("pkg install")==true}==true)
         Note("Let the active package-manager transaction finish; pausing or cancelling it is not safe here.")
-    Note(run.status)
-    run.events.lastOrNull()?.let { Text(it,style = MaterialTheme.typography.bodySmall) }
+    Column(Modifier.fillMaxWidth().glass(radius=16).padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+        Text("Latest result",style=MaterialTheme.typography.titleSmall)
+        Text(run.status,style=MaterialTheme.typography.bodyMedium)
+        run.events.lastOrNull()?.let { Note(it) }
+    }
     confirm?.let { choice ->
         val script = environments[choice]
         AlertDialog(onDismissRequest = { confirm = null }, title = { Text(choice) },

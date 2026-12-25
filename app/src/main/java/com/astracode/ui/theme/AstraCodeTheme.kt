@@ -13,28 +13,28 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 
-// Blueprint Workbench: graphite-petrol surfaces, warm copper actions, mint activity marks.
+// Midnight Sapphire: neutral ink, layered slate, sapphire actions and ice-blue highlights.
 // These stable token names preserve existing editor and theme integrations.
-val AtelierBackground = Color(0xFF0B151A)
-val AtelierSurface = Color(0xFF14262B)
-val AtelierSurfaceRaised = Color(0xFF20373C)
-val AtelierChampagne = Color(0xFFF1BC90)
-val AtelierText = Color(0xFFF4F1E8)
-val AtelierMutedText = Color(0xFFAFC4C4)
-val AtelierSage = Color(0xFF8DE1C4)
-val AtelierBorder = Color(0xFF3C5558)
-val AtelierWarning = Color(0xFFFBDD91)
-val AtelierError = Color(0xFFFFAAA4)
-val AtelierErrorSurface = Color(0xFF462A2A)
+val AtelierBackground = Color(0xFF0A0D14)
+val AtelierSurface = Color(0xFF151C28)
+val AtelierSurfaceRaised = Color(0xFF202B3C)
+val AtelierChampagne = Color(0xFF8CB9FF)
+val AtelierText = Color(0xFFF1F4F9)
+val AtelierMutedText = Color(0xFFB7C2D2)
+val AtelierSage = Color(0xFF63D8EF)
+val AtelierBorder = Color(0xFF7585A1)
+val AtelierWarning = Color(0xFFFFD68A)
+val AtelierError = Color(0xFFFFAAA8)
+val AtelierErrorSurface = Color(0xFF4C2735)
 
 private val AtelierColorScheme = darkColorScheme(
     primary = AtelierChampagne,
     onPrimary = AtelierBackground,
-    primaryContainer = Color(0xFF49352C),
+    primaryContainer = Color(0xFF263D65),
     onPrimaryContainer = AtelierText,
     secondary = AtelierSage,
     onSecondary = AtelierBackground,
-    secondaryContainer = Color(0xFF214238),
+    secondaryContainer = Color(0xFF163D4C),
     onSecondaryContainer = AtelierText,
     tertiary = AtelierWarning,
     onTertiary = AtelierBackground,
@@ -50,17 +50,17 @@ private val AtelierColorScheme = darkColorScheme(
     onSurfaceVariant = AtelierMutedText,
     surfaceTint = AtelierChampagne,
     outline = AtelierBorder,
-    outlineVariant = AtelierBorder,
+    outlineVariant = Color(0xFF344258),
     inverseSurface = AtelierText,
     inverseOnSurface = AtelierBackground,
     inversePrimary = AtelierBackground,
     surfaceDim = AtelierBackground,
-    surfaceBright = Color(0xFF32484B),
-    surfaceContainerLowest = Color(0xFF071116),
-    surfaceContainerLow = Color(0xFF0F1D21),
+    surfaceBright = Color(0xFF31425B),
+    surfaceContainerLowest = Color(0xFF070A10),
+    surfaceContainerLow = Color(0xFF101620),
     surfaceContainer = AtelierSurface,
     surfaceContainerHigh = AtelierSurfaceRaised,
-    surfaceContainerHighest = Color(0xFF2B4346),
+    surfaceContainerHighest = Color(0xFF29374C),
 )
 
 private val AtelierShapes = Shapes(
@@ -71,7 +71,7 @@ private val AtelierShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
-private val BlueprintType = Typography().let { stock ->
+private val SapphireType = Typography().let { stock ->
     stock.copy(
         titleLarge = stock.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 28.sp),
         titleMedium = stock.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -81,10 +81,10 @@ private val BlueprintType = Typography().let { stock ->
     )
 }
 
-// Historical Palette.PLUM ID remains readable; the associated preset now uses
-// a warm ember workstation palette rather than the former violet decoration.
+// Alternative palettes retain their existing stable IDs and explicit colors.
+// Only the default HARBOR visual language has changed.
 private val plum = AtelierColorScheme.copy(
-    primary = Color(0xFFFFB987), surfaceTint = Color(0xFFFFB987),
+    primary = Color(0xFFFFB987), onPrimary = Color(0xFF1C1714), onSecondary = Color(0xFF1C1714), surfaceTint = Color(0xFFFFB987),
     primaryContainer = Color(0xFF5B3528), secondary = Color(0xFFC9E3A0),
     secondaryContainer = Color(0xFF39452D), background = Color(0xFF1C1714),
     surface = Color(0xFF1C1714), surfaceDim = Color(0xFF1C1714),
@@ -97,7 +97,7 @@ private val plum = AtelierColorScheme.copy(
 )
 
 private val ink = AtelierColorScheme.copy(
-    primary = Color(0xFFFFCE84), surfaceTint = Color(0xFFFFCE84),
+    primary = Color(0xFFFFCE84), onPrimary = Color.Black, onSecondary = Color.Black, surfaceTint = Color(0xFFFFCE84),
     primaryContainer = Color(0xFF493218), secondary = Color(0xFFA9CEFF),
     secondaryContainer = Color(0xFF223850), background = Color.Black,
     onBackground = Color(0xFFF2EFE8), onSurface = Color(0xFFF2EFE8), onSurfaceVariant = Color(0xFFB8C0CB),
@@ -108,23 +108,21 @@ private val ink = AtelierColorScheme.copy(
     outlineVariant = Color(0xFF424242),
 )
 
-// Palette IDs are durable; swatches describe the actual built-in preset.
-internal fun paletteSwatches(palette:Palette):Pair<Color,Color> = when(palette) {
-    Palette.HARBOR -> AtelierColorScheme.primary to AtelierColorScheme.secondary
-    Palette.PLUM -> plum.primary to plum.secondary
-    Palette.INK -> ink.primary to ink.secondary
+// Palette IDs are durable; both swatches and rendered surfaces share this source.
+internal fun paletteColorScheme(palette:Palette) = when(palette) {
+    Palette.HARBOR -> AtelierColorScheme
+    Palette.PLUM -> plum
+    Palette.INK -> ink
 }
+internal fun paletteSwatches(palette:Palette):Pair<Color,Color> =
+    paletteColorScheme(palette).let { it.primary to it.secondary }
 
 @Composable
 fun AstraCodeTheme(content: @Composable () -> Unit) {
     val appearance = observeAppearance()
     val experience=com.astracode.app.rememberAstraExperience()
     val motion=com.astracode.app.rememberAstraMotionAllowed(experience)
-    val baseColors = when (appearance.palette) {
-        Palette.HARBOR -> AtelierColorScheme
-        Palette.PLUM -> plum
-        Palette.INK -> ink
-    }
+    val baseColors = paletteColorScheme(appearance.palette)
     val colors=experienceColors(baseColors,experience)
     CompositionLocalProvider(
         LocalAppearance provides appearance,
@@ -134,7 +132,7 @@ fun AstraCodeTheme(content: @Composable () -> Unit) {
     ) {
         MaterialTheme(
             colorScheme = colors,
-            typography = experienceTypography(BlueprintType,experience,androidx.compose.ui.platform.LocalDensity.current.fontScale),
+            typography = experienceTypography(SapphireType,experience,androidx.compose.ui.platform.LocalDensity.current.fontScale),
             shapes = experienceShapes(AtelierShapes,experience.shape),
             content = content,
         )

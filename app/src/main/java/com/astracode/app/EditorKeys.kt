@@ -14,6 +14,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import com.astracode.ui.theme.glass
 
 @Composable
 internal fun EditorKeys(
@@ -34,8 +35,9 @@ internal fun EditorKeys(
             onError("Editor memory limit reached.")
         }
     }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+    // Recessed keyboard tray with individual keycaps rather than a flat text strip.
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest,shape=MaterialTheme.shapes.medium) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=3.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy((design.spacing.gap - DesignSpacing.Standard.gap).coerceAtLeast(0).dp)) {
             design.visibleOrder.forEach { id ->
                 if(id in design.screen.addedInV3){
@@ -47,12 +49,12 @@ internal fun EditorKeys(
                 val tag = when (id) { "snippets" -> "insert-snippet"; "source" -> "source-tools"; "save" -> "editor-save-shortcut"; else -> "editor-find-action" }
                 val description = if (id == "source") "Source tools and inline edit" else design.screen.controls.getValue(id)
                 if (id in design.labels) TextButton(action, Modifier.testTag(tag)) { Text(design.label(id)) }
-                else IconButton(action, Modifier.testTag(tag)) { Icon(icon, description) }
+                else IconButton(action, Modifier.size(48.dp).testTag(tag)) { Icon(icon, description,tint=MaterialTheme.colorScheme.primary) }
             }
             symbols.forEach { key ->
                 TextButton({ insert(if (key == "Tab") if (tabSpaces == 0) "\t" else " ".repeat(tabSpaces) else key) },
-                    Modifier.widthIn(min=46.dp,max=120.dp).height(48.dp), contentPadding = PaddingValues(0.dp)) {
-                    Text(key, fontFamily = FontFamily.Monospace)
+                    Modifier.widthIn(min=48.dp,max=120.dp).height(48.dp).glass(radius=10), contentPadding = PaddingValues(0.dp)) {
+                    Text(key, fontFamily = FontFamily.Monospace,color=MaterialTheme.colorScheme.onSurface)
                 }
             }
         }

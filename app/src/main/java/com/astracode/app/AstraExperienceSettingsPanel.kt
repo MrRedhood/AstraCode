@@ -76,7 +76,7 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
         Switch(current.nativePointer,{save(current.copy(nativePointer=it))})
     }
     SectionHeading("Advanced theme studio")
-    Note("Choose accent, surface, foreground and icon/text colors for the Blueprint frame and Material controls. Actual core colors must pass minimum contrast before application.")
+    Note("Choose accent, surface, foreground and icon/text colors for the app frame and Material controls. Actual core colors must pass minimum contrast before application.")
     fun normalize(text:String)=text.uppercase().take(7)
     OutlinedTextField(accent,{accent=normalize(it)},singleLine=true,label={Text("Accent #RRGGBB")},modifier=Modifier.fillMaxWidth())
     OutlinedTextField(surface,{surface=normalize(it)},singleLine=true,label={Text("Surface #RRGGBB")},modifier=Modifier.fillMaxWidth())
@@ -201,18 +201,27 @@ internal fun ExperienceSettingsSearch(categories:Set<String>,onCategory:(String)
     val focus=LocalFocusManager.current
     val keyboard=LocalSoftwareKeyboardController.current
     var query by remember{mutableStateOf("")}
-    OutlinedTextField(query,{query=it.take(100)},label={Text("Search settings")},singleLine=true,modifier=Modifier.fillMaxWidth().testTag("experience-settings-search"))
+    OutlinedTextField(query,{query=it.take(100)},label={Text("Search settings")},
+        leadingIcon={Icon(Icons.Outlined.Search,null,tint=MaterialTheme.colorScheme.primary)},
+        trailingIcon=if(query.isNotBlank()) {{ IconButton({query=""}){Icon(Icons.Outlined.Close,"Clear search")} }} else null,
+        singleLine=true,shape=MaterialTheme.shapes.large,
+        modifier=Modifier.fillMaxWidth().testTag("experience-settings-search"))
     if(query.isNotBlank()){
         val results=searchExperienceSettings(query).filter{it.category in categories}
         if(results.isEmpty())Note("No matching setting")
-        else Column(Modifier.heightIn(max=150.dp).verticalScroll(rememberScrollState())){
+        else Column(Modifier.fillMaxWidth().heightIn(max=150.dp).glass(radius=14).verticalScroll(rememberScrollState()).padding(4.dp)){
             results.take(20).forEach{entry->
                 TextButton({
                     query=""
                     focus.clearFocus(force=true)
                     keyboard?.hide()
                     onCategory(entry.category)
-                },Modifier.heightIn(min=48.dp)){Text(entry.title+" · "+entry.category)}
+                },Modifier.fillMaxWidth().heightIn(min=48.dp)){
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text(entry.title+" · "+entry.category,Modifier.weight(1f))
+                        Icon(Icons.Outlined.ChevronRight,null,Modifier.size(18.dp))
+                    }
+                }
             }
         }
     }

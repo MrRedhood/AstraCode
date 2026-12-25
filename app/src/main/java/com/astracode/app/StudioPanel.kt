@@ -61,7 +61,7 @@ internal fun Note(text: String) {
 internal fun SectionHeading(title: String) {
     Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=3.dp),
         horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary,RoundedCornerShape(4.dp)))
+        Box(Modifier.width(3.dp).height(20.dp).background(MaterialTheme.colorScheme.primary,RoundedCornerShape(3.dp)))
         Text(title, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     }
@@ -85,13 +85,14 @@ internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: 
                 "export" in kind || "archive" in kind || "backup" in kind -> Icons.Outlined.Archive
                 else -> Icons.Outlined.Tune
             }
-            Box(Modifier.size(32.dp).glass(radius=6),contentAlignment=Alignment.Center) {
-                Icon(glyph,null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(18.dp))
+            Surface(Modifier.size(40.dp),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.secondaryContainer) {
+                Box(contentAlignment=Alignment.Center){
+                    Icon(glyph,null,tint=MaterialTheme.colorScheme.onSecondaryContainer,modifier=Modifier.size(20.dp))
+                }
             }
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (detail.isNotBlank()) Note(detail)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                Text(label,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
+                if(detail.isNotBlank()) Note(detail)
             }
             end()
         }
@@ -152,11 +153,17 @@ internal fun StudioPanel(
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) { Sky(Modifier.fillMaxWidth().height(114.dp)) }
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onDismiss, enabled = job == null && !gitMutationBusy) { Icon(Icons.Filled.ArrowBack, "Back to workspace") }
-                    Brand(Modifier.weight(1f))
-                    Text(page.title, Modifier.glass(active=true,radius=7).padding(horizontal=10.dp,vertical=6.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-
+                Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=4.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    IconButton(onDismiss,enabled=job==null&&!gitMutationBusy){Icon(Icons.Filled.ArrowBack,"Back to workspace")}
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                        Text("AstraCode",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(page.title,style=MaterialTheme.typography.titleLarge)
+                    }
+                    Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier=Modifier.size(40.dp)){
+                        Box(contentAlignment=Alignment.Center){AstraMark(Modifier.size(24.dp))}
+                    }
                 }
                 if(page in setOf(StudioPage.BUILD,StudioPage.TOOLS,StudioPage.PREVIEW)){
                     Row(Modifier.fillMaxWidth().padding(horizontal=10.dp).horizontalScroll(rememberScrollState()),
@@ -198,16 +205,27 @@ internal fun StudioPanel(
                                 }
                             }
                         }
-                        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium)
+                        if(status.isNotBlank()) Column(Modifier.fillMaxWidth().glass(radius=16).padding(12.dp),
+                            verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Text("Current task",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)
+                            Text(status,style=MaterialTheme.typography.bodyMedium)
+                        }
                         if (job != null && pending != null) TextButton({ job?.cancel() }) { Text(if (pending == PhoneBuild.EDITOR) "Stop copy" else "Stop build") }
                         if (page == StudioPage.BUILD && job == null) BuildProblems(diagnostics, onProblem)
                         if (logs.isNotBlank()) {
                             val scroll = rememberScrollState()
                             LaunchedEffect(logs) { scroll.scrollTo(scroll.maxValue) }
-                            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLowest) {
-                                SelectionContainer {
-                                    Text(logs, Modifier.fillMaxWidth().heightIn(max = 270.dp).verticalScroll(scroll).padding(12.dp),
-                                        fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                            Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLowest) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Icon(Icons.Outlined.Terminal,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.secondary)
+                                        Text("Task output",style=MaterialTheme.typography.titleSmall)
+                                    }
+                                    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                                    SelectionContainer {
+                                        Text(logs,Modifier.fillMaxWidth().heightIn(max=270.dp).verticalScroll(scroll),
+                                            fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
+                                    }
                                 }
                             }
                         }

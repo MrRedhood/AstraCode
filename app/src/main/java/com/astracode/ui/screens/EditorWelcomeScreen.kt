@@ -87,10 +87,9 @@ internal fun EditorWelcomeScreen(
             HomeMasthead(displayName, markPosition)
             HomeProjectCard(projects.firstOrNull { it.isActive }, projects.size, recent.size,
                 onSelectProject, onNewProject, onWorkspaces, { navigate(Destination.TREE) }, compact)
-            HomeAssistantPicker(model,providerLabel,navigate)
-            HomeConsole(buildState, terminalState, navigate, compact)
             HomeSection("Development request", "Optional AI", Icons.Outlined.AutoAwesome)
-            Column(Modifier.fillMaxWidth().homeFrame().padding(horizontal = 14.dp, vertical = 12.dp)) {
+            HomeAssistantPicker(model,providerLabel,navigate)
+            Column(Modifier.fillMaxWidth().homeFrame(featured = true).padding(horizontal = 14.dp, vertical = 12.dp)) {
                 val modes = listOf("Build" to Icons.Outlined.Code, "Generate" to Icons.Outlined.AutoAwesome,
                     "Debug" to Icons.Outlined.BugReport)
                 if (compact) {
@@ -109,7 +108,7 @@ internal fun EditorWelcomeScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 BasicTextField(prompt, onPrompt, Modifier.fillMaxWidth().heightIn(min = 76.dp)
-                    .testTag("home-prompt").padding(horizontal=3.dp,vertical=2.dp), maxLines = 5,
+                    .homeFrame(radius=12.dp, recessed=true).testTag("home-prompt").padding(horizontal=10.dp,vertical=9.dp), maxLines = 5,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color=MaterialTheme.colorScheme.onSurface),
                     decorationBox = { input ->
@@ -142,19 +141,30 @@ internal fun EditorWelcomeScreen(
                         }, Modifier.size(48.dp)) { Icon(Icons.Outlined.MicNone,"Dictate",Modifier.size(20.dp)) }
                     }
                     Spacer(Modifier.width(8.dp))
-                    IconButton({ onContinue(mode) },
-                        Modifier.size(48.dp).clip(RoundedCornerShape(15.dp))
-                            .background(MaterialTheme.colorScheme.primary).testTag("home-continue")) {
-                        Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(21.dp),tint=MaterialTheme.colorScheme.onPrimary)
+                    if (compact) {
+                        IconButton({ onContinue(mode) },
+                            Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.primary).testTag("home-continue")) {
+                            Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(21.dp),tint=MaterialTheme.colorScheme.onPrimary)
+                        }
+                    } else {
+                        Button({onContinue(mode)}, Modifier.heightIn(min=48.dp).testTag("home-continue"),
+                            shape=RoundedCornerShape(14.dp),
+                            contentPadding=PaddingValues(horizontal=14.dp,vertical=8.dp)) {
+                            Text("Continue")
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(18.dp))
+                        }
                     }
                 }
                 if (voiceError) Text("Speech recognition unavailable", style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.error)
             }
+            HomeConsole(buildState, terminalState, navigate, compact)
             HomeSection("Quick access", "Your development tools", Icons.Outlined.Dashboard)
             homeTiles.chunked(columns).forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     group.forEachIndexed { index, tile ->
-                        HomeToolCard(tile, Modifier.weight(1f), secondary = index % 2 == 1) { navigate(tile.target) }
+                        HomeToolCard(tile, Modifier.weight(1f), secondary = index % 2 == 1, horizontal = columns==1) { navigate(tile.target) }
                     }
                     repeat(columns-group.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -189,51 +199,55 @@ private fun HomeRequestMode(title:String, icon:ImageVector, selected:Boolean, mo
     }
 }
 
-/** A bounded, static circuit-like pattern; decoration, not a chart of fabricated activity. */
+/** A static cut-glass motif, using the active theme rather than a hardcoded brand color.
+ * This provides visual polish without a continuously running animation or expensive blur. */
 @Composable
-private fun HomeDraftingMotif(modifier: Modifier) {
+private fun HomeFacetMotif(modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        fun p(x:Float,y:Float)=Offset(w*x,h*y)
-        fun trace(vertices: List<Offset>) {
-            val path = Path().apply {
-                moveTo(vertices[0].x,vertices[0].y)
-                vertices.drop(1).forEach { lineTo(it.x,it.y) }
-            }
-            drawPath(path,colors.secondary.copy(alpha=.22f),style=androidx.compose.ui.graphics.drawscope.Stroke(width=1.dp.toPx()))
+        val w=size.width
+        val h=size.height
+        val facet=Path().apply {
+            moveTo(w*.12f,h*.88f); lineTo(w*.48f,h*.1f); lineTo(w*.88f,h*.1f)
+            lineTo(w*.52f,h*.88f); close()
         }
-        trace(listOf(p(.07f,.15f),p(.70f,.15f),p(.88f,.31f),p(.88f,.80f)))
-        trace(listOf(p(.18f,.03f),p(.18f,.35f),p(.40f,.56f),p(.76f,.56f)))
-        trace(listOf(p(.08f,.80f),p(.41f,.80f),p(.52f,.91f),p(.82f,.91f),p(.95f,.77f)))
-        listOf(p(.07f,.15f),p(.18f,.35f),p(.88f,.80f),p(.76f,.56f),p(.08f,.80f)).forEach {
-            drawCircle(colors.primary.copy(alpha=.35f),radius=2.dp.toPx(),center=it)
-        }
+        drawPath(facet,Brush.linearGradient(listOf(colors.primary.copy(alpha=.20f),colors.secondary.copy(alpha=.04f))))
+        drawLine(colors.secondary.copy(alpha=.28f),Offset(w*.09f,h*.82f),Offset(w*.48f,h*.07f),1.dp.toPx())
+        drawLine(colors.primary.copy(alpha=.30f),Offset(w*.53f,h*.91f),Offset(w*.91f,h*.12f),1.dp.toPx())
     }
 }
 
 @Composable
-private fun Modifier.homeFrame(radius: Dp = 20.dp, raised:Boolean = false): Modifier {
+private fun Modifier.homeFrame(radius: Dp = 18.dp, raised:Boolean = false, featured:Boolean = false,
+    recessed:Boolean = false): Modifier {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(radius)
-    return this.clip(shape).background(if(raised)colors.surfaceContainerHigh else colors.surfaceContainerLow)
-        .border(1.dp,colors.outlineVariant,shape)
+    val base = when {
+        recessed -> colors.surfaceContainerLowest
+        raised || featured -> colors.surfaceContainerHigh
+        else -> colors.surfaceContainerLow
+    }
+    val fill = if(featured) Brush.verticalGradient(listOf(lerp(base,colors.primary,.06f),base))
+        else SolidColor(base)
+    val edge=if(featured)lerp(colors.outlineVariant,colors.primary,.32f)else colors.outlineVariant
+    return this.clip(shape).background(fill).border(1.dp,edge,shape)
 }
 
 @Composable
 private fun HomeMasthead(displayName:String, markPosition:(androidx.compose.ui.geometry.Rect)->Unit) {
     val colors=MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            BlueprintLabel("WORKBENCH · START")
-            Text("Welcome back" + displayName.takeIf { it.isNotBlank() }?.let { ", " + it }.orEmpty(),
-                style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
-            Text("Your next idea starts here.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-        }
-        Box(Modifier.size(63.dp).homeFrame(radius=20.dp,raised=true),contentAlignment=Alignment.Center) {
-            HomeDraftingMotif(Modifier.fillMaxSize())
-            AstraMark(Modifier.size(34.dp).onGloballyPositioned { markPosition(it.boundsInRoot()) })
+    Column(Modifier.fillMaxWidth().padding(vertical=3.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        BlueprintLabel("WORKBENCH · START")
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                Text("Welcome back" + displayName.takeIf { it.isNotBlank() }?.let { ", " + it }.orEmpty(),
+                    style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,maxLines=3,overflow=TextOverflow.Ellipsis)
+                Text("Your next idea starts here.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            }
+            Box(Modifier.size(64.dp).homeFrame(radius=20.dp,featured=true),contentAlignment=Alignment.Center) {
+                HomeFacetMotif(Modifier.fillMaxSize())
+                AstraMark(Modifier.size(38.dp).onGloballyPositioned { markPosition(it.boundsInRoot()) })
+            }
         }
     }
 }
@@ -244,12 +258,12 @@ private fun HomeProjectCard(
     onNewProject:()->Unit, onWorkspaces:()->Unit, onFiles:()->Unit, compact:Boolean,
 ) {
     val colors=MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().homeFrame(radius=24.dp).padding(14.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().homeFrame(radius=20.dp,featured=true).padding(14.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(active != null) {
             Row(Modifier.fillMaxWidth().heightIn(min=60.dp).clip(RoundedCornerShape(14.dp))
                 .clickable(role=Role.Button) { onSelectProject(active) }.testTag("home-active-workspace"),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                HomeIcon(Icons.Outlined.FolderOpen,colors.secondary,50.dp)
+                HomeIcon(Icons.Outlined.FolderOpen,colors.primary,50.dp)
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     Text("Current workspace",style=MaterialTheme.typography.labelMedium,color=colors.secondary)
                     Text(active.name,style=MaterialTheme.typography.titleLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -260,7 +274,7 @@ private fun HomeProjectCard(
             }
         } else {
             Row(Modifier.fillMaxWidth().heightIn(min=60.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                HomeIcon(Icons.Outlined.FolderOpen,colors.secondary,50.dp)
+                HomeIcon(Icons.Outlined.FolderOpen,colors.primary,50.dp)
                 Column(Modifier.weight(1f)) {
                     Text("Your workspace",style=MaterialTheme.typography.titleMedium)
                     Text("Create or open a project to begin.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
@@ -274,10 +288,12 @@ private fun HomeProjectCard(
                 HomeCompactMetric(openFiles.toString(),"Open files",Icons.Outlined.InsertDriveFile)
                 if(active!=null)HomeCompactMetric(active.modifiedCount.toString(),"Unsaved files",Icons.Outlined.AccountTree)
             }
-            HomeNewProjectButton(onNewProject,Modifier.fillMaxWidth())
+            if(active!=null) HomeProjectFilesButton(active,onWorkspaces,onFiles,Modifier.fillMaxWidth())
+            else HomeNewProjectButton(onNewProject,Modifier.fillMaxWidth(),true)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
                 verticalAlignment=Alignment.CenterVertically) {
-                HomeProjectFilesButton(active,onWorkspaces,onFiles,Modifier.weight(1f))
+                if(active!=null) HomeNewProjectButton(onNewProject,Modifier.weight(1f),false)
+                else HomeProjectFilesButton(active,onWorkspaces,onFiles,Modifier.weight(1f))
                 HomeManageProjectsButton(onWorkspaces)
             }
         } else {
@@ -288,8 +304,13 @@ private fun HomeProjectCard(
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
                 verticalAlignment=Alignment.CenterVertically) {
-                HomeNewProjectButton(onNewProject,Modifier.weight(1.15f))
-                HomeProjectFilesButton(active,onWorkspaces,onFiles,Modifier.weight(1f))
+                if(active!=null) {
+                    HomeProjectFilesButton(active,onWorkspaces,onFiles,Modifier.weight(1.15f))
+                    HomeNewProjectButton(onNewProject,Modifier.weight(1f),false)
+                } else {
+                    HomeNewProjectButton(onNewProject,Modifier.weight(1.15f),true)
+                    HomeProjectFilesButton(active,onWorkspaces,onFiles,Modifier.weight(1f))
+                }
                 HomeManageProjectsButton(onWorkspaces)
             }
         }
@@ -297,19 +318,27 @@ private fun HomeProjectCard(
 }
 
 @Composable
-private fun HomeNewProjectButton(onClick:()->Unit,modifier:Modifier) {
-    Button(onClick,modifier.heightIn(min=48.dp).testTag("home-new-project"),
-        shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp)) {
+private fun HomeNewProjectButton(onClick:()->Unit,modifier:Modifier,primary:Boolean) {
+    val actionModifier=modifier.heightIn(min=48.dp).testTag("home-new-project")
+    val content:@Composable RowScope.()->Unit = {
         Icon(Icons.Outlined.Add,null,Modifier.size(18.dp))
         Text("New Project",Modifier.padding(start=4.dp),style=MaterialTheme.typography.labelLarge)
     }
+    if(primary) Button(onClick,actionModifier,shape=RoundedCornerShape(14.dp),
+        contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp),content=content)
+    else OutlinedButton(onClick,actionModifier,shape=RoundedCornerShape(14.dp),
+        contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp),content=content)
 }
 
 @Composable
 private fun HomeProjectFilesButton(active:WorkspaceUi?,onWorkspaces:()->Unit,onFiles:()->Unit,modifier:Modifier) {
-    OutlinedButton(if(active==null)onWorkspaces else onFiles,modifier.heightIn(min=48.dp).testTag("home-project-files"),
-        shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)) {
-        Text(if(active==null)"Open workspace" else "Project files",style=MaterialTheme.typography.labelLarge)
+    val actionModifier=modifier.heightIn(min=48.dp).testTag("home-project-files")
+    if(active!=null) Button(onFiles,actionModifier,shape=RoundedCornerShape(14.dp),
+        contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)) {
+        Text("Project files",style=MaterialTheme.typography.labelLarge)
+    } else OutlinedButton(onWorkspaces,actionModifier,shape=RoundedCornerShape(14.dp),
+        contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)) {
+        Text("Open workspace",style=MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -382,13 +411,15 @@ private fun HomeOperationCard(title:String,icon:ImageVector,state:HomeOperationS
     val colors=MaterialTheme.colorScheme
     val moving=state==HomeOperationState.Working
     val accent=if(state==HomeOperationState.Idle) colors.onSurfaceVariant else colors.secondary
-    Column(modifier.heightIn(min=80.dp).homeFrame(radius=16.dp).clickable(role=Role.Button,onClick=onClick)
+    Column(modifier.heightIn(min=80.dp).homeFrame(radius=16.dp,featured=state!=HomeOperationState.Idle).clickable(role=Role.Button,onClick=onClick)
         .testTag(tag).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             HomeIcon(icon,accent,32.dp)
             Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            Icon(Icons.Outlined.ChevronRight,null,Modifier.size(16.dp),tint=colors.onSurfaceVariant)
         }
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().homeFrame(radius=8.dp,recessed=true).padding(horizontal=8.dp,vertical=6.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
             Text(state.label,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
         }
@@ -425,14 +456,24 @@ private fun HomeIcon(icon:ImageVector,accent:Color,size:Dp) {
 }
 
 @Composable
-private fun HomeToolCard(tile:HomeTile,modifier:Modifier,secondary:Boolean,onClick:()->Unit) {
+private fun HomeToolCard(tile:HomeTile,modifier:Modifier,secondary:Boolean,horizontal:Boolean,onClick:()->Unit) {
     val colors=MaterialTheme.colorScheme
     val accent=if(secondary)colors.secondary else colors.primary
-    Column(modifier.heightIn(min=80.dp).homeFrame(radius=16.dp)
+    val card=modifier.heightIn(min=76.dp).homeFrame(radius=16.dp)
         .clickable(role=Role.Button,onClick=onClick).testTag("home-"+tile.target.name.lowercase())
-        .padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        .padding(10.dp)
+    if(horizontal) {
+        Row(card,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            HomeIcon(tile.icon,accent,34.dp)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                Text(tile.title,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
+                Text(tile.subtitle,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            }
+            Icon(Icons.Outlined.ChevronRight,null,Modifier.size(16.dp),tint=colors.onSurfaceVariant)
+        }
+    } else Column(card,verticalArrangement=Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            HomeIcon(tile.icon,accent,32.dp)
+            HomeIcon(tile.icon,accent,34.dp)
             Spacer(Modifier.weight(1f))
             Icon(Icons.Outlined.ChevronRight,null,Modifier.size(18.dp),tint=colors.onSurfaceVariant)
         }

@@ -3,6 +3,7 @@ package com.astracode.app
 import com.astracode.ui.theme.*
 
 import android.content.SharedPreferences
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
@@ -17,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -25,6 +28,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.astracode.connectors.*
@@ -350,7 +354,7 @@ internal fun ChatModels(
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (providers) {
-                    ProviderPicker(prefs, provider, local, connected.orEmpty(), onBack = { releasePickerFocus();providers = false },cooldowns=cooldowns,assistant=diagnostic) { chosen, tool ->
+                    ProviderPicker(prefs, provider, local, connected, onBack = { releasePickerFocus();providers = false },cooldowns=cooldowns,assistant=diagnostic) { chosen, tool ->
                         releasePickerFocus()
                         provider = chosen
                         cli = tool
@@ -359,32 +363,41 @@ internal fun ChatModels(
                     }
                     return@Column
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        BlueprintLabel("MODEL CONTROL")
-                        Text(if (connecting) "Provider connection" else "AI model",
-                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().padding(top=4.dp),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                    Box(Modifier.size(42.dp).chatPane(12,true),contentAlignment=Alignment.Center){
+                        Icon(Icons.Filled.Hub,null,Modifier.size(22.dp),tint=MaterialTheme.colorScheme.onPrimaryContainer)
                     }
-                    IconButton({releasePickerFocus();closePicker()},enabled=operation?.credentialMutation!=true) { Icon(Icons.Filled.Close, "Close model selector") }
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                        Text(if(connecting)"Provider connection" else "AI model",style=MaterialTheme.typography.titleLarge,
+                            fontWeight=FontWeight.SemiBold)
+                        Text(if(connecting)"Configure the exact connection" else "Choose an exact model route",
+                            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton({releasePickerFocus();closePicker()},enabled=operation?.credentialMutation!=true,
+                        modifier=Modifier.size(48.dp)){Icon(Icons.Filled.Close,"Close model selector")}
                 }
-                Surface({ if(operation==null){releasePickerFocus();providers = true} }, Modifier.fillMaxWidth().glass(radius=18).testTag("ai-provider-$id"),
-                    enabled=!loading,shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
+                Surface({ if(operation==null){releasePickerFocus();providers = true} },Modifier.fillMaxWidth().chatPane(18,true).testTag("ai-provider-$id"),
+                    enabled=!loading,shape=MaterialTheme.shapes.medium,color=Color.Transparent) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.size(44.dp).glass(radius=14),contentAlignment=Alignment.Center) {
-                            Icon(if(local!=null)Icons.Filled.Terminal else Icons.Filled.Hub,null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(20.dp))
+                        Box(Modifier.size(44.dp).background(MaterialTheme.colorScheme.primary,MaterialTheme.shapes.medium),
+                            contentAlignment=Alignment.Center) {
+                            Icon(if(local!=null)Icons.Filled.Terminal else Icons.Filled.Hub,null,
+                                tint=MaterialTheme.colorScheme.onPrimary,modifier=Modifier.size(22.dp))
                         }
-                        Column(Modifier.weight(1f)) {
-                            Text(local?.title ?: provider.displayName, style=MaterialTheme.typography.titleMedium)
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                            Text(local?.title ?: provider.displayName,style=MaterialTheme.typography.titleMedium,
+                                color=MaterialTheme.colorScheme.onPrimaryContainer)
                             Text(when {
                                 local!=null -> "Command line"
                                 connected==null -> "Checking locally stored key"
                                 approved&&routeReady -> "API key saved for configured route"
                                 approved -> "Saved key · review configured endpoint"
                                 else -> "API key needed"
-                            },style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            },style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onPrimaryContainer)
                         }
-                        Icon(Icons.Filled.ExpandMore, "Choose provider")
+                        Icon(Icons.Filled.ExpandMore,"Choose provider",tint=MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                 }
                 operation?.let{ModelPickerActivity(it){if(operation==ModelPickerOperation.CATALOG)diagnostic.cancelActiveRequests()}}
@@ -478,10 +491,18 @@ internal fun ChatModels(
                             Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     if(endpoint!=null)Note("Configured API: "+endpoint)
                     if(provider.customEndpoint)Note("Choosing an exact model here explicitly reviews this custom HTTPS route before sending chat context.")
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ if(operation==null){releasePickerFocus();connecting = true} }, Modifier.weight(1f).testTag("model-picker-connection"),enabled=!loading) { Text(if (approved) "Manage key" else "Connect provider") }
-                        TextButton({ if(operation==null)manual = !manual }, Modifier.testTag("ai-manual-model-toggle"),enabled=!loading) { Text("Custom ID") }
-                        IconButton(::requestModelCatalog, enabled = routeReady && !loading && !AstraOfflineNetwork.enabled && cooldown==null) { Icon(Icons.Filled.Refresh, "Refresh models") }
+                    Column(Modifier.fillMaxWidth().chatPane(14).padding(6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        TextButton({if(operation==null){releasePickerFocus();connecting=true}},
+                            Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("model-picker-connection"),enabled=!loading){
+                            Icon(Icons.Filled.Key,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp))
+                            Text(if(approved)"Manage key"else"Connect provider")
+                        }
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            OutlinedButton({if(operation==null)manual=!manual},Modifier.weight(1f).heightIn(min=48.dp).testTag("ai-manual-model-toggle"),
+                                enabled=!loading){Text("Custom ID")}
+                            IconButton(::requestModelCatalog,enabled=routeReady&&!loading&&!AstraOfflineNetwork.enabled&&cooldown==null,
+                                modifier=Modifier.size(48.dp).chatPane(10)){Icon(Icons.Filled.Refresh,"Refresh models")}
+                        }
                     }
                     if(legacyEligible)OutlinedButton(::openLegacyReview,enabled=!loading,modifier=Modifier.fillMaxWidth().testTag("provider-review-legacy-key")){
                         Text("Review existing saved key endpoint")
@@ -546,19 +567,18 @@ internal fun ChatModels(
                             item.contextWindowTokens?.let{if(it>=1000)(it/1000).toString()+"k context"else it.toString()+" tokens"},
                             "Tools".takeIf{item.supportsToolCalling==AiCapabilitySupport.SUPPORTED},
                             "Streaming".takeIf{item.supportsStreaming==AiCapabilitySupport.SUPPORTED}).joinToString(" · ")
-                        ActionRow(item.displayName.ifBlank{item.modelId},summary,{
-                            val expected=catalogEvidenceId
-                            if(expected==null||!evidenceStillCurrent(provider,base,expected))failure="Provider route changed. Refresh the model catalog."
-                            else selectDisplayed(provider,item.modelId,base,expected)
-                        }){
-                            if(active)Icon(Icons.Filled.Check,"Selected model",tint=MaterialTheme.colorScheme.primary)
-                            IconButton({inspectModel(item.modelId,true)},enabled=!loading){Icon(Icons.Filled.Info,"Inspect model evidence")}
-                            IconButton({
-                                if(operation!=null)return@IconButton
-                                starred=if(item.modelId in starred)starred-item.modelId else starred+item.modelId
-                                prefs.edit().putStringSet("starred_$id",starred).apply()
-                            },enabled=!loading){Icon(if(item.modelId in starred)Icons.Filled.Star else Icons.Filled.StarBorder,"Favorite model")}
-                        }
+                        ModelCatalogCard(item.displayName.ifBlank{item.modelId},summary,active,!loading,
+                            onPick={
+                                val expected=catalogEvidenceId
+                                if(expected==null||!evidenceStillCurrent(provider,base,expected))failure="Provider route changed. Refresh the model catalog."
+                                else selectDisplayed(provider,item.modelId,base,expected)
+                            },onInspect={inspectModel(item.modelId,true)},favorite=item.modelId in starred,
+                            onFavorite={
+                                if(operation==null){
+                                    starred=if(item.modelId in starred)starred-item.modelId else starred+item.modelId
+                                    prefs.edit().putStringSet("starred_$id",starred).apply()
+                                }
+                            })
                     }
                 }
 
@@ -605,4 +625,37 @@ internal fun ChatModels(
         },enabled=!loading&&legacyEligible&&evidenceStillCurrent(review.provider,review.base,review.routeId)){Text("Confirm original endpoint")}},dismissButton={TextButton({legacyReview=null}){Text("Cancel")}})}
 
 
+}
+
+
+/** Give the actual catalog model name the full available line on a phone.
+ * Evidence and favorite each retain their own separate 48dp controls. */
+@Composable
+internal fun ModelCatalogCard(label:String,summary:String,isSelected:Boolean,enabled:Boolean,onPick:()->Unit,
+    onInspect:()->Unit,favorite:Boolean,onFavorite:()->Unit){
+    val colors=MaterialTheme.colorScheme
+    val ink=if(isSelected)colors.onPrimaryContainer else colors.onSurface
+    val muted=if(isSelected)colors.onPrimaryContainer else colors.onSurfaceVariant
+    Surface(onClick=onPick,enabled=enabled,modifier=Modifier.fillMaxWidth().chatPane(15,isSelected)
+        .semantics{selected=isSelected},color=Color.Transparent,shape=MaterialTheme.shapes.medium){
+        Column(Modifier.fillMaxWidth().padding(start=12.dp,end=6.dp,top=10.dp,bottom=3.dp),
+            verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Icon(Icons.Filled.Hub,null,Modifier.size(18.dp),tint=if(isSelected)ink else colors.secondary)
+                Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,
+                    color=ink,fontWeight=FontWeight.SemiBold,maxLines=3,overflow=TextOverflow.Ellipsis)
+                if(isSelected)Icon(Icons.Filled.Check,"Selected model",Modifier.size(20.dp),tint=ink)
+            }
+            if(summary.isNotBlank())Text(summary,style=MaterialTheme.typography.bodySmall,color=muted)
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.End){
+                IconButton(onInspect,modifier=Modifier.size(48.dp),enabled=enabled){
+                    Icon(Icons.Filled.Info,"Inspect model evidence",tint=muted)
+                }
+                IconButton(onFavorite,modifier=Modifier.size(48.dp),enabled=enabled){
+                    Icon(if(favorite)Icons.Filled.Star else Icons.Filled.StarBorder,"Favorite model",
+                        tint=if(favorite&&!isSelected)colors.primary else muted)
+                }
+            }
+        }
+    }
 }

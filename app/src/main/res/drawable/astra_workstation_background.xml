@@ -1,5 +1,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#0B151A" android:pathData="M0,0H108V108H0Z"/>
-    <path android:fillColor="#14282B" android:pathData="M0,0H108V22L22,108H0Z"/>
-    <path android:strokeColor="#315052" android:strokeWidth="1" android:pathData="M0,19H108 M0,89H108 M19,0V108 M89,0V108"/>
+    <path android:fillColor="#0A0D14" android:pathData="M0,0H108V108H0Z"/>
+    <!-- Broad, restrained gemstone facets extend past every adaptive mask. -->
+    <path android:fillColor="#131D30" android:pathData="M0,0H108V24L24,108H0Z"/>
+    <path android:fillColor="#101827" android:pathData="M108,50V108H50Z"/>
+    <path android:strokeColor="#283B57" android:strokeWidth="1.2" android:pathData="M108,24L24,108 M108,50L50,108"/>
 </vector>

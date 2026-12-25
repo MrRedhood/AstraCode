@@ -3,6 +3,12 @@ package com.astracode.app.ui.drawer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -61,16 +67,21 @@ internal fun AppearanceSettings() {
             enabled = current.fontSize != 14) { Text("Reset") }
     }
     SectionHeading("Theme")
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Palette.entries.forEach { choice ->
-            FilterChip(current.palette == choice, { current.copy(palette = choice).write(prefs) }, { Text(choice.label) },
-                leadingIcon = {
-                    val (a,b)=paletteSwatches(choice)
-                    Row(horizontalArrangement=Arrangement.spacedBy(3.dp)) {
-                        Box(Modifier.size(10.dp).background(a,MaterialTheme.shapes.extraSmall))
-                        Box(Modifier.size(10.dp).background(b,MaterialTheme.shapes.extraSmall))
-                    }
-                })
+    Column(Modifier.fillMaxWidth().selectableGroup(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Palette.entries.forEach{choice->
+            val selected=current.palette==choice
+            val (a,b)=paletteSwatches(choice)
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).glass(selected,radius=14)
+                .selectable(selected=selected,role=Role.RadioButton,onClick={current.copy(palette=choice).write(prefs)})
+                .testTag("appearance-palette-"+choice.name).padding(horizontal=10.dp,vertical=8.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Row(horizontalArrangement=Arrangement.spacedBy(3.dp)){
+                    Box(Modifier.size(19.dp).background(a,MaterialTheme.shapes.small))
+                    Box(Modifier.size(19.dp).background(b,MaterialTheme.shapes.small))
+                }
+                Text(choice.label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                if(selected)Icon(Icons.Outlined.CheckCircle,"Selected palette",Modifier.size(20.dp),tint=MaterialTheme.colorScheme.primary)
+            }
         }
     }
     Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -99,7 +110,7 @@ internal fun AppearanceSettings() {
 
 @Composable
 private fun SettingToggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).padding(horizontal=12.dp,vertical=5.dp),verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=14).heightIn(min=48.dp).padding(horizontal=12.dp,vertical=5.dp),verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         Switch(value, onChange)
     }

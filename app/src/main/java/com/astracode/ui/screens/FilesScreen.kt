@@ -28,6 +28,7 @@ import com.astracode.ui.theme.*
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -91,6 +92,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -213,13 +215,17 @@ internal fun FilesScreen(
         modifier = modifier.fillMaxSize(),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=design.spacing.gap.dp).glass(radius=18).padding(horizontal=7.dp,vertical=4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=design.spacing.gap.dp)
+                .glass(radius=16).padding(horizontal=10.dp,vertical=4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StudioTitle("Explorer",Icons.Outlined.FolderOpen,
-                if (currentDirectory.isNotEmpty()) "$rootName / $currentDirectory"
-                else if (savedWorkspaceCount > 0) "$rootName · $savedWorkspaceCount saved" else rootName,
-                Modifier.weight(1f))
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                Text("Explorer",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
+                Text(if (currentDirectory.isNotEmpty()) "$rootName / $currentDirectory"
+                    else if (savedWorkspaceCount > 0) "$rootName · $savedWorkspaceCount saved" else rootName,
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines=2,overflow=TextOverflow.Ellipsis)
+            }
             IconButton(onClick = onAddWorkspace, modifier = Modifier.testTag("add-workspace-button")) {
                 Icon(Icons.Outlined.FolderOpen, contentDescription = "Add workspace folder", tint = MaterialTheme.colorScheme.primary)
             }
@@ -229,10 +235,11 @@ internal fun FilesScreen(
             Box {
                 IconButton(
                     onClick = { createMenuExpanded = true },
-                    modifier = Modifier.glass(true)
+                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primary)
                         .testTag("workspace-create-menu-button"),
                 ) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Create file or folder", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Outlined.Add, contentDescription = "Create file or folder", tint = MaterialTheme.colorScheme.onPrimary)
                 }
                 DropdownMenu(
                     expanded = createMenuExpanded,
@@ -268,32 +275,30 @@ internal fun FilesScreen(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).glass(radius=14).padding(horizontal=5.dp,vertical=2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedButton(
                 onClick = onOpenStandaloneFile,
-                modifier = Modifier.weight(1f).testTag("open-standalone-file-button"),
+                modifier = Modifier.weight(1f).heightIn(min=48.dp).testTag("open-standalone-file-button"),
                 shape = MaterialTheme.shapes.medium,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
             ) {
-                Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("Open file", maxLines = 1)
+                Text("Open file",style=MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(
                 onClick = onManageSavedDocuments,
-                modifier = Modifier.weight(1f).testTag("manage-saved-documents-button"),
+                modifier = Modifier.weight(1f).heightIn(min=48.dp).testTag("manage-saved-documents-button"),
                 shape = MaterialTheme.shapes.medium,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-            ) { Text("Saved", maxLines = 1) }
+            ) { Text("Saved",style=MaterialTheme.typography.labelLarge) }
             OutlinedButton(
                 onClick = onOpenSafetyTools,
-                modifier = Modifier.weight(1f).testTag("workspace-safety-tools"),
+                modifier = Modifier.weight(1f).heightIn(min=48.dp).testTag("workspace-safety-tools"),
                 shape = MaterialTheme.shapes.medium,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-            ) { Text("Tools", maxLines = 1) }
+            ) { Text("Tools",style=MaterialTheme.typography.labelLarge) }
         }
 
         if(navigator!=null)Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically,
@@ -318,9 +323,9 @@ internal fun FilesScreen(
                         ExplorerDirectoryStatus.FAILED->"UNAVAILABLE"
                         ExplorerDirectoryStatus.READY->visible.size.toString()+if(visible.size==1)" ITEM" else " ITEMS"
                     },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall,
-                    letterSpacing = 1.2.sp,
+                    color = MaterialTheme.colorScheme.secondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight=FontWeight.SemiBold,
                 )
             }
             if (!selectionMode && currentItems.isNotEmpty()) {
@@ -502,8 +507,12 @@ internal fun FilesScreen(
                 }
             }
         }
-            Text(storageLabel,Modifier.fillMaxWidth().padding(9.dp),style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,maxLines = 1,overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth().padding(horizontal=7.dp,vertical=5.dp).glass(radius=10).padding(horizontal=8.dp,vertical=7.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Outlined.Folder,null,Modifier.size(15.dp),tint=MaterialTheme.colorScheme.secondary)
+                Text(storageLabel,Modifier.weight(1f),style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,maxLines = 1,overflow = TextOverflow.Ellipsis)
+            }
             }
         }
     }
@@ -556,10 +565,24 @@ internal fun AtelierFileRow(
     val actionSpace=(if(tree&&item.isDirectory)52 else 0)+(if(selectionMode&&selected)20 else 52)
     val badgeSpace=(if(favorite)20 else 0)+(gitBadge?.let{14+it.compact.length*8*fontScale}?:0f)
     val stacked=availableWidth<(leading+actionSpace+badgeSpace+96*fontScale.coerceAtLeast(1f)).dp
-    val treeGuide = MaterialTheme.colorScheme.outlineVariant
+    val colors=MaterialTheme.colorScheme
+    val treeGuide=colors.outlineVariant
+    val rowBackground=when {
+        selected -> colors.primaryContainer
+        revealed -> colors.secondaryContainer
+        branch.open -> lerp(colors.surfaceContainerHigh,colors.primary,.06f)
+        else -> colors.surfaceContainerLow
+    }
+    val rowEdge=when {
+        selected -> colors.primary
+        revealed -> colors.secondary
+        branch.open -> lerp(colors.outlineVariant,colors.primary,.35f)
+        else -> lerp(colors.outlineVariant,colors.surfaceContainerLow,.55f)
+    }
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else if(revealed)MaterialTheme.colorScheme.secondaryContainer else if (branch.open) MaterialTheme.colorScheme.secondaryContainer.copy(alpha=.48f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        color=rowBackground,
         shape = MaterialTheme.shapes.medium,
+        border=BorderStroke(1.dp,rowEdge),
         modifier = Modifier.fillMaxWidth()
             .then(
                 if (selectionMode) Modifier
@@ -576,6 +599,11 @@ internal fun AtelierFileRow(
             .testTag("entry-${item.name}"),
     ) {
         Column(Modifier.fillMaxWidth().drawBehind {
+            if(selected || revealed || branch.open) {
+                val mark=if(revealed && !selected)colors.secondary else colors.primary
+                drawLine(mark,Offset(2.dp.toPx(),8.dp.toPx()),Offset(2.dp.toPx(),(size.height-8.dp.toPx()).coerceAtLeast(8.dp.toPx())),
+                    strokeWidth=2.dp.toPx(),cap=androidx.compose.ui.graphics.StrokeCap.Round)
+            }
             repeat(depth) {
                 val x = (6+indentStep*it).dp.toPx()
                 drawLine(treeGuide.copy(alpha=.8f),Offset(x,0f),Offset(x,size.height),1.dp.toPx())
@@ -607,7 +635,8 @@ internal fun AtelierFileRow(
                 ) {
                     Box(
                         modifier = Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(
-                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            if(selected)lerp(colors.primaryContainer,colors.primary,.15f)
+                            else lerp(colors.surfaceContainerHigh,if(item.isDirectory)colors.primary else colors.secondary,.08f),
                         ),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -622,13 +651,18 @@ internal fun AtelierFileRow(
                         Icon(
                             imageVector = icon,
                             contentDescription = item.kind,
-                            tint = if (com.astracode.app.LocalAstraExperience.current.customColors) MaterialTheme.colorScheme.secondary else entryColor(item.name,item.isDirectory),
+                            tint = when {
+                                selected -> colors.onPrimaryContainer
+                                item.isDirectory -> colors.primary
+                                com.astracode.app.LocalAstraExperience.current.customColors -> colors.secondary
+                                else -> lerp(entryColor(item.name,false),colors.secondary,.28f)
+                            },
                             modifier = Modifier.size(20.dp).testTag("entry-icon-${item.name}"),
                         )
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                            Text(item.name,Modifier.weight(1f).testTag("entry-name-${item.path}"),color=MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.Medium,maxLines=if(stacked)2 else 1,overflow=TextOverflow.Ellipsis)
+                            Text(item.name,Modifier.weight(1f).testTag("entry-name-${item.path}"),color=if(selected)colors.onPrimaryContainer else if(revealed)colors.onSecondaryContainer else colors.onSurface,fontWeight=FontWeight.Medium,maxLines=if(stacked)2 else 1,overflow=TextOverflow.Ellipsis)
                             if(!stacked){
                                 if(favorite)Icon(Icons.Outlined.Star,"Pinned favorite",Modifier.size(16.dp).testTag("explorer-favorite-"+item.path),tint=MaterialTheme.colorScheme.secondary)
                                 ExplorerGitBadgeView(gitBadge,item.path)
@@ -642,7 +676,11 @@ internal fun AtelierFileRow(
                                 else if (item.isDirectory) append("Folder") else append(formatSize(item.sizeBytes))
                                 if (item.modifiedLabel.isNotBlank()) append(" · ").append(item.modifiedLabel)
                             },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = when {
+                                selected -> colors.onPrimaryContainer.copy(alpha=.82f)
+                                revealed -> colors.onSecondaryContainer.copy(alpha=.82f)
+                                else -> colors.onSurfaceVariant
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

@@ -2,6 +2,8 @@ package com.astracode.app
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,8 +38,8 @@ internal fun StudioWindow(title: String, subtitle: String, icon: ImageVector, cl
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             Sky(Modifier.fillMaxWidth().height(125.dp))
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(close,Modifier.testTag("studio-window-back")) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
+                Row(Modifier.fillMaxWidth().glass(radius=16).padding(horizontal=3.dp),verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(close,Modifier.size(48.dp).testTag("studio-window-back")) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
                     Brand(Modifier.weight(1f))
                 }
                 if (WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) {
@@ -65,8 +67,8 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                         }
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).glass(radius = 13).clickable { go(Destination.SETTINGS) }.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(42.dp).background(Nova,MaterialTheme.shapes.small),contentAlignment = Alignment.Center) {
-                                if (name.isBlank()) Icon(Icons.Outlined.Person,null,tint=Color.White) else Text(name.take(1).uppercase(),fontWeight = FontWeight.Bold,color=Color.White)
+                            Box(Modifier.size(42.dp).background(MaterialTheme.colorScheme.primaryContainer,MaterialTheme.shapes.medium),contentAlignment = Alignment.Center) {
+                                if (name.isBlank()) Icon(Icons.Outlined.Person,null,tint=MaterialTheme.colorScheme.primary) else Text(name.take(1).uppercase(),fontWeight = FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
                             }
                             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                 Text(name.ifBlank { "Local profile" },fontWeight = FontWeight.SemiBold,maxLines = 1,overflow = TextOverflow.Ellipsis)
@@ -77,13 +79,15 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                             @Composable fun line(label: String, icon: ImageVector, dest: Destination? = null, action: (() -> Unit)? = null) {
                                 val active = (dest == Destination.HOME && current == Screen.Editor) || (dest == Destination.PROJECTS && current == Screen.Files)
-                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (active) Modifier.glass(true,radius = 10) else Modifier.glass(radius = 12))
+                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (active) Modifier.glass(true,radius = 12) else Modifier)
                                     .testTag(if (action == tools) "menu-developer-tools" else "menu-" + label)
-                                    .clickable { if (dest != null) go(dest) else action?.invoke() }
+                                    .selectable(selected=active,role=Role.Button,onClick={ if(dest!=null)go(dest) else action?.invoke() })
                                     .padding(horizontal = 12.dp,vertical = 9.dp),verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.width(3.dp).height(22.dp).background(if(active)MaterialTheme.colorScheme.primary else Color.Transparent))
                                     Icon(icon,null,Modifier.padding(start=10.dp).size(21.dp),tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(label,Modifier.weight(1f).padding(start = 12.dp),style=MaterialTheme.typography.bodyMedium)
+                                    Text(label,Modifier.weight(1f).padding(start = 12.dp),style=MaterialTheme.typography.bodyMedium,
+                                        fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal)
+                                    if(active)Icon(Icons.Outlined.ChevronRight,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
                                 }
                             }
                             BlueprintLabel("NAVIGATION",Modifier.padding(start=10.dp,top=10.dp,bottom=5.dp))
@@ -169,7 +173,7 @@ internal fun StudioSettings(
         // Full-width settings on small phones: make categories an explicit, horizontally
         // scrollable rail instead of squeezing text into a narrow permanent sidebar.
         BlueprintLabel("SETTINGS CATEGORIES",Modifier.padding(top=4.dp,bottom=4.dp))
-        LazyRow(Modifier.fillMaxWidth().padding(bottom=8.dp).testTag("settings-category-rail"),
+        LazyRow(Modifier.fillMaxWidth().padding(bottom=8.dp).glass(radius=16).padding(horizontal=4.dp).testTag("settings-category-rail"),
             state=categoryRail,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             itemsIndexed(pages,key={_,page->page.first}){index,(title,icon)->
                 FilterChip(selected==index,{requestedCategory=index},{Text(title)},
@@ -180,14 +184,16 @@ internal fun StudioSettings(
         Column(Modifier.weight(1f).fillMaxWidth().padding(bottom=10.dp)) {
             LazyColumn(Modifier.weight(1f).testTag("settings-content-list"),state = state,verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 items(pages.size) { index ->
-                    Column(Modifier.fillMaxWidth().glass(radius = 18).testTag("settings-section-"+index).padding(16.dp)) {
+                    Column(Modifier.fillMaxWidth().glass(radius = 18).testTag("settings-section-"+index).padding(14.dp),
+                        verticalArrangement=Arrangement.spacedBy(5.dp)) {
                         val (title,icon) = pages[index]
-                        Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(icon,null,Modifier.size(21.dp),tint = MaterialTheme.colorScheme.secondary)
+                        Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.size(38.dp).glass(radius=12),contentAlignment=Alignment.Center){
+                                Icon(icon,null,Modifier.size(21.dp),tint=MaterialTheme.colorScheme.primary)
+                            }
                             Text(title,style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
-                            Box(Modifier.size(7.dp).background(MaterialTheme.colorScheme.primary,CircleShape))
                         }
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        HorizontalDivider(Modifier.padding(vertical = 5.dp),color=MaterialTheme.colorScheme.outlineVariant)
                         when(index) {
                             0 -> {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -197,7 +203,7 @@ internal fun StudioSettings(
                                 }
                                 ParserLicenseNotice()
                                 OutlinedTextField(name, { rename(it.take(30)) },Modifier.fillMaxWidth(),label = { Text("Display name") },singleLine = true)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).glass(radius=12).padding(horizontal=10.dp),verticalAlignment = Alignment.CenterVertically) {
                                     Text("Auto Save",Modifier.weight(1f))
                                     Switch(autoSave,setAutoSave,Modifier.testTag("settings-auto-save"))
                                 }

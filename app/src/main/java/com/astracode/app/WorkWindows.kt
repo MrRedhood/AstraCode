@@ -4,6 +4,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -67,18 +70,39 @@ private val stacks = mapOf(
 @Composable
 private fun PanelLabel(icon: ImageVector, text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(9.dp),verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon,null,Modifier.size(18.dp),Lilac)
+        Icon(icon,null,Modifier.size(18.dp),MaterialTheme.colorScheme.secondary)
         Text(text,style = MaterialTheme.typography.titleSmall)
     }
 }
 
 @Composable
 private fun SegmentBar(labels: List<String>, active: Int, select: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().glass().padding(3.dp)) {
-        labels.forEachIndexed { i,text ->
-            Box(Modifier.weight(1f).heightIn(min=48.dp).then(if (i == active) Modifier.glass(true) else Modifier)
-                .clickable { select(i) },contentAlignment = Alignment.Center) {
-                Text(text,style = MaterialTheme.typography.labelLarge,maxLines = 1)
+    // Equal, connected segments on ordinary phones; a horizontally
+    // scrollable rail preserves readable names at narrow large-text sizes.
+    val scheme = MaterialTheme.colorScheme
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    BoxWithConstraints(Modifier.fillMaxWidth().glass(radius=18).padding(4.dp)) {
+        val scrollable = labels.isNotEmpty() && maxWidth / labels.size < (80f * fontScale).dp
+        Row(
+            Modifier.fillMaxWidth().then(if(scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            labels.forEachIndexed { i,label ->
+                val selected = i == active
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (selected) scheme.primaryContainer else Color.Transparent,
+                    modifier = (if (scrollable) Modifier.widthIn(min=96.dp,max=240.dp) else Modifier.weight(1f))
+                        .heightIn(min=48.dp)
+                        .selectable(selected=selected,role=Role.Tab,onClick={select(i)})
+                ) {
+                    Box(Modifier.padding(horizontal=8.dp,vertical=8.dp),contentAlignment = Alignment.Center) {
+                        Text(label,style=MaterialTheme.typography.labelLarge,
+                            color=if(selected)scheme.onPrimaryContainer else scheme.onSurfaceVariant)
+                    }
+                }
             }
         }
     }
@@ -306,11 +330,15 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                 Text("Continue in AstraCode chat")
             }
             val enabled = nameProblem==null && !duplicate && (if (tab == 3) remote != null else setup.valid)
-            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp).glass(true)
-                .clickable(enabled = enabled) { create(readme, ignore, if (tab == 3 && remote != null) CloneSource(remote, auth) else null, useChat) }.testTag("workspace-create-confirm")
-                .heightIn(min = 46.dp),verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center) {
-                PanelLabel(Icons.Outlined.AutoAwesome,if (tab == 3) "Clone Project" else "Create Project")
+            Button(
+                onClick = { create(readme, ignore, if (tab == 3 && remote != null) CloneSource(remote, auth) else null, useChat) },
+                enabled = enabled, shape=MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth().padding(vertical=9.dp)
+                    .heightIn(min=48.dp).testTag("workspace-create-confirm")
+            ) {
+                Icon(if(tab == 3) Icons.Outlined.AccountTree else Icons.Outlined.Add,null,Modifier.size(20.dp))
+                Spacer(Modifier.width(9.dp))
+                Text(if (tab == 3) "Clone Project" else "Create Project")
             }
         }
     }
@@ -364,20 +392,23 @@ internal fun ConsoleText(output: String,modifier: Modifier=Modifier,textTag:Stri
     LaunchedEffect(display,following){if(following){withFrameNanos{};scroll.scrollTo(scroll.maxValue)}}
     Column(modifier){
         Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-            Text("Output",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
-            TextButton({following=!following},modifier=Modifier.heightIn(min=40.dp).testTag("console-follow-toggle")){
-                Text(if(following)"Pause follow" else "Follow")
+            Text("Output",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=scheme.onSurface)
+            TextButton({following=!following},modifier=Modifier.heightIn(min=48.dp).testTag("console-follow-toggle")){
+                Text(if(following)"Pause follow" else "Follow",style=MaterialTheme.typography.labelMedium)
             }
-            TextButton({
+            IconButton({
                 val clipboard=context.getSystemService(android.content.ClipboardManager::class.java)
                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("AstraCode retained output",cleaned(output)))
-            },enabled=output.isNotEmpty()){Icon(Icons.Outlined.ContentCopy,"Copy retained output",Modifier.size(18.dp))}
+            },enabled=output.isNotEmpty()){Icon(Icons.Outlined.ContentCopy,"Copy retained output",Modifier.size(20.dp))}
         }
         if(display.bounded)Note("Showing latest bounded lines. Copy retains the available output.")
-        Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)){
-            SelectionContainer{
-                Text(if(output.isEmpty())AnnotatedString("")else display.content,Modifier.fillMaxWidth().testTag(textTag),
-                    fontFamily=FontFamily.Monospace,fontSize=13.sp,lineHeight=19.sp)
+        Surface(Modifier.fillMaxWidth().weight(1f),shape=MaterialTheme.shapes.medium,
+            color=scheme.surfaceContainerLowest) {
+            Box(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=10.dp,vertical=8.dp)){
+                SelectionContainer{
+                    Text(if(output.isEmpty())AnnotatedString("")else display.content,Modifier.fillMaxWidth().testTag(textTag),
+                        color=scheme.onSurface,fontFamily=FontFamily.Monospace,fontSize=13.sp,lineHeight=19.sp)
+                }
             }
         }
     }
@@ -423,25 +454,44 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
             }
         }
         Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = (design.spacing.gap + 2).dp).glass()) {
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(when{
-                    quickStopping&&page==0->"Stopping · "
-                    quickFinishing&&page==0->"Refreshing · "
-                    reviewing&&page==0->"Review · "
-                    busy&&page==0->"Running · "
-                    else->"●  "
-                },
-                    color = if (busy || reviewing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,style=MaterialTheme.typography.labelSmall)
-                Text(if (privateWorkspace) workspace else "Private terminal",Modifier.weight(1f),fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
-                if(busy&&(cancelQuick!=null||quickStopping))TextButton({cancelQuick?.invoke()},enabled=cancelQuick!=null&&!quickStopping,
-                    modifier=Modifier.testTag("terminal-cancel-quick")){Text(if(quickStopping)"Stopping…" else "Cancel")}
-                IconButton({ help = !help }) { Icon(Icons.Outlined.Info,"Shell details") }
-                if (page == 0) IconButton(clear,enabled = !busy) { Icon(Icons.Outlined.DeleteOutline,"Clear") }
+            val scheme = MaterialTheme.colorScheme
+            // Header, actual session status, and terminal path have separate
+            // space. Cancel remains a real button even at larger font sizes.
+            Column(Modifier.fillMaxWidth().background(scheme.surfaceContainerHigh)
+                .padding(horizontal=12.dp,vertical=4.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Surface(shape=MaterialTheme.shapes.small,color=scheme.secondaryContainer,
+                        modifier=Modifier.size(34.dp)) {
+                        Box(contentAlignment=Alignment.Center) {
+                            Icon(Icons.Outlined.Terminal,null,Modifier.size(20.dp),tint=scheme.onSecondaryContainer)
+                        }
+                    }
+                    Text(if (privateWorkspace) workspace else "Private terminal",Modifier.weight(1f),
+                        style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    IconButton({ help = !help }) { Icon(Icons.Outlined.Info,"Shell details") }
+                    if (page == 0) IconButton(clear,enabled = !busy) { Icon(Icons.Outlined.DeleteOutline,"Clear") }
+                }
+                if(!typing||busy||reviewing) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    val status = when {
+                        quickStopping&&page==0 -> "Stopping · "
+                        quickFinishing&&page==0 -> "Refreshing · "
+                        reviewing&&page==0 -> "Review · "
+                        busy&&page==0 -> "Running · "
+                        page==0 -> "Ready"
+                        page==1 -> "Command history"
+                        page==2 -> "Build output"
+                        else -> "Interactive shell"
+                    }
+                    Text(status,Modifier.weight(1f).testTag("terminal-session-status"),
+                        style=MaterialTheme.typography.labelMedium,
+                        color=if(page==0&&(busy||reviewing))scheme.primary else scheme.onSurfaceVariant)
+                    if(busy&&(cancelQuick!=null||quickStopping))TextButton({cancelQuick?.invoke()},enabled=cancelQuick!=null&&!quickStopping,
+                        modifier=Modifier.heightIn(min=48.dp).testTag("terminal-cancel-quick")){Text(if(quickStopping)"Stopping…" else "Cancel")}
+                }
+                if(!typing)Text(directory,Modifier.padding(bottom=4.dp),color=scheme.onSurfaceVariant,
+                    maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall)
             }
-            Text(directory,Modifier.padding(horizontal = 12.dp,vertical = 6.dp),color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.labelSmall)
             if (help) Text("Termux Bash · $shell\nEach command runs with app permissions in a new shell. Only a literal standalone cd persists in Quick Run; compound commands run normally in one shell. Quote folder names with spaces. The Termux tab keeps an interactive session open.",
                 Modifier.padding(10.dp),style = MaterialTheme.typography.bodySmall)
             if (!privateWorkspace) Text("Linked folders use a separate private shell directory.",Modifier.padding(8.dp),
@@ -475,7 +525,7 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                         }
                     }
                     if (reviewing) Text("From chat · Review the whole script before running with app permissions.",
-                        Modifier.padding(horizontal = 10.dp),color = Lilac,style = MaterialTheme.typography.bodySmall)
+                        Modifier.padding(horizontal = 10.dp),color = MaterialTheme.colorScheme.primary,style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(command,edit,Modifier.fillMaxWidth().padding(8.dp).testTag("terminal-command-input"),
                         enabled = !busy,maxLines = if (reviewing) 6 else 3,shape = MaterialTheme.shapes.medium,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
@@ -485,9 +535,12 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                                 history = (history + command).takeLast(40)
                                 index = history.size
                                 run()
-                            },enabled = !busy && command.isNotBlank(),modifier = Modifier.padding(6.dp)
-                                .size(44.dp).background(Nova,MaterialTheme.shapes.small).testTag("terminal-run-command")) {
-                                Icon(Icons.Outlined.Send,"Run",tint=Color.White)
+                            },enabled = !busy && command.isNotBlank(),modifier = Modifier.padding(4.dp)
+                                .size(48.dp).background(
+                                    if(!busy&&command.isNotBlank())scheme.primary else scheme.surfaceContainerHighest,
+                                    MaterialTheme.shapes.medium
+                                ).testTag("terminal-run-command")) {
+                                Icon(Icons.Outlined.Send,"Run",tint=if(!busy&&command.isNotBlank())scheme.onPrimary else scheme.onSurfaceVariant)
                             }
                         })
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),

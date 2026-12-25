@@ -206,22 +206,34 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
     val textPixels = with(LocalDensity.current) { options.terminalFont.sp.roundToPx() }
     val active = terminal.session
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    Column(modifier.padding(if(compact)4.dp else 8.dp),verticalArrangement=Arrangement.spacedBy(if(compact)3.dp else 6.dp)) {
-        Row(Modifier.fillMaxWidth().glass(radius=16).padding(horizontal=10.dp,vertical=if(compact)4.dp else 8.dp),
-            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Outlined.Terminal,null,tint=MaterialTheme.colorScheme.secondary)
-            Column(Modifier.weight(1f)) {
-                if(!compact) Text("Local terminal",style=MaterialTheme.typography.titleMedium)
-                terminal.activeProfile?.let{profile->
-                    Text(profile.title,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary,
-                        modifier=Modifier.testTag("active-terminal-shell-profile"))
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier.padding(if(compact)4.dp else 8.dp),verticalArrangement=Arrangement.spacedBy(if(compact)3.dp else 8.dp)) {
+        val state=when { active==null -> "Not started"; terminal.ended -> "Exited"; active.isRunning -> "Running"; else -> "Starting" }
+        val running=active?.isRunning==true&&!terminal.ended
+        Column(Modifier.fillMaxWidth().glass(radius=16).padding(horizontal=10.dp,vertical=if(compact)4.dp else 8.dp),
+            verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Surface(shape=MaterialTheme.shapes.small,color=scheme.secondaryContainer,modifier=Modifier.size(if(compact)28.dp else 34.dp)) {
+                    Box(contentAlignment=Alignment.Center) {
+                        Icon(Icons.Outlined.Terminal,null,Modifier.size(18.dp),tint=scheme.onSecondaryContainer)
+                    }
                 }
-                Text((if(compact)File(directory).name else directory).ifBlank { "Workspace" },style=MaterialTheme.typography.labelSmall,
-                    color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f)) {
+                    if(!compact) Text("Local terminal",style=MaterialTheme.typography.titleMedium)
+                    terminal.activeProfile?.let{profile->
+                        Text(profile.title,style=MaterialTheme.typography.labelMedium,color=scheme.secondary,
+                            modifier=Modifier.testTag("active-terminal-shell-profile"))
+                    }
+                    if(compact) Text(File(directory).name.ifBlank { "Workspace" },style=MaterialTheme.typography.labelSmall,
+                        maxLines=1,overflow=TextOverflow.Ellipsis,color=scheme.onSurfaceVariant)
+                }
+                Surface(shape=MaterialTheme.shapes.small,color=if(running)scheme.secondaryContainer else scheme.surfaceContainerHighest) {
+                    Text(state,Modifier.padding(horizontal=8.dp,vertical=4.dp),style=MaterialTheme.typography.labelMedium,
+                        color=if(running)scheme.onSecondaryContainer else scheme.onSurfaceVariant)
+                }
             }
-            val state=when { active==null -> "Not started"; terminal.ended -> "Exited"; active.isRunning -> "Running"; else -> "Starting" }
-            Text(state,style=MaterialTheme.typography.labelSmall,
-                color=if(active?.isRunning==true&&!terminal.ended)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant)
+            if(!compact) Text(directory.ifBlank { "Workspace" },style=MaterialTheme.typography.labelSmall,
+                color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
         terminal.failure?.let{message->
             Text(message,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error,

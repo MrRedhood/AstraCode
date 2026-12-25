@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
@@ -94,7 +95,9 @@ internal fun EditorFrame(
                 }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (wide && showTree && !layout.treeRight) Box(Modifier.width(treeWidth).fillMaxHeight()) { explorer() }
-                    Row(Modifier.weight(1f).fillMaxHeight().glass(radius = 12).padding(2.dp)) {
+                    Row(Modifier.weight(1f).fillMaxHeight().clip(MaterialTheme.shapes.medium)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                        .border(1.dp,MaterialTheme.colorScheme.outlineVariant,MaterialTheme.shapes.medium).padding(2.dp)) {
                         Box(Modifier.weight(1f)){editor()}
                         if (showMinimap && text.length in 1..160_000) CodeMap(text,caret,jump)
                     }
@@ -117,7 +120,7 @@ internal fun EditorFrame(
                     }
                     if (wide && room) {
                         Column(Modifier.glass().padding(vertical = 3.dp)) {
-                            IconButton({ go(Destination.CHAT) }) { Icon(Icons.Outlined.AutoAwesome,"AI Chat",tint = Lilac) }
+                            IconButton({ go(Destination.CHAT) }) { Icon(Icons.Outlined.AutoAwesome,"AI Chat",tint = MaterialTheme.colorScheme.primary) }
                             IconButton({ go(Destination.AGENTS) }) { Icon(Icons.Outlined.Groups,"Agents") }
                             IconButton({ go(Destination.SKILLS) }) { Icon(Icons.Outlined.Layers,"Skills") }
                             IconButton({ go(Destination.PREVIEW) }) { Icon(Icons.Outlined.Visibility,"Preview") }
@@ -131,9 +134,12 @@ internal fun EditorFrame(
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 listOf("Terminal","Output","Problems (${diagnostics.size})").forEachIndexed { i,label ->
-                                    Text(label,Modifier.then(if (i == panel) Modifier.glass(true,radius = 8) else Modifier)
-                                        .clickable { panel = i; expanded = true }.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        style = MaterialTheme.typography.labelMedium)
+                                    TextButton({panel=i;expanded=true},
+                                        Modifier.heightIn(min=48.dp).then(if(i==panel)Modifier.glass(true,radius=12)else Modifier),
+                                        contentPadding=PaddingValues(horizontal=10.dp)){
+                                        Text(label,style=MaterialTheme.typography.labelMedium,
+                                            color=if(i==panel)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                             IconButton({ go(Destination.TERMINAL) }) { Icon(Icons.Outlined.Terminal,"Open terminal") }
@@ -163,10 +169,10 @@ internal fun EditorFrame(
                     val column = at - text.lastIndexOf('\n',at - 1)
                     Row(Modifier.fillMaxWidth().glass(radius = 6).padding(horizontal = 12.dp,vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(20.dp),verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Code,null,Modifier.size(16.dp),Lilac)
+                        Icon(Icons.Outlined.Code,null,Modifier.size(16.dp),MaterialTheme.colorScheme.secondary)
                         Spacer(Modifier.weight(1f))
                         Text("Ln $line, Col $column",fontSize = 11.sp)
-                        Text(path.substringAfterLast('.',"Text").uppercase(),fontSize = 11.sp,color = Lilac)
+                        Text(path.substringAfterLast('.',"Text").uppercase(),fontSize = 11.sp,color = MaterialTheme.colorScheme.secondary)
                     }
                 }
             }

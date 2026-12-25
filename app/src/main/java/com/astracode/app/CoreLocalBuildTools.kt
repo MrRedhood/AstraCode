@@ -1,6 +1,13 @@
 package com.astracode.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -25,9 +32,14 @@ internal fun CoreLocalBuildTools(run:DevelopmentRun,owner:CoroutineScope,access:
     val saved=run.benchSettings.filterKeys{it in pocketToolKeys}
     var staged by remember(run.workspace,saved){mutableStateOf(saved)}
     val title=if(toolchain)"Offline toolchains" else "Offline builds and tests"
-    OutlinedButton({expanded=!expanded},enabled=!run.active,
-        modifier=Modifier.testTag(if(toolchain)"core-toolchain-offline" else "core-build-offline")){
-        Text(if(expanded)"Hide "+title.lowercase() else title)
+    OutlinedButton({expanded=!expanded},enabled=!run.active,shape=MaterialTheme.shapes.large,
+        modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)
+            .semantics{stateDescription=if(expanded)"Expanded" else "Collapsed"}
+            .testTag(if(toolchain)"core-toolchain-offline" else "core-build-offline")){
+        Icon(if(toolchain)Icons.Outlined.Terminal else Icons.Outlined.Build,null,Modifier.size(20.dp))
+        Text(if(expanded)"Hide "+title.lowercase() else title,Modifier.weight(1f).padding(horizontal=10.dp),
+            style=MaterialTheme.typography.titleSmall)
+        Icon(if(expanded)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null)
     }
     if(!expanded)return
     if(run.pending){

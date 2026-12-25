@@ -8867,14 +8867,14 @@ private fun AppTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .heightIn(min=60.dp)
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(
             onClick = onOpenEditorDrawer,
-            modifier = Modifier.testTag("open-editor-drawer-button"),
+            modifier = Modifier.size(48.dp).glass(radius=12).testTag("open-editor-drawer-button"),
         ) {
             Icon(Icons.Filled.Menu, contentDescription = "Open editor drawer")
         }
@@ -8899,13 +8899,14 @@ private fun AppTopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (openedFile != null) Text(
-                if (dirty) "Unsaved" else "FILE EDITOR",
-                color = if (dirty) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-                letterSpacing = 1.1.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                Box(Modifier.size(6.dp).background(
+                    if(dirty)MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
+                    RoundedCornerShape(3.dp)))
+                Text(if(dirty) "Unsaved" else "FILE EDITOR",
+                    color=if(dirty)MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
         }
         if (wide) {
             IconButton({ navigate(Destination.BUILD) },Modifier.glass()) { Icon(Icons.Outlined.PlayArrow,"Build project") }
@@ -8913,11 +8914,13 @@ private fun AppTopBar(
             IconButton({ navigate(Destination.GIT) }) { Icon(Icons.Outlined.AccountTree,"Project source control") }
             IconButton(onSearch) { Icon(Icons.Filled.Search,"Search workspace") }
         }
-        IconButton(onClick = onOpenWorkspaceTree, modifier = Modifier.testTag("open-workspace-tree-button")) {
+        IconButton(onClick = onOpenWorkspaceTree, modifier = Modifier.size(48.dp).testTag("open-workspace-tree-button")) {
             Icon(Icons.Filled.FolderOpen, contentDescription = "Open workspace explorer")
         }
         if (openedFile != null) {
-            IconButton(onClick = onSave, enabled = dirty && canSave, modifier = Modifier.testTag("save-file-button")) {
+            IconButton(onClick = onSave, enabled = dirty && canSave,
+                modifier = Modifier.size(48.dp).then(if(dirty&&canSave)Modifier.glass(true,radius=12) else Modifier)
+                    .testTag("save-file-button")) {
                 Icon(Icons.Filled.Save, "Save", tint = if (dirty && canSave) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

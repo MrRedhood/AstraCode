@@ -27,7 +27,11 @@ internal fun EditorTabControl(path:String,label:String,active:Boolean,dirty:Bool
     onSelect:()->Unit,onClose:()->Unit) {
     val suffix=path.replace("/","__")
     val colors=MaterialTheme.colorScheme
-    Row(Modifier.glass(active,radius=10),verticalAlignment=Alignment.CenterVertically){
+    // A selected tab reads like a physical file tab: clear accent edge,
+    // quiet inactive background, with the unsaved marker still independent.
+    Row(Modifier.glass(active,radius=12),verticalAlignment=Alignment.CenterVertically){
+        Box(Modifier.width(3.dp).height(24.dp).clip(MaterialTheme.shapes.extraSmall)
+            .background(if(active)colors.primary else colors.outlineVariant))
         Row(Modifier.widthIn(min=72.dp,max=180.dp).heightIn(min=48.dp)
             .clip(MaterialTheme.shapes.small)
             .selectable(selected=active,role=Role.Tab,onClick=onSelect)
@@ -39,7 +43,7 @@ internal fun EditorTabControl(path:String,label:String,active:Boolean,dirty:Bool
                 Spacer(Modifier.width(6.dp))
             }
             Text(label,Modifier.weight(1f,fill=false),maxLines=1,overflow=TextOverflow.Ellipsis,
-                style=MaterialTheme.typography.labelLarge,color=if(active)colors.primary else colors.onSurface)
+                style=MaterialTheme.typography.labelLarge,color=if(active)colors.primary else colors.onSurfaceVariant)
         }
         IconButton(onClose,Modifier.size(48.dp).testTag("editor-tab-close-"+suffix)){
             Icon(Icons.Outlined.Close,contentDescription="Close "+path,modifier=Modifier.size(18.dp),

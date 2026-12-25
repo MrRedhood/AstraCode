@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -30,8 +31,19 @@ import com.astracode.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal fun Modifier.chatPane(radius: Int = 10, active: Boolean = false): Modifier =
-    glass(active=active, radius=radius)
+/** Chat uses quieter inset surfaces than the general workbench. The active
+ * route and the user's messages use the real theme's selected container. */
+internal fun Modifier.chatPane(radius: Int = 10, active: Boolean = false): Modifier = composed {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(when(LocalAstraExperience.current.shape) {
+        ExperienceShape.STANDARD -> radius.coerceAtLeast(0)
+        ExperienceShape.SHARP -> minOf(3, radius.coerceAtLeast(0))
+        ExperienceShape.ROUND -> minOf(28, radius.coerceAtLeast(0) * 2)
+    }.dp)
+    this.clip(shape)
+        .background(if(active) scheme.primaryContainer else scheme.surfaceContainerLow)
+        .border(1.dp, if(active) scheme.primary.copy(alpha=.58f) else scheme.outlineVariant, shape)
+}
 
 @Composable
 internal fun ChatBar(
@@ -44,29 +56,39 @@ internal fun ChatBar(
     onDesignShortcut:((String)->Unit)?=null,
 ) {
     var more by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp).glass(radius=22).padding(horizontal=5.dp,vertical=4.dp).heightIn(min = 74.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        IconButton(history, enabled = enabled) { Icon(Icons.Outlined.Menu, "History") }
-        Column(Modifier.weight(1f).glass(radius=14).padding(horizontal=8.dp,vertical=2.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("chat-active-model").clickable(enabled = enabled, onClick = models)
-                .padding(vertical = 2.dp),verticalAlignment = Alignment.CenterVertically) {
-                AstraMotionContent(model,Modifier.weight(1f,false),label="Selected model") { name ->
-                    Text(name,fontSize = 15.sp, lineHeight = 20.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    @Composable fun routeTiles(modifier:Modifier) {
+        Column(modifier,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            // Distinct, independently selectable route tiles: connection is not
+            // inferred from the current provider selection or represented by a green dot.
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).chatPane(12,true)
+                .testTag("chat-active-model").clickable(enabled = enabled, onClick = models)
+                .padding(horizontal=8.dp,vertical=3.dp),verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)){
+                    Text("MODEL",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                    AstraMotionContent(model,Modifier.fillMaxWidth(),label="Selected model") { name ->
+                        Text(name,style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    }
                 }
-                Icon(Icons.Outlined.ExpandMore, "Models", Modifier.size(18.dp))
+                Icon(Icons.Outlined.ExpandMore, "Models", Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onPrimaryContainer)
             }
-            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("chat-active-provider").clickable(enabled = enabled, onClick = providers)
-                .padding(vertical = 2.dp),verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).background(MaterialTheme.colorScheme.secondary,CircleShape))
-                Text(provider,Modifier.weight(1f,false).padding(start=6.dp),color = MaterialTheme.colorScheme.secondary,fontSize = 12.sp,lineHeight = 16.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.Outlined.ExpandMore,"Switch provider",Modifier.size(14.dp),tint = MaterialTheme.colorScheme.secondary)
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).chatPane(12)
+                .testTag("chat-active-provider").clickable(enabled = enabled, onClick = providers)
+                .padding(horizontal=8.dp,vertical=3.dp),verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)){
+                    Text("PROVIDER",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(provider,color=MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.labelLarge,
+                        maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Outlined.ExpandMore,"Switch provider",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        IconButton(newChat, enabled = enabled) { Icon(Icons.Outlined.Edit,"New chat",Modifier.size(21.dp)) }
+    }
+    @Composable fun menuButton() {
         Box {
-            IconButton({ more = true }) { Icon(Icons.Outlined.MoreVert, "Chat menu") }
+            IconButton({ more = true },modifier=Modifier.size(48.dp)) { Icon(Icons.Outlined.MoreVert, "Chat menu") }
             DropdownMenu(more, { more = false }) {
                 DropdownMenuItem({ Text("AI actions") }, { more = false; actions() }, enabled = enabled,
                     modifier = Modifier.testTag("chat-menu-actions"))
@@ -86,6 +108,26 @@ internal fun ChatBar(
                         modifier = Modifier.testTag("design-chat-action-" + id))
                 }
             }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp).chatPane(20)
+        .padding(horizontal=4.dp,vertical=5.dp).testTag("chat-route-bar")) {
+        val compact=maxWidth<320.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>=1.5f
+        if(compact){
+            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    IconButton(history, enabled=enabled,modifier=Modifier.size(48.dp)) { Icon(Icons.Outlined.Menu,"History") }
+                    Text("AI chat",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    IconButton(newChat,enabled=enabled,modifier=Modifier.size(48.dp)){Icon(Icons.Outlined.Edit,"New chat",Modifier.size(21.dp))}
+                    menuButton()
+                }
+                routeTiles(Modifier.fillMaxWidth())
+            }
+        }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            IconButton(history, enabled=enabled,modifier=Modifier.size(48.dp)){Icon(Icons.Outlined.Menu,"History")}
+            routeTiles(Modifier.weight(1f))
+            IconButton(newChat,enabled=enabled,modifier=Modifier.size(48.dp)){Icon(Icons.Outlined.Edit,"New chat",Modifier.size(21.dp))}
+            menuButton()
         }
     }
 }

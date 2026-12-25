@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -219,7 +223,7 @@ internal fun WorkspaceTreeDrawer(
     }
 
     val tree: @Composable () -> Unit = {
-        Column(Modifier.fillMaxSize().glass().padding(horizontal = 5.dp, vertical = 6.dp),
+        Column(Modifier.fillMaxSize().glass(radius=16).padding(horizontal = 5.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
@@ -266,7 +270,9 @@ internal fun WorkspaceTreeDrawer(
                 if (!embedded) items(workspaces, key = { "workspace-tree-workspace-" + it.id }) { workspace ->
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .fillMaxWidth().heightIn(min=48.dp)
+                            .then(if(workspace.id==activeWorkspaceId)Modifier.glass(true,radius=12) else Modifier)
+                            .semantics{selected=workspace.id==activeWorkspaceId}
                             .combinedClickable(
                                 onClick = { onSelectWorkspace(workspace) },
                                 onLongClick = { onLongPressWorkspace(workspace) },
@@ -405,7 +411,8 @@ private fun WorkspaceTreeRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .then(if (selected) Modifier.glass(true,radius = 9) else Modifier)
+            .then(if (selected) Modifier.glass(true,radius = 12) else Modifier)
+            .semantics{this.selected=selected;if(isDirectory)stateDescription=if(expanded)"Expanded" else "Collapsed"}
             .combinedClickable(onClick = onSelect, onLongClick = onLongPress)
             .testTag(
                 if (isRoot) "workspace-tree-root"
@@ -416,13 +423,13 @@ private fun WorkspaceTreeRow(
         if (depth > 0) {
             Canvas(
                 modifier = Modifier
-                    .width((depth.coerceAtMost(6) * 12).dp)
+                    .width((depth.coerceAtMost(5) * 8).dp)
                     .height(48.dp),
             ) {
-                val step = 12.dp.toPx()
+                val step = 8.dp.toPx()
                 val centerY = size.height / 2f
                 val stroke = 1.dp.toPx()
-                ancestorHasNext.takeLast(6).forEachIndexed { index, hasNext ->
+                ancestorHasNext.takeLast(5).forEachIndexed { index, hasNext ->
                     drawLine(
                         color = connectorColor,
                         start = Offset((index + 0.5f) * step, 0f),
@@ -445,7 +452,7 @@ private fun WorkspaceTreeRow(
             IconButton(
                 onClick = onToggleExpansion,
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(48.dp)
                     .testTag(
                         "workspace-tree-expand-${if (isRoot) "root" else path.replace("/", "-")}",
                     ),
@@ -457,7 +464,7 @@ private fun WorkspaceTreeRow(
                 )
             }
         } else {
-            Spacer(Modifier.width(32.dp))
+            Spacer(Modifier.width(24.dp))
         }
         Icon(
             imageVector = when {
@@ -472,10 +479,10 @@ private fun WorkspaceTreeRow(
         Text(
             name,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            color = if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 9.dp, end = 6.dp).weight(1f),
+            modifier = Modifier.padding(start = 6.dp, end = 4.dp).weight(1f),
         )
         ExplorerGitBadgeView(gitBadge,path,Modifier.padding(end=4.dp))
     }

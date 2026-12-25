@@ -1,18 +1,9 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- All important paths are inside the 66dp adaptive-icon safe zone. -->
-    <!-- Cut-corner frame, one code pane, one project/agent pane and one terminal strip. -->
-    <path android:fillColor="#14262B" android:strokeColor="#F1BC90" android:strokeWidth="3"
-        android:strokeLineJoin="round" android:pathData="M25,34L34,25H74L83,34V74L74,83H34L25,74Z"/>
-    <path android:fillColor="#24423F" android:pathData="M30,38H61V66H30Z"/>
-    <path android:fillColor="#20373C" android:pathData="M66,38H78V66H66Z"/>
-    <path android:fillColor="#20373C" android:pathData="M30,70H78V77H30Z"/>
-    <path android:strokeColor="#8DE1C4" android:strokeWidth="3.6" android:strokeLineJoin="round"
-        android:strokeLineCap="square" android:pathData="M36,59L45,44L54,59 M40,54H50"/>
-    <path android:strokeColor="#F1BC90" android:strokeWidth="2.8" android:strokeLineCap="round"
-        android:pathData="M36,32H46 M51,32H55 M60,32H73"/>
-    <path android:strokeColor="#8DD8E4" android:strokeWidth="2.8" android:strokeLineCap="round"
-        android:pathData="M69,44H75 M69,51H75 M69,58H73"/>
-    <path android:strokeColor="#8DE1C4" android:strokeWidth="2.4" android:strokeLineJoin="round"
-        android:strokeLineCap="round" android:pathData="M36,72L39,74L36,76 M44,74H54"/>
-    <path android:fillColor="#F1BC90" android:pathData="M71,72H75V76H71Z"/>
+    <!-- Faceted A monogram plus terminal baseline and cursor. All five solid
+         paths lie within the 66dp circular adaptive-icon safe region. -->
+    <path android:fillColor="#8CB9FF" android:pathData="M27,70L47,30H57L37,70Z"/>
+    <path android:fillColor="#79A0DC" android:pathData="M57,30L81,70H70L52,40Z"/>
+    <path android:fillColor="#63D8EF" android:pathData="M43,54H62L66,62H39Z"/>
+    <path android:fillColor="#8CB9FF" android:pathData="M43,76H64V80H43Z"/>
+    <path android:fillColor="#63D8EF" android:pathData="M68,76H73V80H68Z"/>
 </vector>

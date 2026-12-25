@@ -7,6 +7,18 @@ import androidx.compose.ui.test.onRoot
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -54,6 +66,84 @@ import org.junit.Test
 class AiChatScreenUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun premiumChatRouteControlsRemainIndependentAtLargeText() {
+        var selected=""
+        composeRule.setContent {
+            val density=LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,1.6f)){
+                AstraCodeTheme {
+                    Box(Modifier.width(280.dp)){
+                        ChatBar(provider="OpenAI",model="Example coding model",enabled=true,notices=false,
+                            history={selected="history"},search={},inbox={},connection={},settings={},browser={},close={},
+                            providers={selected="provider"},models={selected="model"},newChat={selected="new"})
+                    }
+                }
+            }
+        }
+        val model=composeRule.onNodeWithTag("chat-active-model").assertIsDisplayed().assertHasClickAction()
+        val provider=composeRule.onNodeWithTag("chat-active-provider").assertIsDisplayed().assertHasClickAction()
+        listOf(model,provider).forEach { control->
+            val bounds=control.getUnclippedBoundsInRoot()
+            assertTrue(bounds.bottom-bounds.top>=48.dp&&bounds.right-bounds.left>=180.dp)
+        }
+        model.assertTextContains("Example coding model",substring=true).performClick()
+        composeRule.runOnIdle{assertEquals("model",selected)}
+        provider.assertTextContains("OpenAI",substring=true).performClick()
+        composeRule.runOnIdle{assertEquals("provider",selected)}
+        composeRule.onNodeWithContentDescription("History").assertIsDisplayed().performClick()
+        composeRule.runOnIdle{assertEquals("history",selected)}
+        composeRule.onNodeWithContentDescription("New chat").assertIsDisplayed().performClick()
+        composeRule.runOnIdle{assertEquals("new",selected)}
+    }
+
+    @Test
+    fun premiumProviderCardsShowActualLocalKeyStateAndSelectExactRoute() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prefs=context.getSharedPreferences("premium-provider-cards",Context.MODE_PRIVATE)
+        val api=com.astracode.connectors.AiProvider.OPENAI
+        val other=com.astracode.connectors.AiProvider.CEREBRAS
+        var chosen:com.astracode.connectors.AiProvider?=null
+        composeRule.setContent {
+            AstraCodeTheme {
+                Column(Modifier.width(280.dp).fillMaxHeight()){
+                    ProviderPicker(prefs,api,null,setOf(api),onBack={}){
+                        provider,local->assertNull(local);chosen=provider
+                    }
+                }
+            }
+        }
+        val search=composeRule.onNodeWithTag("provider-search")
+        search.performTextReplacement(api.displayName)
+        composeRule.onNodeWithTag("provider-option-"+api.id).assertIsDisplayed().assertIsSelected()
+            .assertTextContains("Saved key",substring=true)
+        composeRule.runOnIdle{assertNull(chosen)}
+        search.performTextReplacement(other.displayName)
+        composeRule.onNodeWithTag("provider-option-"+other.id).assertIsDisplayed().assertIsNotSelected()
+            .assertTextContains("API key needed",substring=true).performClick()
+        composeRule.runOnIdle{assertEquals(other,chosen)}
+    }
+
+    @Test
+    fun premiumModelCardSeparatesSelectionEvidenceAndFavoriteActions(){
+        var action=""
+        composeRule.setContent{
+            AstraCodeTheme{
+                Box(Modifier.width(240.dp)){
+                    ModelCatalogCard("Example model","16k context · Streaming",true,true,
+                        onPick={action="pick"},onInspect={action="inspect"},favorite=false,onFavorite={action="favorite"})
+                }
+            }
+        }
+        val card=composeRule.onNodeWithText("Example model").assertIsDisplayed().assertIsSelected().assertHasClickAction()
+        card.performClick()
+        composeRule.runOnIdle{assertEquals("pick",action)}
+        composeRule.onNodeWithContentDescription("Inspect model evidence").assertIsDisplayed().performClick()
+        composeRule.runOnIdle{assertEquals("inspect",action)}
+        composeRule.onNodeWithContentDescription("Favorite model").assertIsDisplayed().performClick()
+        composeRule.runOnIdle{assertEquals("favorite",action)}
+    }
 
     @Test
     fun chatScreenShowsComposerModelPickerAndConversationDrawer() {

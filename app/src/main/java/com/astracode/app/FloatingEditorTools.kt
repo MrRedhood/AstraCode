@@ -1,5 +1,6 @@
 package com.astracode.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +20,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -109,14 +112,14 @@ internal fun FloatingEditorTools(
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                shape = RoundedCornerShape(28.dp),
-                shadowElevation = 8.dp,
-                tonalElevation = 4.dp,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp,MaterialTheme.colorScheme.outline),
+                shadowElevation = 3.dp,
             ) {
                 Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(width = 42.dp, height = 48.dp)
+                            .size(width = 48.dp, height = 48.dp)
                             .pointerInput(editorKey, parentWidth, parentHeight) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
@@ -143,8 +146,7 @@ internal fun FloatingEditorTools(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("✦", color = MaterialTheme.colorScheme.primary)
-                            Text("Tools", fontWeight = FontWeight.SemiBold)
+                            Text("Tools", color = MaterialTheme.colorScheme.primary,fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -157,33 +159,27 @@ internal fun FloatingEditorTools(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 6.dp,
+                    border = BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text("Editor tools", style = MaterialTheme.typography.titleLarge)
+                        Text("Local editing controls",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             EditorToolGroup.values().forEach { group ->
-                                TextButton(
-                                    onClick = { selectedGroup = group },
-                                    modifier = Modifier.testTag("editor-tools-group-" + group.name.lowercase()),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                ) {
-                                    Text(
-                                        group.title,
-                                        fontWeight = if (selectedGroup == group) FontWeight.Bold else FontWeight.Normal,
-                                    )
-                                }
+                                FilterChip(selected=selectedGroup==group,onClick={selectedGroup=group},
+                                    label={Text(group.title)},modifier=Modifier.heightIn(min=48.dp)
+                                        .testTag("editor-tools-group-" + group.name.lowercase()))
                             }
                         }
                         Column(
                             modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             if (selectedGroup == EditorToolGroup.EDITOR) {
                                 Text("Editor controls", style = MaterialTheme.typography.titleSmall)
@@ -196,14 +192,14 @@ internal fun FloatingEditorTools(
                                             showTools = false
                                             onFindReplace()
                                         },
-                                        modifier = Modifier.weight(1f).testTag("editor-find-toggle"),
+                                        modifier = Modifier.weight(1f).heightIn(min=48.dp).testTag("editor-find-toggle"),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     ) {
                                         Text("Find / Replace")
                                     }
                                     TextButton(
                                         onClick = onToggleWordWrap,
-                                        modifier = Modifier.weight(1f).testTag("editor-word-wrap-toggle"),
+                                        modifier = Modifier.weight(1f).heightIn(min=48.dp).testTag("editor-word-wrap-toggle"),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     ) {
                                         Text(if (wordWrapEnabled) "Word wrap: On" else "Word wrap: Off")
@@ -215,7 +211,7 @@ internal fun FloatingEditorTools(
                                         val collapsed = region.startLine in collapsedFoldStarts
                                         TextButton(
                                             onClick = { onToggleFold(region.startLine) },
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier.fillMaxWidth().heightIn(min=48.dp)
                                                 .testTag("editor-fold-toggle-${region.startLine}"),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         ) {
@@ -228,12 +224,13 @@ internal fun FloatingEditorTools(
                                 }
                             } else {
                                 EditorToolAction.values().filter { it.group == selectedGroup }.forEach { action ->
-                                    TextButton(
+                                    OutlinedButton(
                                         onClick = {
                                             showTools = false
                                             onAction(action)
                                         },
-                                        modifier = Modifier.fillMaxWidth().testTag("editor-tool-" + action.name.lowercase()),
+                                        shape=MaterialTheme.shapes.medium,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("editor-tool-" + action.name.lowercase()),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                     ) {
                                         Column(
@@ -241,7 +238,7 @@ internal fun FloatingEditorTools(
                                             verticalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
                                             Text(action.title, style = MaterialTheme.typography.titleSmall)
-                                            Text(action.description, style = MaterialTheme.typography.bodySmall)
+                                            Text(action.description, style = MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }

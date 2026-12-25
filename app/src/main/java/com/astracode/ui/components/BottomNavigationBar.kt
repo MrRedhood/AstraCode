@@ -35,9 +35,11 @@ internal fun AstraCodeBottomNav(
 ) {
     val experience=LocalAstraExperience.current
     val scheme=MaterialTheme.colorScheme
-    val shape=RoundedCornerShape(24.dp)
-    val shell=if(experience.customColors)Modifier.clip(shape).background(scheme.surface).border(1.dp,scheme.outline,shape)
-        else Modifier.glass(radius=24)
+    // Dock: quieter outer surface, a separate selected tile, no competing
+    // outlines around inactive actions. The actual routes remain unchanged.
+    val shape=MaterialTheme.shapes.extraLarge
+    val shell=Modifier.clip(shape).background(scheme.surfaceContainerLow)
+        .border(1.dp,scheme.outlineVariant,shape)
     Row(modifier.padding(horizontal = 8.dp, vertical = 5.dp).then(shell).padding(4.dp).selectableGroup(),
         verticalAlignment = Alignment.CenterVertically) {
         val tabs = listOf(
@@ -54,10 +56,8 @@ internal fun AstraCodeBottomNav(
                 Destination.PROJECTS -> "files"
                 else -> title.lowercase()
             }
-            val activeShape=MaterialTheme.shapes.small
-            val selectedStyle=if(!active)Modifier else if(experience.customColors)
-                Modifier.clip(activeShape).background(scheme.surfaceContainer).border(1.dp,scheme.primary,activeShape)
-                else Modifier.glass(true,radius=16)
+            val activeShape=MaterialTheme.shapes.medium
+            val selectedStyle=if(!active)Modifier else Modifier.clip(activeShape).background(scheme.primaryContainer)
             val filled=when(target){
                 Destination.HOME->Icons.Filled.Home
                 Destination.CHAT->Icons.Filled.ChatBubble
@@ -70,9 +70,10 @@ internal fun AstraCodeBottomNav(
             Column(Modifier.weight(1f).heightIn(min=54.dp).then(selectedStyle)
                 .selectable(selected=active,role=Role.Tab,onClick={navigate(target)}).testTag("bottom-nav-" + tag),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Box(Modifier.width(18.dp).height(2.dp).background(if(active)scheme.primary else Color.Transparent))
+                Box(Modifier.width(22.dp).height(2.dp)
+                    .clip(MaterialTheme.shapes.extraSmall).background(if(active)scheme.primary else Color.Transparent))
                 Spacer(Modifier.height(3.dp))
-                Icon(glyph,null,Modifier.size(21.dp).testTag("bottom-nav-icon-"+experience.navigationIcons.name+"-"+tag),
+                Icon(glyph,null,Modifier.size(22.dp).testTag("bottom-nav-icon-"+experience.navigationIcons.name+"-"+tag),
                     tint=if(active)scheme.primary else scheme.onSurfaceVariant)
                 // Let longer labels wrap naturally when a narrow phone or Android's
                 // larger text setting reduces the available width. The tab and bar

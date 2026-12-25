@@ -90,17 +90,29 @@ private fun ToolTransferMeter(progress:ToolTransferProgress?,active:Boolean,modi
 @Composable
 internal fun ToolTransferCard(state:ToolTransferState,progress:ToolTransferProgress?,elapsed:Long,
     onPause:()->Unit,onResume:()->Unit,onCancel:()->Unit,onInspect:(()->Unit)?=null){
-    Column(Modifier.fillMaxWidth().glass(radius=10).padding(12.dp).testTag("managed-tool-transfer"),
-        verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    val scheme=MaterialTheme.colorScheme
+    val phaseColor=when(state.phase) {
+        ToolTransferPhase.FAILED -> scheme.error
+        ToolTransferPhase.DOWNLOADING, ToolTransferPhase.INSTALLING -> scheme.primary
+        ToolTransferPhase.INSPECTING -> scheme.secondary
+        else -> scheme.onSurfaceVariant
+    }
+    Column(Modifier.fillMaxWidth().glass(radius=20).padding(12.dp).testTag("managed-tool-transfer"),
+        verticalArrangement=Arrangement.spacedBy(10.dp)){
+        // Keep the real tool identity separate from its phase and time.
+        // A wide package name can wrap without squeezing the elapsed value.
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
             ToolIcon(state.spec.label)
-            Column(Modifier.weight(1f)){
-                Text(state.spec.label,fontWeight=FontWeight.SemiBold)
-                Text(state.phase.label,style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
-            }
-            Text("Elapsed "+elapsedLabel(elapsed),Modifier.testTag("tool-transfer-elapsed"),style=MaterialTheme.typography.labelLarge)
+            Text(state.spec.label,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
         }
-        if(state.active)ToolTransferMeter(progress,state.active)
+        Surface(shape=MaterialTheme.shapes.medium,color=scheme.surfaceContainerLowest) {
+            Column(Modifier.fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                Text(state.phase.label,style=MaterialTheme.typography.labelLarge,color=phaseColor)
+                Text("Elapsed "+elapsedLabel(elapsed),Modifier.testTag("tool-transfer-elapsed"),
+                    style=MaterialTheme.typography.labelLarge,color=scheme.onSurfaceVariant)
+                if(state.active)ToolTransferMeter(progress,state.active)
+            }
+        }
         if(state.active&&state.phase!=ToolTransferPhase.INSPECTING){
             val amount=progress?.percent
             Text(if(amount!=null)String.format(Locale.ROOT,"%.1f%% %s",amount,
@@ -113,17 +125,12 @@ internal fun ToolTransferCard(state:ToolTransferState,progress:ToolTransferProgr
         }
         if(state.message.isNotBlank())Note(state.message)
         when(state.phase){
-            ToolTransferPhase.DOWNLOADING->Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                OutlinedButton(onPause,Modifier.testTag("pause-tool-transfer")){Icon(Icons.Outlined.Pause,null,Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Pause")}
-                TextButton(onCancel,Modifier.testTag("cancel-tool-transfer")){Text("Cancel")}
-            }
+            ToolTransferPhase.DOWNLOADING->TransferActions(onPause,onCancel,false)
             ToolTransferPhase.PAUSED,ToolTransferPhase.FAILED->{
-                if(state.resumeAllowed)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    Button(onResume,Modifier.testTag("resume-tool-transfer")){Icon(Icons.Outlined.PlayArrow,null,Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Resume")}
-                    TextButton(onCancel,Modifier.testTag("cancel-tool-transfer")){Text("Cancel")}
-                }else if(state.phase==ToolTransferPhase.FAILED&&state.spec.sdk==null&&onInspect!=null){
+                if(state.resumeAllowed)TransferActions(onResume,onCancel,true)
+                else if(state.phase==ToolTransferPhase.FAILED&&state.spec.sdk==null&&onInspect!=null){
                     if(state.recoveryRequired)Note("Inspect the previous native package state before starting another APT installation.")
-                    OutlinedButton(onInspect,Modifier.testTag("inspect-tool-installation")){
+                    OutlinedButton(onInspect,Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("inspect-tool-installation")){
                         Icon(Icons.Outlined.Info,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Inspect package state")
                     }
                 }
@@ -131,6 +138,35 @@ internal fun ToolTransferCard(state:ToolTransferState,progress:ToolTransferProgr
             ToolTransferPhase.INSTALLING->Note("Pause and cancel are unavailable during the package-manager transaction.")
             ToolTransferPhase.INSPECTING->Note("Local metadata inspection only. No package downloads or repairs.")
             else->Unit
+        }
+    }
+}
+
+/** Full-width controls stack on compact screens instead of truncating a
+ * real pause, resume or cancel action when system text size is enlarged. */
+@Composable
+private fun TransferActions(primary:()->Unit,cancel:()->Unit,resume:Boolean){
+    val font=androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+        val compact=maxWidth < (240*font).dp
+        val primaryButton: @Composable (Modifier) -> Unit = { modifier ->
+            val actionModifier=modifier.heightIn(min=48.dp)
+                .testTag(if(resume)"resume-tool-transfer" else "pause-tool-transfer")
+            if(resume) Button(primary,actionModifier){
+                Icon(Icons.Outlined.PlayArrow,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Resume")
+            } else OutlinedButton(primary,actionModifier){
+                Icon(Icons.Outlined.Pause,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Pause")
+            }
+        }
+        val cancelButton: @Composable (Modifier) -> Unit = { modifier ->
+            TextButton(cancel,modifier.heightIn(min=48.dp).testTag("cancel-tool-transfer")){Text("Cancel")}
+        }
+        if(compact) Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+            primaryButton(Modifier.fillMaxWidth())
+            cancelButton(Modifier.fillMaxWidth())
+        } else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            primaryButton(Modifier.weight(1f))
+            cancelButton(Modifier.weight(1f))
         }
     }
 }
@@ -169,12 +205,12 @@ internal fun OpaqueToolProgress(label:String,detail:String="The external tool do
     val start=remember(label,startedAt){startedAt.takeIf{it>0}?:SystemClock.elapsedRealtime()}
     var duration by remember(label){mutableLongStateOf(0)}
     LaunchedEffect(label){while(true){duration=SystemClock.elapsedRealtime()-start;delay(1000)}}
-    Column(Modifier.fillMaxWidth().glass(radius=8).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    Column(Modifier.fillMaxWidth().glass(radius=18).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
             ToolIcon(label)
-            Text(label,Modifier.weight(1f),fontWeight=FontWeight.Medium)
-            Text("Elapsed "+elapsedLabel(duration),style=MaterialTheme.typography.labelLarge)
+            Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
         }
+        Text("Elapsed "+elapsedLabel(duration),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.secondary)
         ToolTransferMeter(null,true)
         Note(detail)
     }

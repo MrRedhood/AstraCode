@@ -82,7 +82,7 @@ private fun renderedChatCode(source:String,language:String,completePage:Boolean)
 @Composable
 private fun ChatCodeFrame(full:Boolean=false,content:@Composable ColumnScope.()->Unit){
     Column(Modifier.fillMaxWidth().then(if(full)Modifier.fillMaxHeight()else Modifier)
-        .glass(radius=14).testTag("chat-code-card"),
+        .chatPane(14).testTag("chat-code-card"),
         verticalArrangement=Arrangement.spacedBy(5.dp),content=content)
 }
 
@@ -90,13 +90,16 @@ private fun ChatCodeFrame(full:Boolean=false,content:@Composable ColumnScope.()-
 private fun ChatCodeHeading(language:String,diff:Boolean,subtitle:String?=null,
     actions:@Composable RowScope.()->Unit = {}){
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        .padding(horizontal=9.dp,vertical=3.dp),
+        .padding(horizontal=9.dp,vertical=5.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-        Icon(if(diff)Icons.Outlined.Difference else Icons.Filled.Code,null,Modifier.size(20.dp),
-            tint=MaterialTheme.colorScheme.secondary)
+        Box(Modifier.size(32.dp).background(MaterialTheme.colorScheme.secondaryContainer,MaterialTheme.shapes.small),
+            contentAlignment=Alignment.Center){
+            Icon(if(diff)Icons.Outlined.Difference else Icons.Filled.Code,null,Modifier.size(19.dp),
+                tint=MaterialTheme.colorScheme.onSecondaryContainer)
+        }
         Column(Modifier.weight(1f)){
             Text(if(diff)"Proposed patch"else language.ifBlank{"Code"},style=MaterialTheme.typography.labelLarge,
-                maxLines=1,overflow=TextOverflow.Ellipsis)
+                maxLines=2,overflow=TextOverflow.Ellipsis)
             subtitle?.let{Text(it,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         }
         actions()
@@ -121,8 +124,8 @@ internal fun StreamingCodeMessageCard(language:String,code:AnnotatedString){
         ChatCodeHeading(language,false,"Streaming")
         Text(code,fontFamily=FontFamily.Monospace,fontSize=12.sp,lineHeight=17.sp,softWrap=false,
             color=MaterialTheme.colorScheme.onSurface,
-            modifier=Modifier.fillMaxWidth().heightIn(max=300.dp).verticalScroll(y)
-                .horizontalScroll(x).padding(10.dp).testTag("chat-live-code-page"))
+            modifier=Modifier.fillMaxWidth().heightIn(max=300.dp).background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                .verticalScroll(y).horizontalScroll(x).padding(10.dp).testTag("chat-live-code-page"))
     }
 }
 
@@ -189,8 +192,9 @@ internal fun CodeMessageCard(language:String,code:String,review:((String)->Unit)
                 SelectionContainer(Modifier.fillMaxWidth().then(if(full)Modifier.weight(1f)else Modifier.heightIn(max=300.dp))){
                     Text(colored,fontFamily=FontFamily.Monospace,fontSize=if(full)14.sp else 12.sp,
                         lineHeight=if(full)21.sp else 17.sp,softWrap=wrap,color=MaterialTheme.colorScheme.onSurface,
-                        modifier=Modifier.fillMaxWidth().verticalScroll(y)
-                            .then(if(wrap)Modifier else Modifier.horizontalScroll(x)).padding(10.dp).testTag(if(full)"chat-full-code-page"else"chat-code-page"))
+                        modifier=Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLowest).verticalScroll(y)
+                            .then(if(wrap)Modifier else Modifier.horizontalScroll(x)).padding(10.dp)
+                            .testTag(if(full)"chat-full-code-page"else"chat-code-page"))
                 }
             }
             if(!full&&pages.size>1)Text("Preview page · expand to read other pages or copy all code.",Modifier.padding(horizontal=10.dp,vertical=5.dp),
