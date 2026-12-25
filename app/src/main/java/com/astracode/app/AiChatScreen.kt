@@ -383,11 +383,19 @@ internal fun AiChatScreen(
     }
     var showKeyDialog by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
+    // A picker request has exactly one entry page. In particular, reopening a
+    // different entry before the previous dialog's disposal must not reuse its
+    // mode or leave another entry flag selected.
+    fun openModelsPicker(){showKeyDialog=false;showProviders=false;showModelSheet=true}
+    fun openConnectionPicker(){showModelSheet=false;showProviders=false;showKeyDialog=true}
+    fun openProvidersPicker(){showKeyDialog=false;showModelSheet=false;showProviders=true}
     // Network, terminal and durable chat operations use the Android Main
     // dispatcher, while retaining the composition scope's parent Job. Do not
     // run their cancellation/unwind continuations on a frame-deferring UI
     // recomposition/test dispatcher.
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var stopTransportChild by remember(activeWorkspaceId){mutableStateOf<(() -> Unit)?>(null)}
+    var providerStopRequested by remember(activeWorkspaceId){mutableStateOf(false)}
     var workers by remember(activeWorkspaceId) { mutableStateOf(emptyList<ChatAgent>()) }
     var offerSynthesis by remember(activeWorkspaceId) { mutableStateOf(false) }
     val roomTeams = remember(context,activeWorkspaceId) { ChatRoomTeamMemory(context,activeWorkspaceId) }
@@ -937,12 +945,12 @@ internal fun AiChatScreen(
                     val missionRoute=route
                     val missionThread=currentThread?.id
                     if(chatRouteEndpointReviewRequired(preferences,missionThread,missionRoute)){
-                        chatError="Review this custom provider and exact model before starting development.";showModelSheet=true;return true
+                        chatError="Review this custom provider and exact model before starting development.";openModelsPicker();return true
                     }
                     if(missionRoute.cli==null&&missionRoute.provider.customEndpoint&&!runCatching{
                             assistant.hasApiKeyForEndpoint(missionRoute.provider,preferences.getString("base_url_"+missionRoute.provider.id,"").orEmpty())
                         }.getOrDefault(false)){
-                        chatError="Review the API key binding for this custom endpoint before starting development.";showKeyDialog=true;return true
+                        chatError="Review the API key binding for this custom endpoint before starting development.";openConnectionPicker();return true
                     }
                     val missionHost=currentProjectUiAccess()
                     if (missionHost?.develop == null || attached.isNotEmpty()) chatError = "Open a project and remove attachments to start development."
@@ -955,13 +963,13 @@ internal fun AiChatScreen(
                                     if(missionRoute.cli==null)preferences.getString("base_url_"+missionRoute.provider.id,"").orEmpty()else "")
                             }
                         }finally{isSending=false;activityStatus=""}
-                        if(!safe){routeDisplaySafe=false;chatError="Selected model ID is not safe to send. Review the exact model.";showModelSheet=true;return true}
+                        if(!safe){routeDisplaySafe=false;chatError="Selected model ID is not safe to send. Review the exact model.";openModelsPicker();return true}
                         if(latestComparisonWorkspace!=missionWorkspace||threadGeneration!=missionGeneration||currentThread?.id!=missionThread||
                             route!=missionRoute||draft!=missionDraft||drafts.attachments[drafts.current].orEmpty().isNotEmpty()){
                             chatError="Conversation or model changed. Review before starting development.";return true
                         }
                         if(!persistReviewedChatMissionRoute(preferences,missionThread,missionRoute)){
-                            chatError="Review this custom provider and exact model before starting development.";showModelSheet=true
+                            chatError="Review this custom provider and exact model before starting development.";openModelsPicker()
                         }else {
                             val start=currentProjectUiAccess(missionHost)?.develop
                             if(start==null)chatError="Project changed. Review before starting development."
@@ -984,12 +992,12 @@ internal fun AiChatScreen(
                 }
                 "/models", "/model" -> {
                     updateDraft("")
-                    showModelSheet = true
+                    openModelsPicker()
                     return true
                 }
                 "/provider" -> {
                     updateDraft("")
-                    showKeyDialog = true
+                    openConnectionPicker()
                     return true
                 }
                 "/history" -> {
@@ -1040,7 +1048,7 @@ internal fun AiChatScreen(
         val synthesize = offerSynthesis && team.isNotEmpty() && !readOnly
         if((team.isEmpty()||synthesize)&&chatRouteEndpointReviewRequired(preferences,currentThread?.id,selected)){
             chatError="Review this custom provider and exact model before sending chat context."
-            showModelSheet=true;return
+            openModelsPicker();return
         }
         fun customEndpointStillMatches(destination:ChatRoute,approved:String):Boolean{
             if(destination.cli!=null||!destination.provider.customEndpoint)return true
@@ -1064,18 +1072,18 @@ internal fun AiChatScreen(
         }
         val baseUrl = preferences.getString("base_url_" + provider.id, "").orEmpty()
         if((team.isEmpty()||synthesize)&&!customEndpointStillMatches(selected,baseUrl)){
-            chatError="Custom provider destination changed. Review the model before sending.";showModelSheet=true;return
+            chatError="Custom provider destination changed. Review the model before sending.";openModelsPicker();return
         }
         if((team.isEmpty()||synthesize)&&!customCredentialStillMatches(selected,baseUrl)){
             chatError="Review the API key binding for this custom provider endpoint before sending chat context."
-            showKeyDialog=true;return
+            openConnectionPicker();return
         }
         val unreviewedTeamCredential=team.firstOrNull{!customCredentialStillMatches(it.route,it.baseUrl)}
         if(unreviewedTeamCredential!=null){
             chatError="Review the API key binding for "+unreviewedTeamCredential.route.label+" in the team before sending."
             showTeam=true;return
         }
-        if(team.isEmpty()&&local==null&&model.isBlank()){showModelSheet=true;return}
+        if(team.isEmpty()&&local==null&&model.isBlank()){openModelsPicker();return}
         // Check exact locally stored credentials before a model ID can enter a
         // saved user message, activity label, usage record, attachment upload or request.
         val modelTargets=buildList<Triple<ChatRoute,String,Boolean>>{
@@ -1090,7 +1098,7 @@ internal fun AiChatScreen(
         }
         fun showUnsafeModel(target:Triple<ChatRoute,String,Boolean>){
             chatError="A selected model ID contains credential or endpoint data or is invalid. Review the model settings. Nothing was sent."
-            if(target.third){routeDisplaySafe=false;showModelSheet=true}else showTeam=true
+            if(target.third){routeDisplaySafe=false;openModelsPicker()}else showTeam=true
         }
         val modelCheckWorkspace=activeWorkspaceId
         val modelCheckThread=currentThread?.id
@@ -1108,11 +1116,11 @@ internal fun AiChatScreen(
         if(unsafeTarget!=null){showUnsafeModel(unsafeTarget);return}
         if (team.isEmpty() && local == null) {
             if (!runCatching { replySource?.configured(provider) ?: assistant.isConfigured(provider) }.getOrDefault(false)) {
-                showKeyDialog = true
+                openConnectionPicker()
                 return
             }
             if (model.isBlank()) {
-                showModelSheet = true
+                openModelsPicker()
                 return
             }
         }
@@ -1143,6 +1151,8 @@ internal fun AiChatScreen(
         activeReply = true
         finishingReplyId = null
         committingReply=false
+        providerStopRequested=false
+        stopTransportChild=null
         // Show the pending user turn before the reply appears. Do not duplicate a
         // retry which already has the identical user message in the conversation.
         val retainedUser=messages.lastOrNull {
@@ -1200,7 +1210,7 @@ internal fun AiChatScreen(
                     chatRouteEndpointReviewRequired(preferences,currentThread?.id,selected)||!customCredentialStillMatches(selected,baseUrl))||team.any{!customEndpointStillMatches(it.route,it.baseUrl)||!customCredentialStillMatches(it.route,it.baseUrl)}){
                 updateDraft(raw)
                 chatError="A custom provider destination or API key binding changed during preparation. Review it before sending."
-                if(team.isEmpty()||synthesize)showModelSheet=true else showTeam=true
+                if(team.isEmpty()||synthesize)openModelsPicker() else showTeam=true
                 return null
             }
             val unsafePreparedModel=unsafeModelTarget()
@@ -1281,7 +1291,7 @@ internal fun AiChatScreen(
             if((team.isEmpty()||synthesize)&&(!customEndpointStillMatches(selected,baseUrl)||
                     chatRouteEndpointReviewRequired(preferences,thread.id,selected)||!customCredentialStillMatches(selected,baseUrl))||team.any{!customEndpointStillMatches(it.route,it.baseUrl)||!customCredentialStillMatches(it.route,it.baseUrl)}){
                 updateDraft(raw);chatError="A custom provider destination or API key binding changed. Review it before sending."
-                if(team.isEmpty()||synthesize)showModelSheet=true else showTeam=true
+                if(team.isEmpty()||synthesize)openModelsPicker() else showTeam=true
                 return null
             }
             val providerCacheEnabled=!literalOnly && withContext(Dispatchers.IO){runCatching{ProjectRecords(context,workspaceId).read("workbench")["providerCacheShare"]=="on"}.getOrDefault(false)}
@@ -1442,14 +1452,19 @@ internal fun AiChatScreen(
                         }
                         collector.invokeOnCompletion { channel.cancel() }
                         var returned=false
-                        try {
-                            withContext(Dispatchers.IO) {
+                        val response=try {
+                            awaitChatTransportChild(register={worker->
+                                // Stop also closes the bounded channel so a callback blocked
+                                // by visual backpressure is released immediately.
+                                stopTransportChild={worker.cancel();channel.cancel()}
+                            },stopped={providerStopRequested}){
                                 requireCurrentResultScope()
                                 val callback: (AiStreamEvent) -> Unit = { event ->
                                     // Evidence is observed before the cancellable UI handoff.
                                     // Completed tools may have returned just as Stop was pressed.
                                     val arrival=arrivals.observe(event)
                                     ensureActive()
+                                    if(assistant.isCancellationRequested())throw AiRequestCancelledException()
                                     channel.trySendBlocking(arrival).getOrThrow()
                                 }
                                 val cacheScope=if(providerCacheEnabled)workspaceId else null
@@ -1461,14 +1476,20 @@ internal fun AiChatScreen(
                         } finally {
                             channel.close()
                             try { collector.join() } finally {
-                                // Do not extend Stop with a non-cancellable join. Drain only
-                                // bounded local receipts that the collector has not claimed.
+                                // No non-cancellable join. A stopped provider's UI channel
+                                // is cancelled; reconcile its bounded actual receipts once.
                                 arrivals.drain().forEach(::recordLive)
                                 usage=arrivals.totalUsage()
-                                comparedUsage.add(AiAgentUsage(if(returned)"Chat request" else "Chat request · interrupted",
+                                comparedUsage.add(AiAgentUsage(if(returned&&!providerStopRequested)"Chat request" else "Chat request · interrupted",
                                     destination.id,destination.modelLabel,arrivals.lastReportedUsage(),inputEstimate))
+                                stopTransportChild=null
                             }
                         }
+                        // A final provider body may have returned just before Stop,
+                        // while the collector was settling. Do not publish it as a
+                        // completed response if the user cancelled before commit.
+                        if(providerStopRequested)throw AiRequestCancelledException()
+                        response
                     }
                 }
                 if(literalOnly)return ask(task)
@@ -1658,6 +1679,8 @@ internal fun AiChatScreen(
                 activeReply=false
                 finishingReplyId=null
                 committingReply=false
+                stopTransportChild=null
+                providerStopRequested=false
                 isSending = false
                 if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                     assistant.releaseMedia(prepared)
@@ -1739,8 +1762,8 @@ internal fun AiChatScreen(
                     history = ::openHistoryDrawer,
                     search = { lookup = false },
                     inbox = { seen = messages.lastOrNull { it.activity.isNotEmpty() }?.id; lookup = true },
-                    connection = { showKeyDialog = true }, settings = { showPermissions = true }, browser = { context.openBrowser() }, close = onClose,
-                    providers = { showProviders = true }, models = { showModelSheet = true },
+                    connection = { openConnectionPicker() }, settings = { showPermissions = true }, browser = { context.openBrowser() }, close = onClose,
+                    providers = { openProvidersPicker() }, models = { openModelsPicker() },
                     newChat = ::createNewConversation,
                     actions = { showChatActions = true },
                     design = design,
@@ -2007,7 +2030,7 @@ internal fun AiChatScreen(
                         if (files.isNotEmpty()) chatError = "Remove attachments before opening a mission."
                         else if(chatRouteEndpointReviewRequired(preferences,currentThread?.id,route)){
                             chatError="Review this custom provider and exact model before opening a mission."
-                            showModelSheet=true
+                            openModelsPicker()
                         }else {
                             val start=currentProjectUiAccess()?.develop
                             if(start==null)chatError="Project changed. Open the active project first."
@@ -2050,12 +2073,19 @@ internal fun AiChatScreen(
                 onStop = {
                     // A stale touch from the previous frame must not cancel an already
                     // returned reply's SQLite commit or its local history publication.
-                    if(isSending&&!committingReply&&finishingReplyId==null){
-                        assistant.cancelActiveRequests()
-                        sendJob?.cancel()
+                    if(isSending&&!committingReply&&finishingReplyId==null&&!providerStopRequested){
+                        val stop=stopTransportChild
+                        if(stop!=null){
+                            providerStopRequested=true
+                            activityStatus="Stopping response…"
+                            try{assistant.cancelActiveRequests()}finally{stop()}
+                        }else{
+                            assistant.cancelActiveRequests()
+                            sendJob?.cancel()
+                        }
                     }
                 },
-                sending = isSending&&!committingReply&&finishingReplyId==null,
+                sending = isSending&&!committingReply&&finishingReplyId==null&&!providerStopRequested,
             )
         } }
     }
@@ -2200,7 +2230,7 @@ internal fun AiChatScreen(
                 },enabled = !isSending && !opening) { Text(if (voiceConversation) "End voice conversation" else "Start voice conversation") }
                 TextButton(onClick = { showChatActions = false; showTools = true }) { Text("Choose tools") }
                 TextButton(onClick = { showChatActions = false; showPermissions = true }) { Text("Review permissions") }
-                TextButton(onClick = { showChatActions = false; showModelSheet = true }) { Text("Choose a model") }
+                TextButton(onClick = { showChatActions = false; openModelsPicker() }) { Text("Choose a model") }
                 TextButton(onClick = { showChatActions = false; showContextInspector = true }) { Text("Inspect chat context") }
                 if (visibleComparison != null) TextButton(onClick = { showChatActions = false; showComparisonReview = true }) {
                     Text("Review model comparison")

@@ -1360,10 +1360,10 @@ private fun FileManagementScreen(
         try {
             shelf.reload()
             development.load()
-            // Standalone missions are retired. Keep saved data without automatically resuming them.
-            if (development.pending || development.drafts.isNotEmpty()) {
-                studioPage = StudioPage.SOURCE
-            }
+            // Actual interrupted transactions still receive their recovery review.
+            // Ordinary saved drafts are offered explicitly: an async draft read
+            // must not open a modal over a screen the user has navigated to.
+            if (development.pending) studioPage = StudioPage.SOURCE
         } catch (failure: Exception) { development.status = "Cannot read recovery data" }
     }
     DisposableEffect(development) { onDispose { development.detach() } }
@@ -5380,6 +5380,10 @@ private fun FileManagementScreen(
                     },
                 )
                 if (!home) Divider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+                if((development.pending||development.drafts.isNotEmpty())&&!development.active&&
+                    studioPage==null&&!showAiChat){
+                    WorkspaceRecoveryNotice(development.pending,development.drafts.size){studioPage=StudioPage.SOURCE}
+                }
 
                 if (openedFile != null || selectedDocument != null) {
                     if (selectedDocument != null && standaloneDocumentLoading) {
@@ -5926,10 +5930,6 @@ private fun FileManagementScreen(
                     }
                 }
             } else null
-        }
-        if (development.drafts.isNotEmpty() && !development.active && home && studioPage == null && !showAiChat) {
-            androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.SOURCE },
-                Modifier.padding(12.dp).zIndex(15f)) { Text("Recover editor drafts") }
         }
         if (development.active && studioPage == null && !showAiChat) {
             androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.SOURCE },

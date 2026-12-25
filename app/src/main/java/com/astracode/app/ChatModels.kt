@@ -132,8 +132,8 @@ internal fun ChatModels(
     DisposableEffect(diagnostic){onDispose{diagnostic.cancelActiveRequests()}}
     var provider by remember { mutableStateOf(current.provider) }
     var cli by remember { mutableStateOf(current.cli) }
-    var providers by remember { mutableStateOf(startProviders) }
-    var connecting by remember { mutableStateOf(startConnection) }
+    var providers by remember(startProviders,startConnection){mutableStateOf(startProviders)}
+    var connecting by remember(startProviders,startConnection){mutableStateOf(startConnection)}
     var refresh by remember { mutableIntStateOf(0) }
     var query by remember(provider, cli) { mutableStateOf("") }
     var filter by remember(provider,cli){mutableStateOf(ModelEvidenceFilter.ALL)}
@@ -340,7 +340,12 @@ internal fun ChatModels(
             pickerFocus.clearFocus(force=true)
             keyboard?.hide()
         }
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        val entryTag=when{
+            providers->"model-picker-providers-screen"
+            connecting->"model-picker-connection-screen"
+            else->"model-picker-models-screen"
+        }
+        Surface(Modifier.fillMaxSize().testTag(entryTag), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) { Sky(Modifier.fillMaxWidth().height(128.dp)) }
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -1326,54 +1327,84 @@ class MainActivityUiTest {
 
     @Test
     fun mobileBackReturnsToPreviousBottomNavigationScreen() {
-        // Use a real saved entry, not the position-sensitive empty state, to prove
-        // the same Files view returns after Back and its data has finished loading.
+        // A previous unsaved editor session must not asynchronously steal the
+        // Activity's focus when the user is navigating Files and Search.
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val fixture=File(context.filesDir,"workspace/BackNavigation.txt")
         fixture.parentFile!!.mkdirs();fixture.writeText("Back navigation fixture")
-        recreateToFiles()
-        composeRule.waitUntil(5_000){
-            runCatching{composeRule.onNodeWithTag("entry-BackNavigation.txt").assertIsDisplayed()}.isSuccess
-        }
-        composeRule.onNodeWithTag("workspace-files-screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom-nav-search").performClick()
-        composeRule.onNodeWithTag("workspace-search-screen").assertIsDisplayed()
-        composeRule.onNodeWithText("Search & inspect").assertIsDisplayed()
-
-        // Exercise Android's actual Back key path rather than calling the legacy
-        // dispatcher directly. A hidden IME is the navigation-test precondition.
-        if(android.os.Build.VERSION.SDK_INT>=30){
-            composeRule.waitUntil(5_000){
-                var visible=false
-                composeRule.activityRule.scenario.onActivity{activity->
-                    visible=activity.window.decorView.rootWindowInsets
-                        ?.isVisible(android.view.WindowInsets.Type.ime())==true
-                }
-                !visible
-            }
-        }
-        composeRule.activityRule.scenario.onActivity{activity->
-            assertTrue("Search must own the window before Android Back",activity.hasWindowFocus())
-        }
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        val records=ProjectRecords(context,"private")
+        val previousDrafts=records.read("drafts")
+        val previousPending=records.read("pending")
+        // Isolate an ordinary recovered draft, not an interrupted transaction.
+        records.save("pending",emptyMap())
+        records.save("drafts",previousDrafts+("BackNavigation.txt" to "unsaved recovery fixture"))
         try{
+            recreateToFiles()
             composeRule.waitUntil(5_000){
-                composeRule.onAllNodesWithTag("workspace-files-screen").fetchSemanticsNodes().isNotEmpty()
+                runCatching{
+                    composeRule.onNodeWithTag("entry-BackNavigation.txt").assertIsDisplayed()
+                    composeRule.onNodeWithTag("workspace-recovery-open").assertIsDisplayed()
+                }.isSuccess
             }
-        }catch(timeout:androidx.compose.ui.test.ComposeTimeoutException){
-            val stillSearch=runCatching{
-                composeRule.onAllNodesWithTag("workspace-search-screen").fetchSemanticsNodes().isNotEmpty()
-            }.getOrDefault(false)
-            throw AssertionError("Android Back did not return Files; Search still present=$stillSearch",timeout)
-        }
-        composeRule.onNodeWithTag("workspace-files-screen").assertIsDisplayed()
-        assertTrue(composeRule.onNodeWithTag("bottom-nav-files")
-            .fetchSemanticsNode().config[SemanticsProperties.Selected])
-        composeRule.onNodeWithTag("entry-BackNavigation.txt").assertIsDisplayed()
-        composeRule.onAllNodesWithTag("workspace-search-screen").assertCountEquals(0)
-        composeRule.onAllNodesWithText("Search & inspect").assertCountEquals(0)
-        composeRule.activityRule.scenario.onActivity { activity ->
-            assertEquals(false, activity.isFinishing)
+            composeRule.onNodeWithTag("workspace-files-screen").assertIsDisplayed()
+            composeRule.onNodeWithText("Recovered editor drafts").assertIsDisplayed()
+            composeRule.onAllNodesWithContentDescription("Back to workspace").assertCountEquals(0)
+            composeRule.onNodeWithTag("bottom-nav-search").performClick()
+            composeRule.onNodeWithTag("workspace-search-screen").assertIsDisplayed()
+            composeRule.onNodeWithText("Search & inspect").assertIsDisplayed()
+
+            // Exercise Android's actual Back key. Require the real Activity
+            // window to be focused and the IME hidden before injecting the key.
+            try{
+                composeRule.waitUntil(5_000){
+                    var ready=false
+                    composeRule.activityRule.scenario.onActivity{activity->
+                        val imeVisible=android.os.Build.VERSION.SDK_INT>=30&&
+                            activity.window.decorView.rootWindowInsets
+                                ?.isVisible(android.view.WindowInsets.Type.ime())==true
+                        ready=activity.hasWindowFocus()&&!imeVisible
+                    }
+                    ready
+                }
+            }catch(timeout:androidx.compose.ui.test.ComposeTimeoutException){
+                val reviewOpen=runCatching{
+                    composeRule.onAllNodesWithContentDescription("Back to workspace").fetchSemanticsNodes().isNotEmpty()
+                }.getOrDefault(false)
+                throw AssertionError("Search did not acquire the real window with keyboard hidden; recovery dialog open=$reviewOpen",timeout)
+            }
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            try{
+                composeRule.waitUntil(5_000){
+                    composeRule.onAllNodesWithTag("workspace-files-screen").fetchSemanticsNodes().isNotEmpty()
+                }
+            }catch(timeout:androidx.compose.ui.test.ComposeTimeoutException){
+                val stillSearch=runCatching{
+                    composeRule.onAllNodesWithTag("workspace-search-screen").fetchSemanticsNodes().isNotEmpty()
+                }.getOrDefault(false)
+                throw AssertionError("Android Back did not return Files; Search still present=$stillSearch",timeout)
+            }
+            composeRule.onNodeWithTag("workspace-files-screen").assertIsDisplayed()
+            assertTrue(composeRule.onNodeWithTag("bottom-nav-files")
+                .fetchSemanticsNode().config[SemanticsProperties.Selected])
+            composeRule.onNodeWithTag("entry-BackNavigation.txt").assertIsDisplayed()
+            composeRule.onAllNodesWithTag("workspace-search-screen").assertCountEquals(0)
+            composeRule.onAllNodesWithText("Search & inspect").assertCountEquals(0)
+            composeRule.activityRule.scenario.onActivity { activity ->
+                assertEquals(false, activity.isFinishing)
+            }
+
+            // The explicit recovery action is still available across screens and
+            // opens the real reviewed draft panel without applying any edit.
+            composeRule.onNodeWithTag("workspace-recovery-open").assertIsDisplayed().performClick()
+            composeRule.onNodeWithText("Recover unsaved edits").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("Review BackNavigation.txt").performScrollTo().assertIsDisplayed()
+            assertEquals("unsaved recovery fixture",records.read("drafts")["BackNavigation.txt"])
+            assertEquals("Back navigation fixture",fixture.readText())
+            composeRule.onNodeWithContentDescription("Back to workspace").performClick()
+            composeRule.onNodeWithTag("workspace-files-screen").assertIsDisplayed()
+        }finally{
+            records.save("drafts",previousDrafts)
+            records.save("pending",previousPending)
         }
     }
 

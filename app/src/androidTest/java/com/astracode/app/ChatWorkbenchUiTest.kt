@@ -361,9 +361,23 @@ class ChatWorkbenchUiTest {
             assertTrue("Cancelled transport must exit",exited.await(
                 (deadline-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L),java.util.concurrent.TimeUnit.MILLISECONDS))
             assertTrue("The late callback must observe actual coroutine cancellation",lateCallbackCancelled.get())
-            compose.waitUntil((deadline-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L)){
-                compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()&&
-                    compose.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().isNotEmpty()
+            try{
+                compose.waitUntil((deadline-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L)){
+                    compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()&&
+                        compose.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().isNotEmpty()
+                }
+            }catch(failure:Throwable){
+                // Keep the same deadline, but distinguish a durable-receipt failure
+                // from stale activity/composer semantics if an emulator recurs.
+                val rows=runCatching{store.listThreads(workspace).flatMap{store.loadMessages(it.id)}}.getOrDefault(emptyList())
+                val receipt=rows.singleOrNull{it.role==AiConversationRole.ASSISTANT&&it.content==INTERRUPTED_USAGE_NOTICE}
+                val statusNodes=runCatching{compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().size}.getOrDefault(-1)
+                val sendNodes=runCatching{compose.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().size}.getOrDefault(-1)
+                val view=runCatching{AiSecretRedactor.redact(compose.onRoot().printToString()).content.take(5000)}
+                    .getOrDefault("Chat semantics unavailable")
+                throw AssertionError("Stop acknowledged and cancelled transport exited; storedRows=${rows.size}, "+
+                    "interrupted=${receipt!=null}, input=${receipt?.inputTokens}, output=${receipt?.outputTokens}, "+
+                    "statusNodes=$statusNodes, sendNodes=$sendNodes\n$view",failure)
             }
             compose.onNodeWithTag("chat-inline-activity-animation").assertDoesNotExist()
             compose.onNodeWithContentDescription("Response received").assertDoesNotExist()

@@ -374,13 +374,27 @@ class AiChatScreenUiTest {
 
             composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/models")
             composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.onNodeWithTag("model-picker-models-screen").assertIsDisplayed()
             composeRule.onNodeWithText("AI model").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Close model selector").performClick()
+            // Type only after the previous dialog's real surface has gone away.
+            composeRule.waitUntil(5_000){
+                composeRule.onAllNodesWithTag("model-picker-models-screen").fetchSemanticsNodes().isEmpty()
+            }
 
             composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/provider")
+            composeRule.onNodeWithTag("ai-chat-composer").assertTextContains("/provider")
             composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.waitUntil(5_000){
+                composeRule.onAllNodesWithTag("model-picker-connection-screen").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("model-picker-connection-screen").assertIsDisplayed()
             composeRule.onNodeWithText("Provider connection").assertIsDisplayed()
-            composeRule.onNodeWithText("Cancel").performClick()
+            composeRule.onNodeWithTag("connect-key").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("model-picker-cancel-connection").performScrollTo().performClick()
+            composeRule.waitUntil(5_000){
+                composeRule.onAllNodesWithTag("model-picker-connection-screen").fetchSemanticsNodes().isEmpty()
+            }
 
             composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/new")
             composeRule.onNodeWithContentDescription("Send message").performClick()

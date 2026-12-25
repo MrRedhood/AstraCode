@@ -72,6 +72,30 @@ class ModelPickerNavigationUiTest{
         }finally{prefs.edit().clear().commit()}
     }
 
+    @Test fun changedEntryRequestUpdatesTheVisibleDialogWithoutDependingOnDisposal(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prefs=context.getSharedPreferences("model-picker-entry-update",Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val assistant=WorkspaceAiAssistant(context)
+        var connection by mutableStateOf(false)
+        var providers by mutableStateOf(false)
+        try{
+            compose.setContent{
+                AstraCodeTheme{
+                    ChatModels(ChatRoute(AiProvider.OPENAI,""),prefs,assistant,connection,
+                        onSelect={},onDismiss={},startProviders=providers)
+                }
+            }
+            compose.onNodeWithTag("model-picker-models-screen").assertIsDisplayed()
+            compose.runOnIdle{connection=true}
+            compose.onNodeWithTag("model-picker-connection-screen").assertIsDisplayed()
+            compose.onNodeWithTag("connect-key").assertExists()
+            compose.runOnIdle{connection=false;providers=true}
+            compose.onNodeWithTag("model-picker-providers-screen").assertIsDisplayed()
+            compose.onNodeWithText("Providers").assertIsDisplayed()
+        }finally{prefs.edit().clear().commit()}
+    }
+
     @Test fun activityShowsOnlyTheActualOperationAndCatalogCancel(){
         var work by mutableStateOf<ModelPickerOperation?>(ModelPickerOperation.CHECK_ROUTE)
         var cancelled=0
