@@ -1,6 +1,9 @@
 package com.astracode.app
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 
@@ -161,17 +164,19 @@ class MainActivityUiTest {
             .assertTextContains("fun main() = println(\"AstraCode\")", substring = true)
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test
     fun optedInJsonSaveFormatsActualFileAndValidBuffer() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("astracode_ai_preferences", android.content.Context.MODE_PRIVATE)
         val key = offlineFormatKey("private")
         val previous = prefs.getBoolean(key, false)
+        val previousAutoSave = prefs.getBoolean("editor_auto_save", true)
         val workspace = context.filesDir.toPath().resolve("workspace")
         Files.createDirectories(workspace)
         val target = workspace.resolve("OfflineFormat.json")
         Files.write(target, byteArrayOf())
-        prefs.edit().putBoolean(key,true).commit()
+        prefs.edit().putBoolean(key,true).putBoolean("editor_auto_save",false).commit()
         try {
             recreateToFiles()
             composeRule.waitUntil(timeoutMillis=5000) {
@@ -189,7 +194,38 @@ class MainActivityUiTest {
             }
             assertEquals(expected,String(Files.readAllBytes(target),Charsets.UTF_8))
             assertEquals(expected,currentEditableEditorText())
-        }finally{prefs.edit().putBoolean(key,previous).commit()}
+
+            // The persisted formatter result is itself an undoable edit.
+            // The visible editor and piece-table history must already agree;
+            // a new keystroke must not be required to resynchronize them.
+            editor.performClick()
+            fun history(redo:Boolean) {
+                editor.performKeyInput {
+                    keyDown(Key.CtrlLeft)
+                    pressKey(if(redo) Key.Y else Key.Z)
+                    keyUp(Key.CtrlLeft)
+                }
+            }
+            history(false)
+            composeRule.waitUntil(5000) {
+                runCatching {
+                    assertEquals("""{"a":1}""",currentEditableEditorText())
+                    composeRule.onNodeWithTag("editor-find-message").assertTextContains("Undid edit.")
+                    true
+                }.getOrDefault(false)
+            }
+            composeRule.onNodeWithTag("save-file-button").assertIsEnabled()
+            assertEquals(expected,String(Files.readAllBytes(target),Charsets.UTF_8))
+            history(false)
+            composeRule.waitUntil(5000) { runCatching { currentEditableEditorText()=="" }.getOrDefault(false) }
+            history(true)
+            composeRule.waitUntil(5000) { runCatching { currentEditableEditorText()=="""{"a":1}""" }.getOrDefault(false) }
+            history(true)
+            composeRule.waitUntil(5000) { runCatching { currentEditableEditorText()==expected }.getOrDefault(false) }
+            composeRule.onNodeWithTag("save-file-button").assertIsNotEnabled()
+            assertEquals(expected,String(Files.readAllBytes(target),Charsets.UTF_8))
+            assertEquals(expected,currentEditableEditorText())
+        }finally{prefs.edit().putBoolean(key,previous).putBoolean("editor_auto_save",previousAutoSave).commit()}
     }
 
 

@@ -3625,6 +3625,18 @@ private fun FileManagementScreen(
                         runCatching { EditorCopyIndex.advance(context.cacheDir, imported) }
                     }
                 }
+                // Formatting and UTF-8 repair can change the text actually saved.
+                // Reconcile the undo buffer with the accepted snapshot, not a
+                // newer draft typed while the save was running. Otherwise the
+                // editor's history refuses Undo until a new edit happens.
+                val currentTab = editorTabs.firstOrNull { it.path == path }
+                val normalizedCurrentText = currentTab?.text == contentToSave &&
+                    result.persistedText != contentToSave
+                if (normalizedCurrentText) {
+                    val buffer = editorBuffers.getOrPut(path) { EditorBuffer(contentToSave) }
+                    if (buffer.text() != contentToSave) buffer.applyTextFieldSnapshot(contentToSave)
+                    buffer.applyTextFieldSnapshot(result.persistedText)
+                }
                 editorTabs = editorTabs.map { tab ->
                     if (tab.path != path) {
                         tab
@@ -3643,6 +3655,11 @@ private fun FileManagementScreen(
                     openedFile = result.path
                     currentDirectory = parentPath(result.path)
                 }
+
+                if (normalizedCurrentText && result.path != path && result.path !in editorBuffers) {
+                    editorBuffers.remove(path)?.let { editorBuffers[result.path] = it }
+                }
+                if (normalizedCurrentText) syncLspDocument(result.path, result.persistedText)
 
                 val latestText = editorTabs.firstOrNull { it.path == result.path }?.text
                 firstDirtyAt = firstDirtyAt - path - result.path

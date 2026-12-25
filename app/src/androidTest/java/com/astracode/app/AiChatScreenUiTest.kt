@@ -509,6 +509,7 @@ class AiChatScreenUiTest {
         val assistant = WorkspaceAiAssistant(context)
         val store = AiConversationStore(context)
         val calls = java.util.concurrent.atomic.AtomicInteger()
+        val drafts = ChatDrafts()
         val localOnly = object: ChatReplySource {
             override fun configured(provider: com.astracode.connectors.AiProvider) = true
             override fun send(provider: com.astracode.connectors.AiProvider, model: String, baseUrl: String,
@@ -528,6 +529,7 @@ class AiChatScreenUiTest {
                         conversationStore = store,
                         preferences = preferences,
                         replySource = localOnly,
+                        draftStore = drafts,
                     )
                 }
             }
@@ -545,7 +547,40 @@ class AiChatScreenUiTest {
                 androidx.compose.ui.test.SemanticsMatcher.expectValue(
                     androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString("")))
 
-            composeRule.onNodeWithTag("ai-chat-composer").performClick().performTextInput("/models")
+            // A navigation command with a pasted multiline request is not
+            // consent to discard that request. It must remain editable.
+            val pastedDraft = "/new\nKeep this exact request."
+            val localError = "Use /new alone, without extra text or attachments. Your draft was kept."
+            composeRule.onNodeWithTag("ai-chat-composer").performClick().performTextReplacement(pastedDraft)
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.waitUntil(5_000) {
+                runCatching { composeRule.onNodeWithText(localError).assertIsDisplayed() }.isSuccess
+            }
+            composeRule.onNodeWithTag("ai-chat-composer").assert(
+                androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(pastedDraft)))
+            assertEquals(0,calls.get())
+            assertTrue(store.listThreads("slash-test-workspace").isEmpty())
+
+            // Local navigation should never request upload consent for files
+            // it cannot send, or move them to an unintended conversation.
+            val attachment = ChatFile(android.net.Uri.parse("content://test/slash.txt"),"slash.txt","text/plain",12L)
+            composeRule.runOnIdle { drafts.attachments[null] = listOf(attachment) }
+            composeRule.onNodeWithTag("ai-chat-composer").performClick().performTextReplacement("/help")
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            val attachmentError = "Use /help alone, without extra text or attachments. Your draft was kept."
+            composeRule.waitUntil(5_000) {
+                runCatching { composeRule.onNodeWithText(attachmentError).assertIsDisplayed() }.isSuccess
+            }
+            composeRule.runOnIdle {
+                assertEquals(null,drafts.current)
+                assertEquals("/help",drafts.text.value)
+                assertEquals(listOf(attachment),drafts.attachments[null])
+                drafts.attachments.remove(null)
+            }
+            assertEquals(0,calls.get())
+
+            composeRule.onNodeWithTag("ai-chat-composer").performClick().performTextReplacement("/models")
             composeRule.onNodeWithContentDescription("Send message").performClick()
             composeRule.onNodeWithTag("model-picker-models-screen").assertIsDisplayed()
             composeRule.onNodeWithText("AI model").assertIsDisplayed()
@@ -583,6 +618,44 @@ class AiChatScreenUiTest {
             preferences.edit().clear().commit()
             store.close()
         }
+    }
+
+    @Test
+    fun aiSlashCommandsDispatchMultilineCodeThroughNormalProviderFlow() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="multiline-slash-"+java.util.UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        prefs.edit().putString("chat_route","openai").putString("model_openai","fixture-model").commit()
+        val store=AiConversationStore(context)
+        val code="val total = 1\nprintln(total)"
+        val expanded=checkNotNull(expandChatSlashCommand("/fix $code"))
+        assertEquals(expanded,expandChatSlashCommand("/FIX\n$code"))
+        assertEquals(expanded,expandChatSlashCommand("/fix\t$code"))
+        assertNull(expandChatSlashCommand("/fix\n  "))
+        val prompts=java.util.concurrent.CopyOnWriteArrayList<String>()
+        val source=object:ChatReplySource {
+            override fun configured(provider:com.astracode.connectors.AiProvider)=true
+            override fun send(provider:com.astracode.connectors.AiProvider,model:String,baseUrl:String,history:String,
+                prompt:String,media:List<com.astracode.connectors.ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                check(!literalOnly)
+                prompts+=prompt
+                val answer="Multiline request received."
+                onEvent(AiStreamEvent.TextDelta(answer));return answer
+            }
+        }
+        try{
+            composeRule.setContent{AstraCodeTheme{AiChatScreen(workspace,
+                assistant=WorkspaceAiAssistant(context),conversationStore=store,preferences=prefs,replySource=source)}}
+            composeRule.onNodeWithTag("ai-chat-composer").performClick().performTextReplacement("/FIX\n$code")
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.waitUntil(10_000){store.listThreads(workspace).firstOrNull()?.let{
+                store.loadMessages(it.id).any{message->message.role==AiConversationRole.ASSISTANT&&message.content=="Multiline request received."}
+            }==true}
+            assertEquals(1,prompts.size)
+            assertTrue(prompts.single().contains(expanded))
+            val messages=store.loadMessages(store.listThreads(workspace).single().id)
+            assertEquals(expanded,messages.single{it.role==AiConversationRole.USER}.content)
+        }finally{store.listThreads(workspace).forEach{store.deleteThread(it.id)};store.close();prefs.edit().clear().commit()}
     }
 
     @Test

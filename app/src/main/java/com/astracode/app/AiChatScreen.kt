@@ -204,10 +204,25 @@ private val CHAT_AI_COMMAND_INSTRUCTIONS = mapOf(
     "/tests" to "Create focused tests for the following code or behavior. Cover normal cases, edge cases, and failure cases, and explain how to run them.",
 )
 
-internal fun expandChatSlashCommand(raw: String): String? {
+// A multiline composer can receive a slash command followed directly by
+// pasted code or a newline. Keep the same whitespace grammar for dispatch,
+// argument expansion and the local command guard.
+private fun chatSlashParts(raw: String): Pair<String,String> {
     val trimmed = raw.trim()
-    val command = trimmed.substringBefore(' ').lowercase(Locale.ROOT)
-    val arguments = trimmed.substringAfter(' ', "").trim()
+    val separator = trimmed.indexOfFirst { it.isWhitespace() }
+    val command = if (separator < 0) trimmed else trimmed.substring(0, separator)
+    val arguments = if (separator < 0) "" else trimmed.substring(separator).trim()
+    return command.lowercase(Locale.ROOT) to arguments
+}
+
+private fun localChatCommandDraftError(command:String,arguments:String,hasAttachments:Boolean):String? =
+    if (command in setOf("/help","/new","/models","/model","/provider","/history","/settings") &&
+        (arguments.isNotBlank() || hasAttachments))
+        "Use $command alone, without extra text or attachments. Your draft was kept."
+    else null
+
+internal fun expandChatSlashCommand(raw: String): String? {
+    val (command, arguments) = chatSlashParts(raw)
     val instruction = CHAT_AI_COMMAND_INSTRUCTIONS[command] ?: return null
     if (arguments.isBlank()) return null
     return instruction + "\n\n" + arguments
@@ -941,7 +956,7 @@ internal fun AiChatScreen(
     }
 
     // Handle local commands before preparing provider context. Separate suspend state machine.
-    suspend fun consumeLocalChatCommand(raw:String,attached:List<ChatFile>,commandName:String):Boolean {
+    suspend fun consumeLocalChatCommand(attached:List<ChatFile>,commandName:String,arguments:String):Boolean {
         fun consumeLocalDraft() {
             // Local commands replace the typed command with a notice or panel.
             // Release composer focus first so the IME cannot squeeze the result
@@ -950,7 +965,15 @@ internal fun AiChatScreen(
             historyKeyboard?.hide()
             updateDraft("")
         }
-        if (raw.startsWith("/")) {
+        if (commandName.startsWith("/")) {
+            // No-argument navigation commands must not silently consume a
+            // pasted request or strand attached files in a different thread.
+            localChatCommandDraftError(commandName,arguments,attached.isNotEmpty())?.let {
+                chatError = it
+                historyFocus.clearFocus(force=true)
+                historyKeyboard?.hide()
+                return true
+            }
             when (commandName) {
                 "/mission", "/auto" -> {
                     if(boundAccess?.develop==null){
@@ -988,7 +1011,7 @@ internal fun AiChatScreen(
                         }else {
                             val start=currentProjectUiAccess(missionHost)?.develop
                             if(start==null)chatError="Project changed. Review before starting development."
-                            else{start(raw.substringAfter(' ', ""));updateDraft("")}
+                            else{start(arguments);updateDraft("")}
                         }
                     }
                     return true
@@ -1038,8 +1061,8 @@ internal fun AiChatScreen(
         val originalDraft = draft
         val raw = originalDraft.trim().ifBlank { if (attached.isEmpty()) "" else "Describe the attached files." }
         if (raw.isBlank() || isSending || opening || savingRoom || deletingThread) return
-        val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
-        if(consumeLocalChatCommand(raw,attached,commandName))return
+        val (commandName, commandArguments) = chatSlashParts(raw)
+        if(consumeLocalChatCommand(attached,commandName,commandArguments))return
         val requestPrompt = if (raw.startsWith("/")) {
             val expanded = expandChatSlashCommand(raw)
             if (expanded == null) {
@@ -2147,7 +2170,13 @@ internal fun AiChatScreen(
                 onSend = {
                     if(!savingRoom&&!deletingThread){
                         showAttachmentTray = false
-                        if (files.isNotEmpty()) confirmingFiles = true
+                        val (command,arguments)=chatSlashParts(draft)
+                        val localError=localChatCommandDraftError(command,arguments,files.isNotEmpty())
+                        if(localError!=null){
+                            chatError=localError
+                            historyFocus.clearFocus(force=true)
+                            historyKeyboard?.hide()
+                        }else if (files.isNotEmpty()) confirmingFiles = true
                         else { followReplies=true;sendJob = scope.launch(Dispatchers.Main.immediate) { sendCurrentMessage() } }
                     }
                 },

@@ -99,17 +99,26 @@ def execute(sock, args, directory, env, workspace):
     settled = False
     try:
         deadline = time.monotonic() + 1800
+        output_open = True
         while time.monotonic() < deadline:
-            ready, _, _ = select.select([sock, process.stdout], [], [], 1)
+            # Closing stdout does not mean the command has exited. Continue
+            # watching cancellation while a silent command is still running.
+            ready, _, _ = select.select([sock, process.stdout] if output_open else [sock],
+                                        [], [], 1 if output_open else 0.1)
             if sock in ready:
                 raise InterruptedError("Build cancelled")
+            if not output_open:
+                result = process.poll()
+                if result is not None:
+                    settled = True
+                    return result
+                continue
             if process.stdout in ready:
                 data = os.read(process.stdout.fileno(), 8192)
                 if not data:
                     publish(pending, final=True)
-                    result = process.wait(timeout=max(1, deadline - time.monotonic()))
-                    settled = True
-                    return result
+                    output_open = False
+                    continue
                 # A pipe read may end halfway through the temporary directory name.
                 data = pending + data
                 cut = data.rfind(b"\n") + 1

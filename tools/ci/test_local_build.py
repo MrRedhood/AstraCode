@@ -337,6 +337,67 @@ exit 0
             finally:
                 release.touch()
 
+    def test_cancel_after_command_closes_output_but_keeps_running(self):
+        # A quiet wrapper may close both outputs while it continues doing work.
+        # The previous worker waited for the leader for up to 30 minutes,
+        # ignoring client cancellation after the pipe reached EOF.
+        with tempfile.TemporaryDirectory() as folder:
+            ready = Path(folder, "ready")
+            release = Path(folder, "release")
+            marker = Path(folder, "unexpected-write")
+            env = dict(os.environ, ASTRA_CANCEL_READY=str(ready),
+                       ASTRA_CANCEL_RELEASE=str(release), ASTRA_CANCEL_MARKER=str(marker))
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w") as project:
+                project.writestr("gradlew", r"""
+printf 'closing output\n'
+exec >/dev/null 2>&1
+: > "$ASTRA_CANCEL_READY"
+while [ ! -e "$ASTRA_CANCEL_RELEASE" ]; do sleep 0.05; done
+printf 'command survived' > "$ASTRA_CANCEL_MARKER"
+""")
+            source = archive.getvalue()
+            with socket.socket() as listener:
+                listener.settimeout(5)
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(1)
+                args = [sys.executable, "-I", "-c", WORKER.read_text(), str(listener.getsockname()[1]), "test"]
+                with subprocess.Popen(args, stdin=subprocess.PIPE, env=env) as process:
+                    try:
+                        process.stdin.write(b"one-use-test-ticket\n")
+                        process.stdin.close()
+                        sock, _ = listener.accept()
+                        with sock, sock.makefile("rb") as response:
+                            sock.settimeout(3)
+                            self.assertEqual(response.read(19), b"one-use-test-ticket")
+                            sock.sendall(struct.pack(">Q", len(source)) + source)
+                            kind, length = struct.unpack(">cI", response.read(5))
+                            self.assertEqual((b"L", b"closing output\n"), (kind, response.read(length)))
+                            deadline = time.monotonic() + 5
+                            while not ready.exists() and time.monotonic() < deadline:
+                                time.sleep(0.02)
+                            self.assertTrue(ready.exists(), "Command did not close its output")
+                            # Permit the worker to observe the now-closed pipe.
+                            time.sleep(0.25)
+                            self.assertIsNone(process.poll(), "Worker finished before cancellation")
+                            sock.sendall(b"cancel")
+                            kind, length = struct.unpack(">cI", response.read(5))
+                            self.assertEqual((b"E", b"Build cancelled"), (kind, response.read(length)))
+                        self.assertEqual(1, process.wait(timeout=5))
+                    finally:
+                        # On assertion failure the old worker can still finish;
+                        # never leave the fixture waiting for its 30-minute limit.
+                        release.touch()
+                self.assertFalse(marker.exists(), "Cancelled command continued to modify files")
+
+    def test_closed_output_still_waits_for_real_command_result(self):
+        for exit_code in (0, 9):
+            with self.subTest(exit_code=exit_code):
+                frames = self.run_worker({"gradlew": f"exec >/dev/null 2>&1\nsleep 0.1\nexit {exit_code}\n"},
+                                         profile="test")
+                self.assertEqual(frames[-1], (b"D", b"") if exit_code == 0
+                                 else (b"E", b"Build exited with code 9"))
+
     def test_debug_copy_log_and_binary_return(self):
         frames = self.run_worker({"gradlew": """
 set -e
