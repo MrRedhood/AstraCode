@@ -3,6 +3,7 @@ package com.astracode.app
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.astracode.ui.theme.*
+import com.astracode.ui.screens.entryColor
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -53,6 +54,18 @@ class BlueprintThemeTest {
         assertEquals(colors.primary to colors.secondary, paletteSwatches(Palette.HARBOR))
         assertEquals(Color(0xFFFFB987), paletteSwatches(Palette.PLUM).first)
         assertEquals(Color(0xFFFFCE84), paletteSwatches(Palette.INK).first)
+    }
+
+    @Test fun explorerFileGroupAccentsFollowSelectedPalette() {
+        for (palette in Palette.entries) {
+            val colors = paletteColorScheme(palette)
+            assertEquals(colors.primary, entryColor("Main.kt", false, colors))
+            assertEquals(colors.secondary, entryColor("index.html", false, colors))
+            assertEquals(colors.onSurfaceVariant, entryColor("archive.zip", false, colors))
+            assertEquals(colors.primary, entryColor("app", true, colors))
+            assertEquals(colors.secondary, entryColor("src", true, colors))
+            assertEquals(colors.onSurfaceVariant, entryColor("assets", true, colors))
+        }
     }
 
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -42,8 +43,15 @@ class ChatWorkbenchUiTest {
             compose.waitUntil(10_000){compose.onAllNodesWithTag("chat-followup-"+reply.id).fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithTag("ai-chat-composer").performTextInput("Hello!")
             compose.onNodeWithTag("chat-scope-indicator").assertTextContains("Prompt only",substring=true)
-            compose.onNodeWithTag("chat-draft-scope").performScrollTo().performClick()
-            compose.onNodeWithTag("chat-draft-scope-details").assertTextContains("Prompt only",substring=true)
+            val contextButton=compose.onNodeWithTag("chat-draft-scope").assertIsDisplayed().assertHasClickAction()
+            val contextBounds=contextButton.getUnclippedBoundsInRoot()
+            val actionsBounds=compose.onNodeWithTag("chat-composer-actions-scroll").getUnclippedBoundsInRoot()
+            assertTrue("Context is a full touch target outside the overflow strip",
+                contextBounds.right-contextBounds.left>=48.dp && contextBounds.bottom-contextBounds.top>=48.dp &&
+                    contextBounds.right<=actionsBounds.left+1.dp)
+            contextButton.performClick()
+            compose.onNodeWithTag("chat-draft-scope-details").assertIsDisplayed()
+                .assertTextContains("Prompt only",substring=true)
             compose.onNodeWithText("Close",ignoreCase=false).performClick()
             compose.onNodeWithTag("chat-followup-"+reply.id).performScrollTo().performClick()
             compose.onNodeWithTag("chat-followup-debug").performScrollTo().performClick()

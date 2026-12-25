@@ -19,20 +19,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.astracode.ui.theme.*
 
-internal fun entryColor(name: String, directory: Boolean): Color {
+/** File groups are still visually distinct, but use the active scheme rather
+ * than a second hard-coded copper/mint palette in the core explorer. */
+internal fun entryColor(name: String, directory: Boolean, colors: ColorScheme): Color {
     if (directory) return when (name.lowercase()) {
-        "android","res" -> Color(0xFF97DD67)
-        "test","tests","src" -> Mint
-        "assets","resources" -> Color(0xFFFFCB50)
-        "web","lib","app" -> Color(0xFF5DBAFF)
-        else -> Color(0xFF8DD8E4)
+        "test", "tests", "src" -> colors.secondary
+        "assets", "resources" -> colors.onSurfaceVariant
+        else -> colors.primary
     }
     return when (name.substringAfterLast('.').lowercase()) {
-        "kt","kts","yaml","yml","xml","css" -> Lilac
-        "java","html","gitignore","rs" -> Color(0xFFFF9767)
-        "js","jsx","py","zip" -> Color(0xFFFFD45E)
-        "json","ts","tsx","dart","md" -> Aurora
-        else -> Color(0xFFA8B8FF)
+        "kt", "kts", "java", "rs", "c", "cpp", "h", "go" -> colors.primary
+        "yaml", "yml", "xml", "css", "html", "js", "jsx", "json", "ts", "tsx", "dart", "py" -> colors.secondary
+        else -> colors.onSurfaceVariant
     }
 }
 

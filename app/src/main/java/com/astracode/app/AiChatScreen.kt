@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -2116,7 +2117,11 @@ internal fun AiChatScreen(
                 permissionLabel = permissions.level.label,
                 onPermissions = { showPermissions = true },
                 scopeLabel = draftScope.label,
-                onContextScope = { showContextInspector=true },
+                onContextScope = {
+                    historyFocus.clearFocus(force=true)
+                    historyKeyboard?.hide()
+                    showContextInspector=true
+                },
                 onFindMessages = { lookup=false },
                 onPromptRecipes={showPromptRecipes=true},
                 toolsEnabled = enabledTools.isNotEmpty(),
@@ -3131,27 +3136,39 @@ private fun ChatComposer(
                     Modifier.size(20.dp),tint=if(sending)colors.onErrorContainer else if(canSend)colors.onPrimary else colors.onSurfaceVariant)
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            @Composable fun chip(label: String, icon: ImageVector, action: () -> Unit,tag:String="",available:Boolean=enabled) {
-                val active=(label=="Tools"&&toolsEnabled)||label=="Plan ✓"
-                val ink=if(active)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                Row(Modifier.then(if(tag.isBlank())Modifier else Modifier.testTag(tag)).clickable(enabled=available,onClick=action)
-                    .heightIn(min=48.dp).chatPane(12,active).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Icon(icon,null,Modifier.size(15.dp),tint=ink)
-                    Text(label,Modifier.padding(start=4.dp),style=MaterialTheme.typography.labelMedium,color=ink)
-                }
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            // Context describes what will be sent, so it must remain immediately
+            // available even when the action strip is scrolled or the IME is open.
+            // Keep its physical tap target independent of horizontal scroll.
+            Column(Modifier.widthIn(min=56.dp).heightIn(min=48.dp).chatPane(12)
+                .testTag("chat-draft-scope").clickable(role=androidx.compose.ui.semantics.Role.Button,onClick=onContextScope)
+                .padding(horizontal=6.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                verticalArrangement=Arrangement.Center){
+                Icon(Icons.Outlined.Layers,null,Modifier.size(17.dp),tint=MaterialTheme.colorScheme.secondary)
+                Text("Context",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurface)
             }
-            chip(permissionLabel, Icons.Filled.Tune, onPermissions)
-            chip(if (planning) "Plan ✓" else "Plan",Icons.Filled.List,togglePlan)
-            chip("Tools",Icons.Outlined.ViewInAr,onActions)
-            chip("Recipes",Icons.Outlined.BookmarkBorder,onPromptRecipes,"chat-prompt-recipes-open")
-            chip("Context",Icons.Outlined.Layers,onContextScope,"chat-draft-scope",true)
-            chip("Find",Icons.Outlined.Search,onFindMessages,"chat-find",true)
-            chip("Files", Icons.Outlined.AlternateEmail,onDocument)
-            if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
-            if (onMission != null) chip("Mission",Icons.Filled.AutoAwesome,onMission)
-            if (onTerminal != null) chip("Terminal",Icons.Outlined.Terminal,onTerminal)
-            chip("Agents",Icons.Outlined.Group,onAgents)
+            Row(Modifier.weight(1f).testTag("chat-composer-actions-scroll").horizontalScroll(rememberScrollState()),
+                horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                @Composable fun chip(label: String, icon: ImageVector, action: () -> Unit,tag:String="",available:Boolean=enabled) {
+                    val active=(label=="Tools"&&toolsEnabled)||label=="Plan ✓"
+                    val ink=if(active)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(Modifier.then(if(tag.isBlank())Modifier else Modifier.testTag(tag)).clickable(enabled=available,onClick=action)
+                        .heightIn(min=48.dp).chatPane(12,active).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Icon(icon,null,Modifier.size(15.dp),tint=ink)
+                        Text(label,Modifier.padding(start=4.dp),style=MaterialTheme.typography.labelMedium,color=ink)
+                    }
+                }
+                chip(permissionLabel, Icons.Filled.Tune, onPermissions)
+                chip(if (planning) "Plan ✓" else "Plan",Icons.Filled.List,togglePlan)
+                chip("Tools",Icons.Outlined.ViewInAr,onActions)
+                chip("Recipes",Icons.Outlined.BookmarkBorder,onPromptRecipes,"chat-prompt-recipes-open")
+                chip("Find",Icons.Outlined.Search,onFindMessages,"chat-find",true)
+                chip("Files", Icons.Outlined.AlternateEmail,onDocument)
+                if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
+                if (onMission != null) chip("Mission",Icons.Filled.AutoAwesome,onMission)
+                if (onTerminal != null) chip("Terminal",Icons.Outlined.Terminal,onTerminal)
+                chip("Agents",Icons.Outlined.Group,onAgents)
+            }
         }
     }
 }

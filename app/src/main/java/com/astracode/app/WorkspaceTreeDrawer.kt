@@ -473,7 +473,7 @@ private fun WorkspaceTreeRow(
                 else -> Icons.Filled.Folder
             },
             contentDescription = null,
-            tint = entryColor(name,isDirectory),
+            tint = entryColor(name, isDirectory, MaterialTheme.colorScheme),
             modifier = Modifier.size(18.dp),
         )
         Text(

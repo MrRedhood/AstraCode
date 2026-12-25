@@ -655,7 +655,7 @@ internal fun AtelierFileRow(
                                 selected -> colors.onPrimaryContainer
                                 item.isDirectory -> colors.primary
                                 com.astracode.app.LocalAstraExperience.current.customColors -> colors.secondary
-                                else -> lerp(entryColor(item.name,false),colors.secondary,.28f)
+                                else -> entryColor(item.name, false, colors)
                             },
                             modifier = Modifier.size(20.dp).testTag("entry-icon-${item.name}"),
                         )
