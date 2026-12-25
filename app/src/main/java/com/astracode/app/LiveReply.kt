@@ -68,7 +68,7 @@ internal interface ChatReplySource {
  * most one UI snapshot every 50 ms. Tool/usage/status events are forwarded unchanged.
  * The first and final snapshots are immediate; a slow lone delta is never stranded. */
 internal suspend fun collectChatReply(
-    events:ReceiveChannel<AiStreamEvent>, onText:(String)->Unit, onEvent:(AiStreamEvent)->Unit,
+    events:ReceiveChannel<ChatStreamArrival>, onText:(String)->Unit, onEvent:(ChatStreamArrival)->Unit,
 )=coroutineScope {
     val received=StringBuilder()
     var lastPublished=0
@@ -80,8 +80,9 @@ internal suspend fun collectChatReply(
             onText(received.toString())
         }
     }
-    for(event in events){
-        onEvent(event)
+    for(arrival in events){
+        onEvent(arrival)
+        val event=arrival.event
         if(event is AiStreamEvent.TextDelta && event.text.isNotEmpty()){
             received.append(event.text)
             if(lastPublished==0)publish()

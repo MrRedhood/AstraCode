@@ -21,7 +21,6 @@ import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.GridView
 import com.astracode.ui.theme.*
-import com.astracode.connectors.ActivityRecorder
 import com.astracode.connectors.MessageActivity
 import com.astracode.connectors.ActivityKind
 import androidx.compose.material.icons.filled.History
@@ -492,6 +491,7 @@ internal fun AiChatScreen(
     var activeReply by remember(activeWorkspaceId) { mutableStateOf(false) }
     var pendingUserText by remember(activeWorkspaceId) { mutableStateOf<String?>(null) }
     var finishingReplyId by remember(activeWorkspaceId) { mutableStateOf<Long?>(null) }
+    var committingReply by remember(activeWorkspaceId) { mutableStateOf(false) }
     val typing = remember(activeWorkspaceId) { ReplyTyping() }
     AnimateReply(typing)
     var streamedText by remember { mutableStateOf("") }
@@ -1122,6 +1122,7 @@ internal fun AiChatScreen(
         isSending = true
         activeReply = true
         finishingReplyId = null
+        committingReply=false
         // Show the pending user turn before the reply appears. Do not duplicate a
         // retry which already has the identical user message in the conversation.
         val retainedUser=messages.lastOrNull {
@@ -1138,6 +1139,7 @@ internal fun AiChatScreen(
         liveActions.clear()
         val completed = liveActions
         var recordingThread: String? = null
+        var responseCommitted=false
         var estimatedIn=0L
         val comparedUsage=mutableListOf<AiAgentUsage>()
         val startedAt = System.currentTimeMillis()
@@ -1266,7 +1268,7 @@ internal fun AiChatScreen(
             val historyContext = contextLayers.wireText()
             val unsafeStoredModel=unsafeModelTarget()
             if(unsafeStoredModel!=null){updateDraft(raw);showUnsafeModel(unsafeStoredModel);return null}
-            val userMessage = retry ?: withContext(Dispatchers.IO) {
+            if(retry==null)commitChatMessage(persist={
                 conversationStore.appendMessage(
                     threadId = thread.id,
                     role = AiConversationRole.USER,
@@ -1275,11 +1277,13 @@ internal fun AiChatScreen(
                     modelId = actualModel,
                     estimatedInputTokens = safePrompt.toByteArray(Charsets.UTF_8).size.toLong() / 4L,
                 )
-            }
-            if (retry == null) messages = messages + userMessage
-            pendingUserText=null
+            },publish={userMessage->
+                messages=messages+userMessage
+                pendingUserText=null
+            }) else pendingUserText=null
 
             recordingThread = thread.id
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             return PreparedChatTurn(thread,cache,contextLayers,continuation,contextReferences,providerCacheEnabled,question,requiredQuestion,historyContext)
         }
 
@@ -1295,7 +1299,6 @@ internal fun AiChatScreen(
             val question=turn.question
             val requiredQuestion=turn.requiredQuestion
             val historyContext=turn.historyContext
-            val trace = ActivityRecorder()
             fun recordLive(event: MessageActivity) {
                 if (completed.size >= 100) {
                     val summary = completed.indexOfFirst { it.kind == ActivityKind.SUMMARY }
@@ -1389,16 +1392,17 @@ internal fun AiChatScreen(
                             requireNotNull(comparisonRole),inputEstimate) { comparedUsage.add(it) }
                     } else kotlinx.coroutines.coroutineScope {
                         typing.reset(); streamedText = ""
-                        val channel = Channel<AiStreamEvent>(64)
+                        val arrivals=ChatArrivalReceipts(usage)
+                        val channel = Channel<ChatStreamArrival>(64)
                         val collector = launch {
                             // Real SSE deltas originate on IO. Batch only visual snapshots; never
                             // simulate tokens, block the collector on a frame, or discard usage/tools.
                             collectChatReply(channel, onText = { received ->
                                 streamedText = received
                                 typing.raw = received
-                            }, onEvent = { event ->
-                                trace.acceptAndRecord(event)?.let(::recordLive)
-                                when (event) {
+                            }, onEvent = { arrival ->
+                                arrivals.claim(arrival)?.let(::recordLive)
+                                when (val event=arrival.event) {
                                     is AiStreamEvent.TextDelta -> {
                                         if(event.text.isNotEmpty())activityStatus="Replying…"
                                     }
@@ -1408,20 +1412,21 @@ internal fun AiChatScreen(
                                         activityEvents = (activityEvents + activityStatus).takeLast(8)
                                     }
                                     is AiStreamEvent.ToolFinished -> activityStatus = if(event.succeeded)"Reading result" else "Tool returned an error"
-                                    is AiStreamEvent.Usage -> usage = usage?.plus(event.usage) ?: event.usage
+                                    is AiStreamEvent.Usage -> usage = arrivals.totalUsage()
                                 }
                             })
                         }
                         collector.invokeOnCompletion { channel.cancel() }
-                        var reported: AiTokenUsage?=null
                         var returned=false
                         try {
                             withContext(Dispatchers.IO) {
                                 requireCurrentResultScope()
                                 val callback: (AiStreamEvent) -> Unit = { event ->
-                                    if(event is AiStreamEvent.Usage) reported=event.usage
+                                    // Evidence is observed before the cancellable UI handoff.
+                                    // Completed tools may have returned just as Stop was pressed.
+                                    val arrival=arrivals.observe(event)
                                     ensureActive()
-                                    channel.trySendBlocking(event).getOrThrow()
+                                    channel.trySendBlocking(arrival).getOrThrow()
                                 }
                                 val cacheScope=if(providerCacheEnabled)workspaceId else null
                                 replySource?.send(destination.provider,destination.model,endpoint,history,prompt,prepared,cacheScope,literalOnly,callback)
@@ -1432,8 +1437,12 @@ internal fun AiChatScreen(
                         } finally {
                             channel.close()
                             try { collector.join() } finally {
+                                // Do not extend Stop with a non-cancellable join. Drain only
+                                // bounded local receipts that the collector has not claimed.
+                                arrivals.drain().forEach(::recordLive)
+                                usage=arrivals.totalUsage()
                                 comparedUsage.add(AiAgentUsage(if(returned)"Chat request" else "Chat request · interrupted",
-                                    destination.id,destination.modelLabel,reported,inputEstimate))
+                                    destination.id,destination.modelLabel,arrivals.lastReportedUsage(),inputEstimate))
                             }
                         }
                     }
@@ -1505,52 +1514,65 @@ internal fun AiChatScreen(
             val comparisonReplies = team.mapNotNull { worker ->
                 teamReplies[worker]?.let { AiComparisonReply(worker.role + " · " + worker.label, it) }
             }
-            val assistantMessage = withContext(kotlinx.coroutines.NonCancellable+Dispatchers.IO) {
-                conversationStore.appendMessage(
-                    threadId = thread.id,
-                    role = AiConversationRole.ASSISTANT,
-                    content = response,
-                    usage = usage,
-                    agentUsage = comparedUsage.toList(),
-                    comparisonReplies = comparisonReplies,
-                    contextReceipt = AiContextReceipt(contextLayers.recent,contextLayers.decisions,contextLayers.architecture,contextLayers.archived,
-                        continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
-                        if (team.isEmpty()) prepared.size else 0, readOnly, contextReferences),
-                    activity = completed.toList() + if (team.isEmpty()) emptyList() else agentProgress.map {
-                        MessageActivity(ActivityKind.TASK, it.wireLine(),
-                            succeeded = it.stage == ComparisonAgentStage.Replied, operationLabel = "Comparison agent")
-                    },
-                    providerId = actualId,
-                    modelId = actualModel,
-                    durationMillis = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
-                    estimatedInputTokens = estimatedIn,
-                ).also { recordingThread=null }
-            }
-            drafts.attachments.remove(thread.id)
-            if (readOnly) {
-                plannedReply = assistantMessage.id
-                preferences.edit().putLong("$planKey-reply",plannedReply).apply()
-            }
-            // Retire the active item in the same main-thread state update as the
-            // durable response is published, before any asynchronous history work.
-            typing.raw = assistantMessage.content
-            typing.finalId = assistantMessage.id
-            streamedText = ""
-            activityStatus = "Response complete"
-            finishingReplyId=assistantMessage.id
-            activeReply=false
-            messages = messages + assistantMessage
-            if (shouldReadVoiceConversation(voiceConversation,voiceForeground,voiceConversationThread,thread.id,voiceDictating)) queuedVoice = assistantMessage
-            contextReceipt = ChatContextReceipt(workspaceId, thread.id, assistantMessage.id, contextLayers,
-                continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
-                if (team.isEmpty()) prepared.size else 0, readOnly, contextReferences)
+            val assistantMessage=commitChatMessage(
+                onCommitStarted={
+                    committingReply=true
+                    activityStatus="Saving response…"
+                },
+                persist={
+                    conversationStore.appendMessage(
+                        threadId = thread.id,
+                        role = AiConversationRole.ASSISTANT,
+                        content = response,
+                        usage = usage,
+                        agentUsage = comparedUsage.toList(),
+                        comparisonReplies = comparisonReplies,
+                        contextReceipt = AiContextReceipt(contextLayers.recent,contextLayers.decisions,contextLayers.architecture,contextLayers.archived,
+                            continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
+                            if (team.isEmpty()) prepared.size else 0, readOnly, contextReferences),
+                        activity = completed.toList() + if (team.isEmpty()) emptyList() else agentProgress.map {
+                            MessageActivity(ActivityKind.TASK, it.wireLine(),
+                                succeeded = it.stage == ComparisonAgentStage.Replied, operationLabel = "Comparison agent")
+                        },
+                        providerId = actualId,
+                        modelId = actualModel,
+                        durationMillis = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
+                        estimatedInputTokens = estimatedIn,
+                    )
+                },
+                publish={saved->
+                    // The durable write and its local publication must not be separated
+                    // by a cancellable dispatcher return. Stop cannot turn a saved
+                    // result into an interrupted notice or restore its answered draft.
+                    responseCommitted=true
+                    recordingThread=null
+                    typing.raw=saved.content
+                    typing.finalId=saved.id
+                    streamedText=""
+                    activityStatus="Response complete"
+                    finishingReplyId=saved.id
+                    committingReply=false
+                    activeReply=false
+                    messages=messages+saved
+                    drafts.attachments.remove(thread.id)
+                    if(readOnly){
+                        plannedReply=saved.id
+                        preferences.edit().putLong("$planKey-reply",plannedReply).apply()
+                    }
+                    if(shouldReadVoiceConversation(voiceConversation,voiceForeground,voiceConversationThread,thread.id,voiceDictating))
+                        queuedVoice=saved
+                    contextReceipt=ChatContextReceipt(workspaceId,thread.id,saved.id,contextLayers,
+                        continuation.takeIf{includedFollowUp},attached.count{it.kind=="text"},
+                        if(team.isEmpty())prepared.size else 0,readOnly,contextReferences)
+                    if(!literalOnly)explicitlyPickedSkillIds=explicitlyPickedSkillIds-pickedForTurn
+                }
+            )
             if (comparisonReplies.size >= 2) {
                 val excerpts = withContext(Dispatchers.Default) {
                     comparisonReplies.map { reviewedComparisonReply(it.label,it.response) }
                 }
                 comparisonReceipt = ChatComparisonReceipt(workspaceId, thread.id, assistantMessage.id, excerpts)
             }
-            if(!literalOnly)explicitlyPickedSkillIds=explicitlyPickedSkillIds-pickedForTurn
             currentThread = withContext(Dispatchers.IO) { conversationStore.getThread(thread.id) } ?: thread
             refreshHistory()
         }
@@ -1559,20 +1581,28 @@ internal fun AiChatScreen(
             val turn=prepareChatTurn() ?: return
             dispatchPreparedChatTurn(turn)
         } catch (cancelled: AiRequestCancelledException) {
-            updateDraft(raw)
-            typing.reset(); streamedText = ""
-            chatError = cancelled.message ?: "The AI request was cancelled."
-            activityStatus = "Request cancelled"
+            if(!responseCommitted){
+                updateDraft(raw)
+                typing.reset(); streamedText = ""
+                chatError = cancelled.message ?: "The AI request was cancelled."
+                activityStatus = "Request cancelled"
+            }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            updateDraft(raw)
-            typing.reset(); streamedText = ""
-            activityStatus = if (local != null) "Reply detached. The CLI may still finish in Termux." else "Stopped"
+            if(!responseCommitted){
+                updateDraft(raw)
+                typing.reset(); streamedText = ""
+                activityStatus = if (local != null) "Reply detached. The CLI may still finish in Termux." else "Stopped"
+            }
             throw cancelled
         } catch (error: Exception) {
-            updateDraft(raw)
-            typing.reset(); streamedText = ""
-            chatError = error.message ?: "The AI request did not complete."
-            if (streamedText.isBlank()) activityStatus = "Request failed"
+            if(responseCommitted){
+                chatError="Reply saved. Conversation details could not refresh; reopen the conversation."
+            }else{
+                updateDraft(raw)
+                typing.reset(); streamedText = ""
+                chatError = error.message ?: "The AI request did not complete."
+                activityStatus = "Request failed"
+            }
         } finally {
             // Keep completed actions visible even when the next model response fails or is stopped.
             recordingThread?.takeIf { completed.isNotEmpty() || comparedUsage.isNotEmpty() || usage!=null }?.let { id ->
@@ -1593,6 +1623,7 @@ internal fun AiChatScreen(
             pendingUserText=null
             activeReply=false
             finishingReplyId=null
+            committingReply=false
             isSending = false
             if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                 assistant.releaseMedia(prepared)
@@ -1950,8 +1981,15 @@ internal fun AiChatScreen(
                     if (files.isNotEmpty()) confirmingFiles = true
                     else { followReplies=true;sendJob = scope.launch { sendCurrentMessage() } }
                 },
-                onStop = { assistant.cancelActiveRequests(); sendJob?.cancel() },
-                sending = isSending,
+                onStop = {
+                    // A stale touch from the previous frame must not cancel an already
+                    // returned reply's SQLite commit or its local history publication.
+                    if(isSending&&!committingReply&&finishingReplyId==null){
+                        assistant.cancelActiveRequests()
+                        sendJob?.cancel()
+                    }
+                },
+                sending = isSending&&!committingReply&&finishingReplyId==null,
             )
         } }
     }

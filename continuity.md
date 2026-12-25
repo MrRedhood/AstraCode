@@ -4,6 +4,10 @@ Updated 2026-12-25 · AstraCode 1.2.1 patch candidate (versionCode 19; exact fin
 
 ## 1.2.1 user-reported follow-up
 
+### Additional targeted corrections
+
+Chat now keeps a local durable message commit and visible publication together, so a late Stop cannot hide a saved answer or restore an already-answered draft; Stop still cancels real pending provider work. A bounded arrival ledger preserves real completed tool receipts and reported usage if cancellation interrupts the visual queue, without duplicating evidence or re-running actions. Project dialogs retain local selections and options through canceled/failed creation or folder selection; successful workspace switches close the previous standalone document only after publication, with existing draft/recovery checks, and failed unpublished clone cleanup is no-follow and scoped to the freshly allocated owned folder. The concurrent-write host test uses Android-supported byte/text reads while retaining exact assertions. Final exact workflows pending.
+
 ### Focused second QA pass (before 10:00 IST)
 
 Exact `3829b121f9476292f2e2a2b27e08583dae58be36` passed Android CI 51709484714, Systems 51709484775, API26 51709484720 and Android APKs 51709484673, including managed native OpenJDK download, install and real Java compile/run on Android. API36 51709484675 completed 264/266, with mobile back viewport assertion and new-project full-access provider fixture timeout; the new candidate keeps meaningful user-path assertions and adds deterministic actionable diagnostics. Additional safeguards: AI shell commands share native dirty-save/recovery/Plan gate, direct AI WRITE uses exact saved-byte receipt for competing edits, real local Gradle build shares installed private SDK/JDK selection and native aapt2 as applicable, assistant preparation/status/action animation moves inside scrolling response card, editor drawer opens full Settings without losing drafts, Help reflects actual dropdowns and supported local tools, and narrow-phone navigation labels wrap without shrinking accessible touch targets. No extra standalone system reintroduced. All five exact workflows remain mandatory before final delivery.

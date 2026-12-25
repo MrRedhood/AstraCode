@@ -116,6 +116,7 @@ private fun ProjectCustomInput(label: String, value: String, tag: String, change
 @Composable
 internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: ProjectSetup,
     choose: (ProjectSetup) -> Unit, existing: List<String>, openFolder: () -> Unit, close: () -> Unit,
+    problem: String? = null,
     create: (Boolean,Boolean,CloneSource?,Boolean) -> Unit) {
     var useChat by remember { mutableStateOf(false) }
     var repository by remember { mutableStateOf("") }
@@ -214,21 +215,25 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                 }
                 Note(setup.hint)
                 if (setup.hasSelection) Note("Framework selection suggests defaults. Change language and target as needed. Toolchain support depends on the target; selecting a stack does not install tools.")
-                Row(Modifier.fillMaxWidth().glass().clickable { options = !options }.padding(12.dp),
+                Row(Modifier.fillMaxWidth().glass().clickable { options = !options }.testTag("project-options").padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     PanelLabel(Icons.Outlined.Settings,"Options")
                     Icon(if (options) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null)
                 }
                 if (options) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(readme,{ readme = it })
+                        Checkbox(readme,{ readme = it }, Modifier.testTag("project-create-readme"))
                         Text("README.md")
-                        Checkbox(ignore,{ ignore = it })
+                        Checkbox(ignore,{ ignore = it }, Modifier.testTag("project-create-ignore"))
                         Text(".gitignore")
                     }
                     if (contents.isNotEmpty()) Note(contents.joinToString("\n"))
                 }
             }
+        }
+        if (problem != null) {
+            Text(problem, Modifier.fillMaxWidth().testTag("project-create-problem").padding(horizontal = 8.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
         if (tab == 0 || tab == 3) {
             Row(verticalAlignment = Alignment.CenterVertically) {

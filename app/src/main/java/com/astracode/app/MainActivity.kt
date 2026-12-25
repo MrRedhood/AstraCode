@@ -474,6 +474,7 @@ class MainActivity : ComponentActivity() {
                 storage = next
                 activeStorage = next
                 activeWorkspaceId = PRIVATE_WORKSPACE_ID
+                if (activeDocument != null) closeActiveDocument()
                 preferences.edit().putString(ACTIVE_WORKSPACE_KEY, PRIVATE_WORKSPACE_ID).apply()
                 previous.close()
                 workspaceNotice = "Using " +
@@ -489,6 +490,7 @@ class MainActivity : ComponentActivity() {
                         storage = nextStorage
                         activeStorage = nextStorage
                         activeWorkspaceId = bookmark.id
+                        if (activeDocument != null) closeActiveDocument()
                         preferences.edit().putString(ACTIVE_WORKSPACE_KEY, bookmark.id).apply()
                         previous.close()
                         workspaceNotice = if(runCatching{ProjectRecords(this@MainActivity,bookmark.id).read(protectedLeaseBacklink).isNotEmpty()}.getOrDefault(false))"Opened PLAINTEXT vault working copy. Return to protected origin and relock after saving and stopping commands." else "Opened workspace " + bookmark.name
@@ -518,12 +520,14 @@ class MainActivity : ComponentActivity() {
                     id = "managed-" + UUID.randomUUID().toString(),
                     name = name,
                 )
+                val target = filesDir.toPath().resolve("named-workspaces").resolve(bookmark.id)
+                var ownsTarget = false
                 var allocated: FileManagementSystem? = null
                 return runCatching {
                     withContext(Dispatchers.IO) {
-                        val target = filesDir.toPath().resolve("named-workspaces").resolve(bookmark.id)
                         java.nio.file.Files.createDirectories(target.parent)
                         java.nio.file.Files.createDirectory(target)
+                        ownsTarget = true
                         createManagedWorkspace(bookmark).also { next ->
                             allocated = next
                             if (remote != null) {
@@ -544,10 +548,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }.onFailure { failure ->
-                    // Only this fresh, unpublished workspace belongs to this operation.
-                    allocated?.let { pending ->
-                        pending.close()
-                        pending.rootDirectory.toFile().deleteRecursively()
+                    // Only the directory allocated by this operation may be removed.
+                    // Cleanup remains off the UI thread even when a clone/import is
+                    // cancelled, and also covers failure before storage was opened.
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                        runCatching { allocated?.close() }
+                        if (ownsTarget) runCatching {
+                            // Do not follow a directory symlink left by an aborted clone.
+                            java.nio.file.Files.walk(target).use { paths ->
+                                paths.sorted(java.util.Comparator.reverseOrder<java.nio.file.Path>())
+                                    .forEach { java.nio.file.Files.deleteIfExists(it) }
+                            }
+                        }
                     }
                     if (failure is kotlinx.coroutines.CancellationException) throw failure
                 }.fold(
@@ -723,6 +735,7 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                     storage = nextStorage
                     activeStorage = nextStorage
                     activeWorkspaceId = bookmark.id
+                    if (activeDocument != null) closeActiveDocument()
                     preferences.edit().putString(ACTIVE_WORKSPACE_KEY, bookmark.id).apply()
                     previous.close()
                     workspaceNotice = "Opened " + nextStorage.displayName
@@ -872,6 +885,7 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                         storage = nextStorage
                         activeStorage = nextStorage
                         activeWorkspaceId = bookmark.id
+                        if (activeDocument != null) closeActiveDocument()
                         savedWorkspaceFolders = updatedBookmarks
                         preferences.edit()
                             .putString(SAVED_WORKSPACES_KEY, encodeWorkspaceUris(updatedBookmarks.map { it.uri }))
@@ -1663,6 +1677,14 @@ private fun FileManagementScreen(
     var showCreateWorkspaceDialog by remember(storage) { mutableStateOf(false) }
     var projectStarter by remember(storage) { mutableStateOf(ProjectSetup()) }
     var creatingProject by remember(storage) { mutableStateOf(false) }
+    var projectCreationProblem by remember(storage) { mutableStateOf<String?>(null) }
+    var projectCreationFailed by remember(storage) { mutableStateOf(false) }
+    LaunchedEffect(showCreateWorkspaceDialog) {
+        if (!showCreateWorkspaceDialog) {
+            projectCreationProblem = null
+            projectCreationFailed = false
+        }
+    }
     var newWorkspaceName by remember(storage) { mutableStateOf("") }
     var renameWorkspaceEntry by remember(storage) { mutableStateOf<WorkspaceTreeWorkspace?>(null) }
     var renameWorkspaceName by remember(storage) { mutableStateOf("") }
@@ -3386,16 +3408,26 @@ private fun FileManagementScreen(
     }
 
     fun workspaceSwitchBlocked(): Boolean = development.active || terminalBusy || gitMutationLease ||
-        bulkActionInProgress || buildBusy || aiBusy || changingWorkspacePath ||
+        bulkActionInProgress || buildBusy || aiBusy || changingWorkspacePath || creatingProject ||
         workspaceSaveCount>0 || savingEditorPath!=null || autosaveInProgress || standaloneSaveInProgress
 
+    fun workspaceSwitchProblem(): String? = when {
+        workspaceSwitchBlocked() -> "Finish the current project task before switching workspaces"
+        selectedDocument != null && standaloneDocumentLoading -> "Wait for the external file to finish loading."
+        selectedDocument != null && standaloneRecoveryPresent -> "Export the retained original before switching workspaces."
+        else -> null
+    }
+
     fun requestWorkspaceSwitch(action: () -> Unit) {
-        if (workspaceSwitchBlocked()) { notify("Finish the current project task before switching workspaces"); return }
+        workspaceSwitchProblem()?.let { notify(it); return }
         val guardedAction = {
             // A save or managed task can start while the discard confirmation
             // is open. Check again when the user actually chooses to switch.
-            if(workspaceSwitchBlocked())notify("Finish the current project task before switching workspaces")
-            else action()
+            val problem = workspaceSwitchProblem()
+            if(problem != null) {
+                notify(problem)
+                if (showCreateWorkspaceDialog) projectCreationProblem = problem
+            } else action()
         }
         val hasUnsavedWorkspaceTab = editorTabs.any { it.text != it.savedText }
         val hasUnsavedStandaloneDocument = selectedDocument != null && editorText != savedText
@@ -5179,7 +5211,7 @@ private fun FileManagementScreen(
                 showCreateWorkspaceDialog = true
             },
             onSelectWorkspace = { entry ->
-                requestWorkspaceTreeNavigation {
+                val activate: () -> Unit = {
                     when (entry.kind) {
                         WorkspaceTreeWorkspaceKind.PRIVATE -> onSelectPrivateWorkspace()
                         WorkspaceTreeWorkspaceKind.MANAGED ->
@@ -5187,6 +5219,14 @@ private fun FileManagementScreen(
                         WorkspaceTreeWorkspaceKind.EXTERNAL ->
                             savedWorkspaceFolders.firstOrNull { it.id == entry.id }?.let(onSelectSavedWorkspace)
                     }
+                }
+                if (entry.id == activeWorkspaceId) requestWorkspaceTreeNavigation(activate)
+                else {
+                    showWorkspaceTree = false
+                    showEditorDrawer = false
+                    // A failed open must not close a currently selected external
+                    // editor. Successful activation closes it at publication.
+                    requestWorkspaceSwitch(activate)
                 }
             },
             onLongPressWorkspace = { entry -> treeWorkspaceContextEntry = entry },
@@ -5995,12 +6035,15 @@ private fun FileManagementScreen(
                         is DrawerEvent.WorkspaceClicked -> {
                             val target = drawerWorkspaces.firstOrNull { it.id == event.id }
                             if (target == null || target.isActive) showEditorDrawer = false
-                            else requestWorkspaceTreeNavigation {
-                                when (target.kind) {
-                                    WorkspaceKind.Private -> onSelectPrivateWorkspace()
-                                    WorkspaceKind.Managed -> managedWorkspaceFolders.firstOrNull { it.id == target.id }?.let(onSelectManagedWorkspace)
-                                    WorkspaceKind.RemoteBookmark -> savedWorkspaceFolders.firstOrNull { it.id == target.id }?.let(onSelectSavedWorkspace)
-                                    WorkspaceKind.Active -> Unit
+                            else {
+                                showEditorDrawer = false
+                                requestWorkspaceSwitch {
+                                    when (target.kind) {
+                                        WorkspaceKind.Private -> onSelectPrivateWorkspace()
+                                        WorkspaceKind.Managed -> managedWorkspaceFolders.firstOrNull { it.id == target.id }?.let(onSelectManagedWorkspace)
+                                        WorkspaceKind.RemoteBookmark -> savedWorkspaceFolders.firstOrNull { it.id == target.id }?.let(onSelectSavedWorkspace)
+                                        WorkspaceKind.Active -> Unit
+                                    }
                                 }
                             }
                         }
@@ -6485,32 +6528,49 @@ private fun FileManagementScreen(
             )
         }
 
-        if (creatingProject) {
-            AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text("Creating project…") })
-        }
         if (showCreateWorkspaceDialog) {
             ProjectWindow(newWorkspaceName, { newWorkspaceName = it }, projectStarter, { projectStarter = it },
                 listOf(privateWorkspaceName) + managedWorkspaceFolders.map { it.name } + savedWorkspaceFolders.map { it.name },
                 openFolder = {
-                    showCreateWorkspaceDialog = false
-                    requestWorkspaceSwitch(onAddWorkspace)
-                }, close = { showCreateWorkspaceDialog = false }) { readme, ignore, remote, useChat ->
+                    projectCreationProblem = workspaceSwitchProblem()
+                    projectCreationFailed = false
+                    if (projectCreationProblem == null) {
+                        // Keep the draft mounted while the Android folder picker is
+                        // open. A successful activation changes storage and closes
+                        // this form; returning without a folder preserves choices.
+                        requestWorkspaceSwitch(onAddWorkspace)
+                    }
+                }, close = { if (!creatingProject) showCreateWorkspaceDialog = false },
+                problem = projectCreationProblem ?: if (projectCreationFailed)
+                    externalMessage?.takeIf { it.startsWith("Could not create workspace:") || it.startsWith("A workspace") }
+                        ?: "Could not create the project. Review your settings and try again."
+                else null) { readme, ignore, remote, useChat ->
+                if (creatingProject) return@ProjectWindow
                 val name = newWorkspaceName.trim()
                 val selectedStarter = projectStarter
-                showCreateWorkspaceDialog = false
-                requestWorkspaceSwitch {
-                    scope.launch {
+                projectCreationProblem = workspaceSwitchProblem()
+                projectCreationFailed = false
+                if (projectCreationProblem == null) {
+                    // Do not unmount the form during review, creation, or a failed
+                    // attempt: locally remembered clone URL, auth mode, options
+                    // and continuation setting must survive until publication.
+                    requestWorkspaceSwitch {
                         creatingProject = true
-                        try {
-                            if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore, remote)) {
-                                if (useChat) chatAfterCreate = name
-                                newWorkspaceName = ""
-                            }
-                            else showCreateWorkspaceDialog = true
-                        } finally { creatingProject = false }
+                        scope.launch {
+                            try {
+                                if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore, remote)) {
+                                    if (useChat) chatAfterCreate = name
+                                    newWorkspaceName = ""
+                                    showCreateWorkspaceDialog = false
+                                } else projectCreationFailed = true
+                            } finally { creatingProject = false }
+                        }
                     }
                 }
             }
+        }
+        if (creatingProject) {
+            AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text("Creating project…") })
         }
 
         renameWorkspaceEntry?.let { entry ->

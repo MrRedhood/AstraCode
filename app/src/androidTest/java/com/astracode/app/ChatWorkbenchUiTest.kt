@@ -426,4 +426,85 @@ class ChatWorkbenchUiTest {
                 store.close();prefs.edit().clear().commit()}
         }
     }
+
+    @Test fun localReplyCommitCannotBeStoppedOrRestoreAnAlreadyAnsweredDraft(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="chat-commit-stop-"+UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val assistant=WorkspaceAiAssistant(context)
+        prefs.edit().putString("chat_route","openai").putString("model_openai","fixture").commit()
+        val returnReply=java.util.concurrent.CountDownLatch(1)
+        val entered=java.util.concurrent.CountDownLatch(1)
+        val exited=java.util.concurrent.CountDownLatch(1)
+        val lockHeld=java.util.concurrent.CountDownLatch(1)
+        val releaseDatabase=java.util.concurrent.CountDownLatch(1)
+        val lockError=java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val prompt="Explain the local example"
+        val answer="Returned answer, saved once."
+        var shown by mutableStateOf(true)
+        val source=object:ChatReplySource {
+            override fun configured(provider:AiProvider)=true
+            override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,
+                media:List<ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                entered.countDown()
+                try{
+                    onEvent(AiStreamEvent.TextDelta(answer))
+                    check(returnReply.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                    return answer
+                }finally{exited.countDown()}
+            }
+        }
+        // Hold a real SQLite writer transaction only after the user message has been
+        // saved. The returned assistant reply must wait for the local write lock.
+        val writer=Thread {
+            try{
+                val db=store.writableDatabase
+                db.beginTransactionNonExclusive()
+                try{
+                    lockHeld.countDown()
+                    check(releaseDatabase.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                }finally{db.endTransaction()}
+            }catch(error:Throwable){lockError.set(error)}
+            finally{lockHeld.countDown()}
+        }
+        try{
+            compose.setContent{AstraCodeTheme{if(shown)AiChatScreen(workspace,initialPrompt=prompt,
+                assistant=assistant,preferences=prefs,conversationStore=store,replySource=source)}}
+            compose.onNodeWithContentDescription("Send message").performClick()
+            compose.waitUntil(10_000){entered.count==0L&&
+                compose.onAllNodesWithText(answer).fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithContentDescription("Stop response").assertIsEnabled()
+            writer.start()
+            assertTrue(lockHeld.await(5,java.util.concurrent.TimeUnit.SECONDS))
+            assertNull(lockError.get())
+            returnReply.countDown()
+            compose.waitUntil(10_000){exited.count==0L&&
+                compose.onAllNodesWithText("Saving response…").fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithContentDescription("Stop response").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Send message").assertIsNotEnabled()
+            releaseDatabase.countDown()
+            writer.join(5_000)
+            assertFalse(writer.isAlive)
+            assertNull(lockError.get())
+            compose.waitUntil(15_000){compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()&&
+                compose.onAllNodesWithContentDescription("Response received").fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithTag("ai-chat-composer").assert(!hasText(prompt,substring=true))
+            assertEquals(listOf(prompt,answer),store.listThreads(workspace).single().let{thread->
+                store.loadMessages(thread.id).map{it.content}
+            })
+            compose.onNodeWithText(INTERRUPTED_USAGE_NOTICE).assertDoesNotExist()
+        }finally{
+            returnReply.countDown();releaseDatabase.countDown()
+            if(writer.isAlive)writer.join(5_000)
+            val quiet=runCatching{
+                compose.waitUntil(15_000){(entered.count!=0L||exited.count==0L)&&
+                    compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()}
+                compose.waitForIdle()
+            }.isSuccess
+            val disposed=runCatching{compose.runOnIdle{shown=false};compose.waitForIdle()}.isSuccess
+            if(quiet&&disposed&&!writer.isAlive){store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+                store.close();prefs.edit().clear().commit()}
+        }
+    }
 }

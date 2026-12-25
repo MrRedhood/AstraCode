@@ -985,6 +985,102 @@ class MainActivityUiTest {
     }
 
     @Test
+    fun declinedProjectSwitchKeepsSetupOptionsAndCanRetryWithoutLosingDraft() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("astracode_ai_preferences", android.content.Context.MODE_PRIVATE)
+        val workspacePrefs = context.getSharedPreferences("astracode_workspace", android.content.Context.MODE_PRIVATE)
+        val oldAuto = prefs.getBoolean("editor_auto_save", true)
+        val file = File(context.filesDir, "workspace/CreationDraft.txt")
+        file.parentFile?.mkdirs()
+        file.writeText("original")
+        prefs.edit().putBoolean("editor_auto_save", false).commit()
+        try {
+            recreateToFiles()
+            composeRule.waitUntil(10_000) { runCatching {
+                composeRule.onNodeWithTag("entry-CreationDraft.txt").assertIsDisplayed()
+            }.isSuccess }
+            composeRule.onNodeWithTag("entry-CreationDraft.txt").performClick()
+            composeRule.waitUntil(10_000) { runCatching { assertEquals("original", currentEditableEditorText()) }.isSuccess }
+            composeRule.onNodeWithTag("file-editor-input").performTextReplacement("unsaved project draft")
+            composeRule.onNodeWithTag("editor-back").performClick()
+            composeRule.onNodeWithTag("open-workspace-tree-button").performClick()
+            composeRule.onNodeWithTag("workspace-tree-create-workspace").performClick()
+            composeRule.onNodeWithTag("project-framework").performScrollTo().performClick()
+            composeRule.onNodeWithTag("starter-WEB").performScrollTo().performClick()
+            composeRule.onNodeWithTag("workspace-create-name").performScrollTo().performTextInput("Retry project")
+            composeRule.onNodeWithTag("project-options").performScrollTo().performClick()
+            composeRule.onNodeWithTag("project-create-ignore").performScrollTo().performClick()
+            composeRule.onNodeWithTag("create-with-chat").performClick()
+            composeRule.onNodeWithTag("workspace-create-confirm").performClick()
+            composeRule.waitUntil(10_000) {
+                runCatching { composeRule.onNodeWithText("Discard unsaved changes?").assertIsDisplayed() }.isSuccess
+            }
+            composeRule.onNodeWithText("Keep editing").performClick()
+            composeRule.onNodeWithTag("workspace-create-name").performScrollTo().assertTextContains("Retry project")
+            composeRule.onNodeWithTag("project-framework").performScrollTo().assertTextContains("HTML5 / CSS (static website)")
+            composeRule.onNodeWithTag("project-create-ignore").performScrollTo()
+            assertEquals(androidx.compose.ui.state.ToggleableState.On,
+                composeRule.onNodeWithTag("project-create-ignore").fetchSemanticsNode().config[SemanticsProperties.ToggleableState])
+            assertEquals(androidx.compose.ui.state.ToggleableState.On,
+                composeRule.onNodeWithTag("create-with-chat").fetchSemanticsNode().config[SemanticsProperties.ToggleableState])
+            assertEquals("original", file.readText())
+            assertEquals("private", workspacePrefs.getString("active_workspace_id", "private"))
+
+            // Retry the very same form after explicit confirmation.
+            composeRule.onNodeWithTag("workspace-create-confirm").performClick()
+            composeRule.onNodeWithText("Discard changes").performClick()
+            composeRule.waitUntil(15_000) {
+                workspacePrefs.getString("active_workspace_id", "").orEmpty().startsWith("managed-") &&
+                    runCatching { composeRule.onNodeWithTag("ai-chat-composer").assertIsDisplayed() }.isSuccess
+            }
+            val root = File(context.filesDir, "named-workspaces/" + workspacePrefs.getString("active_workspace_id", ""))
+            assertTrue(File(root, "index.html").isFile)
+            assertEquals(PROJECT_DEFAULT_IGNORE, File(root, ".gitignore").readText())
+            assertEquals("original", file.readText())
+        } finally { prefs.edit().putBoolean("editor_auto_save", oldAuto).commit() }
+    }
+
+    @Test
+    fun switchingFromStandaloneDocumentToPrivateProjectClosesOnlyActiveBookmark() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("astracode_workspace", android.content.Context.MODE_PRIVATE)
+        val network = com.astracode.connectors.AstraOfflineNetwork
+        val oldOffline = network.enabled
+        val root = File(context.cacheDir, "preview-apks").also { it.mkdirs() }
+        val document = File.createTempFile("switch-document-", ".txt", root)
+        val managedId = "managed-" + java.util.UUID.randomUUID().toString()
+        val managed = File(context.filesDir, "named-workspaces/$managedId").also { it.mkdirs() }
+        try {
+            document.writeText("standalone content")
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".previewfiles", document)
+            network.setOffline(context, false)
+            prefs.edit()
+                .putString("named_workspaces", org.json.JSONArray().put(org.json.JSONObject().put("id", managedId).put("name", "Saved managed")).toString())
+                .putString("active_workspace_id", managedId)
+                .putString("saved_document_uris", org.json.JSONArray().put(uri.toString()).toString())
+                .putString("active_document_uri", uri.toString()).commit()
+            composeRule.activityRule.scenario.recreate()
+            composeRule.waitUntil(10_000) {
+                runCatching { assertEquals("standalone content", currentEditableEditorText()) }.isSuccess
+            }
+            composeRule.onNodeWithTag("bottom-nav-files").performClick()
+            composeRule.onNodeWithTag("manage-workspaces-button").performClick()
+            composeRule.onNodeWithTag("private-workspace-bookmark").performClick()
+            composeRule.waitUntil(10_000) {
+                prefs.getString("active_workspace_id", "") == "private" &&
+                    prefs.getString("active_document_uri", null) == null
+            }
+            assertEquals("standalone content", document.readText())
+            assertEquals(uri.toString(), org.json.JSONArray(prefs.getString("saved_document_uris", "[]")).getString(0))
+            assertTrue(managed.isDirectory)
+        } finally {
+            prefs.edit().remove("active_document_uri").remove("saved_document_uris").commit()
+            network.setOffline(context, oldOffline)
+            document.delete()
+        }
+    }
+
+    @Test
     fun webStarterCanBeFilteredAndRecoveryOpensWhileEditing() {
         composeRule.onNodeWithTag("bottom-nav-editor").performClick()
         composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
