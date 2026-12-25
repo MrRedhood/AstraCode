@@ -96,6 +96,7 @@ def execute(sock, args, directory, env, workspace):
 
     process = subprocess.Popen(args, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    settled = False
     try:
         deadline = time.monotonic() + 1800
         while time.monotonic() < deadline:
@@ -106,7 +107,9 @@ def execute(sock, args, directory, env, workspace):
                 data = os.read(process.stdout.fileno(), 8192)
                 if not data:
                     publish(pending, final=True)
-                    return process.wait(timeout=max(1, deadline - time.monotonic()))
+                    result = process.wait(timeout=max(1, deadline - time.monotonic()))
+                    settled = True
+                    return result
                 # A pipe read may end halfway through the temporary directory name.
                 data = pending + data
                 cut = data.rfind(b"\n") + 1
@@ -129,7 +132,11 @@ def execute(sock, args, directory, env, workspace):
                 pending = data[cut:]
         raise TimeoutError("Build timed out")
     finally:
-        if process.poll() is None:
+        if not settled:
+            # The leader may already have exited while descendants still
+            # hold its output pipe. Polling would reap the leader and skip
+            # cleanup of that still-owned process group. On abnormal exit,
+            # signal the dedicated group before wait reaps its leader.
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:

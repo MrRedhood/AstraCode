@@ -371,6 +371,73 @@ class WorkspaceSafetyTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun searchLimitIsKeptWithinOneDirectoryAndAcrossNestedMatches() {
+        val root=Files.createTempDirectory("safety-search-limit")
+        try {
+            FileManagementSystem(root).use { real ->
+                // A single directory with more matches than the entire result
+                // budget used to append every matching entry.
+                real.writeText("a.txt","same")
+                real.writeText("b.txt","same")
+                real.writeText("c.txt","same")
+                real.createDirectory("nested")
+                real.writeText("nested/d.txt","same")
+                real.writeText("nested/e.txt","same")
+                val storage=object:WorkspaceStorage by real {
+                    override fun readBytes(relativePath:String):ByteArray {
+                        fail("Name/metadata search must not read contents")
+                        return byteArrayOf()
+                    }
+                }
+                val flat=WorkspaceSafety.search(storage,WorkspaceSearchOptions(extension="txt",maxResults=2))
+                assertEquals(2,flat.size)
+                assertEquals(2,flat.map{it.path}.distinct().size)
+                assertTrue(flat.all{it.path.endsWith(".txt")})
+                val nested=WorkspaceSafety.search(storage,WorkspaceSearchOptions(query="nested",maxResults=1))
+                assertEquals(1,nested.size)
+                assertTrue(nested.single().path.startsWith("nested/"))
+                assertEquals(5,WorkspaceSafety.search(storage,WorkspaceSearchOptions(extension="txt",maxResults=10)).size)
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun duplicateScanDoesNotHashBeyondRequestedLimitOrReportAnIncompleteResult() {
+        val root=Files.createTempDirectory("safety-duplicate-limit")
+        try {
+            FileManagementSystem(root).use { real ->
+                real.writeText("a.txt","same")
+                real.writeText("b.txt","same")
+                real.writeText("c.txt","same")
+                real.createDirectory("nested")
+                real.writeText("nested/d.txt","same")
+                var reads=0
+                val storage=object:WorkspaceStorage by real {
+                    override fun readBytes(relativePath:String):ByteArray {
+                        reads++
+                        return real.readBytes(relativePath)
+                    }
+                }
+                for(limit in listOf(2,3)) {
+                    try {
+                        WorkspaceSafety.findDuplicates(storage,maxFiles=limit)
+                        fail("An incomplete duplicate scan must not report a complete result")
+                    } catch(expected:IOException) {
+                        assertTrue(expected.message.orEmpty().contains("${limit}-file limit"))
+                    }
+                    assertEquals("No file content read before rejecting an incomplete scan",0,reads)
+                }
+                // Exactly the limit is accepted when the traversal really
+                // ends; all original files remain untouched.
+                val scan=WorkspaceSafety.findDuplicates(storage,maxFiles=4)
+                assertEquals(4,reads)
+                assertEquals(0,scan.skippedFiles)
+                assertEquals(listOf("a.txt","b.txt","c.txt","nested/d.txt"),scan.groups.single().paths)
+                assertEquals(4L,scan.groups.single().sizeBytes)
+                scan.groups.single().paths.forEach{assertEquals("same",real.readTextFresh(it).text)}
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     @Test fun healthReportCountsDirectoriesWithoutLeakingRecoveryArtifacts() {
         val root = Files.createTempDirectory("safety-health-directories").toFile()
         try {

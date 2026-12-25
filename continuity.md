@@ -4,6 +4,11 @@ Updated 2026-12-25 · AstraCode 1.2.1 patch candidate (versionCode 19; exact fin
 
 ## 1.2.1 user-reported follow-up
 
+### Focused continued reliability after the premium redesign
+
+Phone-build cancellation now terminates its own dedicated subprocess group even if the wrapper leader has exited while a child still holds the output pipe. Abnormal cleanup signals the owned group before reaping its leader, avoiding reuse of that PID. A real isolated loopback/subprocess regression reproduced a surviving child with the original worker, and all eleven focused worker tests passed after correction. Workspace search now respects its requested result limit inside a single folder. Duplicate scanning proves bounded metadata completeness before reading/hash comparison, rejects incomplete or over-limit scans with an actionable error instead of reporting a misleading no-duplicates result, and accepts exact-limit complete scans. Two real-filesystem regressions cover the limits and unchanged source bytes. Exact integrated host/Android verification pending.
+
+
 ### Continued verification and final design consistency
 
 Exact `c54bfa3c6618fb2d027eaf40f3a806ab18bbfed9` passed four workflows (Android CI, Testing Systems, Android 8 and APKs). Android 16 completed 306/307; the corrected Home labels and fixed Project Options passed, with only the local chat Context disclosure failing to open after a scrolled physical tap. In the premium design, Context is a fixed labeled touch target outside the scrolled actions, with keyboard focus release and the same actual local draft scope inspector; regression checks real physical geometry, displayed Prompt only scope, draft preservation and zero provider work. The remaining core file-group icon accents now follow the selected theme instead of old hard-coded decorative colors, preserving semantic syntax/status colors and custom user themes. Exact current five-workflow verification remains pending.

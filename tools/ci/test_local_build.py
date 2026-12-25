@@ -277,6 +277,66 @@ exit 1
                 self.assertEqual(expected.decode("utf-8"), "".join(chunk.decode("utf-8") for chunk in logs))
                 self.assertEqual(b"E", frames[-1][0])
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/stat").is_file(),
+                         "Linux process state is needed to confirm the wrapper exited before cancellation")
+    def test_cancel_cleans_group_after_leader_exits_while_child_holds_output(self):
+        # A wrapper can exit before its child does. The child keeps the pipe
+        # open, so the worker must still terminate the owned group on cancel.
+        # A finite, released fixture cannot leave a long-running process.
+        with tempfile.TemporaryDirectory() as folder:
+            release = Path(folder, "release")
+            marker = Path(folder, "unexpected-child-write")
+            env = dict(os.environ, ASTRA_CANCEL_RELEASE=str(release), ASTRA_CANCEL_MARKER=str(marker))
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w") as project:
+                project.writestr("gradlew", r"""
+(
+    while [ ! -e "$ASTRA_CANCEL_RELEASE" ]; do sleep 0.05; done
+    printf 'child survived' > "$ASTRA_CANCEL_MARKER"
+) &
+printf 'leader:%s\n' "$$"
+exit 0
+""")
+            source = archive.getvalue()
+            try:
+                with socket.socket() as listener:
+                    listener.settimeout(5)
+                    listener.bind(("127.0.0.1", 0))
+                    listener.listen(1)
+                    args = [sys.executable, "-I", "-c", WORKER.read_text(), str(listener.getsockname()[1]), "debug"]
+                    with subprocess.Popen(args, stdin=subprocess.PIPE, env=env) as process:
+                        process.stdin.write(b"one-use-test-ticket\n")
+                        process.stdin.close()
+                        sock, _ = listener.accept()
+                        with sock, sock.makefile("rb") as response:
+                            sock.settimeout(8)
+                            self.assertEqual(response.read(19), b"one-use-test-ticket")
+                            sock.sendall(struct.pack(">Q", len(source)) + source)
+                            kind, length = struct.unpack(">cI", response.read(5))
+                            self.assertEqual(b"L", kind)
+                            pid = int(response.read(length).strip().split(b":", 1)[1])
+                            stat = Path("/proc", str(pid), "stat")
+                            deadline = time.monotonic() + 5
+                            while time.monotonic() < deadline:
+                                if stat.read_text().rsplit(")", 1)[1].strip().split()[0] == "Z":
+                                    break
+                                time.sleep(0.02)
+                            else:
+                                self.fail("Build leader did not exit before cancellation")
+                            sock.sendall(b"cancel")
+                            kind, length = struct.unpack(">cI", response.read(5))
+                            self.assertEqual((b"E", b"Build cancelled"), (kind, response.read(length)))
+                        self.assertEqual(1, process.wait(timeout=5))
+                release.touch()
+                # Let any accidentally surviving child prove it was not
+                # killed; the old worker produces this marker immediately.
+                deadline = time.monotonic() + 1
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertFalse(marker.exists(), "Cancelled build child survived its exited leader")
+            finally:
+                release.touch()
+
     def test_debug_copy_log_and_binary_return(self):
         frames = self.run_worker({"gradlew": """
 set -e

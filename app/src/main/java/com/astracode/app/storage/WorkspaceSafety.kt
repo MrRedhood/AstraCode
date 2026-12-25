@@ -431,32 +431,49 @@ internal object WorkspaceSafety {
         return WorkspacePreviewResult(normalized, bytes.size.toLong(), text = decoded, supported = true, message = "Read-only preview; file contents were not executed.")
     }
 
-    fun search(storage: WorkspaceStorage, options: WorkspaceSearchOptions = WorkspaceSearchOptions()): List<WorkspaceSearchHit> {
+    fun search(storage: WorkspaceStorage, options: WorkspaceSearchOptions = WorkspaceSearchOptions()): List<WorkspaceSearchHit> =
+        collectSearchHits(storage, options, requireComplete = false)
+
+    // User search intentionally returns a bounded page. Duplicate analysis
+    // needs a complete candidate list: do not report a partial scan as finding
+    // every duplicate, and never hash content beyond the configured file cap.
+    private fun collectSearchHits(storage: WorkspaceStorage, options: WorkspaceSearchOptions, requireComplete: Boolean): List<WorkspaceSearchHit> {
         val query = options.query.trim().lowercase(Locale.ROOT)
         val extension = options.extension?.trim()?.removePrefix(".")?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
         val hits = mutableListOf<WorkspaceSearchHit>()
         val pending = ArrayDeque<Pair<String, Int>>()
         pending.add("" to 0)
         var visited = 0
-        while (pending.isNotEmpty() && hits.size < options.maxResults) {
+        val operation = if (requireComplete) "Duplicate scan" else "Search"
+        while (pending.isNotEmpty()) {
+            if (!requireComplete && hits.size >= options.maxResults) break
             val (directory, depth) = pending.removeFirst()
             if (depth > MAX_DEPTH) continue
-            storage.listDirectory(directory).forEach { child ->
+            // The result cap applies inside each directory too; a single
+            // folder can already contain more entries than the whole limit.
+            for (child in storage.listDirectory(directory)) {
+                if (!requireComplete && hits.size >= options.maxResults) break
                 val path = join(directory, child.name)
                 if (isReservedPath(path) || child.name.startsWith(".astracode-tmp-") ||
                     child.name.startsWith(".astracode-backup-") || child.name.startsWith(".astracode-rename-") ||
-                    child.name.startsWith(".astracode-copy-")) return@forEach
-                if (++visited > MAX_ITEMS) throw IOException("Search stopped at the workspace item limit.")
-                if (!options.includeHidden && path.split('/').any { it.startsWith(".") }) return@forEach
+                    child.name.startsWith(".astracode-copy-")) continue
+                if (++visited > MAX_ITEMS) throw IOException("$operation stopped at the workspace item limit.")
+                if (!options.includeHidden && path.split('/').any { it.startsWith(".") }) continue
                 if (child.type == FileEntryType.DIRECTORY) {
                     if (depth < MAX_DEPTH) pending.add(path to depth + 1)
+                    else if (requireComplete) throw IOException("Duplicate scan stopped at the workspace depth limit.")
                 } else if (child.type == FileEntryType.FILE) {
                     val modified = child.modifiedAt.toEpochMilli().coerceAtLeast(0)
-                    if (query.isNotEmpty() && !path.lowercase(Locale.ROOT).contains(query)) return@forEach
-                    if (extension != null && child.name.substringAfterLast('.', "").lowercase(Locale.ROOT) != extension) return@forEach
-                    if (options.minSizeBytes != null && child.sizeBytes < options.minSizeBytes) return@forEach
-                    if (options.maxSizeBytes != null && child.sizeBytes > options.maxSizeBytes) return@forEach
-                    if (options.modifiedAfterMillis != null && modified > 0 && modified < options.modifiedAfterMillis) return@forEach
+                    if (query.isNotEmpty() && !path.lowercase(Locale.ROOT).contains(query)) continue
+                    if (extension != null && child.name.substringAfterLast('.', "").lowercase(Locale.ROOT) != extension) continue
+                    if (options.minSizeBytes != null && child.sizeBytes < options.minSizeBytes) continue
+                    if (options.maxSizeBytes != null && child.sizeBytes > options.maxSizeBytes) continue
+                    if (options.modifiedAfterMillis != null && modified > 0 && modified < options.modifiedAfterMillis) continue
+                    if (hits.size >= options.maxResults) {
+                        // Only metadata for the first extra matching file was
+                        // observed, before any candidate file contents are read.
+                        throw IOException("Duplicate scan exceeds the ${options.maxResults}-file limit; open a smaller workspace to scan.")
+                    }
                     hits += WorkspaceSearchHit(path, child.name, child.type, child.sizeBytes, modified)
                 }
             }
@@ -466,7 +483,7 @@ internal object WorkspaceSafety {
 
     fun findDuplicates(storage: WorkspaceStorage, maxFiles: Int = MAX_ITEMS): WorkspaceDuplicateScan {
         require(maxFiles in 1..100_000)
-        val files = search(storage, WorkspaceSearchOptions(includeHidden = true, maxResults = minOf(maxFiles, MAX_ITEMS)))
+        val files = collectSearchHits(storage, WorkspaceSearchOptions(includeHidden = true, maxResults = minOf(maxFiles, MAX_ITEMS)), requireComplete = true)
             .filter { it.type == FileEntryType.FILE && !isReservedPath(it.path) }
         val groups = mutableListOf<WorkspaceDuplicateGroup>()
         var skipped = 0
