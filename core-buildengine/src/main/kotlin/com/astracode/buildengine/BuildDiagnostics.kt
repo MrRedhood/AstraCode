@@ -47,6 +47,14 @@ class BuildDiagnosticParser {
         RegexOption.IGNORE_CASE,
     )
 
+    // ManifestMerger2 formats locations as file.xml:line:column[-range] Error:
+    // followed, when multiline, by an indented message. Unlike AAPT this
+    // record has whitespace rather than a colon before the severity.
+    private val manifestMergerDiagnostic = Regex(
+        """^(.+?\.xml):(\d+)(?::(\d+))?(?:-(\d+)(?::(\d+))?)?[ \t]+(Error|Warning):[ \t]*(.*)$""",
+        RegexOption.IGNORE_CASE,
+    )
+
     private val typeScriptDiagnostic = Regex(
         """^(.+?\.(?:tsx?|jsx?))\((\d+),\s*(\d+)\):\s*(error|warning)\s+(TS\d+:.*)$""",
         RegexOption.IGNORE_CASE,
@@ -57,10 +65,26 @@ class BuildDiagnosticParser {
         val root = runCatching { workspaceRoot.canonicalFile }.getOrNull() ?: return emptyList()
         if (!root.isDirectory) return emptyList()
         val diagnostics = mutableListOf<BuildDiagnostic>()
+        var pendingManifest: BuildDiagnostic? = null
 
         output.lineSequence().forEach { raw ->
             if (diagnostics.size >= MAX_DIAGNOSTICS) return diagnostics
-            val line = ansi.replace(raw.take(MAX_RAW_LINE_CHARS), "").trim()
+            val uncolored = ansi.replace(raw.take(MAX_RAW_LINE_CHARS), "")
+            val line = uncolored.trim()
+            // Only the immediately following indented detail belongs to this
+            // header; do not steal the next actual diagnostic or task status.
+            pendingManifest?.let { header ->
+                val detail = line.takeIf {
+                    (uncolored.startsWith("\t") || uncolored.startsWith("    ")) && it.isNotBlank() &&
+                        !it.startsWith("> Task") && !it.startsWith("* ") && !it.startsWith("FAILURE:") &&
+                        listOf(manifestMergerDiagnostic, androidResourceDiagnostic, kotlinDiagnostic,
+                            modernKotlinDiagnostic, javaDiagnostic, typeScriptDiagnostic).none { pattern -> pattern.matches(it) }
+                }
+                diagnostics += if (detail != null) header.copy(message = detail) else header
+                pendingManifest = null
+                if (detail != null) return@forEach
+                if (diagnostics.size >= MAX_DIAGNOSTICS) return diagnostics
+            }
             val kotlinMatch = kotlinDiagnostic.matchEntire(line) ?: modernKotlinDiagnostic.matchEntire(line)
             if (kotlinMatch != null) {
                 val path = resolveWorkspacePath(root, kotlinMatch.groupValues[1]) ?: return@forEach
@@ -72,6 +96,44 @@ class BuildDiagnosticParser {
                     message = kotlinMatch.groupValues[4].trim(),
                     rawLine = raw.take(MAX_RAW_LINE_CHARS),
                 )
+                return@forEach
+            }
+
+            val manifestMatch = manifestMergerDiagnostic.matchEntire(line)
+            if (manifestMatch != null) {
+                val reported = manifestMatch.groupValues[1].trim().trim('"', '\'')
+                if (':' in reported && !reported.startsWith("file:", ignoreCase = true)) return@forEach
+                val path = resolveWorkspacePath(root, reported) ?: return@forEach
+                // A merger may report dependency or generated manifests. Only
+                // an actual saved workspace source manifest becomes an editor link.
+                if (path.substringAfterLast('/') != "AndroidManifest.xml" ||
+                    path.split('/').any { it == "build" || it.startsWith('.') }) return@forEach
+                val source = File(root, path)
+                if (!runCatching { source.isFile && source.canonicalFile == source.absoluteFile }.getOrDefault(false)) return@forEach
+                val row = manifestMatch.groupValues[2].toIntOrNull()?.takeIf { it > 0 } ?: return@forEach
+                val column = manifestMatch.groupValues[3].takeIf { it.isNotEmpty() }?.let {
+                    it.toIntOrNull()?.takeIf { value -> value > 0 } ?: return@forEach
+                }
+                val rangeEnd = manifestMatch.groupValues[4].takeIf { it.isNotEmpty() }?.let {
+                    it.toIntOrNull()?.takeIf { value -> value > 0 } ?: return@forEach
+                }
+                val endColumn = manifestMatch.groupValues[5].takeIf { it.isNotEmpty() }?.let {
+                    it.toIntOrNull()?.takeIf { value -> value > 0 } ?: return@forEach
+                }
+                // SourcePosition renders a same-line column range with one
+                // end number, or an absolute end row/column with two.
+                if (rangeEnd != null) {
+                    if (endColumn != null) {
+                        if (rangeEnd < row || (rangeEnd == row && column != null && endColumn < column)) return@forEach
+                    } else if (rangeEnd < (column ?: row)) return@forEach
+                }
+                val severity = if (manifestMatch.groupValues[6].equals("warning", true))
+                    BuildDiagnosticSeverity.WARNING else BuildDiagnosticSeverity.ERROR
+                val message = manifestMatch.groupValues[7].trim()
+                val diagnostic = BuildDiagnostic(path, row, column, severity,
+                    message.ifBlank { "Manifest merger " + severity.name.lowercase() + " (see build output)" },
+                    raw.take(MAX_RAW_LINE_CHARS))
+                if (message.isBlank()) pendingManifest = diagnostic else diagnostics += diagnostic
                 return@forEach
             }
 
@@ -117,6 +179,7 @@ class BuildDiagnosticParser {
                 rawLine = raw.take(MAX_RAW_LINE_CHARS),
             )
         }
+        pendingManifest?.let { if (diagnostics.size < MAX_DIAGNOSTICS) diagnostics += it }
         return diagnostics
     }
 

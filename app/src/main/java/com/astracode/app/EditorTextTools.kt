@@ -311,23 +311,51 @@ internal fun codeFoldingVisualTransformation(
 }
 
 
-internal fun countMatches(text: String, query: String): Int {
-    if (query.isEmpty()) return 0
-    var count = 0
+/** Counted matches are the same non-overlapping, case-sensitive literal
+ * matches used by Replace All. Navigate this sequence rather than performing
+ * a fresh indexOf/lastIndexOf at the caret, which can invent overlapping
+ * matches that the displayed count and replacement do not include. No list
+ * of potentially millions of positions is retained for large documents. */
+private inline fun forEachCountedMatch(text: String,query: String,visit: (Int) -> Boolean) {
+    if (query.isEmpty()) return
     var next = 0
     while (next <= text.length - query.length) {
         val found = text.indexOf(query, next)
-        if (found < 0) break
-        count++
+        if (found < 0 || !visit(found)) return
         next = found + query.length
     }
+}
+
+internal fun countMatches(text: String, query: String): Int {
+    var count = 0
+    forEachCountedMatch(text,query){count++;true}
     return count
 }
 
+/** A literal can overlap itself only if a proper prefix is also a
+ * suffix. For ordinary short queries without that border, direct String
+ * search remains exact and avoids walking all preceding occurrences on each
+ * navigation tap. Longer queries use the bounded-memory canonical scan. */
+private fun matchesCannotOverlap(query: String): Boolean {
+    if (query.length > 64) return false
+    return (1 until query.length).none { length ->
+        query.regionMatches(0,query,query.length-length,length)
+    }
+}
+
 private fun findNextMatchStart(text: String, query: String, startAt: Int): Int? {
-    if (query.isEmpty()) return null
-    val start = startAt.coerceIn(0, text.length)
-    return text.indexOf(query, start).takeIf { it >= 0 } ?: text.indexOf(query).takeIf { it >= 0 }
+    if(query.isEmpty())return null
+    val boundary = startAt.coerceIn(0, text.length)
+    if(matchesCannotOverlap(query)){
+        return text.indexOf(query,boundary).takeIf{it>=0}?:text.indexOf(query).takeIf{it>=0}
+    }
+    var first: Int? = null
+    var next: Int? = null
+    forEachCountedMatch(text,query){found->
+        if(first==null)first=found
+        if(found>=boundary){next=found;false}else true
+    }
+    return next?:first
 }
 
 internal fun findNextMatch(value: TextFieldValue, query: String): TextFieldValue {
@@ -336,12 +364,24 @@ internal fun findNextMatch(value: TextFieldValue, query: String): TextFieldValue
 }
 
 internal fun findPreviousMatch(value: TextFieldValue, query: String): TextFieldValue {
-    if (query.isEmpty()) return value
-    val startAt = if (value.selection.collapsed) value.selection.start - 1 else value.selection.min - 1
-    val found = value.text.lastIndexOf(query, startAt.coerceAtMost(value.text.length - query.length))
-        .takeIf { it >= 0 } ?: value.text.lastIndexOf(query)
-    if (found < 0) return value
-    return value.copy(selection = TextRange(found, found + query.length), composition = null)
+    if(query.isEmpty())return value
+    val boundary = value.selection.min.coerceIn(0,value.text.length)
+    if(matchesCannotOverlap(query)){
+        val found=value.text.lastIndexOf(query,(boundary-1).coerceAtMost(value.text.length-query.length))
+            .takeIf{it>=0}?:value.text.lastIndexOf(query)
+        return if(found<0)value else value.copy(selection=TextRange(found,found+query.length),composition=null)
+    }
+    var previous: Int? = null
+    var last: Int? = null
+    forEachCountedMatch(value.text,query){found->
+        // If no match precedes the caret, continue to the final match for
+        // wrap-around. Otherwise stop as soon as the previous match is known.
+        if(found<boundary){previous=found;last=found;true}
+        else if(previous!=null)false
+        else{last=found;true}
+    }
+    val found=previous?:last?:return value
+    return value.copy(selection=TextRange(found,found+query.length),composition=null)
 }
 
 internal fun replaceOneMatch(

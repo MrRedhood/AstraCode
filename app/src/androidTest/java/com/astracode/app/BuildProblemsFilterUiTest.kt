@@ -37,6 +37,33 @@ class BuildProblemsFilterUiTest {
             compose.runOnIdle{assertEquals(path+":3:2",chosen)}
         }finally{root.deleteRecursively()}
     }
+    @Test fun manifestMergerErrorOpensSourceAndPreparesOnlyItsBoundedDetail(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"manifest-diagnostic-").toFile()
+        try{
+            val path="app/src/main/AndroidManifest.xml"
+            val file=File(root,path).apply{parentFile!!.mkdirs();writeText("<manifest/>")}
+            val issues=BuildDiagnosticParser().parse(
+                "${file.absolutePath}:7:9-16:20 Error:\n"+
+                    "\tThe activity requires an explicit android:exported value.\n"+
+                    "\tAdditional raw log detail.\n"+
+                    "app-mergeDebugManifest-1:/AndroidManifest.xml:42:1 Error: virtual location.",root)
+            assertEquals(1,issues.size)
+            assertEquals(BuildDiagnosticSeverity.ERROR,issues.single().severity)
+            var chosen=""
+            compose.setContent{AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){
+                BuildProblems(issues){chosen=it.path+":"+it.line+":"+it.column}
+            }}}
+            compose.onNodeWithTag("build-problem-"+path+":7:9").performScrollTo().assertHasClickAction().performClick()
+            compose.runOnIdle{assertEquals(path+":7:9",chosen)}
+            val prompt=requireNotNull(compactBuildRepairBrief(listOf(":app:assembleDebug"),issues))
+            assertTrue(prompt.contains(path+":7:9"))
+            assertTrue(prompt.contains("explicit android:exported value"))
+            assertFalse(prompt.contains("Additional raw log detail"))
+            assertFalse(prompt.contains("virtual location"))
+            assertFalse(prompt.contains(file.absolutePath))
+        }finally{root.deleteRecursively()}
+    }
     @Test fun actualParsedProblemsFilterAndOpenExactSource(){
         fun issue(path:String,severity:BuildDiagnosticSeverity,message:String)=BuildDiagnostic(path,7,3,severity,message,"raw-source")
         val issues=listOf(issue("src/Main.kt",BuildDiagnosticSeverity.ERROR,"Unresolved reference"),issue("src/Other.kt",BuildDiagnosticSeverity.ERROR,"Type mismatch"),

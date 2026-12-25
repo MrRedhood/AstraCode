@@ -126,6 +126,67 @@ class EditorTextToolsTest {
     }
 
     @Test
+    fun findCyclesOnlyThroughCountedNonOverlappingLiteralMatches() {
+        val source="aaaaa"
+        assertEquals(2,countMatches(source,"aa"))
+        val empty=TextFieldValue(source,selection=TextRange(0))
+        val first=findNextMatch(empty,"aa")
+        val second=findNextMatch(first,"aa")
+        assertEquals(TextRange(0,2),first.selection)
+        assertEquals(TextRange(2,4),second.selection)
+        assertEquals(first.selection,findNextMatch(second,"aa").selection)
+        assertEquals(second.selection,findPreviousMatch(first,"aa").selection)
+        assertEquals(first.selection,findPreviousMatch(second,"aa").selection)
+        assertEquals(second.selection,findNextMatch(empty.copy(selection=TextRange(1)),"aa").selection)
+        assertEquals(first.selection,findPreviousMatch(empty.copy(selection=TextRange(2)),"aa").selection)
+
+        val (replacement,count)=replaceAllMatches(first,"aa","X")
+        assertEquals(2,count)
+        assertEquals("XXa",replacement.text)
+        val (fromCaret,didReplace)=replaceOneMatch(empty.copy(selection=TextRange(1)),"aa","X")
+        assertTrue(didReplace)
+        assertEquals("aaXa",fromCaret.text)
+        // A literal range deliberately selected by the user may still be
+        // replaced on request, even if it is not a count/navigation match.
+        val (manual,manualReplaced)=replaceOneMatch(empty.copy(selection=TextRange(1,3)),"aa","X")
+        assertTrue(manualReplaced)
+        assertEquals("aXaa",manual.text)
+    }
+
+    @Test
+    fun countedMatchNavigationAgreesWithLiteralReplaceAllAtEveryCaretBoundary() {
+        for(source in listOf("","aaaaa","abababa","banana","AaAAaa","x+x+x","😀😀😀","a\na\na\n")){
+            for(query in listOf("","aa","a","Aa","aba","ana","+","x+x","😀😀","a\na")){
+                // Regex with an escaped literal independently enumerates
+                // non-overlapping, case-sensitive match starts.
+                val expected=if(query.isEmpty())emptyList() else Regex(Regex.escape(query)).findAll(source).map{it.range.first}.toList()
+                assertEquals(expected.size,countMatches(source,query))
+                for(caret in 0..source.length){
+                    val value=TextFieldValue(source,selection=TextRange(caret))
+                    val next=expected.firstOrNull{it>=caret}?:expected.firstOrNull()
+                    val previous=expected.lastOrNull{it<caret}?:expected.lastOrNull()
+                    assertEquals(next?.let{TextRange(it,it+query.length)}?:value.selection,findNextMatch(value,query).selection)
+                    assertEquals(previous?.let{TextRange(it,it+query.length)}?:value.selection,findPreviousMatch(value,query).selection)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun longOverlappingNeedleUsesTheSameCanonicalWrapWithoutAStoredMatchList() {
+        val query="a".repeat(65)
+        val source="a".repeat(131)
+        val initial=TextFieldValue(source,selection=TextRange(0))
+        assertEquals(2,countMatches(source,query))
+        val first=findNextMatch(initial,query)
+        val second=findNextMatch(first,query)
+        assertEquals(TextRange(0,65),first.selection)
+        assertEquals(TextRange(65,130),second.selection)
+        assertEquals(second.selection,findPreviousMatch(first,query).selection)
+        assertEquals(first.selection,findNextMatch(second,query).selection)
+    }
+
+    @Test
     fun replaceOneThenReplaceAllSupportsWordsSymbolsAndLineBreaks() {
         val initial = TextFieldValue("val target = 1\nval target = 2\n", selection = TextRange(0))
         val firstMatch = findNextMatch(initial, "target")

@@ -2120,7 +2120,8 @@ class MainActivityUiTest {
         val workspace = context.filesDir.toPath().resolve("workspace")
         Files.createDirectories(workspace)
         val sample = workspace.resolve("SearchReplace.kt")
-        Files.write(sample, "val target = 1\nval target = 2\n".toByteArray(Charsets.UTF_8))
+        val original="val target = 1\nval target = 2\n// aaaaa\n"
+        Files.write(sample, original.toByteArray(Charsets.UTF_8))
         recreateToFiles()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {
@@ -2137,6 +2138,23 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("editor-tools-open").performClick()
         composeRule.onNodeWithTag("editor-tools-group-editor").performClick()
         composeRule.onNodeWithTag("editor-find-toggle").performClick()
+        // Navigation must cycle through exactly the two counted, non-overlapping
+        // literal matches rather than selecting a third overlapping suffix.
+        composeRule.onNodeWithTag("editor-find-input").performTextReplacement("aa")
+        composeRule.onNodeWithTag("editor-find-count").assertTextContains("2 matches")
+        val editor=composeRule.onNodeWithTag("file-editor-input")
+        val overlapStart=original.lastIndexOf("aaaaa")
+        editor.performSemanticsAction(SemanticsActions.SetSelection){it(0,0,true)}
+        composeRule.onNodeWithTag("editor-find-previous").assertIsDisplayed().performClick()
+        composeRule.waitUntil(5_000){runCatching{
+            assertEquals(androidx.compose.ui.text.TextRange(overlapStart+2,overlapStart+4),
+                editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        }.isSuccess}
+        composeRule.onNodeWithTag("editor-find-next").performClick()
+        composeRule.waitUntil(5_000){runCatching{
+            assertEquals(androidx.compose.ui.text.TextRange(overlapStart,overlapStart+2),
+                editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        }.isSuccess}
         composeRule.onNodeWithTag("editor-find-input").performTextReplacement("target")
         composeRule.onNodeWithTag("editor-replace-input").performTextReplacement("answer")
         composeRule.onNodeWithTag("editor-find-next").performClick()
@@ -2156,9 +2174,9 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("file-editor-input").assertTextContains("val answer = 1", substring = true)
         composeRule.onNodeWithTag("save-file-button").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
-            String(Files.readAllBytes(sample), Charsets.UTF_8) == "val answer = 1\nval item = 2\n"
+            String(Files.readAllBytes(sample), Charsets.UTF_8) == "val answer = 1\nval item = 2\n// aaaaa\n"
         }
-        assertEquals("val answer = 1\nval item = 2\n", String(Files.readAllBytes(sample), Charsets.UTF_8))
+        assertEquals("val answer = 1\nval item = 2\n// aaaaa\n", String(Files.readAllBytes(sample), Charsets.UTF_8))
     }
 
 

@@ -116,6 +116,68 @@ class BuildDiagnosticsTest {
     }
 
     @Test
+    fun recognizesManifestMergerRangesAndOneBoundedDetailWithoutInventingLinks() {
+        val root = java.nio.file.Files.createTempDirectory("diagnostics-manifest").toFile()
+        val outside = java.nio.file.Files.createTempDirectory("manifest-outside").toFile()
+        try {
+            val manifest = File(root, "app/src/main/AndroidManifest.xml").apply {
+                parentFile.mkdirs()
+                writeText("<manifest/>")
+            }
+            val generated = File(root, "app/build/intermediates/AndroidManifest.xml").apply {
+                parentFile.mkdirs()
+                writeText("<manifest/>")
+            }
+            val nonManifest = File(root, "app/src/main/res/layout/main.xml").apply {
+                parentFile.mkdirs()
+                writeText("<View/>")
+            }
+            val external = File(outside, "AndroidManifest.xml").apply { writeText("<manifest/>") }
+            // A real AGP manifest-merger location has whitespace before its
+            // severity, e.g. file.xml:7:9-16:20 Error (unlike AAPT syntax).
+            val output = listOf(
+                "${manifest.absolutePath}:7:9-16:20 Error:",
+                "\tThe activity requires an explicit android:exported value.",
+                "\tAdditional notes stay in the raw log.",
+                "${manifest.toURI()}:8:5-9 Warning: Review duplicate declaration.",
+                "app/src/main/AndroidManifest.xml:12 Error:",
+                "    e: src/Next.kt:2:1 Unresolved reference",
+                "${external.absolutePath}:3:1 Error: Outside.",
+                "${generated.absolutePath}:3:1 Error: Generated output.",
+                "${nonManifest.absolutePath}:3:1 Error: Non-manifest XML.",
+                "app-mergeDebugManifest-1:/AndroidManifest.xml:3:1 Error: Virtual alias.",
+                "app/src/debug/AndroidManifest.xml:3:1 Error: Missing file.",
+                "${manifest.absolutePath}:0:1 Error: Invalid line.",
+                "${manifest.absolutePath}:3:0 Error: Invalid column.",
+                "${manifest.absolutePath}:3:4-2:5 Error: Reversed range.",
+                "${manifest.absolutePath}:3:4-3:2 Error: Reversed columns.",
+                "${manifest.absolutePath}:3:4-4:0 Error: Invalid range.",
+                "${manifest.absolutePath}:3:4-999999999999:5 Error: Overflow range.",
+                "${manifest.absolutePath}:3:4-3 Warning: Reversed same-line range.",
+                "${manifest.absolutePath}:20:3 Warning:"
+            ).joinToString("\n")
+            val parsed = BuildDiagnosticParser().parse(output, root)
+            assertEquals(listOf(
+                "app/src/main/AndroidManifest.xml", "app/src/main/AndroidManifest.xml",
+                "app/src/main/AndroidManifest.xml", "src/Next.kt", "app/src/main/AndroidManifest.xml"
+            ), parsed.map { it.path })
+            assertEquals(listOf(7, 8, 12, 2, 20), parsed.map { it.line })
+            assertEquals(listOf(9, 5, null, 1, 3), parsed.map { it.column })
+            assertEquals(BuildDiagnosticSeverity.ERROR, parsed[0].severity)
+            assertEquals(BuildDiagnosticSeverity.WARNING, parsed[1].severity)
+            assertEquals("The activity requires an explicit android:exported value.", parsed[0].message)
+            assertEquals("Review duplicate declaration.", parsed[1].message)
+            assertTrue(parsed[2].message.contains("see build output"))
+            assertEquals("Unresolved reference", parsed[3].message)
+            assertTrue(parsed[4].message.contains("see build output"))
+            assertTrue(parsed[0].rawLine.endsWith("Error:"))
+        } finally {
+            root.deleteRecursively()
+            outside.deleteRecursively()
+        }
+    }
+
+    @Test
     fun ignoresMalformedAndExternalCompilerLines() {
         val root = java.nio.file.Files.createTempDirectory("astracode-diagnostics-").toFile()
         try {

@@ -4,6 +4,11 @@ Updated 2026-12-25 · AstraCode 1.2.1 patch candidate (versionCode 19; exact fin
 
 ## 1.2.1 user-reported follow-up
 
+### Focused editor and Android diagnostic usability
+
+Editor Find count, navigation in both directions, wrap and caret-based Replace One share the same non-overlapping literal sequence as Replace All, instead of navigating uncounted overlapping matches. Manual selected-literal replacement and case-sensitive behavior remain. Common short non-overlapping search patterns retain direct fast lookup; longer/self-overlapping patterns require only bounded-memory traversal. Independent equivalents compared 696,291 caret cases against literal regex results with no mismatch; host and actual editor selection/save regressions are included, exact Kotlin/Android verification pending. Android Manifest Merger diagnostics now recognize the upstream whitespace-before-severity source-range grammar, only link an existing saved in-project AndroidManifest.xml and reject generated/external/virtual/invalid paths or ranges. At most the immediately following bounded indented detail becomes editor/repair evidence; remaining raw log and subsequent compiler errors are preserved. Unit and actual Build Problems navigation/compact prompt regressions are included. No live external provider request was made.
+
+
 ### Exact Android redesign follow-up
 
 Exact `725c81612858d078448f0e04e7d1db771d9d0745` passed Android CI, Testing Systems and signed APK checks; the Home narrow touch targets, reviewed APK disposal/cleanup and attachment-only retry passed on Android 8 and 16. Android 8 ended with one failed assertion and one supported-capability skip in 329 records; Android 16 completed 311 of 313. Both chat cancellation failures showed the exact restored editable text including surrounding spaces, but the older test expected a trimmed string. The regression now requires exact editable semantics and the prior draft-store, verified tool receipt, token and cancellation checks. The remaining Android 16 Options geometry test now measures the fixed clipped form viewport independently from translated scrolling content and snapshots both actual rectangles in one UI-thread frame; positive bounds, hard non-overlap, physical clicks and all prior dirty-draft/retry/file assertions remain. Exact integrated verification pending.
