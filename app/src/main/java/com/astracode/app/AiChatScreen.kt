@@ -1604,29 +1604,40 @@ internal fun AiChatScreen(
                 activityStatus = "Request failed"
             }
         } finally {
-            // Keep completed actions visible even when the next model response fails or is stopped.
-            recordingThread?.takeIf { completed.isNotEmpty() || comparedUsage.isNotEmpty() || usage!=null }?.let { id ->
-                withContext(kotlinx.coroutines.NonCancellable) {
-                    runCatching {
-                        val partial = withContext(Dispatchers.IO) {
-                            conversationStore.appendMessage(id, AiConversationRole.ASSISTANT,
-                                INTERRUPTED_USAGE_NOTICE, activity = completed,
-                                usage=usage,agentUsage=comparedUsage.toList(),estimatedInputTokens=estimatedIn,
-                                durationMillis=(System.currentTimeMillis()-startedAt).coerceAtLeast(0L),
-                                providerId = actualId, modelId = actualModel)
-                        }
-                        if (currentThread?.id == id) messages = messages + partial
-                    }.onFailure { chatError = "Could not save the completed actions. Check the project files." }
+            try {
+                // Keep completed actions visible even when the next model response fails or is stopped.
+                // Snapshot on the caller's dispatcher; the local database write must not read mutable
+                // Compose lists while cancellation is unwinding the live collector.
+                val observedActions=completed.toList()
+                val observedUsage=usage
+                val observedAgents=comparedUsage.toList()
+                recordingThread?.takeIf { observedActions.isNotEmpty() || observedAgents.isNotEmpty() || observedUsage!=null }?.let { id ->
+                    committingReply=true
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        runCatching {
+                            val partial = withContext(Dispatchers.IO) {
+                                conversationStore.appendMessage(id, AiConversationRole.ASSISTANT,
+                                    INTERRUPTED_USAGE_NOTICE, activity = observedActions,
+                                    usage=observedUsage,agentUsage=observedAgents,estimatedInputTokens=estimatedIn,
+                                    durationMillis=(System.currentTimeMillis()-startedAt).coerceAtLeast(0L),
+                                    providerId = actualId, modelId = actualModel)
+                            }
+                            if (currentThread?.id == id) messages = messages + partial
+                        }.onFailure { chatError = "Could not save the completed actions. Check the project files." }
+                    }
                 }
-            }
-            liveActions.clear()
-            pendingUserText=null
-            activeReply=false
-            finishingReplyId=null
-            committingReply=false
-            isSending = false
-            if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                assistant.releaseMedia(prepared)
+            } finally {
+                // Even a failed/cancelled receipt persistence or dispatcher return must not
+                // strand a disabled composer or a stale inline activity indicator.
+                liveActions.clear()
+                pendingUserText=null
+                activeReply=false
+                finishingReplyId=null
+                committingReply=false
+                isSending = false
+                if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    assistant.releaseMedia(prepared)
+                }
             }
         }
     }

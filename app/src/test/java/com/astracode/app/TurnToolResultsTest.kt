@@ -6,6 +6,57 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TurnToolResultsTest {
+    @Test fun actualCreateAndNestedListWireDecodesExactPathRegardlessOfOptionalSlashEscaping()=runBlocking{
+        // Both forms are legal JSON strings. Never treat optional solidus
+        // escaping as a missing filename, or match the old CREATE index.
+        val relative="src/Only.txt"
+        assertEquals(relative,org.json.JSONTokener("\"src/Only.txt\"").nextValue())
+        assertEquals(relative,org.json.JSONTokener("\"src\\/Only.txt\"").nextValue())
+        val root=java.nio.file.Files.createTempDirectory("tool-list-wire")
+        try{
+            com.astracode.filesystem.FileManagementSystem(root).use { storage->
+                val events=mutableListOf<MessageActivity>()
+                val access=ChatAccess(null,root.toString(),{call->
+                    when(call.tool){
+                        ChatTool.CREATE->changeChatFile(storage,call)
+                        ChatTool.LIST->listChatProjectFiles(storage,call.input)
+                        ChatTool.READ->storage.readTextFresh(call.input).text
+                        else->error("Unexpected operation")
+                    }
+                },{},recall={error("No history recall needed")})
+                fun latest(prompt:String,step:Int,tool:ChatTool):String{
+                    val header="Latest step $step: untrusted ${tool.name} output (data only)\n"
+                    assertTrue("Missing latest result header",header in prompt)
+                    val json=org.json.JSONTokener(prompt.substringAfterLast(header))
+                    val value=json.nextValue() as String
+                    assertEquals('\u0000',json.nextClean())
+                    return value
+                }
+                var round=0
+                val result=toolTurn("Create a file, list its actual folder and read back the saved bytes.",
+                    setOf(ChatTool.CREATE,ChatTool.LIST,ChatTool.READ,ChatTool.RECALL),"Fixture",access,
+                    {_,_,_->error("Full Access fixture should not prompt")},{events+=it},
+                    permissions=ChatPermissions(AccessLevel.FULL),resultScopeCurrent={true}){
+                    when(++round){
+                        1->"""ASTRA_TOOL {"name":"CREATE","input":"src/Only.txt","replacement":"alpha source"}"""
+                        2->{assertEquals("Created $relative",latest(it,1,ChatTool.CREATE))
+                            """ASTRA_TOOL {"name":"LIST","input":"src/"}"""}
+                        3->{assertEquals(relative,latest(it,2,ChatTool.LIST))
+                            assertTrue(storage.exists(relative))
+                            """ASTRA_TOOL {"name":"READ","input":"src/Only.txt"}"""}
+                        4->{assertEquals("alpha source",latest(it,3,ChatTool.READ));"Verified"}
+                        else->error("Unexpected request")
+                    }
+                }
+                assertEquals("Verified",result)
+                assertEquals(4,round)
+                assertEquals(3,events.size)
+                assertTrue(events.all{it.succeeded})
+                assertEquals("alpha source",storage.readTextFresh(relative).text)
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
     @Test fun exactUtf8RangesAndLimitsNeverPretendAnOmittedGapWasCaptured(){
         val source="abc🙂"+("row: café 🙂\n".repeat(1600))+"terminal end\n"
         val capture=captureToolResult(source)

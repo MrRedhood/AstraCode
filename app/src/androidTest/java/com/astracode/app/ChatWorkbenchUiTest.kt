@@ -304,6 +304,7 @@ class ChatWorkbenchUiTest {
         val unblock=java.util.concurrent.CountDownLatch(1)
         val entered=java.util.concurrent.CountDownLatch(1)
         val exited=java.util.concurrent.CountDownLatch(1)
+        val lateCallbackCancelled=java.util.concurrent.atomic.AtomicBoolean()
         var shown by mutableStateOf(true)
         val source=object:ChatReplySource{
             override fun configured(provider:AiProvider)=true
@@ -314,10 +315,16 @@ class ChatWorkbenchUiTest {
                     onEvent(AiStreamEvent.ToolStarted("read_workspace_file"))
                     check(finishTool.await(25,java.util.concurrent.TimeUnit.SECONDS))
                     onEvent(AiStreamEvent.ToolFinished("read_workspace_file",false,"Main.kt",17))
+                    onEvent(AiStreamEvent.Usage(AiTokenUsage(inputTokens=19,outputTokens=3)))
                     check(unblock.await(25,java.util.concurrent.TimeUnit.SECONDS))
                     // A callback after Stop must observe cancellation and cannot persist
                     // a completed reply even if the underlying transport was still blocked.
-                    onEvent(AiStreamEvent.TextDelta("Not a verified answer."))
+                    try{
+                        onEvent(AiStreamEvent.TextDelta("Not a verified answer."))
+                    }catch(cancelled:kotlinx.coroutines.CancellationException){
+                        lateCallbackCancelled.set(true)
+                        throw cancelled
+                    }
                     return "Not a verified answer."
                 }finally{exited.countDown()}
             }
@@ -342,17 +349,32 @@ class ChatWorkbenchUiTest {
             compose.onNodeWithTag("chat-tool-action-0").performClick()
             compose.onNodeWithText("read_workspace_file · Failed").assertExists()
             compose.onNodeWithText("Duration · 17 ms",substring=true).assertExists()
-            compose.onNodeWithContentDescription("Stop response").performClick()
+            // Invoke the actual enabled, visible button action and verify Stop reached the
+            // request before releasing the blocked transport. A touch injection alone can
+            // return while the scrolling timeline is still relaying its last layout update.
+            compose.onNodeWithContentDescription("Stop response").assertIsDisplayed().assertIsEnabled()
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.runOnIdle{assertTrue("Stop must cancel the assistant transport",assistant.isCancellationRequested())}
+            val deadline=android.os.SystemClock.elapsedRealtime()+15_000L
             unblock.countDown()
-            compose.waitUntil(15_000){exited.count==0L&&
+            assertTrue("Cancelled transport must exit",exited.await(
+                (deadline-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L),java.util.concurrent.TimeUnit.MILLISECONDS))
+            assertTrue("The late callback must observe actual coroutine cancellation",lateCallbackCancelled.get())
+            compose.waitUntil((deadline-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L)){
                 compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()&&
-                compose.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().isNotEmpty()}
+                    compose.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithTag("chat-inline-activity-animation").assertDoesNotExist()
             compose.onNodeWithContentDescription("Response received").assertDoesNotExist()
-            assertTrue(store.listThreads(workspace).any{thread->store.loadMessages(thread.id).any{message->
-                message.role==AiConversationRole.ASSISTANT&&message.content==INTERRUPTED_USAGE_NOTICE&&
-                    message.activity.any{it.detail=="Main.kt"&&!it.succeeded}
-            }})
+            val interrupted=store.listThreads(workspace).flatMap{store.loadMessages(it.id)}.filter{
+                it.role==AiConversationRole.ASSISTANT&&it.content==INTERRUPTED_USAGE_NOTICE
+            }
+            assertEquals(1,interrupted.size)
+            val receipt=interrupted.single()
+            assertEquals(1,receipt.activity.count{it.detail=="Main.kt"&&!it.succeeded})
+            assertEquals(19L,receipt.inputTokens)
+            assertEquals(3L,receipt.outputTokens)
+            compose.onNodeWithTag("ai-chat-composer").assertTextContains("Read Main.kt")
             assertTrue(store.listThreads(workspace).all{thread->store.loadMessages(thread.id).none{
                 it.content=="Not a verified answer."
             }})

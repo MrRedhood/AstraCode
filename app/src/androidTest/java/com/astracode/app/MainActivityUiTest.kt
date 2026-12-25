@@ -980,8 +980,10 @@ class MainActivityUiTest {
             val root = File(context.filesDir, "named-workspaces/$id")
             val original = root.listFiles()!!.associate { it.name to it.readText() }
             assertEquals(setOf(PROJECT_META_PATH, "README.md"), original.keys)
-            composeRule.onNodeWithTag("open-editor-drawer-button").performClick()
-            composeRule.onNodeWithContentDescription("Build project").performClick()
+            // The home menu is the simplified More sheet; use the actual
+            // visible Build card rather than an editor-only drawer shortcut.
+            composeRule.onNodeWithTag("home-build-status").performScrollTo().assertIsDisplayed()
+                .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
             composeRule.waitUntil(15_000) {
                 composeRule.onAllNodesWithTag("core-framework-initialize").fetchSemanticsNodes().isNotEmpty()
             }
@@ -1027,10 +1029,22 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("starter-WEB").assertExists()
         composeRule.onNodeWithTag("framework-option-other").performScrollTo().performClick()
         composeRule.onNodeWithTag("project-custom-framework").performScrollTo().performTextInput("Custom framework")
-        composeRule.onNodeWithTag("project-language").performScrollTo().performClick()
-        composeRule.onNodeWithTag("project-language-option-python").performScrollTo().performClick()
-        composeRule.onNodeWithTag("project-target").performScrollTo().performClick()
-        composeRule.onNodeWithTag("project-target-option-embedded").performScrollTo().performClick()
+        // The custom input has just held IME focus. Open the displayed
+        // dropdown through its actual click action, then wait for its popup.
+        composeRule.onNodeWithTag("project-language").performScrollTo().assertIsDisplayed()
+            .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("project-language-option-python").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("project-language-option-python").performScrollTo().assertIsDisplayed()
+            .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("project-target").performScrollTo().assertIsDisplayed()
+            .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("project-target-option-embedded").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("project-target-option-embedded").performScrollTo().assertIsDisplayed()
+            .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithText("Planning-only project", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("workspace-create-name").performScrollTo().performTextInput("Custom stack")
         composeRule.onNodeWithTag("workspace-create-confirm").performClick()
@@ -1131,9 +1145,15 @@ class MainActivityUiTest {
             composeRule.waitUntil(10_000) {
                 runCatching { assertEquals("standalone content", currentEditableEditorText()) }.isSuccess
             }
-            composeRule.onNodeWithTag("bottom-nav-files").performClick()
-            composeRule.onNodeWithTag("manage-workspaces-button").performClick()
-            composeRule.onNodeWithTag("private-workspace-bookmark").performClick()
+            // An open standalone editor intentionally hides bottom tabs.
+            // Its top-bar workspace explorer exposes the real project switch.
+            composeRule.onNodeWithTag("open-workspace-tree-button").assertIsDisplayed()
+                .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.waitUntil(10_000) {
+                runCatching { composeRule.onNodeWithTag("workspace-tree-workspace-private").assertIsDisplayed() }.isSuccess
+            }
+            composeRule.onNodeWithTag("workspace-tree-workspace-private").assertIsDisplayed()
+                .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
             composeRule.waitUntil(10_000) {
                 prefs.getString("active_workspace_id", "") == "private" &&
                     prefs.getString("active_document_uri", null) == null
@@ -1312,20 +1332,42 @@ class MainActivityUiTest {
         composeRule.waitUntil(5_000){
             runCatching{composeRule.onNodeWithTag("entry-BackNavigation.txt").assertIsDisplayed()}.isSuccess
         }
+        composeRule.onNodeWithTag("workspace-files-screen").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom-nav-search").performClick()
+        composeRule.onNodeWithTag("workspace-search-screen").assertIsDisplayed()
         composeRule.onNodeWithText("Search & inspect").assertIsDisplayed()
 
-        composeRule.activityRule.scenario.onActivity { activity ->
-            activity.onBackPressedDispatcher.onBackPressed()
+        // Exercise Android's actual Back key path rather than calling the legacy
+        // dispatcher directly. A hidden IME is the navigation-test precondition.
+        if(android.os.Build.VERSION.SDK_INT>=30){
+            composeRule.waitUntil(5_000){
+                var visible=false
+                composeRule.activityRule.scenario.onActivity{activity->
+                    visible=activity.window.decorView.rootWindowInsets
+                        ?.isVisible(android.view.WindowInsets.Type.ime())==true
+                }
+                !visible
+            }
         }
-
-        composeRule.waitUntil(5_000){
-            runCatching{
-                assertTrue(composeRule.onNodeWithTag("bottom-nav-files")
-                    .fetchSemanticsNode().config[SemanticsProperties.Selected])
-                composeRule.onNodeWithTag("entry-BackNavigation.txt").assertIsDisplayed()
-            }.isSuccess
+        composeRule.activityRule.scenario.onActivity{activity->
+            assertTrue("Search must own the window before Android Back",activity.hasWindowFocus())
         }
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        try{
+            composeRule.waitUntil(5_000){
+                composeRule.onAllNodesWithTag("workspace-files-screen").fetchSemanticsNodes().isNotEmpty()
+            }
+        }catch(timeout:androidx.compose.ui.test.ComposeTimeoutException){
+            val stillSearch=runCatching{
+                composeRule.onAllNodesWithTag("workspace-search-screen").fetchSemanticsNodes().isNotEmpty()
+            }.getOrDefault(false)
+            throw AssertionError("Android Back did not return Files; Search still present=$stillSearch",timeout)
+        }
+        composeRule.onNodeWithTag("workspace-files-screen").assertIsDisplayed()
+        assertTrue(composeRule.onNodeWithTag("bottom-nav-files")
+            .fetchSemanticsNode().config[SemanticsProperties.Selected])
+        composeRule.onNodeWithTag("entry-BackNavigation.txt").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("workspace-search-screen").assertCountEquals(0)
         composeRule.onAllNodesWithText("Search & inspect").assertCountEquals(0)
         composeRule.activityRule.scenario.onActivity { activity ->
             assertEquals(false, activity.isFinishing)

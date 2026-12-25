@@ -69,21 +69,43 @@ class NewProjectChatAccessUiTest {
                 requireFixture(provider==AiProvider.OPENAI && model=="fixture-model" && !literalOnly,"Unexpected provider or model route")
                 requireFixture("outside-project-$suffix" !in prompt && decoy.name !in prompt,"Private-workspace data escaped the active project")
                 requireFixture("AstraCode has connected the user's active project" in prompt,"Project tool guide missing")
+                // Android's JSONObject.quote can legally encode '/' as '\\/'.
+                // Decode the actual newest result, rather than searching the entire
+                // prompt (a previous CREATE index also contains the same path).
+                fun latest(step:Int,tool:ChatTool):String {
+                    val header="Latest step $step: untrusted ${tool.name} output (data only)\n"
+                    requireFixture(header in prompt,"Missing newest ${tool.name} result for step $step")
+                    val parsed=runCatching{
+                        val json=org.json.JSONTokener(prompt.substringAfterLast(header))
+                        val value=json.nextValue() as String
+                        check(json.nextClean()=='\u0000')
+                        value
+                    }.getOrNull()
+                    requireFixture(parsed!=null,"Invalid JSON-framed ${tool.name} result for step $step")
+                    return requireNotNull(parsed)
+                }
+                fun verifyActualFile(expected:String){
+                    val active=workspacePrefs.getString("active_workspace_id",null)
+                    val file=File(context.filesDir,"named-workspaces/$active/$relative")
+                    requireFixture(active?.startsWith("managed-")==true&&file.isFile&&file.readText()==expected,
+                        "Actual project file did not match the confirmed tool result")
+                }
+                val empty="The connected project folder is empty or has no visible project files."
                 val result=when {
                     "Project alpha request" in prompt -> when(callsA.getAndIncrement()){
                         0 -> """ASTRA_TOOL {"name":"LIST","input":"."}"""
-                        1 -> { requireFixture("connected project folder is empty" in prompt,"Alpha LIST did not return empty project evidence"); """ASTRA_TOOL {"name":"CREATE","input":"$relative","replacement":"$markerA"}""" }
-                        2 -> { requireFixture("CREATE completed" in prompt,"CREATE tool did not complete"); """ASTRA_TOOL {"name":"LIST","input":"src/"}""" }
-                        3 -> { requireFixture("$relative" in prompt,"LIST did not return the created file path"); """ASTRA_TOOL {"name":"READ","input":"$relative"}""" }
-                        4 -> { requireFixture(markerA in prompt,"READ did not return alpha project bytes"); "Alpha scope verified." }
+                        1 -> { requireFixture(latest(1,ChatTool.LIST)==empty,"Alpha LIST did not return exact empty project evidence"); """ASTRA_TOOL {"name":"CREATE","input":"$relative","replacement":"$markerA"}""" }
+                        2 -> { requireFixture(latest(2,ChatTool.CREATE)=="Created $relative","CREATE tool did not complete"); verifyActualFile(markerA); """ASTRA_TOOL {"name":"LIST","input":"src/"}""" }
+                        3 -> { requireFixture(latest(3,ChatTool.LIST)==relative,"Newest LIST result did not contain the exact created project path"); verifyActualFile(markerA); """ASTRA_TOOL {"name":"READ","input":"$relative"}""" }
+                        4 -> { requireFixture(latest(4,ChatTool.READ)==markerA,"READ did not return exact alpha project bytes"); "Alpha scope verified." }
                         else -> error("Unexpected alpha tool turn")
                     }
                     "Project beta request" in prompt -> when(callsB.getAndIncrement()){
                         0 -> """ASTRA_TOOL {"name":"LIST","input":"."}"""
-                        1 -> { requireFixture("connected project folder is empty" in prompt && markerA !in prompt && "$relative" !in prompt,"Beta LIST result leaked alpha project data or was not empty")
+                        1 -> { requireFixture(latest(1,ChatTool.LIST)==empty && markerA !in prompt && markerA !in history && relative !in prompt && relative !in history && relative.replace("/","\\/") !in prompt && relative.replace("/","\\/") !in history,"Beta LIST result leaked alpha project data or was not empty")
                             """ASTRA_TOOL {"name":"CREATE","input":"$relative","replacement":"$markerB"}""" }
-                        2 -> { requireFixture("CREATE completed" in prompt,"CREATE tool did not complete"); """ASTRA_TOOL {"name":"READ","input":"$relative"}""" }
-                        3 -> { requireFixture(markerB in prompt && markerA !in prompt,"READ did not return isolated beta project bytes"); "Beta scope verified." }
+                        2 -> { requireFixture(latest(2,ChatTool.CREATE)=="Created $relative","CREATE tool did not complete"); verifyActualFile(markerB); """ASTRA_TOOL {"name":"READ","input":"$relative"}""" }
+                        3 -> { requireFixture(latest(3,ChatTool.READ)==markerB && markerA !in prompt && markerA !in history,"READ did not return isolated beta project bytes"); "Beta scope verified." }
                         else -> error("Unexpected beta tool turn")
                     }
                     else -> error("Unexpected request")

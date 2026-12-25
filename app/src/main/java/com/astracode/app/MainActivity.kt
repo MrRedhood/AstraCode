@@ -127,6 +127,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -1308,6 +1310,8 @@ private fun FileManagementScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val workspaceFocusManager = LocalFocusManager.current
+    val workspaceKeyboard = LocalSoftwareKeyboardController.current
     val workspaceAiAssistant = remember(context, storage) { WorkspaceAiAssistant(context) }
     val agentGate = remember(storage) { com.astracode.connectors.AiTaskGate() }
     var pausedAgents by remember(storage) { mutableStateOf(false) }
@@ -4438,13 +4442,25 @@ private fun FileManagementScreen(
         }
     }
 
-    fun navigateToSearchScreen() {
-        if (activeMainScreen != Screen.Search) screenBackStack.add(activeMainScreen)
-        activeMainScreen = Screen.Search
-        openedFile = null
-        selectionMode = false
-        selectedPaths = emptySet()
+    fun clearMainNavigationFocus() {
+        // A search/editor field from the previous surface must not keep the IME
+        // alive on a newly selected top-level screen (Back would close it first).
+        workspaceFocusManager.clearFocus(force=true)
+        workspaceKeyboard?.hide()
     }
+
+    fun navigateMainScreen(screen:Screen) {
+        if(screen!=activeMainScreen){
+            clearMainNavigationFocus()
+            screenBackStack.add(activeMainScreen)
+            activeMainScreen=screen
+        }
+        openedFile=null
+        selectionMode=false
+        selectedPaths=emptySet()
+    }
+
+    fun navigateToSearchScreen() = navigateMainScreen(Screen.Search)
 
     fun prepareWorkspaceSync(entry: FileEntry) {
         val privateActive=activeWorkspaceId==PRIVATE_WORKSPACE_ID&&storage is FileManagementSystem
@@ -4968,8 +4984,11 @@ private fun FileManagementScreen(
         fontSize = editorFontSize,
         wordWrap = editorWordWrap,
     )
-    BackHandler(enabled = !hasModalUi && canNavigateBack) {
+    // One persistent root callback for workspace and chat navigation. Dialogs own
+    // their own window Back handling; do not consume their events here.
+    BackHandler(enabled = showAiChat || (!hasModalUi && canNavigateBack)) {
         when {
+            showAiChat -> if(!aiBusy)showAiChat=false
             inspectorEntry != null -> inspectorEntry = null
             openedFile != null || selectedDocument != null -> {
                 if (selectedDocument != null) {
@@ -4992,11 +5011,14 @@ private fun FileManagementScreen(
                     val candidate = screenBackStack.removeAt(screenBackStack.lastIndex)
                     if (candidate != activeMainScreen) previousScreen = candidate
                 }
-                activeMainScreen = previousScreen ?: Screen.Editor
+                val destination=previousScreen?:Screen.Editor
+                if(destination!=activeMainScreen)clearMainNavigationFocus()
+                activeMainScreen = destination
                 selectionMode = false
                 selectedPaths = emptySet()
             }
             activeMainScreen != Screen.Editor -> {
+                clearMainNavigationFocus()
                 activeMainScreen = Screen.Editor
                 selectionMode = false
                 selectedPaths = emptySet()
@@ -5044,11 +5066,7 @@ private fun FileManagementScreen(
                     Destination.SEARCH -> Screen.Search
                     else -> Screen.Editor
                 }
-                if (screen != activeMainScreen) screenBackStack.add(activeMainScreen)
-                activeMainScreen = screen
-                selectionMode = false
-                selectedPaths = emptySet()
-                openedFile = null
+                navigateMainScreen(screen)
             }
             Destination.CHAT -> showAiChat = true
             Destination.BROWSER -> context.openBrowser()
@@ -5259,10 +5277,6 @@ private fun FileManagementScreen(
     fun homeMenu() {
         if (openedFile == null && selectedDocument == null) navigate(Destination.MORE)
         else showEditorDrawer = true
-    }
-
-    BackHandler(enabled = showAiChat) {
-        if (!aiBusy) showAiChat = false
     }
 
     val workspaceContent: @Composable () -> Unit = {
@@ -5502,7 +5516,7 @@ private fun FileManagementScreen(
                             design = designStore[DesignScreen.Explorer],
                             defaultOrder = uiOptions.explorerSort,
                             showDotfiles = uiOptions.explorerDotfiles,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).testTag("workspace-files-screen"),
                             rootName = workspaceDisplayName,
                             currentDirectory = currentDirectory,
                             onNavigateFolder={path->requestNavigation{selectionMode=false;selectedPaths=emptySet();currentDirectory=path;refreshKey++}},
@@ -5588,7 +5602,7 @@ private fun FileManagementScreen(
                         ) }
 
                         Screen.Search -> SearchScreen(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).testTag("workspace-search-screen"),
                             hits = searchResults,
                             busy = searchBusy,
                             statusMessage = searchMessage,

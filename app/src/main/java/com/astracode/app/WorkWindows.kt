@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -82,9 +84,18 @@ private fun ProjectDropdown(
     tagFor: (String) -> String = { "$tag-option-$it" }, select: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     Box(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().glass(radius = 11).heightIn(min = 52.dp)
-            .clickable { expanded = true }.testTag(tag).padding(horizontal = 12.dp, vertical = 7.dp),
+            .clickable {
+                // A custom stack/name text field may still own the IME.
+                // Release it before opening the real popup, so choices are
+                // not trapped under the keyboard on narrow phone screens.
+                focus.clearFocus(force = true)
+                keyboard?.hide()
+                expanded = true
+            }.testTag(tag).padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
