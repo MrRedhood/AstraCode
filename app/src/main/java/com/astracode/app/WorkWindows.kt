@@ -186,12 +186,6 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
     val nameProblem=projectNameProblem(name)
     val invalidName=name.isNotEmpty()&&nameProblem!=null
     val context = LocalContext.current
-    val focus = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val nameKeyboardActions = KeyboardActions(onDone = {
-        focus.clearFocus(force = true)
-        keyboard?.hide()
-    })
     val selected = setup.starter
     val starterContents = remember(selected) {
         if (selected == ProjectStarter.EMPTY) emptyList() else runCatching {
@@ -215,6 +209,16 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
         listOf("astracode-project.json") + if (selected == ProjectStarter.EMPTY) listOf("README.md") else emptyList()
     } else emptyList()
     StudioWindow("Create Project","Scaffold a new project with your preferred stack",Icons.Outlined.Layers,close) {
+        // StudioWindow creates a separate Dialog owner. Resolve the focus
+        // manager and keyboard controller here, not in the parent activity
+        // composition: clearing that owner's focus does not clear our input.
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        fun finishInput() {
+            focus.clearFocus(force = true)
+            keyboard?.hide()
+        }
+        val nameKeyboardActions = KeyboardActions(onDone = { finishInput() })
         SegmentBar(listOf("Scaffold","Templates","Import","Clone"),tab) { tab = it }
         Spacer(Modifier.height(6.dp))
         if (tab == 0) {
@@ -223,8 +227,7 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
             // appear partially visible but be hard to tap above Create.
             OutlinedButton(
                 onClick = {
-                    focus.clearFocus(force = true)
-                    keyboard?.hide()
+                    finishInput()
                     options = !options
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)

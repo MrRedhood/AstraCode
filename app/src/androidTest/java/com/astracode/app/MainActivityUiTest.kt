@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTextContains
@@ -1237,15 +1239,16 @@ class MainActivityUiTest {
             composeRule.onNodeWithTag("starter-WEB").performScrollTo().performClick()
             val projectName = composeRule.onNodeWithTag("workspace-create-name")
             projectName.performScrollTo().performTextInput("Retry project")
-            // Commit the name field through the real IME action and wait for
-            // the full form (its subtitle is hidden while the IME is visible).
-            // Otherwise the focused field can pull the viewport back between
-            // scrolling to Options and tapping it.
+            projectName.assertIsFocused().assertTextContains("Retry project")
+            // Done must release the actual dialog field's focus. The IME may
+            // animate asynchronously; the decorative subtitle is not a
+            // reliable synchronization signal for this focused input.
             projectName.performImeAction()
-            composeRule.waitUntil(5_000) {
-                runCatching { composeRule.onNodeWithText("Scaffold a new project with your preferred stack")
-                    .assertIsDisplayed() }.isSuccess
-            }
+            projectName.assertIsNotFocused().assertTextContains("Retry project")
+            // Re-enter editing to exercise the other real keyboard path:
+            // the pinned Options control is usable without first pressing Done.
+            projectName.performScrollTo().assertIsDisplayed().performClick()
+            projectName.assertIsFocused()
             val optionsRow = composeRule.onNodeWithTag("project-options")
             optionsRow.assertIsDisplayed().assertHasClickAction()
             assertEquals("Collapsed", optionsRow.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
@@ -1269,6 +1272,7 @@ class MainActivityUiTest {
             composeRule.waitUntil(5_000) {
                 composeRule.onAllNodesWithTag("project-create-ignore").fetchSemanticsNodes().isNotEmpty()
             }
+            projectName.assertIsNotFocused().assertTextContains("Retry project")
             assertEquals("Expanded", optionsRow.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
             val ignoreOption = composeRule.onNodeWithTag("project-create-ignore")
             ignoreOption.performScrollTo().assertIsDisplayed().performClick()
