@@ -998,9 +998,9 @@ class AiChatScreenUiTest {
                     val frame="data: "+json.toString()+"\n\n"
                     com.astracode.connectors.AiSseReader.read(frame.reader().buffered(),accumulator,onEvent)
                 }
-                event("First real chunk.")
+                event("First real chunk.\n\n````markdown\n```kt\nval multiply = *")
                 check(release.await(25,java.util.concurrent.TimeUnit.SECONDS))
-                event("\n\n"+"## Real code\n\n```kt\n"+"val sample = 123\n".repeat(400)+"```\n\nSecond real chunk.")
+                event("\n```\n````\n\n"+"## Real code\n\n```kt\n"+"val sample = 123\n".repeat(400)+"```\n\nSecond real chunk.")
                 check(finish.await(25,java.util.concurrent.TimeUnit.SECONDS))
                 event("\n\nFinal real chunk.")
                 return accumulator.result().text
@@ -1012,6 +1012,13 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithContentDescription("Send message").performClick()
             composeRule.waitUntil(10_000){
                 composeRule.onAllNodesWithText("First real chunk.",substring=true).fetchSemanticsNodes().isNotEmpty()
+            }
+            // The provider is deliberately still waiting. The nested, shorter
+            // fence is literal code in the outer Markdown box; a trailing
+            // operator must already be shown before the next wire frame.
+            composeRule.waitUntil(10_000){
+                runCatching { composeRule.onNodeWithTag("chat-live-code-page",useUnmergedTree=true)
+                    .assertTextContains("val multiply = *",substring=true) }.isSuccess
             }
             composeRule.onNodeWithText("Second real chunk.",substring=true).assertDoesNotExist()
             composeRule.onNodeWithContentDescription("Stop response").assertIsEnabled()

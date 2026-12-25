@@ -27,9 +27,15 @@ internal fun previewMarkdown(input: String): String {
     if (source.isBlank()) return ""
     val line = source.substringAfterLast('\n')
     val before = source.dropLast(line.length)
-    val fences = Regex("(?m)^ {0,3}(```|~~~)").findAll(before).count()
-    if (fences % 2 != 0) {
-        return if (line.trim() in setOf("`","``","~","~~")) before else source
+    // The last line is still streaming. Only a complete compatible close
+    // ends the surrounding code block; nested shorter/mixed fences are source.
+    val open = liveFenceBefore(source, before.length)
+    if (open != null) {
+        val indent = line.takeWhile { it == ' ' }.length
+        val marker = line.drop(indent).trimEnd(' ','\t','\r')
+        val possibleClose = indent <= 3 && marker.isNotEmpty() && marker.length < open.marker.length &&
+            marker.all { it == open.marker.first() }
+        return if (possibleClose) before else source
     }
     if (line.trim() in setOf("`","``","~","~~","*","**","***","-","_","__",">") ||
         line.trim().matches(Regex("#{1,6}"))) return before
@@ -114,6 +120,25 @@ private const val LIVE_PREVIEW_LIMIT=48_000
 private val LIVE_FENCE_LINE=Regex("(?m)^ {0,3}(`{3,}|~{3,})([^\\n\\r]*)$")
 private data class LiveFence(val marker:String,val info:String)
 
+/** CommonMark-compatible fence identity for the complete lines before a
+ * preview boundary. A shorter fence or a different marker inside code cannot
+ * close the surrounding box. Keep the live and bounded-tail parsers aligned. */
+private fun liveFenceBefore(source:String,boundary:Int):LiveFence? {
+    var open:LiveFence?=null
+    for(match in LIVE_FENCE_LINE.findAll(source)){
+        if(match.range.first>=boundary||match.range.last>=boundary)break
+        val marker=match.groupValues[1]
+        val info=match.groupValues[2]
+        val current=open
+        if(current==null){
+            if(marker.first()!='`'||'`' !in info)open=LiveFence(marker,info.trim().take(40))
+        }else if(marker.first()==current.marker.first()&&marker.length>=current.marker.length&&info.isBlank()){
+            open=null
+        }
+    }
+    return open
+}
+
 /**
  * Keep the live window bounded while retaining the surrounding code-fence
  * type. Without this, a long code reply reverts to plain, unboxed text until
@@ -125,19 +150,7 @@ internal fun boundedLiveReplyBlocks(source:String,limit:Int=LIVE_PREVIEW_LIMIT):
     if(source.length<=limit)return responseBlocks(source)
     var start=source.length-limit
     if(source[start].isLowSurrogate()&&source[start-1].isHighSurrogate())start++
-    var open:LiveFence?=null
-    for(match in LIVE_FENCE_LINE.findAll(source)){
-        if(match.range.first>=start)break
-        if(match.range.last>=start)break
-        val marker=match.groupValues[1]
-        val info=match.groupValues[2]
-        val current=open
-        if(current==null){
-            if(marker.first()!='`'||'`' !in info)open=LiveFence(marker,info.trim().take(40))
-        }else if(marker.first()==current.marker.first()&&marker.length>=current.marker.length&&info.isBlank()){
-            open=null
-        }
-    }
+    val open=liveFenceBefore(source,start)
     val tail=source.substring(start)
     val bounded=open?.let{it.marker+it.info+"\n"+tail}?:tail
     return responseBlocks(bounded)

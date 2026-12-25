@@ -518,6 +518,17 @@ class MainActivityUiTest {
                     .assertTextContains("Keep this other tab open", substring = true)
             }.isSuccess
         }
+        // Set a known caret in the surviving tab before switching. The
+        // path-keyed replacement panel must restore it when closing the active tab.
+        val editor = composeRule.onNodeWithTag("file-editor-input")
+        editor.performClick()
+        editor.performSemanticsAction(SemanticsActions.SetSelection) { it(5, 5, true) }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                assertEquals(androidx.compose.ui.text.TextRange(5), editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            }.isSuccess
+        }
+        composeRule.onNodeWithTag("editor-tabs").performScrollToNode(hasTestTag("editor-tab-WorkspaceClose.txt"))
         composeRule.onNodeWithTag("editor-tab-WorkspaceClose.txt").performClick()
         composeRule.onNodeWithTag("editor-tab-close-WorkspaceClose.txt").assertIsDisplayed()
         composeRule.onNodeWithTag("editor-tab-close-WorkspaceClose.txt").performClick()
@@ -530,6 +541,22 @@ class MainActivityUiTest {
             }.isSuccess
         }
         composeRule.onAllNodesWithTag("editor-tab-close-WorkspaceClose.txt").assertCountEquals(0)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                assertEquals(androidx.compose.ui.text.TextRange(5), editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            }.isSuccess
+        }
+        // Type through the actual editor at the restored caret and save the
+        // surviving file, not the closed file. A reset to zero would corrupt
+        // the expected insertion position even if the text itself survived.
+        editor.performTextInput("still ")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching { assertEquals("Keep still this other tab open", currentEditableEditorText()) }.isSuccess
+        }
+        composeRule.onNodeWithTag("save-file-button").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            String(Files.readAllBytes(workspace.resolve("KeepOpen.txt")), Charsets.UTF_8) == "Keep still this other tab open"
+        }
         composeRule.onNodeWithTag("editor-back").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             runCatching { composeRule.onNodeWithTag("entry-WorkspaceClose.txt").assertIsDisplayed() }.isSuccess

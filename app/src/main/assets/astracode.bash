@@ -32,6 +32,24 @@ _astra_offline() {
            [[ $action == help ]] ;;
     esac
 }
+# AstraCode's direct build environment is kept outside projects and their Git history.
+_astra_project_env() {
+    export ANDROID_HOME="$HOME/android-sdk" ANDROID_SDK_ROOT="$HOME/android-sdk"
+    if [[ -d "$PREFIX/opt/android-sdk/platforms" && ! -d "$HOME/android-sdk/platforms" ]]; then
+        export ANDROID_HOME="$PREFIX/opt/android-sdk" ANDROID_SDK_ROOT="$PREFIX/opt/android-sdk"
+    fi
+    export GRADLE_USER_HOME="$HOME/.gradle"
+    if [[ -f "$HOME/.astra-jdk" ]]; then
+        local selected=""
+        IFS= read -r selected < "$HOME/.astra-jdk" || :
+        if [[ $selected =~ ^(17|21)$ && -x "$PREFIX/lib/jvm/java-$selected-openjdk/bin/javac" ]]; then
+            export JAVA_HOME="$PREFIX/lib/jvm/java-$selected-openjdk"
+            export PATH="$JAVA_HOME/bin:$PATH"
+        fi
+    fi
+    export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+}
+
 # Direct distribution only. Keep the core shell usable if the network is offline.
 _astra_activate() {
     export PREFIX=/data/data/com.astracode/tx/usr
@@ -50,6 +68,10 @@ _astra_activate() {
             break
         fi
     done
+    # Package operations reset PATH/JAVA_HOME while switching to the native
+    # prefix. Reapply the saved JDK and SDK paths on every activation, even
+    # when an APT operation later fails or is only a read-only lookup.
+    _astra_project_env
     hash -r
 }
 _astra_bootstrap() (
@@ -180,23 +202,6 @@ if [[ $- == *i* ]]; then
     [[ ! -f "$HOME/.bashrc" ]] || source "$HOME/.bashrc"
 fi
 
-# AstraCode's direct build environment is kept outside projects and their Git history.
-_astra_project_env() {
-    export ANDROID_HOME="$HOME/android-sdk" ANDROID_SDK_ROOT="$HOME/android-sdk"
-    if [[ -d "$PREFIX/opt/android-sdk/platforms" && ! -d "$HOME/android-sdk/platforms" ]]; then
-        export ANDROID_HOME="$PREFIX/opt/android-sdk" ANDROID_SDK_ROOT="$PREFIX/opt/android-sdk"
-    fi
-    export GRADLE_USER_HOME="$HOME/.gradle"
-    if [[ -f "$HOME/.astra-jdk" ]]; then
-        local selected
-        read -r selected < "$HOME/.astra-jdk"
-        if [[ $selected =~ ^(17|21)$ && -x "$PREFIX/lib/jvm/java-$selected-openjdk/bin/javac" ]]; then
-            export JAVA_HOME="$PREFIX/lib/jvm/java-$selected-openjdk"
-            export PATH="$JAVA_HOME/bin:$PATH"
-        fi
-    fi
-    export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-}
 _astra_project_env
 astra_sdk() (
     set -e

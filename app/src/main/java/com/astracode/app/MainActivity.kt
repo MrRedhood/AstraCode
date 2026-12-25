@@ -3413,9 +3413,24 @@ private fun FileManagementScreen(
         val remaining = editorTabs.filterNot { it.path == path }
         editorTabs = remaining
         editorBuffers.remove(path)
+        editorTabCarets.remove(path)
         clearEditorAutosaveSchedule(path)
+        // A pending source jump into the explicitly closed tab must not
+        // reopen or steal focus from its successor.
+        if (goToLineRequest?.let { it.documentId == null && it.path == path } == true) {
+            goToLineRequest = null
+        }
         if (openedFile == path) {
-            val nextPath = remaining.getOrNull(oldIndex.coerceAtMost(remaining.lastIndex))?.path
+            val nextTab = remaining.getOrNull(oldIndex.coerceAtMost(remaining.lastIndex))
+            val nextPath = nextTab?.path
+            // The editor panel is keyed by file path. Reuse the same
+            // recorded caret restoration as selecting an already open tab,
+            // unless an explicit source jump is already pending.
+            if (selectedDocument == null && nextTab != null && !nextTab.isLoading && goToLineRequest == null) {
+                editorTabCarets[nextTab.path]?.let { position ->
+                    goToLineRequest = smartTabCaret(nextTab.path, position, nextTab.text)
+                }
+            }
             currentDirectory = nextPath?.let(::parentPath) ?: parentPath(path)
             openedFile = nextPath
         }

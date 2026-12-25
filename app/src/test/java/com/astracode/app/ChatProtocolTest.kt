@@ -80,6 +80,34 @@ class ChatProtocolTest {
             .put("input","app/src/Main.kt").put("replacement",big))?.replacement)
     }
 
+    @Test fun liveMarkdownKeepsNestedFenceCodeOperatorsInsideTheirBox() {
+        for(source in listOf(
+            "````markdown\n```kt\nval multiply = *",
+            "````markdown\r\n```kt\r\nval multiply = *",
+            "~~~markdown\n```kt\nval multiply = *",
+            "````markdown\n~~~kt\nval multiply = *",
+        )) {
+            val visible=previewMarkdown(source)
+            assertEquals(source,visible)
+            val block=responseBlocks(visible).single()
+            assertEquals("markdown",block.language)
+            assertTrue(block.text.text.endsWith("val multiply = *"))
+            assertTrue(block.text.text.contains("kt"))
+        }
+        val outer="````markdown\n```kt\nval multiply = *\n```\n"
+        // An ambiguous short closing prefix is held only until newline.
+        // After newline the shorter fence is confirmed source, not a close.
+        assertEquals(outer,previewMarkdown(outer+"```"))
+        assertEquals(outer+"```\n",previewMarkdown(outer+"```\n"))
+        assertEquals(outer+"~~",previewMarkdown(outer+"~~"))
+        val completed=previewMarkdown(outer+"````\n\n## Final")
+        val blocks=responseBlocks(completed)
+        assertEquals("markdown",blocks.first().language)
+        assertTrue(blocks.first().text.text.contains("val multiply = *"))
+        assertNull(blocks.last().language)
+        assertEquals("Final",blocks.last().text.text)
+    }
+
     @Test fun unsafeOrAmbiguousRequestsAreNeverExecuted() {
         for (reply in listOf("$create\n$list","$create trailing", "Example:\n$create",
             "Do not run this.\n$create","> $list","$intro\nASTRA_TOOL {","$intro\nASTRA_TOOL {\"name\":\"TERMINAL\",\"input\":\"pwd\"}",
