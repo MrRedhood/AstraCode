@@ -146,10 +146,23 @@ class BlueprintHomeUiTest {
             val bounds=control.getUnclippedBoundsInRoot()
             assertTrue("Large-text mode is full-width and has a reachable touch target",
                 bounds.right-bounds.left>=160.dp && bounds.bottom-bounds.top>=48.dp)
+            val title=mode.replaceFirstChar { it.uppercaseChar() }
             val label=compose.onNodeWithTag("$tag-label",useUnmergedTree=true).assertIsDisplayed()
+            label.assertTextContains(title)
+            val labelBounds=label.getUnclippedBoundsInRoot()
+            assertTrue("Mode label stays inside its actual control: "+mode,
+                labelBounds.left>=bounds.left && labelBounds.right<=bounds.right &&
+                    labelBounds.top>=bounds.top && labelBounds.bottom<=bounds.bottom)
             val layout=mutableListOf<TextLayoutResult>()
             label.performSemanticsAction(SemanticsActions.GetTextLayoutResult){ it(layout) }
-            assertTrue("Mode label must not be clipped: "+mode,!layout.single().hasVisualOverflow)
+            val measured=layout.single()
+            assertEquals(title,measured.layoutInput.text.text)
+            assertEquals(2f,measured.layoutInput.density.fontScale,0f)
+            assertTrue("Mode label must not be clipped: "+mode+" size="+measured.size+
+                " lines="+measured.lineCount,!measured.hasVisualOverflow)
+            assertTrue("Mode label must have a real laid-out line: "+mode,measured.lineCount>0)
+            assertEquals("Final glyph must be present: "+mode,title.length,
+                measured.getLineEnd(measured.lineCount-1,visibleEnd=true))
         }
         val build=compose.onNodeWithTag("home-request-mode-build").performScrollTo().assertIsSelected()
         val generate=compose.onNodeWithTag("home-request-mode-generate").performScrollTo().assertIsNotSelected()

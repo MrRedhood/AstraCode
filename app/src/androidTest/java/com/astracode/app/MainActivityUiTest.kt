@@ -1247,12 +1247,22 @@ class MainActivityUiTest {
                     .assertIsDisplayed() }.isSuccess
             }
             val optionsRow = composeRule.onNodeWithTag("project-options")
-            optionsRow.performScrollTo().assertIsDisplayed().assertHasClickAction().performClick()
+            optionsRow.assertIsDisplayed().assertHasClickAction()
+            assertEquals("Collapsed", optionsRow.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+            // The fixed disclosure is separate from the scroll viewport and
+            // physically tappable without a scroll-to/clipped-row race.
+            assertTrue("Options must remain above the scrolling form",
+                optionsRow.fetchSemanticsNode().boundsInRoot.bottom <=
+                    composeRule.onNodeWithTag("project-form-scroll").fetchSemanticsNode().boundsInRoot.top + 1f)
+            optionsRow.performClick()
             composeRule.waitUntil(5_000) {
                 composeRule.onAllNodesWithTag("project-create-ignore").fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals("Expanded", optionsRow.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-            composeRule.onNodeWithTag("project-create-ignore").performScrollTo().assertIsDisplayed().performClick()
+            val ignoreOption = composeRule.onNodeWithTag("project-create-ignore")
+            ignoreOption.performScrollTo().assertIsDisplayed().performClick()
+            assertEquals(androidx.compose.ui.state.ToggleableState.On,
+                ignoreOption.fetchSemanticsNode().config[SemanticsProperties.ToggleableState])
             composeRule.onNodeWithTag("create-with-chat").performClick()
             composeRule.onNodeWithTag("workspace-create-confirm").performClick()
             composeRule.waitUntil(10_000) {

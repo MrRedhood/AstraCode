@@ -27,6 +27,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -176,9 +177,14 @@ private fun HomeRequestMode(title:String, icon:ImageVector, selected:Boolean, mo
         .border(1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
         .selectable(selected=selected, role=Role.RadioButton, onClick=onSelect)
         .testTag(tag).padding(horizontal=6.dp, vertical=8.dp),
-        verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.Center) {
+        verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.Start) {
         Icon(icon, null, Modifier.size(16.dp), tint=if(selected)colors.onPrimaryContainer else colors.onSurfaceVariant)
-        Text(title,Modifier.padding(start=4.dp).testTag("$tag-label"),style=MaterialTheme.typography.labelMedium,
+        // Reserve the entire remaining row width for the scalable label, rather
+        // than measuring its intrinsic size beside the icon. The annotated
+        // text route also exposes the actual paragraph layout to accessibility;
+        // the fast String route can reconstruct a different layout on request.
+        Text(AnnotatedString(title),Modifier.weight(1f).padding(start=6.dp).testTag("$tag-label"),
+            style=MaterialTheme.typography.labelMedium,softWrap=true,
             color=if(selected)colors.onPrimaryContainer else colors.onSurface)
     }
 }

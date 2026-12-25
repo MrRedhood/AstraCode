@@ -3,6 +3,7 @@ package com.astracode.app
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -18,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.*
@@ -150,6 +152,10 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
     val remote = com.astracode.connectors.ProjectClone.githubUrl(repository.trim().removePrefix("git@github.com:"))
     var tab by remember { mutableIntStateOf(0) }
     var options by remember { mutableStateOf(false) }
+    val formScroll = rememberScrollState()
+    // Opening the options reveals their controls at the beginning of the
+    // form, not underneath the fixed Create footer or a long note.
+    LaunchedEffect(options) { if (options) formScroll.scrollTo(0) }
     var readme by remember { mutableStateOf(false) }
     var ignore by remember { mutableStateOf(false) }
     val duplicate = existing.any { it.equals(name.trim(),ignoreCase = true) }
@@ -186,8 +192,30 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
     } else emptyList()
     StudioWindow("Create Project","Scaffold a new project with your preferred stack",Icons.Outlined.Layers,close) {
         SegmentBar(listOf("Scaffold","Templates","Import","Clone"),tab) { tab = it }
-        Spacer(Modifier.height(10.dp))
-        Column(Modifier.weight(1f).fillMaxWidth().glass().verticalScroll(rememberScrollState()).padding(12.dp),
+        Spacer(Modifier.height(6.dp))
+        if (tab == 0) {
+            // Keep the entire disclosure button outside the clipped scrolling
+            // viewport. In a short phone form the final row can otherwise
+            // appear partially visible but be hard to tap above Create.
+            OutlinedButton(
+                onClick = {
+                    focus.clearFocus(force = true)
+                    keyboard?.hide()
+                    options = !options
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .semantics { stateDescription = if (options) "Expanded" else "Collapsed" }
+                    .testTag("project-options"),
+            ) {
+                Icon(Icons.Outlined.Settings, null, Modifier.size(18.dp))
+                Text("Options", Modifier.weight(1f).padding(horizontal = 9.dp),
+                    style = MaterialTheme.typography.titleSmall)
+                Icon(if (options) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().glass().testTag("project-form-scroll")
+            .verticalScroll(formScroll).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (tab == 3) {
                 PanelLabel(Icons.Outlined.AccountTree,"GitHub repository")
@@ -217,6 +245,11 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                     }
                 }
             } else {
+                if (options) {
+                    ProjectOption("README.md", "project-create-readme", readme) { readme = it }
+                    ProjectOption(".gitignore", "project-create-ignore", ignore) { ignore = it }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
                 PanelLabel(Icons.Outlined.Folder,"Project Name")
                 OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("workspace-create-name"),
                     placeholder = { Text("my-app") },singleLine = true,isError = duplicate||invalidName,
@@ -257,27 +290,9 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                 }
                 Note(setup.hint)
                 if (setup.hasSelection) Note("Framework selection suggests defaults. Change language and target as needed. Toolchain support depends on the target; selecting a stack does not install tools.")
-                Row(Modifier.fillMaxWidth().glass().heightIn(min = 48.dp).clickable {
-                    // A focused project name may keep requesting relocation
-                    // while the user opens the lower, scrollable options.
-                    // Release it just as the stack dropdown does.
-                    focus.clearFocus(force = true)
-                    keyboard?.hide()
-                    options = !options
-                }.semantics { stateDescription = if(options) "Expanded" else "Collapsed" }
-                    .testTag("project-options").padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    PanelLabel(Icons.Outlined.Settings,"Options")
-                    Icon(if (options) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null)
-                }
-                if (options) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(readme,{ readme = it }, Modifier.testTag("project-create-readme"))
-                        Text("README.md")
-                        Checkbox(ignore,{ ignore = it }, Modifier.testTag("project-create-ignore"))
-                        Text(".gitignore")
-                    }
-                    if (contents.isNotEmpty()) Note(contents.joinToString("\n"))
+                if (options && contents.isNotEmpty()) {
+                    PanelLabel(Icons.Outlined.Description, "Included files")
+                    Note(contents.joinToString("\n"))
                 }
             }
         }
@@ -298,6 +313,20 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                 PanelLabel(Icons.Outlined.AutoAwesome,if (tab == 3) "Clone Project" else "Create Project")
             }
         }
+    }
+}
+
+/** A whole option row is one accessible checkbox. Separate rows also
+ * avoid clipping checkbox labels when the system text size is enlarged. */
+@Composable
+private fun ProjectOption(label: String, tag: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(value = checked, role = Role.Checkbox, onValueChange = change)
+        .testTag(tag).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Checkbox(checked, onCheckedChange = null)
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
