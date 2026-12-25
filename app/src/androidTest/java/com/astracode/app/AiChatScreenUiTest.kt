@@ -21,6 +21,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -598,8 +601,23 @@ class AiChatScreenUiTest {
             }
             composeRule.onNodeWithTag("model-picker-connection-screen").assertIsDisplayed()
             composeRule.onNodeWithText("Provider connection").assertIsDisplayed()
-            composeRule.onNodeWithTag("connect-key").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithTag("model-picker-cancel-connection").performScrollTo().performClick()
+            // A real password-field tap opens the IME; the pinned footer must remain
+            // visible and independently touchable without scrolling the credential form.
+            val keyField=composeRule.onNodeWithTag("connect-key").performScrollTo().assertIsDisplayed()
+            keyField.performTouchInput { click() }
+            keyField.assertIsFocused()
+            keyField.performTextInput("synthetic-fixture-not-a-real-key")
+            val saveConnection=composeRule.onNodeWithTag("model-picker-save-connection")
+            val cancelConnection=composeRule.onNodeWithTag("model-picker-cancel-connection")
+            composeRule.waitUntil(5_000){
+                runCatching{saveConnection.assertIsDisplayed().assertIsEnabled();cancelConnection.assertIsDisplayed().assertIsEnabled()}.isSuccess
+            }
+            listOf(saveConnection,cancelConnection).forEach{action->
+                val bounds=action.getUnclippedBoundsInRoot()
+                assertTrue(bounds.bottom-bounds.top>=48.dp&&bounds.right-bounds.left>=48.dp)
+            }
+            // Cancel deliberately: this regression never persists a credential or calls a provider.
+            cancelConnection.performTouchInput { click() }
             composeRule.waitUntil(5_000){
                 composeRule.onAllNodesWithTag("model-picker-connection-screen").fetchSemanticsNodes().isEmpty()
             }

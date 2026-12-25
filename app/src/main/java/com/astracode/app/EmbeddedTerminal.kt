@@ -208,7 +208,8 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val scheme = MaterialTheme.colorScheme
     Column(modifier.padding(if(compact)4.dp else 8.dp),verticalArrangement=Arrangement.spacedBy(if(compact)3.dp else 8.dp)) {
-        val state=when { active==null -> "Not started"; terminal.ended -> "Exited"; active.isRunning -> "Running"; else -> "Starting" }
+        // The persistent PTY reports shell lifetime, not individual command execution.
+        val state=when { active==null -> "Not started"; terminal.ended -> "Exited"; active.isRunning -> if(compact)"Open" else "Shell open"; else -> "Starting" }
         val running=active?.isRunning==true&&!terminal.ended
         Column(Modifier.fillMaxWidth().glass(radius=16).padding(horizontal=10.dp,vertical=if(compact)4.dp else 8.dp),
             verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -228,7 +229,7 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
                         maxLines=1,overflow=TextOverflow.Ellipsis,color=scheme.onSurfaceVariant)
                 }
                 Surface(shape=MaterialTheme.shapes.small,color=if(running)scheme.secondaryContainer else scheme.surfaceContainerHighest) {
-                    Text(state,Modifier.padding(horizontal=8.dp,vertical=4.dp),style=MaterialTheme.typography.labelMedium,
+                    Text(state,Modifier.padding(horizontal=8.dp,vertical=4.dp).testTag("terminal-shell-state"),style=MaterialTheme.typography.labelMedium,
                         color=if(running)scheme.onSecondaryContainer else scheme.onSurfaceVariant)
                 }
             }

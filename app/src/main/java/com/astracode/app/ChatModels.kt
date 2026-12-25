@@ -450,7 +450,10 @@ internal fun ChatModels(
                                 finally { operation=null }
                             }
                         }
-                        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // Keep credential fields scrollable and the review actions outside that
+                        // scroll region. With the IME open, Save and Cancel must still be reachable.
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (provider in setOf(AiProvider.OPENAI,AiProvider.GOOGLE_GEMINI)) {
                                 var summaries by remember(provider) { mutableStateOf(assistant.summariesEnabled(provider)) }
                                 Row(Modifier.fillMaxWidth().glass(radius=14).padding(12.dp),verticalAlignment = Alignment.CenterVertically) {
@@ -474,11 +477,25 @@ internal fun ChatModels(
                                 Text("Review existing saved key endpoint")
                             }
                             if (failure.isNotEmpty()) Text(failure, color = MaterialTheme.colorScheme.error)
-                            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                Button({ save(false) }, enabled = !loading && key.trim().length in 20..4096) { Text("Save") }
-                                TextButton({releasePickerFocus();cancelConnection()},enabled=!loading,modifier=Modifier.testTag("model-picker-cancel-connection")) { Text("Cancel") }
-                                if (approved) TextButton({ removeReview=true }, enabled = !loading) { Text("Remove key") }
+                            if (approved) {
+                                // Removing a saved key is intentionally separate from the save footer.
+                                TextButton({releasePickerFocus();removeReview=true},
+                                    enabled=!loading,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),
+                                    colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.error)){
+                                    Icon(Icons.Filled.DeleteOutline,null,Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Remove key")
+                                }
                             }
+                        }
+                        Row(Modifier.fillMaxWidth().chatPane(14).padding(6.dp).testTag("model-picker-connection-actions"),
+                            horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                            OutlinedButton({releasePickerFocus();cancelConnection()},
+                                modifier=Modifier.weight(1f).heightIn(min=48.dp).testTag("model-picker-cancel-connection"),
+                                enabled=!loading){Text("Cancel")}
+                            Button({releasePickerFocus();save(false)},
+                                modifier=Modifier.weight(1f).heightIn(min=48.dp).testTag("model-picker-save-connection"),
+                                enabled=!loading&&key.trim().length in 20..4096){Text("Save")}
                         }
                         if(removeReview)AlertDialog(onDismissRequest={removeReview=false},title={Text("Remove saved API key?")},
                             text={Note("This removes the local encrypted key and its saved catalog/diagnostic evidence for "+provider.displayName+". It does not revoke the key at the provider. Future requests require re-entering a valid key.")},
@@ -492,8 +509,16 @@ internal fun ChatModels(
                     if(endpoint!=null)Note("Configured API: "+endpoint)
                     if(provider.customEndpoint)Note("Choosing an exact model here explicitly reviews this custom HTTPS route before sending chat context.")
                     Column(Modifier.fillMaxWidth().chatPane(14).padding(6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                        TextButton({if(operation==null){releasePickerFocus();connecting=true}},
-                            Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("model-picker-connection"),enabled=!loading){
+                        val openConnection:()->Unit={if(operation==null){releasePickerFocus();connecting=true}}
+                        val connectionModifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("model-picker-connection")
+                        if(connected!=null&&(!approved||!routeReady)){
+                            // A missing/unreviewed credential is the next meaningful step,
+                            // not a secondary text link competing with the custom model control.
+                            Button(openConnection,connectionModifier,enabled=!loading){
+                                Icon(Icons.Filled.Key,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp))
+                                Text(if(approved)"Manage key"else"Connect provider")
+                            }
+                        }else OutlinedButton(openConnection,connectionModifier,enabled=!loading){
                             Icon(Icons.Filled.Key,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp))
                             Text(if(approved)"Manage key"else"Connect provider")
                         }

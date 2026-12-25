@@ -1,6 +1,21 @@
 package com.astracode.app
 
+import android.content.Context
+import android.os.SystemClock
+import androidx.test.core.app.ApplicationProvider
+import java.nio.file.Files
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.astracode.ui.theme.AstraCodeTheme
@@ -56,6 +71,105 @@ class AdvancedBuildVisualUiTest {
         compose.runOnIdle{receipt=ManualBuildDisplay(ManualBuildStage.BLOCKED,recovery=ManualBuildRecovery.TOOLCHAINS)}
         compose.onNodeWithTag("manual-build-stage").assertTextEquals("Blocked before launch")
         compose.onNodeWithTag("manual-build-elapsed").assertDoesNotExist()
+    }
+
+    @Test fun activeStudioControlsStayAboveScrolledOutputAndOfferOnlySupportedStop(){
+        var active by mutableStateOf(true)
+        var stopping by mutableStateOf(false)
+        var profile by mutableStateOf<PhoneBuild?>(PhoneBuild.DEBUG)
+        var externalStarted by mutableStateOf<Long?>(null)
+        var stops=0
+        compose.setContent{
+            val density=LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,1.5f)){
+                AstraCodeTheme{
+                    CompositionLocalProvider(LocalAstraMotionAllowed provides false) {
+                        Column(Modifier.width(260.dp).height(400.dp)){
+                            if(active)StudioActiveTaskControls(
+                                if(externalStarted==null)"Running debug APK" else "Installing Python",
+                                profile,stopping,externalStarted,onStop={stops++;stopping=true})
+                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+                                repeat(40){Text("Task output line "+it)}
+                                Text("Latest output",Modifier.testTag("studio-test-log-end"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val stop=compose.onNodeWithTag("studio-stop-task")
+        stop.assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithTag("studio-test-log-end").performScrollTo().assertIsDisplayed()
+        stop.assertIsDisplayed()
+        val bounds=stop.getUnclippedBoundsInRoot()
+        assertTrue("Stop remains a full-width touch target",bounds.right-bounds.left>=240.dp&&bounds.bottom-bounds.top>=48.dp)
+        stop.performClick()
+        stop.assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("Stop requested · waiting for cleanup…").assertIsDisplayed()
+        compose.onNodeWithTag("studio-work-activity-motion").assertDoesNotExist()
+        compose.runOnIdle{assertEquals(1,stops);active=false}
+        stop.assertDoesNotExist()
+        compose.onNodeWithTag("studio-work-activity").assertDoesNotExist()
+        compose.runOnIdle{
+            profile=null
+            stopping=false
+            externalStarted=SystemClock.elapsedRealtime()-61_000
+            active=true
+        }
+        compose.onNodeWithText("Installing Python").assertIsDisplayed()
+        compose.onNodeWithTag("studio-external-elapsed").assertIsDisplayed().assertTextContains("Elapsed ",substring=true)
+        compose.onNodeWithText("External service",substring=true).assertIsDisplayed()
+        stop.assertDoesNotExist()
+        compose.runOnIdle{active=false;assertEquals(1,stops)}
+        compose.onNodeWithTag("studio-external-elapsed").assertDoesNotExist()
+    }
+
+    @Test fun primaryBuildActionsKeepLocalAndReviewedExternalRoutesDistinct(){
+        var companion by mutableStateOf(false)
+        var local=""
+        var reviewed:PhoneBuild?=null
+        compose.setContent{
+            AstraCodeTheme{
+                Column(Modifier.verticalScroll(rememberScrollState())){
+                    StudioPrimaryBuildActions(companion,false,{local=it},{reviewed=it})
+                }
+            }
+        }
+        compose.onNodeWithText("Debug APK").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle{assertEquals(":app:assembleDebug",local);assertEquals(null,reviewed)}
+        compose.onNodeWithText("Release APK").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle{assertEquals(":app:assembleRelease",local);companion=true}
+        compose.onNodeWithText(PhoneBuild.DEBUG.label).performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle{assertEquals(PhoneBuild.DEBUG,reviewed);assertEquals(":app:assembleRelease",local)}
+    }
+
+    @Test fun actualPersistentTerminalReportsOpenShellInsteadOfRunningCommand(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"studio-shell-state").toFile()
+        val terminal=EmbeddedTerminal(context,root)
+        try{
+            compose.setContent{
+                AstraCodeTheme{
+                    TerminalPane(terminal,root.absolutePath,Modifier.fillMaxSize())
+                }
+            }
+            compose.onNodeWithTag("terminal-shell-state").assertTextEquals("Not started")
+            compose.onNodeWithTag("start-pty").assertIsDisplayed().performClick()
+            compose.waitUntil(15_000){
+                runCatching{
+                    compose.onNodeWithTag("terminal-shell-state").assertTextEquals("Shell open")
+                    true
+                }.getOrDefault(false)
+            }
+            compose.onNodeWithTag("embedded-terminal").assertIsDisplayed()
+            compose.onNodeWithText("Running",substring=false).assertDoesNotExist()
+            compose.onNodeWithText("End session").performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithTag("terminal-shell-state").assertTextEquals("Not started")
+            compose.onNodeWithTag("embedded-terminal").assertDoesNotExist()
+        }finally{
+            compose.runOnIdle{terminal.closeWorkspace()}
+            root.deleteRecursively()
+        }
     }
 
 }

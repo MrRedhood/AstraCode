@@ -294,9 +294,24 @@ class ExplorerNavigatorEntryUiTest{
                         compose.onAllNodesWithText("Exact source digest and absent destinations reviewed; no files changed.",substring=false).fetchSemanticsNodes().isNotEmpty()&&
                             compose.onAllNodesWithText(exactReview,substring=false).fetchSemanticsNodes().isNotEmpty()
                     }
+                    // Editing a completed preview must preserve the draft,
+                    // invalidate the old plan, and never touch files or the receipt.
+                    compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-edit-paths") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+                    compose.onNodeWithTag("explorer-copy-edit-paths").assertIsDisplayed().assertIsEnabled()
+                        .performSemanticsAction(SemanticsActions.OnClick)
+                    compose.waitUntil(15_000){runCatching{destination.assertTextContains("copy-sample.txt")}.isSuccess}
+                    compose.onNodeWithTag("explorer-copy-apply").assertDoesNotExist()
+                    assertNull(readExplorerCopyJournal(records));assertFalse(storage.exists("copy-sample.txt"))
+                    compose.onNodeWithTag("explorer-copy-preview").performScrollTo().assertIsEnabled()
+                        .performSemanticsAction(SemanticsActions.OnClick)
                     fun openReview(){
                         compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-apply") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
-                        compose.onNodeWithTag("explorer-copy-apply").performScrollTo().assertIsEnabled().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+                        // The exact preview is now a dedicated surface. The
+                        // primary action must be reachable without scrolling the old form.
+                        compose.onNodeWithTag("explorer-copy-preview-ready").assertIsDisplayed()
+                        compose.onNodeWithTag("explorer-copy-source").assertDoesNotExist()
+                        compose.onNodeWithTag("explorer-copy-edit-paths").assertIsDisplayed().assertIsEnabled()
+                        compose.onNodeWithTag("explorer-copy-apply").assertIsEnabled().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
                         compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-copy-confirm") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
                         compose.onNodeWithTag("explorer-copy-confirmation").assertExists()
                         compose.onNodeWithText(exactReview,substring=false).assertExists()

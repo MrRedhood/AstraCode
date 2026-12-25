@@ -547,10 +547,45 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
                     if(!canRun)Note("Workspace is busy or Plan mode is active. Finish current work before confirming.")
                 }
             }
-            Button({executeCopy(review)},enabled=canRun&&exact!=null,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-confirm")){
+            Button({executeCopy(review)},enabled=canRun&&exact!=null,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("explorer-copy-confirm")){
                 Text("Confirm reviewed action")
             }
-            OutlinedButton({confirmation=null},modifier=Modifier.fillMaxWidth().testTag("explorer-copy-cancel")){Text("Cancel review")}
+            OutlinedButton({confirmation=null},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("explorer-copy-cancel")){Text("Cancel review")}
+        }
+        return
+    }
+    // Exact preview is a dedicated, read-only review surface. Keeping the
+    // draft fields underneath it made the primary action depend on scrolling
+    // and transient IME insets (especially on Android 8). Keep the footer in
+    // the navigator's weighted, keyboard-aware viewport, like confirmation.
+    val reviewed=proposal
+    if(privateWorkspace&&journal==null&&reviewed!=null){
+        Column(modifier.testTag("explorer-copy-preview-ready"),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())){
+                NavigatorCard("Exact copy preview","No files changed. Check each source, new destination and digest before the separate confirmation."){
+                    BlueprintLabel("EXACT COPY REVIEW")
+                    Text("${reviewed.items.size} files · ${reviewed.items.sumOf{it.bytes}} bytes",
+                        style=MaterialTheme.typography.titleMedium)
+                    reviewed.items.forEach{item->
+                        Column(Modifier.fillMaxWidth().glass(radius=8).padding(9.dp)){
+                            SelectionContainer{Text(item.source+"\n→ "+item.destination+"\nSHA-256 "+item.digest,style=MaterialTheme.typography.bodySmall)}
+                        }
+                    }
+                    if(!access.canMutate())Note("Workspace is busy or Plan mode is active. Finish current work before reviewing.")
+                    if(job!=null){
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        TextButton({job.cancel()}){Text("Stop after current safe operation")}
+                    }
+                }
+            }
+            Button({requestReview(CopyReviewAction.START)},enabled=canRun,
+                modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("explorer-copy-apply")){
+                Text("Review and create new copies")
+            }
+            OutlinedButton({proposal=null;onStatus("Copy draft retained. Edit paths and prepare a fresh preview.")},
+                enabled=job==null,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("explorer-copy-edit-paths")){
+                Text("Edit copy paths")
+            }
         }
         return
     }
@@ -574,6 +609,7 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
                         val name=manualSource.substringAfterLast('/')
                         val dest=if(access.currentDirectory.isEmpty())"copy-"+name else access.currentDirectory+"/copy-"+name
                         setRequests(requests+(manualSource to dest));manualSource="";proposal=null
+                        focus.clearFocus(force=true);keyboard?.hide()
                     }
                 },enabled=job==null&&explorerSafePath(manualSource)&&manualSource !in requests&&requests.size<12,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-add")){Text("Add selected regular file")}
                 if(requests.isNotEmpty()){
@@ -615,14 +651,6 @@ private fun ExplorerCopyReviewPanel(access:ExplorerNavigatorAccess,requests:Map<
                     }
                     setJob(preview);preview.start()
                 },enabled=canRun&&requests.isNotEmpty(),modifier=Modifier.fillMaxWidth().testTag("explorer-copy-preview")){Text("Preview exact bytes and destinations")}
-                proposal?.let{plan->
-                    BlueprintLabel("EXACT COPY REVIEW")
-                    Text("${plan.items.size} files · ${plan.items.sumOf{it.bytes}} bytes")
-                    plan.items.forEach{item->
-                        SelectionContainer{Text(item.source+"\n→ "+item.destination+"\nSHA-256 "+item.digest,style=MaterialTheme.typography.bodySmall)}
-                    }
-                    Button({requestReview(CopyReviewAction.START)},enabled=canRun,modifier=Modifier.fillMaxWidth().testTag("explorer-copy-apply")){Text("Review and create new copies")}
-                }
             }
         }
         journal?.let{record->

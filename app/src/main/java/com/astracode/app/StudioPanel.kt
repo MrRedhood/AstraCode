@@ -100,6 +100,67 @@ internal fun ActionRow(label: String, detail: String, onClick: () -> Unit, end: 
     }
 }
 
+/** Pinned above the scrolling task details so build cancellation stays reachable.
+ * The companion service does not expose byte totals or safe interruption.
+ */
+@Composable
+internal fun StudioActiveTaskControls(
+    status:String, pending:PhoneBuild?, stopping:Boolean, externalStartedAt:Long?,
+    modifier:Modifier=Modifier, onStop:()->Unit,
+){
+    Column(modifier.fillMaxWidth().testTag("studio-active-task"),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        BlueprintActivityStrip(true,if(stopping)"Stop requested · waiting for cleanup…" else status.ifBlank{"Task in progress"},
+            tag="studio-work-activity")
+        externalStartedAt?.let { started ->
+            var elapsed by remember(started){mutableLongStateOf((android.os.SystemClock.elapsedRealtime()-started).coerceAtLeast(0L))}
+            LaunchedEffect(started){
+                while(true){
+                    elapsed=(android.os.SystemClock.elapsedRealtime()-started).coerceAtLeast(0L)
+                    delay(1000)
+                }
+            }
+            Column(Modifier.fillMaxWidth().glass(radius=12).padding(horizontal=10.dp,vertical=6.dp),
+                verticalArrangement=Arrangement.spacedBy(2.dp)){
+                Text("Elapsed "+manualBuildElapsedLabel(elapsed),Modifier.testTag("studio-external-elapsed"),
+                    style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.secondary)
+                Note("External service · download total and safe pause/resume unavailable. Wait for completion.")
+            }
+        }
+        if(pending!=null){
+            OutlinedButton(onStop,Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("studio-stop-task"),enabled=!stopping){
+                Icon(Icons.Filled.Stop,null,Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if(stopping)"Stopping…" else if(pending==PhoneBuild.EDITOR)"Stop copy" else "Stop build")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StudioPrimaryBuildActions(
+    granted:Boolean, dirty:Boolean, onLocalBuild:(String)->Unit, onReviewPhoneBuild:(PhoneBuild)->Unit,
+){
+    if(granted){
+        SectionHeading("Android")
+        Note("Uses a temporary copy in Termux. Install the Python bridge and required tools first.")
+        if(dirty)Note("Save open edits first. Builds use files on disk.")
+        PhoneBuild.entries.filterNot{it==PhoneBuild.EDITOR}.forEach{ profile ->
+            if(profile==PhoneBuild.FLUTTER)SectionHeading("Other projects")
+            ActionRow(profile.label,when(profile){
+                PhoneBuild.DEBUG->"assembleDebug"
+                PhoneBuild.BUNDLE->"bundleDebug"
+                PhoneBuild.REACT->"npm ci · android/gradlew assembleDebug"
+                else->""
+            },{onReviewPhoneBuild(profile)}){Icon(Icons.Filled.PlayArrow,"Run "+profile.label)}
+        }
+    }else{
+        SectionHeading("In-app Gradle")
+        ActionRow("Debug APK",":app:assembleDebug",{onLocalBuild(":app:assembleDebug")})
+        ActionRow("Release APK",":app:assembleRelease",{onLocalBuild(":app:assembleRelease")})
+        Note("Requires a Gradle wrapper and compatible JDK and Android SDK in AstraCode. Release signing uses your project configuration.")
+    }
+}
+
 @Composable
 internal fun StudioPanel(
     initial: StudioPage, run: DevelopmentRun, owner: CoroutineScope, access: ChatAccess, workspaceId: String, storage: WorkspaceStorage, shelf: ExtensionShelf,
@@ -115,6 +176,7 @@ internal fun StudioPanel(
     var page by remember(initial) { mutableStateOf(coreStudioPage(initial,experience)) }
     var job by remember { mutableStateOf<Job?>(null) }
     var pending by remember { mutableStateOf<PhoneBuild?>(null) }
+    var stopping by remember { mutableStateOf(false) }
     var installing by remember { mutableStateOf<PackageGroup?>(null) }
     var externalInstall by remember { mutableStateOf<PackageGroup?>(null) }
     var externalStarted by remember{mutableLongStateOf(0)}
@@ -136,16 +198,20 @@ internal fun StudioPanel(
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val file = artifact
-        if (uri != null && file != null) job = scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { out ->
-                        file.inputStream().use { check(it.copyTo(out) == file.length()) }
+        if (uri != null && file != null) {
+            status = "Exporting last successful "+file.extension.uppercase()+"…"
+            logs = ""
+            job = scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { out ->
+                            file.inputStream().use { check(it.copyTo(out) == file.length()) }
+                        }
                     }
-                }
-                status = "Exported debug ${file.extension.uppercase()}"
-            } catch (e: Exception) { status = e.message ?: "Export failed" }
-            finally { job = null }
+                    status = "Exported debug ${file.extension.uppercase()}"
+                } catch (e: Exception) { status = e.message ?: "Export failed" }
+                finally { job = null }
+            }
         }
     }
 
@@ -176,9 +242,18 @@ internal fun StudioPanel(
                             }
                     }
                 }
-                BlueprintActivityStrip(job!=null || (run.active && page !in setOf(StudioPage.WORKBENCH,StudioPage.AUTO,StudioPage.SOURCE)),
-                    if(pending!=null || page==StudioPage.BUILD)"Running build task…" else "Task in progress",
-                    Modifier.padding(horizontal=10.dp),tag="studio-work-activity")
+                if(job!=null){
+                    StudioActiveTaskControls(status,pending,stopping,externalStarted.takeIf{externalInstall!=null},
+                        Modifier.padding(horizontal=10.dp)){
+                        if(!stopping){
+                            stopping=true
+                            job?.cancel()
+                        }
+                    }
+                }else{
+                    BlueprintActivityStrip(run.active && page !in setOf(StudioPage.WORKBENCH,StudioPage.AUTO,StudioPage.SOURCE),
+                        "Workspace task in progress",Modifier.padding(horizontal=10.dp),tag="studio-work-activity")
+                }
                 if (!experienceStudioAllowed(page,experience) && !gitMutationBusy) {
                     Note("Optional studio disabled in Experience settings.")
                 } else if (page == StudioPage.PREVIEW) {
@@ -194,7 +269,7 @@ internal fun StudioPanel(
                     val pageScroll=rememberScrollState()
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(pageScroll).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (page !in setOf(StudioPage.WORKBENCH, StudioPage.EXTENSIONS, StudioPage.GIT) && job == null) {
+                        if (page !in setOf(StudioPage.BUILD, StudioPage.WORKBENCH, StudioPage.EXTENSIONS, StudioPage.GIT) && job == null) {
                             ActionRow("Built-in Termux terminal", "Interactive shell inside AstraCode", openShell)
                             if (page == StudioPage.TOOLS && PhoneRuntime.installed(context)) {
                                 Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
@@ -206,12 +281,11 @@ internal fun StudioPanel(
                                 }
                             }
                         }
-                        if(status.isNotBlank()) Column(Modifier.fillMaxWidth().glass(radius=16).padding(12.dp),
+                        if(job==null&&status.isNotBlank()) Column(Modifier.fillMaxWidth().glass(radius=16).padding(12.dp),
                             verticalArrangement=Arrangement.spacedBy(4.dp)){
-                            Text("Current task",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)
+                            Text("Last task",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)
                             Text(status,style=MaterialTheme.typography.bodyMedium)
                         }
-                        if (job != null && pending != null) TextButton({ job?.cancel() }) { Text(if (pending == PhoneBuild.EDITOR) "Stop copy" else "Stop build") }
                         if (page == StudioPage.BUILD && job == null) BuildProblems(diagnostics, onProblem)
                         if (logs.isNotBlank()) {
                             val scroll = rememberScrollState()
@@ -233,37 +307,22 @@ internal fun StudioPanel(
                         if (job == null) when (page) {
                             StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,true)
                             StudioPage.BUILD -> {
+                                StudioPrimaryBuildActions(granted,dirty,onLocalBuild){ profile ->
+                                    if(granted)pending=profile else page=StudioPage.TOOLS
+                                }
+                                SectionHeading("Artifacts & release")
                                 BuiltAppPreview(storage,artifact)
                                 ReleasePanel(run,owner,access)
                                 ReleaseDesk(run,owner)
+                                val binary=artifact
+                                if(binary!=null){
+                                    Button({save.launch("app-debug."+binary.extension)},Modifier.fillMaxWidth()){
+                                        Text("Export last successful "+binary.extension.uppercase())
+                                    }
+                                }
+                                SectionHeading("Build tools")
+                                ActionRow("Built-in Termux terminal","Interactive shell inside AstraCode",openShell)
                                 BuildWorkspace(run,owner,false)
-                                val binary = artifact
-                                if (binary != null) {
-                                    Button({ save.launch("app-debug." + binary.extension) }, Modifier.fillMaxWidth()) {
-                                        Text("Export last successful " + binary.extension.uppercase())
-                                    }
-                                }
-                                if (granted) {
-                                    Note("Uses a temporary copy in Termux. Install the Python bridge and required tools first.")
-                                    if (dirty) Note("Save open edits first. Builds use files on disk.")
-                                    SectionHeading("Android")
-                                    PhoneBuild.entries.filterNot { it == PhoneBuild.EDITOR }.forEach { profile ->
-                                        if (profile == PhoneBuild.FLUTTER) SectionHeading("Other projects")
-                                        ActionRow(profile.label, when (profile) {
-                                            PhoneBuild.DEBUG -> "assembleDebug"
-                                            PhoneBuild.BUNDLE -> "bundleDebug"
-                                            PhoneBuild.REACT -> "npm ci · android/gradlew assembleDebug"
-                                            else -> ""
-                                        }, {
-                                            if (granted) pending = profile else page = StudioPage.TOOLS
-                                        }) { Icon(Icons.Filled.PlayArrow, "Run " + profile.label) }
-                                    }
-                                } else {
-                                    SectionHeading("In-app Gradle")
-                                    ActionRow("Debug APK", ":app:assembleDebug", { onLocalBuild(":app:assembleDebug") })
-                                    ActionRow("Release APK", ":app:assembleRelease", { onLocalBuild(":app:assembleRelease") })
-                                    Note("Requires a Gradle wrapper and compatible JDK and Android SDK in AstraCode. Release signing uses your project configuration.")
-                                }
                                 BuildHistorySection(history)
                                 TextButton(onAdvanced) { Text("App runtime & custom Gradle tasks") }
                                 CoreLocalBuildTools(run,owner,access,toolchain=false) { page=StudioPage.SOURCE }
@@ -277,6 +336,7 @@ internal fun StudioPanel(
                                     Note("The interactive terminal above works offline. Third-party runtimes and vendor CLIs below require the separate Termux package service.")
                                     if (granted) TextButton({
                                         status = "Checking installed packages…"
+                                        logs = ""
                                         job = scope.launch {
                                             try {
                                                 packages = PhoneRuntime.installedPackages(context)
@@ -286,7 +346,6 @@ internal fun StudioPanel(
                                         }
                                     }) { Text("Check installed packages") }
                                     SectionHeading("Packages")
-                                    externalInstall?.let{OpaqueToolProgress("Installing "+it.label,startedAt=externalStarted)}
                                     Note("Uses your configured package repositories. Android SDK and Flutter need compatible ARM64 packages. For code-server, install the Termux User Repository first.")
                                     PhoneRuntime.packages.forEach { group ->
                                         val present = packages?.containsAll(group.packages.split(' ')) == true
@@ -343,9 +402,9 @@ internal fun StudioPanel(
                 packages = null
                 externalInstall = group
                 externalStarted=android.os.SystemClock.elapsedRealtime()
+                status = "Installing " + group.label
+                logs = ""
                 job = scope.launch {
-                    status = "Installing " + group.label
-                    logs = ""
                     try {
                         logs = PhoneRuntime.install(context, group)
                         status = group.label + " ready"
@@ -361,9 +420,10 @@ internal fun StudioPanel(
                 "This saves a separate copy of the project in Termux. Extensions can access files and the network. You can review individual text edits before bringing them back."
             } else "This copies saved project files into Termux. Build scripts can access its files, credentials and network. Only run trusted projects. The temporary copy is removed after the build.") },
             confirmButton = { TextButton({
+                stopping=false
+                status = "Running " + profile.label
+                logs = ""
                 job = scope.launch {
-                    status = "Running " + profile.label
-                    logs = ""
                     val record = if (profile == PhoneBuild.EDITOR) null else history.start(profile)
                     var outputFile: File? = null
                     var outcome = "Failed"
@@ -411,6 +471,7 @@ internal fun StudioPanel(
                             notifyBuildFinished(context, profile, outcome)
                         }
                         pending = null
+                        stopping=false
                         job = null
                     }
                 }

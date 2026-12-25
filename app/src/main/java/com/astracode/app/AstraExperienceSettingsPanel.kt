@@ -3,9 +3,10 @@ package com.astracode.app
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -44,15 +45,39 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
         runCatching{AstraExperienceStore.save(context,next)}.onSuccess{notice="Experience settings saved locally."}.onFailure{notice=it.message.orEmpty().take(300)}
     }
     SectionHeading("Configuration profiles")
-    Note("Coding keeps your base settings. Debugging enables local syntax checks and terminal keys. Performance and Battery profiles reduce optional motion, new buffer/terminal use and worker allocation. Profiles do not grant permissions or modify project files.")
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-        ExperienceProfile.entries.forEach{p->FilterChip(current.profile==p,{save(current.copy(profile=p))},{Text(p.label)},
-            leadingIcon={Icon(when(p){
-                ExperienceProfile.CODING->Icons.Outlined.Code
-                ExperienceProfile.DEBUGGING->Icons.Outlined.BugReport
-                ExperienceProfile.PERFORMANCE->Icons.Outlined.Speed
-                ExperienceProfile.BATTERY->Icons.Outlined.BatteryFull
-            },null,Modifier.size(17.dp))})}
+    Note("Choose how AstraCode behaves on this device. Profiles never grant permissions or modify project files.")
+    Column(Modifier.fillMaxWidth().selectableGroup(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        ExperienceProfile.entries.forEach{profile->
+            val selected=current.profile==profile
+            val colors=MaterialTheme.colorScheme
+            val shape=MaterialTheme.shapes.medium
+            val (symbol,description)=when(profile){
+                ExperienceProfile.CODING->Icons.Outlined.Code to "Keep your base workspace settings."
+                ExperienceProfile.DEBUGGING->Icons.Outlined.BugReport to "Enable local syntax checks and terminal keys."
+                ExperienceProfile.PERFORMANCE->Icons.Outlined.Speed to "Reduce optional motion, buffer and worker use."
+                ExperienceProfile.BATTERY->Icons.Outlined.BatteryFull to "Apply the same resource limits as Performance."
+            }
+            Row(Modifier.fillMaxWidth().clip(shape)
+                .background(if(selected)colors.primaryContainer else colors.surface)
+                .border(1.dp,if(selected)colors.primary else colors.outlineVariant,shape)
+                .selectable(selected,role=Role.RadioButton,onClick={save(current.copy(profile=profile))})
+                .heightIn(min=60.dp).testTag("experience-profile-"+profile.name)
+                .padding(horizontal=12.dp,vertical=10.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                Box(Modifier.size(38.dp).clip(shape)
+                    .background(if(selected)colors.primary else colors.secondaryContainer),contentAlignment=Alignment.Center){
+                    Icon(symbol,null,Modifier.size(20.dp),
+                        tint=if(selected)colors.onPrimary else colors.onSecondaryContainer)
+                }
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                    Text(profile.label,style=MaterialTheme.typography.titleSmall,
+                        color=if(selected)colors.onPrimaryContainer else colors.onSurface)
+                    Text(description,style=MaterialTheme.typography.bodySmall,
+                        color=if(selected)colors.onPrimaryContainer else colors.onSurfaceVariant)
+                }
+                RadioButton(selected,onClick=null)
+            }
+        }
     }
     Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).heightIn(min=48.dp)
         .toggleable(current.focus,role=Role.Switch,onValueChange={save(current.copy(focus=it))})
@@ -62,14 +87,20 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
     }
     Note("Focus hides optional presentation controls and pauses decorative animation. Core navigation, errors and approval prompts remain reachable.")
     Text("Motion policy",style=MaterialTheme.typography.bodySmall)
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-        ExperienceMotion.entries.forEach{m->FilterChip(current.motion==m,{save(current.copy(motion=m))},{Text(m.label)})}
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        ExperienceMotion.entries.forEach{m->
+            FilterChip(current.motion==m,{save(current.copy(motion=m))},{Text(m.label)},
+                modifier=Modifier.heightIn(min=48.dp).testTag("experience-motion-"+m.name))
+        }
     }
     Note("Android reduced-motion setting and measured thermal, battery and RAM pressure always take priority.")
-    SectionHeading("AstraTouch")
+    SectionHeading("One-handed controls")
     Note("Optional bottom-edge controls duplicate existing actions for one-handed access. They reserve screen space and never sit over code. Controls hide while the on-screen keyboard is open.")
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-        ExperienceReach.entries.forEach{hand->FilterChip(current.reach==hand,{save(current.copy(reach=hand))},{Text(hand.label)})}
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        ExperienceReach.entries.forEach{hand->
+            FilterChip(current.reach==hand,{save(current.copy(reach=hand))},{Text(hand.label)},
+                modifier=Modifier.heightIn(min=48.dp).testTag("experience-reach-"+hand.name))
+        }
     }
     Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).heightIn(min=48.dp)
         .toggleable(current.touchHaptic,role=Role.Switch,onValueChange={save(current.copy(touchHaptic=it))})
@@ -104,24 +135,32 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
             Text("Icon and secondary text",color=color(icon))
         }
     }else Note("Enter four valid #RRGGBB values with at least 4.5:1 contrast against the base and raised surface.")
-    OutlinedButton({save(current.copy(customColors=true,accent=accent,surface=surface,foreground=foreground,icon=icon))},enabled=valid){Text("Apply custom theme colors")}
-    TextButton({save(current.copy(customColors=false))},enabled=current.customColors){Text("Use existing palette")}
+    Button({save(current.copy(customColors=true,accent=accent,surface=surface,foreground=foreground,icon=icon))},
+        modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),enabled=valid){Text("Apply custom theme colors")}
+    OutlinedButton({save(current.copy(customColors=false))},
+        modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),enabled=current.customColors){Text("Use existing palette")}
     Text("Interface font family",style=MaterialTheme.typography.bodySmall)
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-        ExperienceFont.entries.forEach{family->FilterChip(current.font==family,{save(current.copy(font=family))},{Text(family.label)})}
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        ExperienceFont.entries.forEach{family->
+            FilterChip(current.font==family,{save(current.copy(font=family))},{Text(family.label)},
+                modifier=Modifier.heightIn(min=48.dp).testTag("experience-font-"+family.name))
+        }
     }
     Text("Interface typography scale "+current.uiScale+"%",style=MaterialTheme.typography.bodySmall)
-    Row{
-        TextButton({save(current.copy(uiScale=current.uiScale-5))},enabled=current.uiScale>90){Text("Smaller")}
-        TextButton({save(current.copy(uiScale=current.uiScale+5))},enabled=current.uiScale<120){Text("Larger")}
-        TextButton({save(current.copy(uiScale=100))},enabled=current.uiScale!=100){Text("Reset")}
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        OutlinedButton({save(current.copy(uiScale=current.uiScale-5))},Modifier.heightIn(min=48.dp),enabled=current.uiScale>90){Text("Smaller")}
+        OutlinedButton({save(current.copy(uiScale=current.uiScale+5))},Modifier.heightIn(min=48.dp),enabled=current.uiScale<120){Text("Larger")}
+        TextButton({save(current.copy(uiScale=100))},Modifier.heightIn(min=48.dp),enabled=current.uiScale!=100){Text("Reset")}
     }
     Text("Interface corner style",style=MaterialTheme.typography.bodySmall)
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-        ExperienceShape.entries.forEach{shape->FilterChip(current.shape==shape,{save(current.copy(shape=shape))},{Text(shape.label)})}
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        ExperienceShape.entries.forEach{shape->
+            FilterChip(current.shape==shape,{save(current.copy(shape=shape))},{Text(shape.label)},
+                modifier=Modifier.heightIn(min=48.dp).testTag("experience-shape-"+shape.name))
+        }
     }
     Text("Navigation icon style",style=MaterialTheme.typography.bodySmall)
-    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
         ExperienceNavigationIcons.entries.forEach{style->
             FilterChip(current.navigationIcons==style,{save(current.copy(navigationIcons=style))},{Text(style.label)},
                 modifier=Modifier.heightIn(min=48.dp).testTag("experience-nav-icon-"+style.name))
@@ -184,13 +223,15 @@ private fun PortableExperienceControls(workspace:AstraWorkspaceSettings,designs:
     }
     SectionHeading("Portable experience settings")
     Note("Transfer approved themes, configuration profiles, optional module visibility, editor/terminal presentation and active native layouts. No API keys, account or provider identifiers, project source, chat history, workspace locations, inherited permissions, private signing keys or AstraOffline authorization.")
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-        TextButton({export.launch("astracode-experience.json")}){Text("Export experience settings")}
-        TextButton({importer.launch(arrayOf("application/json","text/plain"))}){Text("Import experience settings")}
-        if(backup!=null)TextButton({
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        OutlinedButton({export.launch("astracode-experience.json")},
+            modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Export experience settings")}
+        OutlinedButton({importer.launch(arrayOf("application/json","text/plain"))},
+            modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Import experience settings")}
+        if(backup!=null)OutlinedButton({
             pending=runCatching{AstraPortableExperience.decode(requireNotNull(backup))}.getOrNull()
             if(pending==null)status="Prior settings backup unavailable."
-        }){Text("Restore previous experience")}
+        },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Restore previous experience")}
     }
     if(status.isNotBlank())Note(status)
     pending?.let{candidate->

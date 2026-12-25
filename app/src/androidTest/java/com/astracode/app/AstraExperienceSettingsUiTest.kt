@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Density
 import com.astracode.ui.theme.Palette
 import com.astracode.ui.theme.WorkspaceAppearance
@@ -140,6 +141,80 @@ class AstraExperienceSettingsUiTest{
                 assertTrue(ExperienceModule.PREVIEW in stored.disabled)
             }
         }finally{AstraExperienceStore.save(context,previous)}
+    }
+    @Test fun experienceChoicesStayReachableAndSelectedOnNarrowLargeText(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val previous=AstraExperienceStore.read(context)
+        val prefs=context.getSharedPreferences("experience-narrow-fixture",Context.MODE_PRIVATE)
+        val workspace=AstraWorkspaceSettings(prefs,"fixture")
+        val designs=AstraDesignStore(prefs,"fixture")
+        try{
+            AstraExperienceStore.save(context,AstraExperiencePrefs())
+            compose.setContent{
+                val density=LocalDensity.current.density
+                CompositionLocalProvider(LocalDensity provides Density(density,2f)){
+                    AstraCodeTheme{
+                        Box(Modifier.width(240.dp).testTag("experience-narrow-fixture")){
+                            Column(Modifier.verticalScroll(rememberScrollState())){AstraExperienceSettingsPanel(workspace,designs)}
+                        }
+                    }
+                }
+            }
+            val coding=compose.onNodeWithTag("experience-profile-CODING").performScrollTo().assertIsDisplayed().assertIsSelected()
+            val battery=compose.onNodeWithTag("experience-profile-BATTERY").performScrollTo().assertIsDisplayed().assertIsNotSelected()
+            battery.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role,Role.RadioButton)).assert(hasClickAction())
+            val bounds=battery.getUnclippedBoundsInRoot()
+            val viewport=compose.onNodeWithTag("experience-narrow-fixture").getUnclippedBoundsInRoot()
+            assertTrue("Profile uses the entire narrow row",bounds.right-bounds.left>=200.dp)
+            assertTrue("Profile remains a large target",bounds.bottom-bounds.top>=48.dp)
+            assertTrue("Profile does not extend outside the settings pane",bounds.left>=viewport.left&&bounds.right<=viewport.right)
+            battery.performTouchInput{click(centerLeft+androidx.compose.ui.geometry.Offset(16f,0f))}
+            battery.assertIsSelected()
+            coding.assertIsNotSelected()
+            compose.runOnIdle{assertEquals(ExperienceProfile.BATTERY,AstraExperienceStore.read(context).profile)}
+
+            // Every choice can be reached by vertical scrolling alone. Long
+            // labels wrap into another row instead of disappearing into a
+            // horizontal strip. Tap the actual end choices and verify storage.
+            val groups=listOf(
+                Triple("experience-motion-",ExperienceMotion.entries.map{it.name},ExperienceMotion.NONE.name),
+                Triple("experience-reach-",ExperienceReach.entries.map{it.name},ExperienceReach.RIGHT.name),
+                Triple("experience-font-",ExperienceFont.entries.map{it.name},ExperienceFont.MONOSPACE.name),
+                Triple("experience-shape-",ExperienceShape.entries.map{it.name},ExperienceShape.ROUND.name),
+                Triple("experience-nav-icon-",ExperienceNavigationIcons.entries.map{it.name},ExperienceNavigationIcons.FILLED.name)
+            )
+            for((prefix,values,last) in groups){
+                for(value in values){
+                    val option=compose.onNodeWithTag(prefix+value).performScrollTo().assertIsDisplayed()
+                    val b=option.getUnclippedBoundsInRoot()
+                    assertTrue("Choice is a 48dp target: "+prefix+value,b.bottom-b.top>=48.dp&&b.right-b.left>=48.dp)
+                    assertTrue("Choice stays within the settings pane: "+prefix+value,b.left>=viewport.left&&b.right<=viewport.right)
+                }
+                val option=compose.onNodeWithTag(prefix+last).performScrollTo().assertIsDisplayed().assertIsNotSelected()
+                option.performTouchInput{click(center)}
+                option.assertIsSelected()
+            }
+            for(label in listOf("Export experience settings","Import experience settings")){
+                val action=compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().assert(hasClickAction())
+                val b=action.getUnclippedBoundsInRoot()
+                assertTrue("Portable action is full-width and reachable",b.bottom-b.top>=48.dp&&b.right-b.left>=200.dp)
+                assertTrue(b.left>=viewport.left&&b.right<=viewport.right)
+            }
+            compose.runOnIdle{
+                val saved=AstraExperienceStore.read(context)
+                assertEquals(ExperienceMotion.NONE,saved.motion)
+                assertEquals(ExperienceReach.RIGHT,saved.reach)
+                assertEquals(ExperienceFont.MONOSPACE,saved.font)
+                assertEquals(ExperienceShape.ROUND,saved.shape)
+                assertEquals(ExperienceNavigationIcons.FILLED,saved.navigationIcons)
+                assertFalse(saved.focus)
+                assertFalse(saved.customColors)
+                assertTrue(saved.disabled.isEmpty())
+            }
+        }finally{
+            AstraExperienceStore.save(context,previous)
+            prefs.edit().clear().commit()
+        }
     }
     @Test fun premiumPaletteCardsKeepSelectionAndDurableIdsOnNarrowLargeText(){
         val context=ApplicationProvider.getApplicationContext<Context>()
