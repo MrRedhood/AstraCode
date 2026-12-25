@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -2021,9 +2022,26 @@ class MainActivityUiTest {
         composeRule.waitUntil(timeoutMillis = 10_000) { Files.isRegularFile(moved) && !Files.exists(original) }
         assertEquals(false, Files.exists(original))
 
-        composeRule.onNodeWithTag("entry-existing").performClick()
+        // The disk operation completes before the main-thread success path
+        // dismisses the modal and publishes the new directory listing.
+        // A real user cannot tap the covered explorer while the move dialog
+        // is still open. Wait for the accessible, current folder row instead
+        // of treating the filesystem move itself as a UI completion receipt.
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching { composeRule.onNodeWithTag("entry-Moved.txt").assertIsDisplayed() }.isSuccess
+            composeRule.onAllNodesWithTag("change-path-close").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("entry-name-Moved.txt", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isEmpty() &&
+                runCatching {
+                    composeRule.onNodeWithTag("entry-existing").assertIsDisplayed().assertHasClickAction()
+                }.isSuccess
+        }
+        composeRule.onNodeWithTag("entry-existing").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                composeRule.onNodeWithTag("entry-name-existing/Moved.txt", useUnmergedTree = true)
+                    .assertIsDisplayed().assertTextEquals("Moved.txt")
+                composeRule.onNodeWithTag("entry-Moved.txt").assertIsDisplayed().assertHasClickAction()
+            }.isSuccess
         }
         composeRule.onNodeWithTag("entry-Moved.txt").performTouchInput { longClick() }
         composeRule.onNodeWithTag("workspace-context-change-path").performClick()
@@ -2035,6 +2053,17 @@ class MainActivityUiTest {
             Files.isRegularFile(movedAgain) && !Files.exists(moved)
         }
         assertTrue(Files.isDirectory(workspace.resolve("existing/created-destination")))
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("change-path-create-folder-and-move").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("change-path-close").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("entry-name-existing/Moved.txt", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isEmpty() &&
+                runCatching {
+                    composeRule.onNodeWithTag("entry-name-existing/created-destination", useUnmergedTree = true)
+                        .assertIsDisplayed().assertTextEquals("created-destination")
+                    composeRule.onNodeWithTag("entry-created-destination").assertIsDisplayed().assertHasClickAction()
+                }.isSuccess
+        }
     }
 
 
