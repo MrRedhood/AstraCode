@@ -1,17 +1,19 @@
 package com.astracode.app
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.ui.theme.AstraCodeTheme
 import org.junit.Assert.*
@@ -143,6 +145,85 @@ class TerminalRunConfigUiTest {
                 assertEquals("observed",File(root,"trace-marker.txt").readText())
             }finally{compose.runOnIdle{visible.value=false};compose.waitForIdle()}
         }finally{terminal.closeWorkspace();root.deleteRecursively()}
+    }
+
+    @Test fun compactRealShellToolbarKeepsActionsReachableAndValidatesRenameInDialog(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"compact-pty-toolbar").toFile()
+        val primary=EmbeddedTerminal(context,root)
+        val workspace=primary.workspaceSessions
+        val records=ProjectRecords(context,java.util.UUID.randomUUID().toString())
+        val visible=mutableStateOf(true)
+        try{
+            compose.setContent{
+                val density=LocalDensity.current.density
+                CompositionLocalProvider(LocalDensity provides Density(density,1.5f)){
+                    AstraCodeTheme{
+                        Box(Modifier.width(270.dp).height(360.dp)){
+                            if(visible.value)TerminalMultiplexerPane(primary,root.absolutePath,records=records)
+                        }
+                    }
+                }
+            }
+            fun control(tag:String):SemanticsNodeInteraction{
+                val node=compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+                val bounds=node.getUnclippedBoundsInRoot()
+                assertTrue(tag+" touch target remains visible and at least 48dp",
+                    bounds.right-bounds.left>=48.dp&&bounds.bottom-bounds.top>=48.dp)
+                return node
+            }
+            fun choose(id:Int){
+                control("pty-session-picker").performClick()
+                compose.onNodeWithTag("pty-session-"+id).performScrollTo().assertIsDisplayed().performClick()
+            }
+            fun actions(){control("pty-shell-actions").performClick()}
+            control("terminal-pro-open")
+            control("pty-new-session").performClick()
+            val second=compose.runOnIdle{
+                assertEquals(2,workspace.sessions.size)
+                workspace.active
+            }
+            assertTrue(second!=1)
+            choose(1)
+            compose.runOnIdle{assertEquals(1,workspace.active)}
+            // Destructive close remains unavailable on the primary shell.
+            actions()
+            compose.onNodeWithTag("pty-shell-close").assertDoesNotExist()
+            compose.onNodeWithTag("pty-capture-open").assertExists()
+            compose.onNodeWithText("Closing the workspace ends all sessions",substring=true).assertExists()
+            compose.onNodeWithTag("pty-shell-split-"+second).performScrollTo().assertIsDisplayed().performClick()
+            compose.runOnIdle{assertEquals(second,workspace.secondary)}
+            actions()
+            compose.onNodeWithTag("pty-shell-single").performScrollTo().assertIsDisplayed().performClick()
+            compose.runOnIdle{assertNull(workspace.secondary)}
+            choose(second)
+            actions()
+            compose.onNodeWithTag("pty-shell-rename").performScrollTo().assertIsDisplayed().performClick()
+            val name=compose.onNodeWithTag("pty-shell-name")
+            name.assertIsDisplayed().performTextReplacement("Shell 1")
+            compose.onNodeWithTag("pty-shell-name-save").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("pty-shell-name-error").assertIsDisplayed().assertTextContains("Choose a unique short name")
+            compose.runOnIdle{assertEquals("Shell "+second,workspace.sessions.single{it.id==second}.label)}
+            name.performTextReplacement("Tests")
+            compose.onNodeWithTag("pty-shell-name-error").assertDoesNotExist()
+            compose.onNodeWithTag("pty-shell-name-save").assertIsDisplayed().performClick()
+            control("pty-session-picker").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"Active shell: Tests"))
+            actions()
+            compose.onNodeWithTag("pty-shell-close").performScrollTo().assertIsDisplayed().performClick()
+            // A real running shell requires its original explicit confirmation;
+            // if the device could not initialize it, removing the empty item is safe.
+            if(compose.onAllNodesWithText("End active named shell?").fetchSemanticsNodes().isNotEmpty()){
+                compose.onNodeWithText("End shell").assertIsDisplayed().performClick()
+            }
+            compose.runOnIdle{
+                assertEquals(listOf(1),workspace.sessions.map{it.id})
+                assertEquals(1,workspace.active)
+            }
+        }finally{
+            compose.runOnIdle{visible.value=false;primary.closeWorkspace()}
+            compose.waitForIdle()
+            root.deleteRecursively()
+        }
     }
 
 }

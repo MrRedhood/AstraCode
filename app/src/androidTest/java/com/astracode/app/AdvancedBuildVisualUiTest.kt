@@ -172,4 +172,49 @@ class AdvancedBuildVisualUiTest {
         }
     }
 
+    @Test fun externalPackageRowsDistinguishUnknownAndObservedStatusAndRequireReview(){
+        val group=PhoneRuntime.packages.single{it.label=="C / C++"}
+        var observed by mutableStateOf<Set<String>?>(null)
+        var reviewing by mutableStateOf<PackageGroup?>(null)
+        var confirmed:PackageGroup?=null
+        var calls=0
+        compose.setContent{
+            val density=LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,1.5f)){
+                AstraCodeTheme{
+                    Column(Modifier.width(260.dp).verticalScroll(rememberScrollState())){
+                        ExternalToolPackageRow(group,observed){reviewing=group}
+                    }
+                    reviewing?.let{selected->
+                        ExternalPackageReviewDialog(selected,observed,{calls++;confirmed=selected;reviewing=null},{reviewing=null})
+                    }
+                }
+            }
+        }
+        val row=compose.onNodeWithTag("external-package-row-"+group.label).assertIsDisplayed()
+        val status=compose.onNodeWithTag("external-package-status-"+group.label,useUnmergedTree=true)
+        val bounds=row.getUnclippedBoundsInRoot()
+        assertTrue("One full package card is the accessible review action",
+            bounds.right-bounds.left>=240.dp&&bounds.bottom-bounds.top>=72.dp)
+        status.assertTextEquals("Not checked")
+        row.performClick()
+        compose.onNodeWithText("Install C / C++?").assertIsDisplayed()
+        compose.onNodeWithText("pkg install -y "+group.packages).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(group.check).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle{assertEquals(0,calls)}
+        compose.onNodeWithTag("external-package-dismiss").assertIsDisplayed().performClick()
+        compose.runOnIdle{assertEquals(0,calls);observed=setOf("clang")}
+        status.assertTextEquals("1 / 4 installed at last check")
+        compose.runOnIdle{observed=group.packages.split(' ').toSet()}
+        status.assertTextEquals("Installed at last check")
+        compose.onNodeWithText("Review install / update",useUnmergedTree=true).assertIsDisplayed()
+        row.performClick()
+        compose.onNodeWithText("Review C / C++ install / update?").assertIsDisplayed()
+        compose.onNodeWithText("not a forced reinstall",substring=true).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle{assertEquals(0,calls)}
+        compose.onNodeWithTag("external-package-confirm").assertIsDisplayed().performClick()
+        compose.runOnIdle{assertEquals(1,calls);assertEquals(group,confirmed);observed=null}
+        status.assertTextEquals("Not checked")
+    }
+
 }

@@ -53,6 +53,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.Close
@@ -75,7 +77,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -92,11 +93,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
@@ -274,42 +278,39 @@ internal fun FilesScreen(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).glass(radius=14).padding(horizontal=5.dp,vertical=2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedButton(
-                onClick = onOpenStandaloneFile,
-                modifier = Modifier.weight(1f).heightIn(min=48.dp).testTag("open-standalone-file-button"),
-                shape = MaterialTheme.shapes.medium,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-            ) {
-                Text("Open file",style=MaterialTheme.typography.labelLarge)
+        // Keep common file actions in one compact launch deck rather than
+        // separate full-width rows. Real measured width and font scale decide
+        // when to wrap; actions remain labeled buttons, not hidden overflow.
+        val shortcuts=buildList{
+            add(ExplorerShortcut("Open file","open-standalone-file-button",Icons.Outlined.Description,onOpenStandaloneFile))
+            add(ExplorerShortcut("Saved","manage-saved-documents-button",Icons.Outlined.Archive,onManageSavedDocuments))
+            add(ExplorerShortcut("Tools","workspace-safety-tools",Icons.Outlined.Settings,onOpenSafetyTools))
+            if(navigator!=null){
+                add(ExplorerShortcut("Navigator","workspace-navigator",Icons.Outlined.TrackChanges,{showNavigator=true},enabled=!selectionMode))
+                if(git.branch!=null)add(ExplorerShortcut(
+                    if(git.bounded)"Git Δ ${git.paths.size}+"else"Git Δ ${git.paths.size}",
+                    "workspace-git-changes-only",Icons.Outlined.AccountTree,{gitChangedOnly=!gitChangedOnly},
+                    enabled=!selectionMode,selected=gitChangedOnly,
+                    description=if(gitChangedOnly)"Only Git-changed paths"else"All paths"
+                ))
             }
-            OutlinedButton(
-                onClick = onManageSavedDocuments,
-                modifier = Modifier.weight(1f).heightIn(min=48.dp).testTag("manage-saved-documents-button"),
-                shape = MaterialTheme.shapes.medium,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-            ) { Text("Saved",style=MaterialTheme.typography.labelLarge) }
-            OutlinedButton(
-                onClick = onOpenSafetyTools,
-                modifier = Modifier.weight(1f).heightIn(min=48.dp).testTag("workspace-safety-tools"),
-                shape = MaterialTheme.shapes.medium,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-            ) { Text("Tools",style=MaterialTheme.typography.labelLarge) }
         }
-
-        if(navigator!=null)Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically,
-            horizontalArrangement=Arrangement.spacedBy(7.dp)){
-            OutlinedButton({showNavigator=true},enabled=!selectionMode,modifier=Modifier.weight(1f,fill=false).heightIn(min=48.dp).testTag("workspace-navigator"),
-                contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=10.dp,vertical=8.dp)){
-                Icon(Icons.Outlined.TrackChanges,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Project navigator")
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp).glass(radius=14).padding(4.dp)
+            .testTag("workspace-file-actions")) {
+            val fontScale=LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val comfortableWidth=(72*fontScale).dp
+            val columns=when{
+                maxWidth>=comfortableWidth*shortcuts.size->shortcuts.size
+                maxWidth>=comfortableWidth*3->3
+                else->2
             }
-            if(git.branch!=null)FilterChip(gitChangedOnly,{gitChangedOnly=!gitChangedOnly},{
-                Text(if(git.bounded)"Git Δ ${git.paths.size}+"else"Git Δ ${git.paths.size}")
-            },enabled=!selectionMode,modifier=Modifier.testTag("workspace-git-changes-only"))
+            Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+                shortcuts.chunked(columns).forEach{group->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){
+                        group.forEach{action->ExplorerShortcutButton(action,Modifier.weight(1f))}
+                    }
+                }
+            }
         }
 
         Row(
@@ -522,6 +523,36 @@ internal fun FilesScreen(
         onReveal={path->showNavigator=false;filter="";searching=false;gitChangedOnly=false;revealTarget=path;navigator.onReveal(path)},
         onFavoritesChanged={pinsRefresh++},onDismiss={showNavigator=false}
     )
+}
+
+private data class ExplorerShortcut(
+    val label:String,val tag:String,val icon:ImageVector,val onClick:()->Unit,
+    val enabled:Boolean=true,val selected:Boolean?=null,val description:String?=null
+)
+
+@Composable
+private fun ExplorerShortcutButton(action:ExplorerShortcut,modifier:Modifier) {
+    val colors=MaterialTheme.colorScheme
+    val active=action.selected==true
+    val shape=MaterialTheme.shapes.medium
+    TextButton(
+        onClick=action.onClick,
+        modifier=modifier.heightIn(min=56.dp).then(
+            if(active)Modifier.background(colors.primaryContainer,shape)else Modifier
+        ).semantics{
+            action.selected?.let{selected=it}
+            action.description?.let{stateDescription=it}
+        }.testTag(action.tag),
+        enabled=action.enabled,shape=shape,
+        colors=ButtonDefaults.textButtonColors(contentColor=if(active)colors.onPrimaryContainer else colors.onSurfaceVariant),
+        contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=3.dp,vertical=5.dp)
+    ){
+        Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
+            Icon(action.icon,null,Modifier.size(21.dp))
+            Text(AnnotatedString(action.label),Modifier.testTag("${action.tag}-label"),
+                style=MaterialTheme.typography.labelMedium,textAlign=TextAlign.Center,softWrap=true)
+        }
+    }
 }
 
 private fun explorerIndentStep(width:Dp,fontScale:Float)=when{width<220.dp->4;width<360.dp||fontScale>1.3f->6;else->10}

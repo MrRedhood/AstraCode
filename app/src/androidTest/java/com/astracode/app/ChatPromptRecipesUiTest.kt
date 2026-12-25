@@ -52,7 +52,8 @@ class ChatPromptRecipesUiTest {
         try{
             compose.setContent{AstraCodeTheme{AiChatScreen(workspace,initialPrompt="Keep existing draft",
                 assistant=WorkspaceAiAssistant(context),conversationStore=conversations,preferences=prefs,replySource=transport)}}
-            compose.onNodeWithTag("chat-prompt-recipes-open").performScrollTo().performClick()
+            compose.onNodeWithTag("chat-composer-menu").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("chat-prompt-recipes-open").assertIsDisplayed().performClick()
             openRecipe("builtin-diagnose")
             compose.onNodeWithTag("chat-recipe-variable-failure").performScrollTo().performTextInput("Compilation error")
             compose.onNodeWithTag("chat-recipe-variable-scope").performScrollTo().performTextInput("Main.kt")

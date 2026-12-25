@@ -150,12 +150,19 @@ class ChatProjectExcerptUiTest {
             compose.waitUntil(10_000){compose.onAllNodesWithTag("chat-changes").fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithTag("chat-project-scope-unavailable").assertIsDisplayed()
             compose.onNodeWithTag("chat-active-project").assertDoesNotExist()
+            // Project-only controls must be absent from the real Actions
+            // menu, not merely hidden until the menu is expanded.
+            compose.onNodeWithTag("chat-composer-menu").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("chat-find").assertIsDisplayed()
             compose.onNodeWithText("Terminal").assertDoesNotExist()
             compose.onNodeWithText("Skills").assertDoesNotExist()
+            compose.onNodeWithTag("chat-find").performClick()
+            compose.onNodeWithTag("chat-lookup-close").performClick()
             clickTag("chat-changes")
             compose.onNodeWithTag("chat-changed-file-0").assertIsNotEnabled()
             compose.onNodeWithContentDescription("Attach text or dictate").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.onNodeWithTag("chat-project-excerpt-open").assertDoesNotExist()
+            compose.onNodeWithText("Skills").assertDoesNotExist()
             compose.onNodeWithContentDescription("Attach text or dictate").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.onNodeWithContentDescription("Chat menu").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             clickTag("chat-menu-actions")
@@ -171,7 +178,8 @@ class ChatProjectExcerptUiTest {
             compose.onNodeWithTag("chat-project-scope-unavailable").assertDoesNotExist()
             compose.onNodeWithTag("chat-changed-file-0").assertIsEnabled()
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-            compose.onNodeWithText("Terminal").performScrollTo()
+            compose.onNodeWithTag("chat-composer-menu").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Terminal").assertIsDisplayed()
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.runOnIdle{assertEquals(1,openedA.get());assertEquals(1,terminalA.get())}
             openExcerpt()

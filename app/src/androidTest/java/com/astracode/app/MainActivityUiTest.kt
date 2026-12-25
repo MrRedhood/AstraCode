@@ -33,6 +33,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -1886,7 +1887,14 @@ class MainActivityUiTest {
             composeRule.onNodeWithTag("drawer-Settings").performClick()
             composeRule.onNodeWithText("All settings").performScrollTo().performClick()
             composeRule.onNodeWithTag("settings-auto-save").assertTextContains("Auto Save").assertHasClickAction()
-            composeRule.onNodeWithTag("settings-category-1").assertExists()
+            val selector=composeRule.onNodeWithTag("settings-category-selector").assertTextContains("General").assertIsDisplayed()
+            selector.performTouchInput{click(center)}
+            composeRule.onNodeWithTag("settings-category-1").assertTextContains("AI & Models").assertIsDisplayed().assertHasClickAction()
+                .performTouchInput{click(center)}
+            composeRule.waitUntil(5_000){runCatching{
+                selector.assertTextContains("AI & Models").assertIsDisplayed()
+                composeRule.onNodeWithTag("settings-section-1").assertIsDisplayed()
+            }.isSuccess}
             composeRule.onNodeWithTag("studio-window-back").performClick()
             composeRule.waitUntil(5_000){runCatching{assertEquals("unsaved settings draft",currentEditableEditorText())}.isSuccess}
             assertEquals("original",fixture.readText())

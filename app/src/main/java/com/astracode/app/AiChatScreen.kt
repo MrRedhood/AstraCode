@@ -45,6 +45,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -136,6 +137,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
@@ -464,6 +466,7 @@ internal fun AiChatScreen(
         }
     }
     var showChatActions by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
+    fun openChatActions(){historyFocus.clearFocus(force=true);historyKeyboard?.hide();showChatActions=true}
     var showPromptRecipes by remember(activeWorkspaceId,currentThread?.id){mutableStateOf(false)}
     var showProjectExcerpt by remember(activeWorkspaceId,currentThread?.id,boundAccess?.workspaceId,
         boundAccess?.directory,boundAccess?.excerptStorage){mutableStateOf(false)}
@@ -1859,7 +1862,7 @@ internal fun AiChatScreen(
                     connection = { openConnectionPicker() }, settings = { showPermissions = true }, browser = { context.openBrowser() }, close = onClose,
                     providers = { openProvidersPicker() }, models = { openModelsPicker() },
                     newChat = ::createNewConversation,
-                    actions = { showChatActions = true },
+                    actions = ::openChatActions,
                     design = design,
                     onDesignShortcut=onDesignShortcut,
                 )
@@ -1905,7 +1908,7 @@ internal fun AiChatScreen(
                                 textAlign=androidx.compose.ui.text.style.TextAlign.Center)
                             Text("Ask a question or work with your project.",style=MaterialTheme.typography.bodyMedium,
                                 color=MaterialTheme.colorScheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-                            OutlinedButton(onClick={showChatActions=true},enabled=!opening,
+                            OutlinedButton(onClick=::openChatActions,enabled=!opening,
                                 modifier=Modifier.heightIn(min=48.dp).testTag("chat-actions")) {
                                 Icon(Icons.Outlined.Tune,null,Modifier.size(17.dp));Spacer(Modifier.width(6.dp));Text("Open chat controls")
                             }
@@ -2153,7 +2156,6 @@ internal fun AiChatScreen(
                 enabled = !isSending && !opening && !savingRoom && !deletingThread,
                 onValueChange = ::updateDraft,
                 onAttach = { showAttachmentTray = !showAttachmentTray },
-                onDocument = ::pickFiles,
                 hasFiles = files.isNotEmpty(),
                 onVoice = ::dictate,
                 onTerminal = boundAccess?.openTerminal?.takeUnless { planning }?.let {
@@ -2176,7 +2178,6 @@ internal fun AiChatScreen(
                 onFindMessages = { lookup=false },
                 onPromptRecipes={showPromptRecipes=true},
                 toolsEnabled = enabledTools.isNotEmpty(),
-                onSkills = boundShelf?.let { { if(currentProjectShelf(it))showSkills=true } },
                 onAgents = { if(!savingRoom&&!deletingThread)showTeam = true },
                 onSend = {
                     if(!savingRoom&&!deletingThread){
@@ -2336,50 +2337,54 @@ internal fun AiChatScreen(
         }
         ComparisonReviewDialog(visibleComparison.replies,testPair=pairAction) { showComparisonReview=false }
     }
-    if (showChatActions) AlertDialog(
-        onDismissRequest = { showChatActions = false },
-        title = { Text("AI actions") },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                Note("Voice conversation uses your Android recognizer for an editable draft; the installed offline voice reads new completed replies aloud only while visible. Dictation provider may use internet; Send remains explicit.")
-                TextButton(onClick = {
-                    showChatActions = false
-                    queuedVoice = null
-                    voiceConversation = !voiceConversation
-                    voiceConversationThread = currentThread?.id
-                    if (!voiceConversation) offlineVoice.stop()
-                },enabled = !isSending && !opening) { Text(if (voiceConversation) "End voice conversation" else "Start voice conversation") }
-                TextButton(onClick = { showChatActions = false; showTools = true }) { Text("Choose tools") }
-                TextButton(onClick = { showChatActions = false; showPermissions = true }) { Text("Review permissions") }
-                TextButton(onClick = { showChatActions = false; openModelsPicker() }) { Text("Choose a model") }
-                TextButton(onClick = { showChatActions = false; showContextInspector = true }) { Text("Inspect chat context") }
-                if (visibleComparison != null) TextButton(onClick = { showChatActions = false; showComparisonReview = true }) {
-                    Text("Review model comparison")
-                }
-                TextButton(onClick = { showChatActions = false; showDesigner = true }) { Text("UI Designer") }
-                TextButton(onClick = { showChatActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
-                if(boundAccess?.excerptStorage!=null) TextButton(onClick={
-                    showChatActions=false
-                    if(currentProjectUiAccess()?.excerptStorage!=null)showProjectExcerpt=true
-                },enabled=!isSending&&!opening,
-                    modifier=Modifier.testTag("chat-project-excerpt-actions")){Text("Project excerpt")}
-                TextButton(onClick={showChatActions=false;showPromptRecipes=true},enabled=!isSending&&!opening,
-                    modifier=Modifier.testTag("chat-prompt-recipes-actions")){Text("Prompt recipes")}
-                TextButton(onClick = { showChatActions = false; showProjectDecisions = true }) { Text("Project decisions") }
-                TextButton(onClick = { showChatActions = false; showProjectCorrections = true }) { Text("Saved AI corrections") }
-                TextButton(onClick = { showChatActions = false; showAiRules = true }) { Text("Project AI rules") }
-                TextButton(onClick = { showChatActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
-                TextButton(onClick = { showChatActions = false; showOlderChatMemory = true }) { Text("Older chat memory") }
-                if (boundAccess?.pairedCheckpoints != null) TextButton(onClick = {
-                    showChatActions=false
-                    if(currentProjectUiAccess()?.pairedCheckpoints!=null)showPairedCheckpoints=true
-                }) {
-                    Text("Chat and source checkpoint")
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { showChatActions = false }) { Text("Close") } },
-    )
+    if(showChatActions){
+        ChatActionsDialog(
+            sections=listOf(
+                ChatControlSection("Chat controls",buildList{
+                    add(ChatControlAction("Choose a model",Icons.Filled.AutoAwesome){showChatActions=false;openModelsPicker()})
+                    add(ChatControlAction("Review permissions",Icons.Filled.Tune){showChatActions=false;showPermissions=true})
+                    add(ChatControlAction("Choose tools",Icons.Outlined.ViewInAr){showChatActions=false;showTools=true})
+                    add(ChatControlAction("Inspect chat context",Icons.Outlined.Layers){showChatActions=false;showContextInspector=true})
+                    if(visibleComparison!=null)add(ChatControlAction("Review model comparison",Icons.Outlined.Group){
+                        showChatActions=false;showComparisonReview=true
+                    })
+                }),
+                ChatControlSection("Project and workflow",buildList{
+                    add(ChatControlAction("UI Designer",Icons.Outlined.GridView){showChatActions=false;showDesigner=true})
+                    add(ChatControlAction("Project tasks",Icons.Filled.List){showChatActions=false;showWorkspaceTasks=true})
+                    if(boundAccess?.excerptStorage!=null)add(ChatControlAction("Project excerpt",Icons.Filled.Code,
+                        enabled=!isSending&&!opening,tag="chat-project-excerpt-actions"){
+                        showChatActions=false
+                        if(currentProjectUiAccess()?.excerptStorage!=null)showProjectExcerpt=true
+                    })
+                    add(ChatControlAction("Prompt recipes",Icons.Outlined.BookmarkBorder,enabled=!isSending&&!opening,
+                        tag="chat-prompt-recipes-actions"){showChatActions=false;showPromptRecipes=true})
+                    if(boundAccess?.pairedCheckpoints!=null)add(ChatControlAction("Chat and source checkpoint",Icons.Filled.History){
+                        showChatActions=false
+                        if(currentProjectUiAccess()?.pairedCheckpoints!=null)showPairedCheckpoints=true
+                    })
+                }),
+                ChatControlSection("Memory and rules",listOf(
+                    ChatControlAction("Project decisions",Icons.Filled.Description){showChatActions=false;showProjectDecisions=true},
+                    ChatControlAction("Saved AI corrections",Icons.Filled.CheckCircle){showChatActions=false;showProjectCorrections=true},
+                    ChatControlAction("Project AI rules",Icons.Filled.List){showChatActions=false;showAiRules=true},
+                    ChatControlAction("Project architecture memory",Icons.Outlined.Layers){showChatActions=false;showArchitectureMemory=true},
+                    ChatControlAction("Older chat memory",Icons.Filled.History){showChatActions=false;showOlderChatMemory=true},
+                )),
+                ChatControlSection("Voice",listOf(
+                    ChatControlAction(if(voiceConversation)"End voice conversation"else"Start voice conversation",Icons.Filled.Mic,
+                        enabled=!isSending&&!opening){
+                        showChatActions=false
+                        queuedVoice=null
+                        voiceConversation=!voiceConversation
+                        voiceConversationThread=currentThread?.id
+                        if(!voiceConversation)offlineVoice.stop()
+                    }
+                ),note="Voice conversation uses your Android recognizer for an editable draft; the installed offline voice reads new completed replies aloud only while visible. Dictation provider may use internet; Send remains explicit.")
+            ),
+            close={showChatActions=false},
+        )
+    }
 
     if (showPairedCheckpoints) boundAccess?.pairedCheckpoints?.let { checkpoints ->
         fun checkpointScopeCurrent()=currentProjectUiAccess()?.pairedCheckpoints===checkpoints&&!isSending&&!opening
@@ -3122,6 +3127,42 @@ private fun ActivityPill(text: String, icon: ImageVector) {
 }
 
 
+private data class ChatControlAction(
+    val label:String,val icon:ImageVector,val enabled:Boolean=true,val tag:String="",val click:()->Unit,
+)
+private data class ChatControlSection(val label:String,val actions:List<ChatControlAction>,val note:String?=null)
+
+@Composable
+private fun ChatActionsDialog(sections:List<ChatControlSection>,close:()->Unit){
+    AlertDialog(onDismissRequest=close,title={Text("AI actions")},
+        containerColor=MaterialTheme.colorScheme.surfaceContainerLow,
+        text={
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("chat-controls-list"),
+                verticalArrangement=Arrangement.spacedBy(12.dp)){
+                sections.forEach{section->
+                    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        Text(section.label,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold,
+                            color=MaterialTheme.colorScheme.secondary)
+                        section.actions.forEach{action->
+                            val scheme=MaterialTheme.colorScheme
+                            val ink=if(action.enabled)scheme.onSurface else scheme.onSurfaceVariant
+                            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).chatPane(10)
+                                .then(if(action.tag.isBlank())Modifier else Modifier.testTag(action.tag))
+                                .clickable(enabled=action.enabled,role=androidx.compose.ui.semantics.Role.Button,onClick=action.click)
+                                .padding(horizontal=10.dp,vertical=6.dp),
+                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Icon(action.icon,null,Modifier.size(19.dp),tint=if(action.enabled)scheme.secondary else scheme.onSurfaceVariant)
+                                Text(action.label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,color=ink)
+                                Icon(Icons.Filled.ChevronRight,null,Modifier.size(16.dp),tint=scheme.onSurfaceVariant)
+                            }
+                        }
+                        section.note?.let{Note(it)}
+                    }
+                }
+            }
+        },confirmButton={TextButton(close,Modifier.heightIn(min=48.dp)){Text("Close")}})
+}
+
 @Composable
 private fun QuickChip(
     label: String,
@@ -3138,7 +3179,7 @@ private fun QuickChip(
 }
 
 @Composable
-private fun ChatComposer(
+internal fun ChatComposer(
     onMission: (() -> Unit)?,
     planning: Boolean,
     togglePlan: () -> Unit,
@@ -3146,7 +3187,6 @@ private fun ChatComposer(
     enabled: Boolean,
     onValueChange: (String) -> Unit,
     onAttach: () -> Unit,
-    onDocument: () -> Unit,
     hasFiles: Boolean,
     onActions: () -> Unit,
     permissionLabel: String,
@@ -3158,7 +3198,6 @@ private fun ChatComposer(
     toolsEnabled: Boolean,
     onVoice: () -> Unit,
     onTerminal: (() -> Unit)?,
-    onSkills: (() -> Unit)?,
     onAgents: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -3166,65 +3205,136 @@ private fun ChatComposer(
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).chatPane(22).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            IconButton(onAttach,Modifier.size(48.dp).chatPane(12),enabled = enabled) {
-                Icon(Icons.Filled.Add, "Attach text or dictate",Modifier.size(22.dp))
-            }
-            Row(Modifier.weight(1f).background(MaterialTheme.colorScheme.surfaceContainer,MaterialTheme.shapes.medium)
-                .padding(start=8.dp),verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    if(value.isNotBlank()||hasFiles)Text(scopeLabel,style=MaterialTheme.typography.labelSmall,
-                        color=MaterialTheme.colorScheme.secondary,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.testTag("chat-scope-indicator"))
-                    Box(Modifier.fillMaxWidth().heightIn(min = 42.dp,max = 114.dp),contentAlignment = Alignment.CenterStart) {
-                        if (value.isEmpty()) Text(if (planning) "What should we plan?" else "Ask AstraCode anything…",color = MaterialTheme.colorScheme.onSurfaceVariant,fontSize = 14.sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
-                        BasicTextField(value,onValueChange,enabled = enabled,modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),maxLines = 4)
-                    }
+        BoxWithConstraints(Modifier.fillMaxWidth()){
+            val compactInput=maxWidth<260.dp||(LocalDensity.current.fontScale>=1.8f&&maxWidth<320.dp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                IconButton(onAttach,Modifier.size(48.dp).chatPane(12),enabled = enabled) {
+                    Icon(Icons.Filled.Add, "Attach text or dictate",Modifier.size(22.dp))
                 }
-                IconButton(onVoice,Modifier.size(48.dp),enabled = enabled) { Icon(Icons.Filled.Mic,"Dictate message",Modifier.size(19.dp)) }
-            }
-            val canSend=sending||enabled&&(value.isNotBlank()||hasFiles)
-            val colors=MaterialTheme.colorScheme
-            IconButton(if (sending) onStop else onSend,Modifier.size(48.dp).background(
-                if(sending)colors.errorContainer else if(canSend)colors.primary else colors.surfaceContainerHigh,MaterialTheme.shapes.medium),
-                enabled=canSend) {
-                Icon(if (sending) Icons.Filled.Stop else Icons.Outlined.Send, if (sending) "Stop response" else "Send message",
-                    Modifier.size(20.dp),tint=if(sending)colors.onErrorContainer else if(canSend)colors.onPrimary else colors.onSurfaceVariant)
+                Row(Modifier.weight(1f).background(MaterialTheme.colorScheme.surfaceContainer,MaterialTheme.shapes.medium)
+                    .padding(start=8.dp),verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        if(value.isNotBlank()||hasFiles)Text(scopeLabel,style=MaterialTheme.typography.labelSmall,
+                            color=MaterialTheme.colorScheme.secondary,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.testTag("chat-scope-indicator"))
+                        Box(Modifier.fillMaxWidth().heightIn(min = 42.dp,max = 114.dp),contentAlignment = Alignment.CenterStart) {
+                            if (value.isEmpty()) Text(if (planning) "What should we plan?" else "Ask AstraCode anything…",color = MaterialTheme.colorScheme.onSurfaceVariant,fontSize = 14.sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
+                            BasicTextField(value,onValueChange,enabled = enabled,modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),maxLines = 4)
+                        }
+                    }
+                    // On an exceptionally narrow keyboard layout, retain the full text field.
+                    // Dictation is still available through the attachment tray.
+                    if(!compactInput)IconButton(onVoice,Modifier.size(48.dp),enabled = enabled) { Icon(Icons.Filled.Mic,"Dictate message",Modifier.size(19.dp)) }
+                }
+                val canSend=sending||enabled&&(value.isNotBlank()||hasFiles)
+                val colors=MaterialTheme.colorScheme
+                IconButton(if (sending) onStop else onSend,Modifier.size(48.dp).background(
+                    if(sending)colors.errorContainer else if(canSend)colors.primary else colors.surfaceContainerHigh,MaterialTheme.shapes.medium),
+                    enabled=canSend) {
+                    Icon(if (sending) Icons.Filled.Stop else Icons.Outlined.Send, if (sending) "Stop response" else "Send message",
+                        Modifier.size(20.dp),tint=if(sending)colors.onErrorContainer else if(canSend)colors.onPrimary else colors.onSurfaceVariant)
+                }
             }
         }
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            // Context describes what will be sent, so it must remain immediately
-            // available even when the action strip is scrolled or the IME is open.
-            // Keep its physical tap target independent of horizontal scroll.
-            Column(Modifier.widthIn(min=56.dp).heightIn(min=48.dp).chatPane(12)
-                .testTag("chat-draft-scope").clickable(role=androidx.compose.ui.semantics.Role.Button,onClick=onContextScope)
-                .padding(horizontal=6.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,
-                verticalArrangement=Arrangement.Center){
-                Icon(Icons.Outlined.Layers,null,Modifier.size(17.dp),tint=MaterialTheme.colorScheme.secondary)
-                Text("Context",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurface)
+        BoxWithConstraints(Modifier.fillMaxWidth()){
+            val fontScale=LocalDensity.current.fontScale
+            // Below these actual inner widths, don't squeeze three controls next
+            // to each other. Reserve a second row instead of losing a touch target.
+            val stackActions=maxWidth<270.dp||(fontScale>=1.7f&&maxWidth<340.dp)
+            val showDirectModes=!stackActions&&maxWidth>=302.dp&&fontScale<1.35f
+            val showDirectIcons=maxWidth>=396.dp&&fontScale<1.2f
+            var commandsOpen by remember { mutableStateOf(false) }
+            val focus=LocalFocusManager.current
+            val keyboard=LocalSoftwareKeyboardController.current
+
+            @Composable fun contextTarget(modifier:Modifier){
+                Column(modifier.widthIn(min=48.dp).heightIn(min=48.dp).chatPane(12)
+                    .testTag("chat-draft-scope").clickable(role=androidx.compose.ui.semantics.Role.Button,onClick=onContextScope)
+                    .padding(horizontal=6.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                    verticalArrangement=Arrangement.Center){
+                    Icon(Icons.Outlined.Layers,null,Modifier.size(17.dp),tint=MaterialTheme.colorScheme.secondary)
+                    Text("Context",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurface)
+                }
             }
-            Row(Modifier.weight(1f).testTag("chat-composer-actions-scroll").horizontalScroll(rememberScrollState()),
-                horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                @Composable fun chip(label: String, icon: ImageVector, action: () -> Unit,tag:String="",available:Boolean=enabled) {
-                    val active=(label=="Tools"&&toolsEnabled)||label=="Plan ✓"
-                    val ink=if(active)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                    Row(Modifier.then(if(tag.isBlank())Modifier else Modifier.testTag(tag)).clickable(enabled=available,onClick=action)
-                        .heightIn(min=48.dp).chatPane(12,active).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Icon(icon,null,Modifier.size(15.dp),tint=ink)
-                        Text(label,Modifier.padding(start=4.dp),style=MaterialTheme.typography.labelMedium,color=ink)
+            @Composable fun primaryControls(modifier:Modifier){
+                Row(modifier.testTag("chat-composer-actions-scroll"),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    @Composable fun chip(label:String,icon:ImageVector,action:()->Unit,modifier:Modifier,
+                        active:Boolean=false,tag:String=""){
+                        val ink=if(active)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(modifier.heightIn(min=48.dp).chatPane(12,active)
+                            .then(if(tag.isBlank())Modifier else Modifier.testTag(tag))
+                            .clickable(enabled=enabled,role=androidx.compose.ui.semantics.Role.Button,onClick=action)
+                            .padding(horizontal=4.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.Center){
+                            if(showDirectIcons){
+                                Icon(icon,null,Modifier.size(15.dp),tint=ink)
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            Text(label,style=MaterialTheme.typography.labelMedium,color=ink,maxLines=2,
+                                overflow=TextOverflow.Ellipsis,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                    }
+                    chip(permissionLabel,Icons.Filled.Tune,onPermissions,Modifier.weight(if(showDirectModes)1.3f else 1f),
+                        tag="chat-composer-permissions")
+                    if(showDirectModes){
+                        chip(if(planning)"Plan ✓"else"Plan",Icons.Filled.List,togglePlan,Modifier.weight(1f),active=planning)
+                        chip("Tools",Icons.Outlined.ViewInAr,onActions,Modifier.weight(1f),active=toolsEnabled)
                     }
                 }
-                chip(permissionLabel, Icons.Filled.Tune, onPermissions)
-                chip(if (planning) "Plan ✓" else "Plan",Icons.Filled.List,togglePlan)
-                chip("Tools",Icons.Outlined.ViewInAr,onActions)
-                chip("Recipes",Icons.Outlined.BookmarkBorder,onPromptRecipes,"chat-prompt-recipes-open")
-                chip("Find",Icons.Outlined.Search,onFindMessages,"chat-find",true)
-                chip("Files", Icons.Outlined.AlternateEmail,onDocument)
-                if (onSkills != null) chip("Skills",Icons.Outlined.Layers,onSkills)
-                if (onMission != null) chip("Mission",Icons.Filled.AutoAwesome,onMission)
-                if (onTerminal != null) chip("Terminal",Icons.Outlined.Terminal,onTerminal)
-                chip("Agents",Icons.Outlined.Group,onAgents)
+            }
+            @Composable fun commandsTarget(modifier:Modifier,wide:Boolean=false){
+                Box(modifier){
+                    val target=Modifier.then(if(wide)Modifier.fillMaxWidth()else Modifier.widthIn(min=56.dp))
+                        .heightIn(min=48.dp).chatPane(12)
+                        .testTag("chat-composer-menu").clickable(role=androidx.compose.ui.semantics.Role.Button){
+                            focus.clearFocus(force=true);keyboard?.hide();commandsOpen=true
+                        }.padding(horizontal=6.dp,vertical=4.dp)
+                    if(wide)Row(target,verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterHorizontally)){
+                        Icon(Icons.Outlined.GridView,null,Modifier.size(17.dp),tint=MaterialTheme.colorScheme.secondary)
+                        Text("Actions",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurface)
+                    }else Column(target,horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                        Icon(Icons.Outlined.GridView,null,Modifier.size(17.dp),tint=MaterialTheme.colorScheme.secondary)
+                        Text("Actions",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurface)
+                    }
+                    DropdownMenu(expanded=commandsOpen,onDismissRequest={commandsOpen=false}){
+                        @Composable fun command(label:String,icon:ImageVector,action:()->Unit,available:Boolean=enabled,
+                            tag:String=""){
+                            DropdownMenuItem(text={Text(label)},onClick={commandsOpen=false;action()},
+                                leadingIcon={Icon(icon,null)},enabled=available,modifier=Modifier.then(if(tag.isBlank())Modifier else Modifier.testTag(tag)))
+                        }
+                        // Only expose primary modes here when they cannot fit the direct strip.
+                        if(!showDirectModes){
+                            command(if(planning)"Plan ✓"else"Plan",Icons.Filled.List,togglePlan)
+                            command("Tools",Icons.Outlined.ViewInAr,onActions)
+                            Divider()
+                        }
+                        command("Recipes",Icons.Outlined.BookmarkBorder,onPromptRecipes,tag="chat-prompt-recipes-open")
+                        command("Find",Icons.Outlined.Search,onFindMessages,available=true,tag="chat-find")
+                        // The attachment tray handles files/skills; don't repeat those actions.
+                        if(onMission!=null)command("Mission",Icons.Filled.AutoAwesome,onMission)
+                        if(onTerminal!=null)command("Terminal",Icons.Outlined.Terminal,onTerminal)
+                        command("Agents",Icons.Outlined.Group,onAgents)
+                    }
+                }
+            }
+
+            if(stackActions){
+                Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        contextTarget(Modifier.weight(1f))
+                        primaryControls(Modifier.weight(1.3f))
+                    }
+                    commandsTarget(Modifier.fillMaxWidth(),wide=true)
+                }
+            }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                contextTarget(Modifier.widthIn(min=56.dp))
+                primaryControls(Modifier.weight(1f))
+                commandsTarget(Modifier)
             }
         }
     }

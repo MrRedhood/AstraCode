@@ -33,7 +33,7 @@ class ModelPickerNavigationUiTest{
             compose.onNodeWithTag("ai-manual-model-input").performScrollTo().performTextReplacement("fixture-local-model")
             compose.onNodeWithTag("model-picker-connection").performScrollTo().performClick()
             compose.onNodeWithText("Provider connection").assertIsDisplayed()
-            compose.onNodeWithTag("model-picker-cancel-connection").performScrollTo().performClick()
+            compose.onNodeWithTag("model-picker-cancel-connection").assertIsDisplayed().assertIsEnabled().performClick()
             compose.onNodeWithText("AI model").assertIsDisplayed()
             compose.onNodeWithTag("ai-manual-model-input").performScrollTo()
                 .assertTextContains("fixture-local-model")
@@ -63,7 +63,7 @@ class ModelPickerNavigationUiTest{
                 }
             }
             compose.onNodeWithText("Provider connection").assertIsDisplayed()
-            compose.onNodeWithTag("model-picker-cancel-connection").performScrollTo().performClick()
+            compose.onNodeWithTag("model-picker-cancel-connection").assertIsDisplayed().assertIsEnabled().performClick()
             compose.onNodeWithText("Provider connection").assertDoesNotExist()
             compose.runOnIdle{
                 assertFalse(visible)

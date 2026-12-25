@@ -48,9 +48,12 @@ class ChatWorkbenchUiTest {
             val contextButton=compose.onNodeWithTag("chat-draft-scope").assertIsDisplayed().assertHasClickAction()
             val contextBounds=contextButton.getUnclippedBoundsInRoot()
             val actionsBounds=compose.onNodeWithTag("chat-composer-actions-scroll").getUnclippedBoundsInRoot()
-            assertTrue("Context is a full touch target outside the overflow strip",
+            val overflow=compose.onNodeWithTag("chat-composer-menu").assertIsDisplayed().assertHasClickAction()
+            val overflowBounds=overflow.getUnclippedBoundsInRoot()
+            assertTrue("Context and Actions are full independent targets outside primary controls",
                 contextBounds.right-contextBounds.left>=48.dp && contextBounds.bottom-contextBounds.top>=48.dp &&
-                    contextBounds.right<=actionsBounds.left+1.dp)
+                    overflowBounds.right-overflowBounds.left>=48.dp && overflowBounds.bottom-overflowBounds.top>=48.dp &&
+                    contextBounds.right<=actionsBounds.left+1.dp && actionsBounds.right<=overflowBounds.left+1.dp)
             contextButton.performClick()
             compose.onNodeWithTag("chat-draft-scope-details").assertIsDisplayed()
                 .assertTextContains("Prompt only",substring=true)

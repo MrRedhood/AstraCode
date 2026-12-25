@@ -161,6 +161,59 @@ internal fun StudioPrimaryBuildActions(
     }
 }
 
+/** The companion's package database may not have been checked. Never present
+ * an unknown group as missing or turn an "Installed" indicator into a silent
+ * install action. The full card opens the existing explicit review.
+ */
+private fun externalPackageNames(group:PackageGroup)=group.packages.split(' ').filter{it.isNotBlank()}
+private fun externalPackageCount(group:PackageGroup,observed:Set<String>?):Int?=
+    observed?.let{present->externalPackageNames(group).count{it in present}}
+
+@Composable
+internal fun ExternalToolPackageRow(group:PackageGroup,observed:Set<String>?,onReview:()->Unit){
+    val expected=externalPackageNames(group).size
+    val count=externalPackageCount(group,observed)
+    val all=count==expected
+    Surface(onClick=onReview,modifier=Modifier.fillMaxWidth().glass(radius=16).testTag("external-package-row-"+group.label),
+        shape=MaterialTheme.shapes.medium,color=androidx.compose.ui.graphics.Color.Transparent){
+        Row(Modifier.fillMaxWidth().heightIn(min=72.dp).padding(12.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            ToolIcon(group.label)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Text(group.label,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
+                Note(group.packages)
+                Text(when{
+                    count==null->"Not checked"
+                    all->"Installed at last check"
+                    else->"$count / $expected installed at last check"
+                },style=MaterialTheme.typography.labelMedium,
+                    color=if(all)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier=Modifier.testTag("external-package-status-"+group.label))
+                Text(if(all)"Review install / update" else "Review install",
+                    style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+            }
+            Icon(Icons.Outlined.ChevronRight,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+internal fun ExternalPackageReviewDialog(group:PackageGroup,observed:Set<String>?,confirm:()->Unit,dismiss:()->Unit){
+    val alreadyInstalled=externalPackageCount(group,observed)==externalPackageNames(group).size
+    AlertDialog(onDismissRequest=dismiss,
+        title={Text(if(alreadyInstalled)"Review "+group.label+" install / update?" else "Install "+group.label+"?")},
+        text={Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Termux will download packages and dependencies as needed. "+
+                (if(group.packages=="tur-repo")"This adds the community Termux User Repository and refreshes its package metadata." else "Uses your existing repositories."))
+            if(alreadyInstalled)Note("All requested packages were installed at the last check. The package manager may keep or update them; this is not a forced reinstall.")
+            Note("Package command")
+            SelectionContainer{Text("pkg install -y "+group.packages,fontFamily=FontFamily.Monospace)}
+            Note("Follow-up command")
+            SelectionContainer{Text(group.check,fontFamily=FontFamily.Monospace)}
+        }},confirmButton={TextButton(confirm,Modifier.testTag("external-package-confirm")){Text("Install")}},
+        dismissButton={TextButton(dismiss,Modifier.testTag("external-package-dismiss")){Text("Cancel")}})
+}
+
 @Composable
 internal fun StudioPanel(
     initial: StudioPage, run: DevelopmentRun, owner: CoroutineScope, access: ChatAccess, workspaceId: String, storage: WorkspaceStorage, shelf: ExtensionShelf,
@@ -194,6 +247,7 @@ internal fun StudioPanel(
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         PhoneRuntime.enableCompanion(context, it)
         granted = it
+        packages = null
         if (!it) status = "Enable Termux command permission in Android settings."
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -276,7 +330,7 @@ internal fun StudioPanel(
                                     Text("Allow separate Termux app for external toolchains", Modifier.weight(1f))
                                     Switch(granted, { enable ->
                                         if (enable) permission.launch(RUN_PERMISSION)
-                                        else { PhoneRuntime.enableCompanion(context, false); granted = false }
+                                        else { PhoneRuntime.enableCompanion(context, false); granted = false; packages = null }
                                     })
                                 }
                             }
@@ -336,6 +390,7 @@ internal fun StudioPanel(
                                     Note("The interactive terminal above works offline. Third-party runtimes and vendor CLIs below require the separate Termux package service.")
                                     if (granted) TextButton({
                                         status = "Checking installed packages…"
+                                        packages = null
                                         logs = ""
                                         job = scope.launch {
                                             try {
@@ -347,16 +402,9 @@ internal fun StudioPanel(
                                     }) { Text("Check installed packages") }
                                     SectionHeading("Packages")
                                     Note("Uses your configured package repositories. Android SDK and Flutter need compatible ARM64 packages. For code-server, install the Termux User Repository first.")
+                                    Note("Status comes from the last package database check, not a compiler or build test. Check installed packages to refresh.")
                                     PhoneRuntime.packages.forEach { group ->
-                                        val present = packages?.containsAll(group.packages.split(' ')) == true
-                                        Row(Modifier.fillMaxWidth().glass(radius=8).padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                            ToolIcon(group.label)
-                                            Column(Modifier.weight(1f)){ Text(group.label,fontWeight=FontWeight.Medium);Note(group.packages) }
-                                            IconButton({installing=group},enabled=job==null){
-                                                if(present)Icon(Icons.Filled.Check,"Installed "+group.label,tint=MaterialTheme.colorScheme.primary)
-                                                else Icon(Icons.Filled.Download,"Install "+group.label)
-                                            }
-                                        }
+                                        ExternalToolPackageRow(group,packages){installing=group}
                                     }
                                     ActionRow("Android & Flutter setup", "TermuxVoid package guide", {
                                         runCatching { context.openBrowser("https://github.com/termuxvoid/flutter-termux/blob/main/BUILDING_APPS.md") }
@@ -394,25 +442,21 @@ internal fun StudioPanel(
         }
     }
     installing?.let { group ->
-        AlertDialog(onDismissRequest = { installing = null }, title = { Text("Install " + group.label + "?") },
-            text = { Text("Termux will download packages and dependencies. " +
-                (if (group.packages == "tur-repo") "This adds the community Termux User Repository as a package source." else "Uses your existing repositories.") + "\n\npkg install " + group.packages) },
-            confirmButton = { TextButton({
-                installing = null
-                packages = null
-                externalInstall = group
-                externalStarted=android.os.SystemClock.elapsedRealtime()
-                status = "Installing " + group.label
-                logs = ""
-                job = scope.launch {
-                    try {
-                        logs = PhoneRuntime.install(context, group)
-                        status = group.label + " ready"
-                    } catch (e: Exception) { status = e.message ?: "Installation failed" }
-                    finally { externalInstall=null;job = null }
-                }
-            }) { Text("Install") } },
-            dismissButton = { TextButton({ installing = null }) { Text("Cancel") } })
+        ExternalPackageReviewDialog(group,packages,confirm={
+            installing = null
+            packages = null
+            externalInstall = group
+            externalStarted=android.os.SystemClock.elapsedRealtime()
+            status = "Installing " + group.label
+            logs = ""
+            job = scope.launch {
+                try {
+                    logs = PhoneRuntime.install(context, group)
+                    status = group.label + " ready"
+                } catch (e: Exception) { status = e.message ?: "Installation failed" }
+                finally { externalInstall=null;job = null }
+            }
+        },dismiss={installing=null})
     }
     pending?.takeIf { job == null }?.let { profile ->
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("Run " + profile.label + "?") },

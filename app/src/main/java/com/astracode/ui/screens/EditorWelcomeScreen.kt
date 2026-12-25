@@ -82,9 +82,9 @@ internal fun EditorWelcomeScreen(
         }
         val screenPadding = if (maxWidth < 360.dp) 12.dp else 16.dp
         Column(Modifier.widthIn(max = 820.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-            .imePadding().padding(horizontal = screenPadding, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            HomeMasthead(displayName, markPosition)
+            .imePadding().padding(horizontal = screenPadding, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if(compact)10.dp else 8.dp)) {
+            HomeMasthead(displayName, markPosition, compact)
             HomeProjectCard(projects.firstOrNull { it.isActive }, projects.size, recent.size,
                 onSelectProject, onNewProject, onWorkspaces, { navigate(Destination.TREE) }, compact)
             HomeSection("Development request", "Optional AI", Icons.Outlined.AutoAwesome)
@@ -188,14 +188,14 @@ private fun HomeRequestMode(title:String, icon:ImageVector, selected:Boolean, mo
     // The Surface clips only its actual visual background; its row padding
     // does not shrink the selected radio-button semantics bounds.
     Surface(
-        modifier=modifier.heightIn(min=56.dp)
+        modifier=modifier.heightIn(min=48.dp)
             .selectable(selected=selected,role=Role.RadioButton,onClick=onSelect)
             .testTag(tag),
         shape=shape,
         color=if(selected)colors.primaryContainer else colors.surfaceContainerHigh,
         border=BorderStroke(1.dp,if(selected)colors.primary else colors.outlineVariant),
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=8.dp,vertical=8.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=8.dp,vertical=8.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Start) {
             Icon(icon,null,Modifier.size(16.dp),tint=if(selected)colors.onPrimaryContainer else colors.onSurfaceVariant)
             // The annotated text route exposes the actual paragraph layout;
@@ -242,19 +242,25 @@ private fun Modifier.homeFrame(radius: Dp = 18.dp, raised:Boolean = false, featu
 }
 
 @Composable
-private fun HomeMasthead(displayName:String, markPosition:(androidx.compose.ui.geometry.Rect)->Unit) {
+private fun HomeMasthead(displayName:String, markPosition:(androidx.compose.ui.geometry.Rect)->Unit, compact:Boolean) {
     val colors=MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(vertical=3.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        BlueprintLabel("WORKBENCH · START")
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(5.dp)) {
+    // Keep the brand and greeting together on regular phone/tablet panes,
+    // freeing the first viewport for the actual workspace and prompt.
+    // Narrow or large-text panes still receive the full-width section label.
+    Column(Modifier.fillMaxWidth().padding(vertical=2.dp)
+        .testTag(if(compact)"home-masthead-compact"else"home-masthead-regular"),
+        verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        if(compact)BlueprintLabel("WORKBENCH · START")
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                if(!compact)BlueprintLabel("WORKBENCH · START")
                 Text("Welcome back" + displayName.takeIf { it.isNotBlank() }?.let { ", " + it }.orEmpty(),
                     style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,maxLines=3,overflow=TextOverflow.Ellipsis)
                 Text("Your next idea starts here.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
             }
-            Box(Modifier.size(64.dp).homeFrame(radius=20.dp,featured=true),contentAlignment=Alignment.Center) {
+            Box(Modifier.size(if(compact)60.dp else 52.dp).homeFrame(radius=16.dp,featured=true),contentAlignment=Alignment.Center) {
                 HomeFacetMotif(Modifier.fillMaxSize())
-                AstraMark(Modifier.size(38.dp).onGloballyPositioned { markPosition(it.boundsInRoot()) })
+                AstraMark(Modifier.size(if(compact)36.dp else 32.dp).onGloballyPositioned { markPosition(it.boundsInRoot()) })
             }
         }
     }
@@ -266,12 +272,13 @@ private fun HomeProjectCard(
     onNewProject:()->Unit, onWorkspaces:()->Unit, onFiles:()->Unit, compact:Boolean,
 ) {
     val colors=MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().homeFrame(radius=20.dp,featured=true).padding(14.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().homeFrame(radius=20.dp,featured=true).testTag("home-project-card")
+        .padding(if(compact)14.dp else 12.dp), verticalArrangement=Arrangement.spacedBy(if(compact)12.dp else 8.dp)) {
         if(active != null) {
-            Row(Modifier.fillMaxWidth().heightIn(min=60.dp).clip(RoundedCornerShape(14.dp))
+            Row(Modifier.fillMaxWidth().heightIn(min=if(compact)60.dp else 52.dp).clip(RoundedCornerShape(14.dp))
                 .clickable(role=Role.Button) { onSelectProject(active) }.testTag("home-active-workspace"),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                HomeIcon(Icons.Outlined.FolderOpen,colors.primary,50.dp)
+                HomeIcon(Icons.Outlined.FolderOpen,colors.primary,if(compact)50.dp else 44.dp)
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     Text("Current workspace",style=MaterialTheme.typography.labelMedium,color=colors.secondary)
                     Text(active.name,style=MaterialTheme.typography.titleLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -281,8 +288,8 @@ private fun HomeProjectCard(
                 Icon(Icons.Outlined.ChevronRight,"Open active workspace",tint=colors.onSurfaceVariant)
             }
         } else {
-            Row(Modifier.fillMaxWidth().heightIn(min=60.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                HomeIcon(Icons.Outlined.FolderOpen,colors.primary,50.dp)
+            Row(Modifier.fillMaxWidth().heightIn(min=if(compact)60.dp else 52.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                HomeIcon(Icons.Outlined.FolderOpen,colors.primary,if(compact)50.dp else 44.dp)
                 Column(Modifier.weight(1f)) {
                     Text("Your workspace",style=MaterialTheme.typography.titleMedium)
                     Text("Create or open a project to begin.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)

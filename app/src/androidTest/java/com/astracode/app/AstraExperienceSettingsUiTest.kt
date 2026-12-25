@@ -50,21 +50,31 @@ class AstraExperienceSettingsUiTest{
                 }
             }
             compose.onNodeWithTag("settings-section-9").assertIsDisplayed()
+            val selector=compose.onNodeWithTag("settings-category-selector").assertTextContains("Experience").assertIsDisplayed()
+            selector.performTouchInput{click(center)}
             compose.onNodeWithTag("settings-category-9").assertIsSelected().assertIsDisplayed()
+            compose.onNodeWithTag("settings-category-close").performTouchInput{click(center)}
             compose.onNodeWithTag("experience-settings-search").performTextInput("terminal scrollback")
             compose.onNodeWithText("Terminal scrollback · Workspace controls").performClick()
             compose.waitUntil(10000){compose.onAllNodesWithText("Scrollback for new sessions").fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithTag("settings-section-8").assertIsDisplayed()
-            val workspaceChip=compose.onNodeWithTag("settings-category-8").assertIsSelected().assertIsDisplayed()
-            val bounds=workspaceChip.getUnclippedBoundsInRoot()
+            selector.assertTextContains("Workspace controls").assertIsDisplayed()
+            val bounds=selector.getUnclippedBoundsInRoot()
             assertTrue("Category remains an accessible touch target",bounds.bottom-bounds.top>=48.dp&&bounds.right-bounds.left>=48.dp)
 
-            // Move the actual vertical list, without selecting a category chip.
-            // The highlight and horizontal rail must follow the displayed page.
+            // Move the actual vertical list without selecting a category.
+            // The stationary selector and chooser must follow the displayed page.
             compose.onNodeWithTag("settings-content-list").performScrollToIndex(0)
             compose.onNodeWithTag("settings-section-0").assertIsDisplayed()
+            selector.assertTextContains("General").assertIsDisplayed().performTouchInput{click(center)}
             compose.onNodeWithTag("settings-category-0").assertIsSelected().assertIsDisplayed()
-            compose.onAllNodes(hasTestTag("settings-category-8") and isSelected()).assertCountEquals(0)
+            val choices=compose.onNodeWithTag("settings-category-list")
+            choices.performScrollToIndex(8)
+            compose.onNodeWithTag("settings-category-8").assertIsNotSelected().assertIsDisplayed()
+            choices.performScrollToIndex(9)
+            compose.onNodeWithTag("settings-category-9").assertIsNotSelected().assertIsDisplayed().performTouchInput{click(center)}
+            compose.onNodeWithTag("settings-section-9").assertIsDisplayed()
+            selector.assertTextContains("Experience").assertIsDisplayed()
             compose.runOnIdle{
                 val portable=captureAstraPortableExperience(context,appearance,workspace,designs)
                 val imported=portable.copy(workspace=portable.workspace.copy(terminalFont=20),
@@ -80,6 +90,49 @@ class AstraExperienceSettingsUiTest{
             AstraExperienceStore.prefs(context).edit().putString("previous-portable",previousBackup).apply()
         }
     }
+    @Test fun categoryChooserUsesOneReachableSelectorAndVerticalTargetsAtLargeText(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prefs=context.getSharedPreferences("experience-category-large-fixture",Context.MODE_PRIVATE)
+        val workspace=AstraWorkspaceSettings(prefs,"fixture")
+        try{
+            compose.setContent{
+                AstraCodeTheme{
+                    val density=LocalDensity.current.density
+                    CompositionLocalProvider(LocalDensity provides Density(density,2f),LocalAstraMotionAllowed provides false){
+                        StudioSettings("Fixture",{},false,{},ChatRoute.read(prefs),"Fixture",{}, {}, {}, {},
+                            workspaceSettings=workspace,initialCategory="General")
+                    }
+                }
+            }
+            val selector=compose.onNodeWithTag("settings-category-selector").assertTextContains("General").assertIsDisplayed()
+            selector.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role,Role.Button)).assert(hasClickAction())
+            val b=selector.getUnclippedBoundsInRoot()
+            assertTrue(b.bottom-b.top>=48.dp&&b.right-b.left>=160.dp)
+            compose.onAllNodesWithTag("settings-category-rail").assertCountEquals(0)
+            selector.performTouchInput{click(center)}
+            val list=compose.onNodeWithTag("settings-category-list").assertIsDisplayed()
+            val pane=list.getUnclippedBoundsInRoot()
+            for(index in 0..9){
+                list.performScrollToIndex(index)
+                val choice=compose.onNodeWithTag("settings-category-"+index).assertIsDisplayed().assert(hasClickAction())
+                val bounds=choice.getUnclippedBoundsInRoot()
+                assertTrue("Large text category remains a full-size target: "+index,
+                    bounds.bottom-bounds.top>=48.dp&&bounds.right-bounds.left>=160.dp)
+                assertTrue("Category row does not overflow the native list",bounds.left>=pane.left&&bounds.right<=pane.right)
+                choice.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role,Role.RadioButton))
+                if(index==0)choice.assertIsSelected() else choice.assertIsNotSelected()
+            }
+            compose.onNodeWithTag("settings-category-9").performTouchInput{click(center)}
+            compose.onNodeWithTag("settings-section-9").assertIsDisplayed()
+            selector.assertTextContains("Experience").assertIsDisplayed()
+            selector.performTouchInput{click(center)}
+            compose.onNodeWithTag("settings-category-9").assertIsSelected().assertIsDisplayed()
+            compose.onNodeWithTag("settings-category-close").assertIsDisplayed().performTouchInput{click(center)}
+            selector.assertTextContains("Experience").assertIsDisplayed()
+            compose.onAllNodesWithTag("settings-category-list").assertCountEquals(0)
+        }finally{prefs.edit().clear().commit()}
+    }
+
     @Test fun savedProfileAndActualMaterialThemeUpdate(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val previous=AstraExperienceStore.read(context)

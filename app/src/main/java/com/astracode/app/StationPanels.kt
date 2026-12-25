@@ -3,10 +3,12 @@ package com.astracode.app
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -22,6 +24,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,10 +140,9 @@ internal fun StudioSettings(
     val motion=LocalAstraMotionAllowed.current
     val initialIndex=pages.indexOfFirst{it.first==initialCategory}.coerceAtLeast(0)
     val state=rememberLazyListState(initialFirstVisibleItemIndex=initialIndex)
-    val categoryRail=rememberLazyListState()
     var requestedCategory by remember{mutableStateOf<Int?>(null)}
     // Manual vertical scrolling owns the active category. An explicit search or
-    // chip click holds its target only for that one scroll, then the real list
+    // category choice holds its target only for that one scroll, then the real list
     // position takes over. Cancelled/older requests cannot clear a newer one.
     val selected=(requestedCategory?:state.firstVisibleItemIndex).coerceIn(0,pages.lastIndex)
     LaunchedEffect(initialCategory){
@@ -156,31 +159,27 @@ internal fun StudioSettings(
             if(requestedCategory==target)requestedCategory=null
         }
     }
-    LaunchedEffect(selected,motion){
-        val layout=categoryRail.layoutInfo
-        val chip=layout.visibleItemsInfo.firstOrNull{it.index==selected}
-        val fullyVisible=chip!=null&&chip.offset>=layout.viewportStartOffset&&
-            chip.offset+chip.size<=layout.viewportEndOffset
-        if(!fullyVisible){
-            if(motion)categoryRail.animateScrollToItem(selected)else categoryRail.scrollToItem(selected)
-        }
-    }
     StudioWindow("Settings","Customize AstraCode to your workflow",Icons.Outlined.Settings,close) {
+        val focus=LocalFocusManager.current
+        val keyboard=LocalSoftwareKeyboardController.current
+        var categoriesOpen by remember{mutableStateOf(false)}
         Column(Modifier.fillMaxSize()){
         ExperienceSettingsSearch(pages.map{it.first}.toSet()){category->
             val index=pages.indexOfFirst{it.first==category}
             if(index>=0)requestedCategory=index
         }
-        // Full-width settings on small phones: make categories an explicit, horizontally
-        // scrollable rail instead of squeezing text into a narrow permanent sidebar.
-        BlueprintLabel("SETTINGS CATEGORIES",Modifier.padding(top=4.dp,bottom=4.dp))
-        LazyRow(Modifier.fillMaxWidth().padding(bottom=8.dp).glass(radius=16).padding(horizontal=4.dp).testTag("settings-category-rail"),
-            state=categoryRail,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            itemsIndexed(pages,key={_,page->page.first}){index,(title,icon)->
-                FilterChip(selected==index,{requestedCategory=index},{Text(title)},
-                    leadingIcon={Icon(icon,null,Modifier.size(18.dp))},
-                    modifier=Modifier.heightIn(min=48.dp).testTag("settings-category-"+index))
-            }
+        // One stationary category selector, synchronized with actual vertical
+        // scrolling. On a phone, no category is hidden beyond a horizontal rail.
+        SettingsCategorySelector(pages[selected].first,pages[selected].second){
+            focus.clearFocus(force=true)
+            keyboard?.hide()
+            categoriesOpen=true
+        }
+        if(categoriesOpen){
+            SettingsCategoryChooser(pages,selected,{index->
+                categoriesOpen=false
+                requestedCategory=index
+            }){categoriesOpen=false}
         }
         Column(Modifier.weight(1f).fillMaxWidth().padding(bottom=10.dp)) {
             LazyColumn(Modifier.weight(1f).testTag("settings-content-list"),state = state,verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -233,4 +232,52 @@ internal fun StudioSettings(
         }
         }
     }
+}
+
+@Composable
+private fun SettingsCategorySelector(title:String,icon:ImageVector,open:()->Unit){
+    Row(Modifier.fillMaxWidth().padding(top=6.dp,bottom=8.dp).glass(radius=16)
+        .heightIn(min=52.dp).clickable(role=Role.Button,onClick=open)
+        .semantics{stateDescription=title}.testTag("settings-category-selector")
+        .padding(horizontal=12.dp,vertical=8.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.primaryContainer,MaterialTheme.shapes.medium),
+            contentAlignment=Alignment.Center){
+            Icon(icon,null,Modifier.size(20.dp),tint=MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+            Text("Settings category",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title,style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onSurface)
+        }
+        Icon(Icons.Outlined.ExpandMore,null,tint=MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun SettingsCategoryChooser(pages:List<Pair<String,ImageVector>>,selected:Int,
+    choose:(Int)->Unit,close:()->Unit){
+    // Start at the active category so the current selection is visible even
+    // when the user has scrolled to the last section. Every row is independently
+    // reachable through the vertical native list, including at larger text.
+    val listState=rememberLazyListState(initialFirstVisibleItemIndex=selected)
+    AlertDialog(onDismissRequest=close,title={Text("Choose settings category")},
+        text={
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max=340.dp).selectableGroup()
+                .testTag("settings-category-list"),state=listState,
+                verticalArrangement=Arrangement.spacedBy(4.dp)){
+                itemsIndexed(pages,key={_,page->page.first}){index,(title,icon)->
+                    val active=index==selected
+                    Row(Modifier.fillMaxWidth().then(if(active)Modifier.glass(true,radius=12)else Modifier)
+                        .heightIn(min=48.dp).selectable(active,role=Role.RadioButton,onClick={choose(index)})
+                        .testTag("settings-category-"+index).padding(horizontal=10.dp,vertical=6.dp),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                        Icon(icon,null,Modifier.size(20.dp),tint=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(title,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,
+                            fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal)
+                        RadioButton(active,onClick=null)
+                    }
+                }
+            }
+        },
+        confirmButton={TextButton(close,Modifier.heightIn(min=48.dp).testTag("settings-category-close")){Text("Close")}})
 }

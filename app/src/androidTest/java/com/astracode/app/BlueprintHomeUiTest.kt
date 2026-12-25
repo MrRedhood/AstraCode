@@ -24,6 +24,7 @@ import com.astracode.app.ui.drawer.WorkspaceKind
 import com.astracode.app.ui.drawer.WorkspaceUi
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -85,6 +86,21 @@ class BlueprintHomeUiTest {
                     onNewProject={},onNewFile={},onOpenExternalFile={},recent=listOf("src/index.js"),
                     onResume={action=it},onAttach={},buildState=build,terminalState=terminal
                 )
+            }
+        }
+        // The regular portrait layout keeps the real workspace and prompt
+        // in the first viewport, rather than letting decorative masthead
+        // spacing push the composer beneath it.
+        if(compose.onAllNodesWithTag("home-masthead-regular").fetchSemanticsNodes().isNotEmpty()){
+            val heading=compose.onNodeWithTag("home-masthead-regular").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val card=compose.onNodeWithTag("home-project-card").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val prompt=compose.onNodeWithTag("home-prompt").getUnclippedBoundsInRoot()
+            assertTrue("Workspace card follows the compact greeting",card.top>=heading.bottom)
+            assertTrue("Prompt begins within the standard phone content viewport: "+(prompt.top-heading.top),
+                prompt.top-heading.top<=500.dp)
+            for(mode in listOf("build","generate","debug")){
+                val bounds=compose.onNodeWithTag("home-request-mode-"+mode).getUnclippedBoundsInRoot()
+                assertTrue("Mode retains a 48dp touch target",bounds.bottom-bounds.top>=48.dp&&bounds.right-bounds.left>=48.dp)
             }
         }
         compose.onNodeWithTag("home-active-workspace").performScrollTo().assertTextContains("Demo site").performClick()

@@ -2,6 +2,16 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.astracode.connectors.WorkspaceGit
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -165,6 +175,104 @@ class ExplorerFolderHistoryUiTest {
             }
         }finally{records.save(EXPLORER_FOLDER_HISTORY_SLOT,emptyMap());root.deleteRecursively()}
     }
+    @Test fun compactFileActionDeckPreservesRoutesAndGitFilteringAtLargeText(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val id=UUID.randomUUID().toString();val records=ProjectRecords(context,id)
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"explorer-actions-ui").toFile()
+        var shown by mutableStateOf(true)
+        var large by mutableStateOf(false)
+        var selection by mutableStateOf(false)
+        var action=""
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+                val repository=WorkspaceGit(root);repository.initialize()
+                storage.writeText("Clean.kt","val clean=1")
+                repository.stage("Clean.kt")
+                repository.commit(repository.summary(),"Fixture","fixture@example.invalid","Initial")
+                storage.writeText("Changed.kt","val changed=2")
+                val rows=listOf(
+                    AtelierFileItem("Clean.kt","Clean.kt","KT",false,11,"fixture"),
+                    AtelierFileItem("Changed.kt","Changed.kt","KT",false,13,"fixture")
+                )
+                val access=ExplorerNavigatorAccess(storage,records,id,"",null,emptyList(),{true},{},{_,_->},{_,_->})
+                compose.setContent {
+                    val density=LocalDensity.current.density
+                    CompositionLocalProvider(LocalDensity provides Density(density,if(large)2f else 1f)){
+                        AstraCodeTheme{
+                            if(shown)Box(Modifier.width(if(large)240.dp else 400.dp).fillMaxHeight()){
+                                FilesScreen(navigate={},rootName="Fixture",currentDirectory="",storageLabel="Private",
+                                    items=rows,expanded=emptySet(),setExpanded={},revision=id to 0,loadBranch={emptyList()},
+                                    selectedPaths=emptySet(),selectionMode=selection,savedWorkspaceCount=1,
+                                    onAddWorkspace={},onManageWorkspaces={},onNewFile={},onNewFolder={},
+                                    onOpenStandaloneFile={action="open"},onManageSavedDocuments={action="saved"},
+                                    onOpenSafetyTools={action="tools"},onSelectionModeChanged={selection=it},
+                                    onToggleSelection={_,_->},onBulkAction={},onOpenEntry={},onInspectEntry={},
+                                    onLongPressEntry={},onGoUp={},navigator=access)
+                            }
+                        }
+                    }
+                }
+                try {
+                    val tags=listOf("open-standalone-file-button","manage-saved-documents-button","workspace-safety-tools",
+                        "workspace-navigator","workspace-git-changes-only")
+                    compose.waitUntil(15_000){compose.onAllNodesWithTag(tags.last()).fetchSemanticsNodes().isNotEmpty()}
+                    fun checkActions(){
+                        val deck=compose.onNodeWithTag("workspace-file-actions").assertIsDisplayed().getUnclippedBoundsInRoot()
+                        for(tag in tags){
+                            val bounds=compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().getUnclippedBoundsInRoot()
+                            assertTrue("Accessible action size: "+tag,bounds.right-bounds.left>=48.dp&&bounds.bottom-bounds.top>=48.dp)
+                            assertTrue("Action remains inside the visible deck: "+tag,
+                                bounds.left>=deck.left&&bounds.right<=deck.right&&bounds.top>=deck.top&&bounds.bottom<=deck.bottom)
+                            val label=compose.onNodeWithTag(tag+"-label",useUnmergedTree=true).assertIsDisplayed()
+                            val labelBounds=label.getUnclippedBoundsInRoot()
+                            assertTrue("Label stays inside action: "+tag,labelBounds.left>=bounds.left&&labelBounds.right<=bounds.right&&
+                                labelBounds.top>=bounds.top&&labelBounds.bottom<=bounds.bottom)
+                            val measured=mutableListOf<TextLayoutResult>()
+                            label.performSemanticsAction(SemanticsActions.GetTextLayoutResult){it(measured)}
+                            val layout=measured.single()
+                            assertFalse("Label must not visually overflow: "+tag,layout.hasVisualOverflow)
+                            assertEquals(layout.layoutInput.text.length,layout.getLineEnd(layout.lineCount-1,visibleEnd=true))
+                        }
+                        if(!large&&deck.right-deck.left>=360.dp){
+                            val top=compose.onNodeWithTag(tags.first()).getUnclippedBoundsInRoot().top
+                            for(tag in tags)assertEquals("Standard pane uses a single launch row",top,
+                                compose.onNodeWithTag(tag).getUnclippedBoundsInRoot().top)
+                        }
+                    }
+                    checkActions()
+                    for((index,value)in listOf("open","saved","tools").withIndex()){
+                        compose.onNodeWithTag(tags[index]).performClick()
+                        compose.runOnIdle{assertEquals(value,action)}
+                    }
+                    compose.onNodeWithTag(tags[3]).performClick()
+                    compose.onNodeWithTag("explorer-navigator-tab-0").assertIsDisplayed()
+                    compose.onNodeWithContentDescription("Close project navigator").performClick()
+                    val git=compose.onNodeWithTag(tags.last()).assertIsNotSelected()
+                    git.performClick().assertIsSelected()
+                    compose.onNodeWithTag("entry-Clean.kt").assertDoesNotExist()
+                    compose.onNodeWithTag("entry-Changed.kt").assertIsDisplayed()
+                    git.performClick().assertIsNotSelected()
+                    compose.onNodeWithTag("entry-Clean.kt").assertIsDisplayed()
+                    compose.runOnIdle{selection=true}
+                    compose.onNodeWithTag(tags[3]).assertIsNotEnabled()
+                    git.assertIsNotEnabled()
+                    compose.runOnIdle{selection=false;large=true}
+                    checkActions()
+                    assertTrue("Large labels wrap into another visible action row",
+                        compose.onNodeWithTag(tags[3]).getUnclippedBoundsInRoot().top>
+                            compose.onNodeWithTag(tags.first()).getUnclippedBoundsInRoot().top)
+                    compose.onNodeWithTag(tags[1]).performClick()
+                    compose.runOnIdle{assertEquals("saved",action)}
+                    assertEquals("val clean=1",storage.readTextFresh("Clean.kt").text)
+                    assertEquals("val changed=2",storage.readTextFresh("Changed.kt").text)
+                }finally{
+                    compose.runOnIdle{shown=false}
+                    compose.waitForIdle()
+                }
+            }
+        }finally{records.save(EXPLORER_FOLDER_HISTORY_SLOT,emptyMap());root.deleteRecursively()}
+    }
+
     @Test fun switchingWorkspaceWhileFolderVerificationIsPendingCannotNavigateTheNewProject(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val a=UUID.randomUUID().toString();val b=UUID.randomUUID().toString()

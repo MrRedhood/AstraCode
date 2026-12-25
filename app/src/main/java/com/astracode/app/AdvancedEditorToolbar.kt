@@ -1,21 +1,27 @@
 package com.astracode.app
 
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.astracode.ui.theme.glass
 
 private data class LocalEditorCommand(val name:String,val enabled:Boolean,val perform:()->Unit)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AdvancedEditorToolbar(
     path:String,value:TextFieldValue,session:AdvancedEditorSession,
@@ -60,21 +66,25 @@ internal fun AdvancedEditorToolbar(
         LocalEditorCommand("Replay local macro",writable&&!session.recording&&session.macro.isNotEmpty()){session.playback(value,commit)},
         LocalEditorCommand("End multi-selection or placeholder mode",session.multi!=null||session.placeholders!=null){session.resetSelections()}
     )
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=3.dp),
-        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-        OutlinedButton({session.palette=true},Modifier.heightIn(min=48.dp).testTag("editor-command-palette"),
+    // Essential tools are always reachable; only the separate symbol-key rail
+    // scrolls horizontally. Wrapping also avoids stealing cursor drags.
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal=3.dp),
+        horizontalArrangement=Arrangement.spacedBy(4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        FilledTonalButton({session.palette=true},Modifier.heightIn(min=48.dp).testTag("editor-command-palette"),
             contentPadding=PaddingValues(horizontal=12.dp)){Text("Commands")}
         if(smallBuffer){
             TextButton({perform{session.begin(value,false,commit)}},enabled=writable,
-                modifier=Modifier.heightIn(min=48.dp).then(if(session.multi!=null)Modifier.glass(true,radius=10)else Modifier).testTag("editor-multi-select")){Text("Multi")}
+                modifier=Modifier.heightIn(min=48.dp).then(if(session.multi!=null)Modifier.glass(true,radius=10)else Modifier).testTag("editor-multi-select")){Text("Multi-select")}
             session.multi?.let { active ->
-                Text("${active.ranges.size} selections")
-                TextButton({session.resetSelections()},Modifier.testTag("editor-multi-end")){Text("End")}
+                Box(Modifier.heightIn(min=48.dp).padding(horizontal=4.dp),contentAlignment=Alignment.Center){
+                    Text("${active.ranges.size} selections",style=MaterialTheme.typography.labelMedium)
+                }
+                TextButton({session.resetSelections()},Modifier.heightIn(min=48.dp).testTag("editor-multi-end")){Text("End")}
             }
             session.placeholders?.let {
-                TextButton({perform{session.nextPlaceholder(value,commit)}},Modifier.testTag("editor-next-placeholder")){Text("Next slot")}
+                TextButton({perform{session.nextPlaceholder(value,commit)}},Modifier.heightIn(min=48.dp).testTag("editor-next-placeholder")){Text("Next slot")}
             }
-            if(session.recording)TextButton({session.toggleRecord(value)}){Text("Stop macro")}
+            if(session.recording)TextButton({session.toggleRecord(value)},Modifier.heightIn(min=48.dp)){Text("Stop macro")}
             val latestValue by rememberUpdatedState(value)
             val latestCommit by rememberUpdatedState(commit)
             val currentGesture by rememberUpdatedState<(String)->Unit>({action->
@@ -97,7 +107,22 @@ internal fun AdvancedEditorToolbar(
             val gestureThreshold=with(density){42.dp.toPx()}
             var dragValue by remember { mutableStateOf<TextFieldValue?>(null) }
             Surface(shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Box(Modifier.width(110.dp).height(48.dp).glass(radius=10).testTag("editor-cursor-pad").pointerInput(path,cursorThreshold,gestureThreshold) {
+                fun moveAccessible(horizontal:Int,vertical:Int):Boolean {
+                    session.resetSelections()
+                    val accepted=commit(EditorAdvancedText.move(value,horizontal,vertical))
+                    if(accepted)focus()
+                    return accepted
+                }
+                Box(Modifier.widthIn(min=110.dp).heightIn(min=48.dp).glass(radius=10)
+                    .testTag("editor-cursor-pad").semantics(mergeDescendants=true){
+                        contentDescription="Cursor gesture pad"
+                        customActions=listOf(
+                            CustomAccessibilityAction("Move cursor left"){moveAccessible(-1,0)},
+                            CustomAccessibilityAction("Move cursor right"){moveAccessible(1,0)},
+                            CustomAccessibilityAction("Move cursor up"){moveAccessible(0,-1)},
+                            CustomAccessibilityAction("Move cursor down"){moveAccessible(0,1)}
+                        )
+                    }.pointerInput(path,cursorThreshold,gestureThreshold) {
                     var horizontal=0f;var vertical=0f;var fired=false
                     detectDragGestures(onDragStart={dragValue=latestValue;horizontal=0f;vertical=0f;fired=false;session.resetSelections()},
                         onDragEnd={dragValue=null},onDragCancel={dragValue=null}){change,delta->
@@ -117,7 +142,12 @@ internal fun AdvancedEditorToolbar(
                             }
                         }
                     }
-                },contentAlignment=Alignment.Center){Text("Cursor / gesture pad")}
+                }.padding(horizontal=8.dp,vertical=5.dp),contentAlignment=Alignment.Center){
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                        Icon(Icons.Outlined.OpenWith,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
+                        Text("Cursor",style=MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
     }
@@ -136,11 +166,15 @@ internal fun AdvancedEditorToolbar(
                     OutlinedTextField(query,{query=it.take(100)},modifier=Modifier.fillMaxWidth().testTag("editor-command-search"),
                         label={Text("Search commands")},singleLine=true)
                     Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState())) {
-                        commands.filter{it.name.contains(query,true)}.forEach { command->
+                        val matches=commands.filter{it.name.contains(query,true)}
+                        if(matches.isEmpty())Note("No matching command")
+                        matches.forEach { command->
                             TextButton({
                                 session.palette=false
                                 perform(command.perform)
-                            },enabled=command.enabled){Text(command.name)}
+                            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),enabled=command.enabled){
+                                Text(command.name,Modifier.fillMaxWidth())
+                            }
                         }
                     }
                 }

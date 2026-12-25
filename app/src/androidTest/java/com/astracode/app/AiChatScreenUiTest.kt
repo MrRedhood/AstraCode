@@ -103,6 +103,77 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun regularWidthChatHeaderKeepsModelAndProviderOnOneIndependentRow(){
+        var selected=""
+        composeRule.setContent {
+            // Force a representative regular logical width while staying inside
+            // the physical emulator window on both Android suites.
+            val physical=LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(physical*.65f,1f)){
+                AstraCodeTheme {
+                    Box(Modifier.width(450.dp)){
+                        ChatBar(provider="OpenAI",model="Coding model",enabled=true,notices=false,
+                            history={selected="history"},search={},inbox={},connection={},settings={},browser={},close={},
+                            providers={selected="provider"},models={selected="model"},newChat={selected="new"})
+                    }
+                }
+            }
+        }
+        val model=composeRule.onNodeWithTag("chat-active-model").assertIsDisplayed().assertHasClickAction()
+        val provider=composeRule.onNodeWithTag("chat-active-provider").assertIsDisplayed().assertHasClickAction()
+        val m=model.getUnclippedBoundsInRoot();val p=provider.getUnclippedBoundsInRoot()
+        assertTrue(m.right<=p.left+1.dp && m.top<p.bottom && p.top<m.bottom)
+        assertTrue(m.bottom-m.top>=48.dp&&p.bottom-p.top>=48.dp&&m.right-m.left>=48.dp&&p.right-p.left>=48.dp)
+        val bar=composeRule.onNodeWithTag("chat-route-bar").getUnclippedBoundsInRoot()
+        assertTrue("Regular-width route controls do not need two stacked rows",bar.bottom-bar.top<100.dp)
+        model.performTouchInput{click()}
+        composeRule.runOnIdle{assertEquals("model",selected)}
+        provider.performTouchInput{click()}
+        composeRule.runOnIdle{assertEquals("provider",selected)}
+    }
+
+    @Test
+    fun veryNarrowLargeFontComposerKeepsPermissionAndActionsTouchTargets(){
+        var selected=""
+        composeRule.setContent{
+            val physical=LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(physical,2f)){
+                AstraCodeTheme {
+                    Box(Modifier.width(240.dp)){
+                        ChatComposer(onMission=null,planning=false,togglePlan={selected="plan"},value="Draft",
+                            enabled=true,onValueChange={},onAttach={selected="attach"},hasFiles=false,
+                            onActions={selected="tools"},permissionLabel="Full Access",onPermissions={selected="permission"},
+                            scopeLabel="Prompt only",onContextScope={selected="context"},onFindMessages={selected="find"},
+                            onPromptRecipes={selected="recipes"},toolsEnabled=true,onVoice={selected="voice"},
+                            onTerminal=null,onAgents={selected="agents"},onSend={selected="send"},onStop={},sending=false)
+                    }
+                }
+            }
+        }
+        val context=composeRule.onNodeWithTag("chat-draft-scope").assertIsDisplayed().assertHasClickAction()
+        val permission=composeRule.onNodeWithTag("chat-composer-permissions").assertIsDisplayed().assertHasClickAction()
+        val actions=composeRule.onNodeWithTag("chat-composer-menu").assertIsDisplayed().assertHasClickAction()
+        val c=context.getUnclippedBoundsInRoot();val p=permission.getUnclippedBoundsInRoot();val a=actions.getUnclippedBoundsInRoot()
+        listOf(c,p,a).forEach{bounds->assertTrue(bounds.right-bounds.left>=48.dp&&bounds.bottom-bounds.top>=48.dp)}
+        assertTrue("Large text at 240dp keeps permission and context separate, Actions in a new row",
+            c.right<=p.left+1.dp&&a.top>=maxOf(c.bottom,p.bottom)-1.dp)
+        permission.assertTextContains("Full Access",substring=true).performTouchInput{click()}
+        composeRule.runOnIdle{assertEquals("permission",selected)}
+        context.performTouchInput{click()}
+        composeRule.runOnIdle{assertEquals("context",selected)}
+        composeRule.onAllNodesWithText("Plan").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Tools").assertCountEquals(0)
+        actions.performTouchInput{click()}
+        composeRule.onAllNodesWithText("Plan").assertCountEquals(1)
+        composeRule.onAllNodesWithText("Tools").assertCountEquals(1)
+        composeRule.onNodeWithText("Plan").assertIsDisplayed().performTouchInput{click()}
+        composeRule.runOnIdle{assertEquals("plan",selected)}
+        actions.performTouchInput{click()}
+        composeRule.onNodeWithText("Tools").assertIsDisplayed().performTouchInput{click()}
+        composeRule.runOnIdle{assertEquals("tools",selected)}
+    }
+
+    @Test
     fun premiumProviderCardsShowActualLocalKeyStateAndSelectExactRoute() {
         val context=ApplicationProvider.getApplicationContext<Context>()
         val prefs=context.getSharedPreferences("premium-provider-cards",Context.MODE_PRIVATE)
@@ -173,8 +244,11 @@ class AiChatScreenUiTest {
             composeRule.onAllNodesWithText("Prompts").assertCountEquals(0)
             composeRule.onNodeWithTag("chat-actions").performClick()
             composeRule.onNodeWithText("AI actions").assertIsDisplayed()
-            composeRule.onNodeWithText("Review permissions").assertIsDisplayed()
-            composeRule.onNodeWithText("Inspect chat context").performClick()
+            composeRule.onNodeWithText("Chat controls").assertIsDisplayed()
+            val review=composeRule.onNodeWithText("Review permissions").assertIsDisplayed().assertHasClickAction()
+            val reviewBounds=review.getUnclippedBoundsInRoot()
+            assertTrue(reviewBounds.bottom-reviewBounds.top>=48.dp&&reviewBounds.right-reviewBounds.left>=130.dp)
+            composeRule.onNodeWithText("Inspect chat context").assertIsDisplayed().performClick()
             composeRule.onNodeWithText("Send a message in this chat to inspect its context.").assertIsDisplayed()
             composeRule.onNodeWithText("Close").performClick()
             composeRule.onNodeWithTag("chat-actions").assertExists()
@@ -187,16 +261,25 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithText("Close AI chat").assertIsDisplayed()
             composeRule.onNodeWithText("Provider connection").performClick()
             composeRule.onNodeWithText("Cancel").performClick()
-            composeRule.onNodeWithText("Plan").performClick()
+            fun clickMode(label:String){
+                val action=composeRule.onNodeWithText(label)
+                if(runCatching{action.assertIsDisplayed()}.isFailure){
+                    // Narrow or font-scaled composers expose these same modes in
+                    // the fixed Actions menu rather than a clipped scrolling strip.
+                    composeRule.onNodeWithTag("chat-composer-menu").assertIsDisplayed().performClick()
+                }
+                action.assertIsDisplayed().performClick()
+            }
+            clickMode("Plan")
             composeRule.onNodeWithText("Plan mode · Read only").assertIsDisplayed()
             assertTrue(preferences.getBoolean("chat-plan-ui-test-workspace",false))
-            composeRule.onNodeWithText("Plan ✓").performClick()
+            clickMode("Plan ✓")
             composeRule.onNodeWithText("Moderate").performClick()
             composeRule.onNodeWithTag("access-CUSTOM").performClick()
             composeRule.onNodeWithTag("grant-WRITE").performScrollTo().performClick()
             composeRule.onNodeWithText("Save").performClick()
             assertTrue(ChatPermissions.read(preferences, "ui-test-workspace").automatic(Grant.WRITE))
-            composeRule.onNodeWithText("Tools").performClick()
+            clickMode("Tools")
             composeRule.onNodeWithText("Web search").assertExists()
             composeRule.onNodeWithText("Turn off all").performScrollTo().performClick()
             composeRule.onNodeWithText("Save").performClick()
