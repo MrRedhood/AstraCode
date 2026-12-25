@@ -942,6 +942,14 @@ internal fun AiChatScreen(
 
     // Handle local commands before preparing provider context. Separate suspend state machine.
     suspend fun consumeLocalChatCommand(raw:String,attached:List<ChatFile>,commandName:String):Boolean {
+        fun consumeLocalDraft() {
+            // Local commands replace the typed command with a notice or panel.
+            // Release composer focus first so the IME cannot squeeze the result
+            // out of the remaining viewport, particularly on narrow displays.
+            historyFocus.clearFocus(force=true)
+            historyKeyboard?.hide()
+            updateDraft("")
+        }
         if (raw.startsWith("/")) {
             when (commandName) {
                 "/mission", "/auto" -> {
@@ -986,34 +994,34 @@ internal fun AiChatScreen(
                     return true
                 }
                 "/help" -> {
-                    updateDraft("")
+                    consumeLocalDraft()
                     val missionCommands=if(boundAccess?.develop!=null)", /mission, /auto" else ""
                     chatError = "Commands: /help"+missionCommands+", /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
                     return true
                 }
                 "/new" -> {
-                    updateDraft("")
+                    consumeLocalDraft()
                     createNewConversation()
                     chatError = "Started a new conversation."
                     return true
                 }
                 "/models", "/model" -> {
-                    updateDraft("")
+                    consumeLocalDraft()
                     openModelsPicker()
                     return true
                 }
                 "/provider" -> {
-                    updateDraft("")
+                    consumeLocalDraft()
                     openConnectionPicker()
                     return true
                 }
                 "/history" -> {
-                    updateDraft("")
+                    consumeLocalDraft()
                     openHistoryDrawer()
                     return true
                 }
                 "/settings" -> {
-                    updateDraft("")
+                    consumeLocalDraft()
                     showPermissions = true
                     return true
                 }
@@ -2021,11 +2029,12 @@ internal fun AiChatScreen(
                 }
             }
             chatError?.let { message ->
+                val noticeScroll = remember(message) { androidx.compose.foundation.ScrollState(0) }
                 Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).heightIn(max = 130.dp)
-                            .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(10.dp)) {
+                            .verticalScroll(noticeScroll).padding(10.dp)) {
                             Text(message, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
                             if (activityStatus == "Request failed") diagnosticAdvice(message)?.let { advice ->
                                 Text("Suggested check: " + advice, style = MaterialTheme.typography.bodySmall)

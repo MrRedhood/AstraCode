@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -504,9 +505,19 @@ class AiChatScreenUiTest {
     fun slashCommandsRunLocallyAndOpenProviderModelPopups() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preferences = context.getSharedPreferences("ai_chat_slash_test", Context.MODE_PRIVATE)
-        preferences.edit().clear().commit()
+        preferences.edit().clear().putString("chat_route","openai").putString("model_openai","fixture-model").commit()
         val assistant = WorkspaceAiAssistant(context)
         val store = AiConversationStore(context)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val localOnly = object: ChatReplySource {
+            override fun configured(provider: com.astracode.connectors.AiProvider) = true
+            override fun send(provider: com.astracode.connectors.AiProvider, model: String, baseUrl: String,
+                history: String, prompt: String, media: List<com.astracode.connectors.ChatMedia>,
+                cacheScope: String?, literalOnly: Boolean, onEvent: (AiStreamEvent) -> Unit): String {
+                calls.incrementAndGet()
+                error("Local commands must not send a provider request")
+            }
+        }
 
         try {
             composeRule.setContent {
@@ -516,17 +527,25 @@ class AiChatScreenUiTest {
                         assistant = assistant,
                         conversationStore = store,
                         preferences = preferences,
+                        replySource = localOnly,
                     )
                 }
             }
 
-            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/help")
+            composeRule.onNodeWithTag("ai-chat-composer").performClick().performTextInput("/help")
             composeRule.onNodeWithContentDescription("Send message").performClick()
-            composeRule.onNodeWithText(
-                "Commands: /help, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests",
-            ).assertIsDisplayed()
+            val help = "Commands: /help, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
+            // Keyboard dismissal/inset animation is platform-driven, not Compose-idle.
+            // Require the actual visible notice after the typed command is consumed.
+            composeRule.waitUntil(5_000) {
+                runCatching { composeRule.onNodeWithText(help).assertIsDisplayed() }.isSuccess
+            }
+            composeRule.onNodeWithText(help).assertIsDisplayed()
+            composeRule.onNodeWithTag("ai-chat-composer").assert(
+                androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString("")))
 
-            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/models")
+            composeRule.onNodeWithTag("ai-chat-composer").performClick().performTextInput("/models")
             composeRule.onNodeWithContentDescription("Send message").performClick()
             composeRule.onNodeWithTag("model-picker-models-screen").assertIsDisplayed()
             composeRule.onNodeWithText("AI model").assertIsDisplayed()
@@ -536,7 +555,7 @@ class AiChatScreenUiTest {
                 composeRule.onAllNodesWithTag("model-picker-models-screen").fetchSemanticsNodes().isEmpty()
             }
 
-            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/provider")
+            composeRule.onNodeWithTag("ai-chat-composer").performClick().performTextInput("/provider")
             composeRule.onNodeWithTag("ai-chat-composer").assertTextContains("/provider")
             composeRule.onNodeWithContentDescription("Send message").performClick()
             composeRule.waitUntil(5_000){
@@ -550,7 +569,7 @@ class AiChatScreenUiTest {
                 composeRule.onAllNodesWithTag("model-picker-connection-screen").fetchSemanticsNodes().isEmpty()
             }
 
-            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/new")
+            composeRule.onNodeWithTag("ai-chat-composer").performClick().performTextInput("/new")
             composeRule.onNodeWithContentDescription("Send message").performClick()
             composeRule.waitUntil(5_000) {
                 runCatching {
@@ -558,7 +577,10 @@ class AiChatScreenUiTest {
                 }.isSuccess
             }
             composeRule.onNodeWithText("Started a new conversation.").assertIsDisplayed()
+            assertEquals(0, calls.get())
+            assertTrue(store.listThreads("slash-test-workspace").isEmpty())
         } finally {
+            preferences.edit().clear().commit()
             store.close()
         }
     }
