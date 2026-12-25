@@ -1208,15 +1208,34 @@ class MainActivityUiTest {
             composeRule.onNodeWithTag("workspace-tree-create-workspace").performClick()
             composeRule.onNodeWithTag("project-framework").performScrollTo().performClick()
             composeRule.onNodeWithTag("starter-WEB").performScrollTo().performClick()
-            composeRule.onNodeWithTag("workspace-create-name").performScrollTo().performTextInput("Retry project")
-            composeRule.onNodeWithTag("project-options").performScrollTo().performClick()
-            composeRule.onNodeWithTag("project-create-ignore").performScrollTo().performClick()
+            val projectName = composeRule.onNodeWithTag("workspace-create-name")
+            projectName.performScrollTo().performTextInput("Retry project")
+            // Commit the name field through the real IME action and wait for
+            // the full form (its subtitle is hidden while the IME is visible).
+            // Otherwise the focused field can pull the viewport back between
+            // scrolling to Options and tapping it.
+            projectName.performImeAction()
+            composeRule.waitUntil(5_000) {
+                runCatching { composeRule.onNodeWithText("Scaffold a new project with your preferred stack")
+                    .assertIsDisplayed() }.isSuccess
+            }
+            val optionsRow = composeRule.onNodeWithTag("project-options")
+            optionsRow.performScrollTo().assertIsDisplayed().assertHasClickAction().performClick()
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithTag("project-create-ignore").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals("Expanded", optionsRow.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+            composeRule.onNodeWithTag("project-create-ignore").performScrollTo().assertIsDisplayed().performClick()
             composeRule.onNodeWithTag("create-with-chat").performClick()
             composeRule.onNodeWithTag("workspace-create-confirm").performClick()
             composeRule.waitUntil(10_000) {
                 runCatching { composeRule.onNodeWithText("Discard unsaved changes?").assertIsDisplayed() }.isSuccess
             }
             composeRule.onNodeWithText("Keep editing").performClick()
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText("Discard unsaved changes?").fetchSemanticsNodes().isEmpty() &&
+                    composeRule.onAllNodesWithTag("workspace-create-name").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithTag("workspace-create-name").performScrollTo().assertTextContains("Retry project")
             composeRule.onNodeWithTag("project-framework").performScrollTo().assertTextContains("HTML5 / CSS (static website)")
             composeRule.onNodeWithTag("project-create-ignore").performScrollTo()

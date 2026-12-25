@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.ImeAction
@@ -154,6 +156,12 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
     val nameProblem=projectNameProblem(name)
     val invalidName=name.isNotEmpty()&&nameProblem!=null
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val nameKeyboardActions = KeyboardActions(onDone = {
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+    })
     val selected = setup.starter
     val starterContents = remember(selected) {
         if (selected == ProjectStarter.EMPTY) emptyList() else runCatching {
@@ -190,7 +198,9 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                     singleLine = true,placeholder = { Text("owner/repository") },isError = repository.isNotBlank() && remote == null)
                 PanelLabel(Icons.Outlined.Folder,"Project Name")
                 OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("clone-project-name"),
-                    singleLine = true,isError = duplicate||invalidName,placeholder = { Text("my-app") })
+                    singleLine = true,isError = duplicate||invalidName,placeholder = { Text("my-app") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = nameKeyboardActions)
                 if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
                 else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
                 Note("Clones Git history into a new private project. Choose a small repository without symlinks or submodules. Review its scripts before building.")
@@ -210,7 +220,8 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                 PanelLabel(Icons.Outlined.Folder,"Project Name")
                 OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("workspace-create-name"),
                     placeholder = { Text("my-app") },singleLine = true,isError = duplicate||invalidName,
-                    shape = RoundedCornerShape(11.dp))
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = nameKeyboardActions,shape = RoundedCornerShape(11.dp))
                 if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
                 else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
                 PanelLabel(Icons.Outlined.FolderOpen,"Location")
@@ -246,8 +257,16 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                 }
                 Note(setup.hint)
                 if (setup.hasSelection) Note("Framework selection suggests defaults. Change language and target as needed. Toolchain support depends on the target; selecting a stack does not install tools.")
-                Row(Modifier.fillMaxWidth().glass().clickable { options = !options }.testTag("project-options").padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth().glass().heightIn(min = 48.dp).clickable {
+                    // A focused project name may keep requesting relocation
+                    // while the user opens the lower, scrollable options.
+                    // Release it just as the stack dropdown does.
+                    focus.clearFocus(force = true)
+                    keyboard?.hide()
+                    options = !options
+                }.semantics { stateDescription = if(options) "Expanded" else "Collapsed" }
+                    .testTag("project-options").padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     PanelLabel(Icons.Outlined.Settings,"Options")
                     Icon(if (options) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null)
                 }
