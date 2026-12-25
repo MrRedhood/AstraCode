@@ -414,7 +414,7 @@ internal fun AiChatScreen(
     // dispatcher, while retaining the composition scope's parent Job. Do not
     // run their cancellation/unwind continuations on a frame-deferring UI
     // recomposition/test dispatcher.
-    var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val operationOwner = remember { ChatOperationOwner() }
     var stopTransportChild by remember(activeWorkspaceId){mutableStateOf<(() -> Unit)?>(null)}
     var providerStopRequested by remember(activeWorkspaceId){mutableStateOf(false)}
     var workers by remember(activeWorkspaceId) { mutableStateOf(emptyList<ChatAgent>()) }
@@ -531,6 +531,9 @@ internal fun AiChatScreen(
     }
     var chatError by remember { mutableStateOf<String?>(null) }
     var isSending by remember { mutableStateOf(false) }
+    fun startChatOperation(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        if (!isSending && !opening && !savingRoom && !deletingThread) operationOwner.start(scope,block)
+    }
     // The response occupies one conversation item from preparation through its
     // last real delta. Separate local operations never masquerade as AI replies.
     var activeReply by remember(activeWorkspaceId) { mutableStateOf(false) }
@@ -1744,9 +1747,22 @@ internal fun AiChatScreen(
                 committingReply=false
                 stopTransportChild=null
                 providerStopRequested=false
-                isSending = false
-                if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                    assistant.releaseMedia(prepared)
+                // The operation owner remains occupied until its final cleanup
+                // completes. Keep the composer visibly unavailable during that
+                // interval instead of showing an enabled Send which cannot run.
+                val previousStatus=activityStatus
+                try {
+                    if (prepared.isNotEmpty()) {
+                        committingReply=true
+                        activityStatus="Cleaning up attachments…"
+                        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                            assistant.releaseMedia(prepared)
+                        }
+                    }
+                } finally {
+                    activityStatus=previousStatus
+                    committingReply=false
+                    isSending=false
                 }
             }
         }
@@ -1960,8 +1976,8 @@ internal fun AiChatScreen(
                                     host == null && access==null&&latestAccess==null -> open(message, code)
                                     host == null -> chatError="Project changed. Open the original project before reviewing this command."
                                     ChatTool.TERMINAL !in enabledTools -> chatError = "Enable terminal requests in Tools first."
-                                    else -> sendJob = scope.launch(Dispatchers.Main.immediate) {
-                                        if(isSending||opening||!currentCommandScope())return@launch
+                                    else -> startChatOperation {
+                                        if(isSending||opening||!currentCommandScope())return@startChatOperation
                                         isSending = true
                                         activityStatus = "Review command"
                                         val reviewedPermissions=permissions
@@ -2124,7 +2140,7 @@ internal fun AiChatScreen(
             if (confirmingFiles) AttachmentConsent(files,route,workers,{ confirmingFiles = false }) {
                 confirmingFiles = false
                 followReplies=true
-                sendJob = scope.launch(Dispatchers.Main.immediate) { sendCurrentMessage() }
+                startChatOperation { sendCurrentMessage() }
             }
             if (planning) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),verticalAlignment = Alignment.CenterVertically) {
@@ -2180,7 +2196,7 @@ internal fun AiChatScreen(
                 toolsEnabled = enabledTools.isNotEmpty(),
                 onAgents = { if(!savingRoom&&!deletingThread)showTeam = true },
                 onSend = {
-                    if(!savingRoom&&!deletingThread){
+                    if(!isSending&&!operationOwner.isBusy&&!opening&&!savingRoom&&!deletingThread){
                         showAttachmentTray = false
                         val (command,arguments)=chatSlashParts(draft)
                         val localError=localChatCommandDraftError(command,arguments,files.isNotEmpty())
@@ -2189,7 +2205,7 @@ internal fun AiChatScreen(
                             historyFocus.clearFocus(force=true)
                             historyKeyboard?.hide()
                         }else if (files.isNotEmpty()) confirmingFiles = true
-                        else { followReplies=true;sendJob = scope.launch(Dispatchers.Main.immediate) { sendCurrentMessage() } }
+                        else { followReplies=true;startChatOperation { sendCurrentMessage() } }
                     }
                 },
                 onStop = {
@@ -2202,8 +2218,7 @@ internal fun AiChatScreen(
                             activityStatus="Stopping response…"
                             try{assistant.cancelActiveRequests()}finally{stop()}
                         }else{
-                            assistant.cancelActiveRequests()
-                            sendJob?.cancel()
+                            try{assistant.cancelActiveRequests()}finally{operationOwner.cancel()}
                         }
                     }
                 },
@@ -2292,9 +2307,9 @@ internal fun AiChatScreen(
         val eligible = !isSending && !opening && !planning && ChatTool.TERMINAL in enabledTools &&
             boundAccess?.privateProject == true && boundAccess?.privateCommand != null && gate.pending == null
         val pairAction: ((Int,Int,String,String)->Unit)? = if(!eligible) null else { leftIndex,rightIndex,base,test ->
-            showComparisonReview=false
             val target=visibleComparison
-            sendJob=scope.launch(Dispatchers.Main.immediate) {
+            startChatOperation {
+                showComparisonReview=false
                 isSending=true
                 activityStatus="Review isolated comparison tests"
                 try {

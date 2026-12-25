@@ -94,9 +94,18 @@ def execute(sock, args, directory, env, workspace):
             frame(sock, b"L", data[:end])
             data = data[end:]
 
+    # The leader's unreaped PID anchors the freshly created group until cleanup.
+    # Never poll()/wait() first: after reaping, its numeric group ID can be reused.
+    # Termux/Linux supports waitid(WNOWAIT); refuse unsupported Python builds
+    # before launching project commands, rather than signal an unowned ID.
+    required_wait = ("P_PID", "WEXITED", "WNOHANG", "WNOWAIT")
+    if not callable(getattr(os, "waitid", None)) or not all(hasattr(os, flag) for flag in required_wait):
+        raise RuntimeError("Local builds require compatible Python with waitid/WNOWAIT support")
+    if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+        raise RuntimeError("Cannot safely retain the local build process identity")
+    wait_options = os.WEXITED | os.WNOHANG | os.WNOWAIT
     process = subprocess.Popen(args, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-    settled = False
     try:
         deadline = time.monotonic() + 1800
         output_open = True
@@ -108,10 +117,9 @@ def execute(sock, args, directory, env, workspace):
             if sock in ready:
                 raise InterruptedError("Build cancelled")
             if not output_open:
-                result = process.poll()
-                if result is not None:
-                    settled = True
-                    return result
+                observed = os.waitid(os.P_PID, process.pid, wait_options)
+                if observed is not None and observed.si_pid == process.pid:
+                    break
                 continue
             if process.stdout in ready:
                 data = os.read(process.stdout.fileno(), 8192)
@@ -141,19 +149,24 @@ def execute(sock, args, directory, env, workspace):
                     cut = len(data) - carry
                 publish(data[:cut])
                 pending = data[cut:]
-        raise TimeoutError("Build timed out")
+        else:
+            raise TimeoutError("Build timed out")
     finally:
-        if not settled:
-            # The leader may already have exited while descendants still
-            # hold its output pipe. Polling would reap the leader and skip
-            # cleanup of that still-owned process group. On abnormal exit,
-            # signal the dedicated group before wait reaps its leader.
+        # Ordinary descendants may close/redirect their inherited pipes and
+        # survive even a successful leader exit. Signal the still-owned group
+        # on every path BEFORE wait() reaps the leader.
+        try:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            process.wait()
-        process.stdout.close()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError("Build process-group cleanup did not complete") from error
+        finally:
+            process.stdout.close()
+    return process.returncode
 
 
 def build(sock, profile):
@@ -212,6 +225,9 @@ def build(sock, profile):
 
 
 if __name__ == "__main__":
+    # An inherited ignored SIGCHLD would auto-reap exited children, removing
+    # the PID anchor before the worker can clean the dedicated process group.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     port, profile = sys.argv[1:]
     ticket = sys.stdin.readline().strip()
     with socket.create_connection(("127.0.0.1", int(port)), timeout=30) as connection:

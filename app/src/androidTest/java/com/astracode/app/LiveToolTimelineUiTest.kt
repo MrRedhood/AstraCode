@@ -8,11 +8,14 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import android.view.KeyEvent
 import com.astracode.connectors.ActivityKind
 import com.astracode.connectors.MessageActivity
 import com.astracode.ui.theme.AstraCodeTheme
@@ -31,13 +34,14 @@ class LiveToolTimelineUiTest {
         val first="x".repeat(REVIEW_PAGE_CHARS-1)+"\n"
         val last="FINAL exact replacement\r\n\uD83D\uDE80"
         val short="src/Main.kt\n\nShort exact replacement"
+        val cancel="src/Cancel.kt\n\nExact replacement to decline with Back"
         compose.setContent{
             val density=LocalDensity.current.density
             CompositionLocalProvider(LocalDensity provides Density(density,2f)){
                 AstraCodeTheme{
                     LaunchedEffect(request.value){
                         if(request.value>0)answers+=gate.review("Review edit",
-                            if(request.value==1)first+last else short,"Apply edit")
+                            when(request.value){1->first+last;2->short;else->cancel},"Apply edit")
                     }
                     gate.pending?.let{ReviewTool(it,maximumWidth=240.dp)}
                 }
@@ -77,8 +81,25 @@ class LiveToolTimelineUiTest {
         // System Back must remain a safe decline, never a default approval.
         compose.runOnIdle{request.value=3}
         compose.waitUntil(5_000){compose.onAllNodesWithTag("tool-review-dialog").fetchSemanticsNodes().isNotEmpty()}
-        androidx.test.espresso.Espresso.pressBack()
+        val review=compose.onNodeWithTag("tool-review-dialog").assertIsDisplayed()
+        compose.onNodeWithTag("tool-review-body").assertIsDisplayed().assertTextEquals(cancel)
+        decline.assertIsDisplayed().assertIsEnabled()
+        approve.assertIsDisplayed().assertIsEnabled()
+        compose.runOnIdle{
+            assertEquals(listOf(false,true),answers.toList())
+            assertEquals(cancel,gate.pending?.body)
+            assertTrue(gate.pending?.decision?.isCompleted==false)
+        }
+        // Espresso.pressBack() can select the unfocused Activity decor behind
+        // this Dialog (API 36). Resolve this exact Compose root's Android View,
+        // require real window focus, and send the system key to that window.
+        val reviewView=(review.fetchSemanticsNode().root as ViewRootForTest).view
+        compose.waitUntil(5_000){
+            compose.runOnUiThread{reviewView.isAttachedToWindow&&reviewView.hasWindowFocus()}
+        }
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.waitUntil(5_000){answers.toList()==listOf(false,true,false)&&gate.pending==null}
+        compose.onNodeWithTag("tool-review-dialog").assertDoesNotExist()
     }
 
     @Test fun liveCommandFileAndSkillRowsExpandIndependentlyWithoutRawResults() {

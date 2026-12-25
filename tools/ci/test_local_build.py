@@ -12,7 +12,9 @@ import sys
 import tempfile
 import time
 import re
+import runpy
 import unittest
+from unittest import mock
 import zipfile
 
 WORKER = Path(__file__).resolve().parents[2] / "app/src/main/assets/local_build.py"
@@ -44,7 +46,7 @@ def is_maven_central_throttle(frames):
 
 
 class PhoneBuildTest(unittest.TestCase):
-    def run_worker(self, files, profile="debug", env=None, timeout=8):
+    def run_worker(self, files, profile="debug", env=None, timeout=8, ignore_sigchld=False):
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as project:
             for name, body in files.items():
@@ -56,6 +58,11 @@ class PhoneBuildTest(unittest.TestCase):
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
             args = [sys.executable, "-I", "-c", WORKER.read_text(), str(listener.getsockname()[1]), profile]
+            if ignore_sigchld:
+                # exec preserves ignored signal dispositions from a parent launcher.
+                args = [sys.executable, "-I", "-c",
+                        "import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); "
+                        "os.execv(sys.argv[1], sys.argv[1:])", *args]
             with subprocess.Popen(args, stdin=subprocess.PIPE, env=env) as process:
                 process.stdin.write(b"one-use-test-ticket\n")
                 process.stdin.close()
@@ -442,6 +449,58 @@ printf 'command survived' > "$ASTRA_CANCEL_MARKER"
                         # never leave the fixture waiting for its 30-minute limit.
                         release.touch()
                 self.assertFalse(marker.exists(), "Cancelled command continued to modify files")
+
+    def test_normal_exit_cleans_group_after_child_redirects_output(self):
+        # A wrapper can exit while a descendant has closed its inherited
+        # output pipe. Returning completion must not leave that child running.
+        for exit_code in (0, 9):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as folder:
+                ready = Path(folder, "ready")
+                release = Path(folder, "release")
+                marker = Path(folder, "unexpected-child-write")
+                env = dict(os.environ, ASTRA_NORMAL_READY=str(ready),
+                           ASTRA_NORMAL_RELEASE=str(release), ASTRA_NORMAL_MARKER=str(marker))
+                script = r"""
+(
+    exec >/dev/null 2>&1
+    : > "$ASTRA_NORMAL_READY"
+    i=0
+    while [ ! -e "$ASTRA_NORMAL_RELEASE" ] && [ "$i" -lt 200 ]; do
+        sleep 0.05
+        i=$((i+1))
+    done
+    [ ! -e "$ASTRA_NORMAL_RELEASE" ] || printf 'child survived' > "$ASTRA_NORMAL_MARKER"
+) &
+while [ ! -e "$ASTRA_NORMAL_READY" ]; do sleep 0.02; done
+printf 'wrapper result\n'
+""" + f"exit {exit_code}\n"
+                try:
+                    frames = self.run_worker({"gradlew": script}, profile="test", env=env)
+                    self.assertTrue(ready.exists(), "Child never started")
+                    self.assertEqual(b"wrapper result\n", b"".join(data for kind, data in frames if kind == b"L"))
+                    self.assertEqual(frames[-1], (b"D", b"") if exit_code == 0
+                                     else (b"E", b"Build exited with code 9"))
+                finally:
+                    release.touch()
+                deadline = time.monotonic() + 1
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertFalse(marker.exists(), "Build child survived its exited leader")
+
+    def test_inherited_ignored_sigchld_preserves_real_exit_result(self):
+        frames = self.run_worker({"gradlew": "printf 'real output\n'; exit 9"},
+                                 profile="test", ignore_sigchld=True)
+        self.assertEqual(frames, [(b"L", b"real output\n"), (b"E", b"Build exited with code 9")])
+
+    def test_unsupported_waitid_refuses_before_launching_project_command(self):
+        worker = runpy.run_path(str(WORKER))
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            with mock.patch.object(os, "waitid", None, create=True), \
+                    mock.patch.object(subprocess, "Popen") as launch:
+                with self.assertRaisesRegex(RuntimeError, "waitid/WNOWAIT"):
+                    worker["execute"](None, ["unused"], directory, {}, directory)
+                launch.assert_not_called()
 
     def test_closed_output_still_waits_for_real_command_result(self):
         for exit_code in (0, 9):

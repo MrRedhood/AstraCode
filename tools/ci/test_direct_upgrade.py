@@ -205,9 +205,9 @@ def wait_for(predicate, description, timeout=40, *, snapshot=None):
     # This emulator was empty, and only synthetic fixture text was entered.
     # Restrict diagnostics to a bounded list from the app's visible nodes.
     observed = [(value[:100], n.get("class", ""), n.get("enabled"),
-                 n.get("clickable"), n.get("checked"), n.get("bounds"))
+                 n.get("clickable"), n.get("checked"), n.get("focused"), n.get("bounds"))
                 for n in last for value in labels(n) if value]
-    raise RuntimeError(f"UI did not expose {description}. Last visible nodes (label, class, enabled, clickable, checked, bounds): {observed[:24]}")
+    raise RuntimeError(f"UI did not expose {description}. Last visible nodes (label, class, enabled, clickable, checked, focused, bounds): {observed[:24]}")
 
 
 def choose(nodes, predicate, last=False):
@@ -255,7 +255,13 @@ def verify_selector_contract():
     require(wait_for(lambda nodes: nodes if nodes else None,
                      "nonempty route list", snapshot=lambda: [leaf]) == [leaf],
             "Route list selector did not resolve")
-    print("Verified UI selector handles enabled XML leaf nodes and actual action targets.", flush=True)
+    field = ET.fromstring('<node class="android.widget.EditText" text="UpgradeFileMarker20261225" enabled="true" focused="true" bounds="[0,0][100,48]"/>')
+    source = ET.fromstring('<node class="android.widget.EditText" text="&lt;!doctype html&gt; Hello from UpgradeFileMarker20261225" enabled="true" bounds="[0,100][100,400]"/>')
+    require(choose_source_editor([field], FILE_MARKER) is None,
+            "A replacement input was incorrectly accepted as persisted HTML")
+    require(choose_source_editor([field, source], FILE_MARKER) is source,
+            "Real source fixture was not accepted")
+    print("Verified UI selectors handle enabled XML leaves, actual action targets and source-buffer identity.", flush=True)
 
 
 def tap_node(node):
@@ -267,11 +273,35 @@ def tap(label, **kwargs):
     tap_node(find_label(label, prefer_clickable=True, **kwargs))
 
 
-def edit_node(marker=None):
+def editable(node):
+    return node.get("class", "").endswith("EditText") and node.get("enabled") == "true"
+
+
+def choose_source_editor(nodes, marker=None):
+    # Search/replace inputs can also contain the sentinel, but only the real
+    # HTML source buffer contains the scaffold's doctype.
+    return choose(nodes, lambda n: editable(n) and named(n, "<!doctype html>", contains=True)
+                  and (marker is None or named(n, marker, contains=True)))
+
+
+def source_editor(marker=None):
+    return wait_for(lambda nodes: choose_source_editor(nodes, marker),
+                    "HTML source editor" if marker is None else "HTML source editor with persisted file marker")
+
+
+def edit_node(marker=None, *, focused=False):
     return wait_for(lambda nodes: choose(nodes, lambda n:
-                    n.get("class", "").endswith("EditText") and n.get("enabled") == "true" and
+                    editable(n) and (not focused or n.get("focused") == "true") and
                     (marker is None or named(n, marker, contains=True))),
-                    "editable field" if marker is None else "editable field with persisted fixture marker")
+                    "editable field" if marker is None else "editable field with fixture marker")
+
+
+def enter_fixture(node, value):
+    tap_node(node)
+    edit_node(focused=True)
+    type_fixture(value)
+    # Wait for actual focused field text, not just any matching sibling.
+    edit_node(value, focused=True)
 
 
 def type_fixture(value):
@@ -307,7 +337,7 @@ def project_file(marker=None, *, new=False):
     find_label("index.html", contains=True)
     tap("index.html", contains=True)
     find_label("FILE EDITOR")
-    return edit_node(marker)
+    return source_editor(marker)
 
 
 def create_old_project():
@@ -323,18 +353,30 @@ def create_old_project():
     hide_keyboard()
     tap("Create Project", last=True)
     find_label(PROJECT, contains=True)
-    editor = project_file()
-    tap_node(editor)
-    type_fixture(FILE_MARKER)
-    edit_node(FILE_MARKER)
+    project_file()
+    # The pinned 1.2.0 editor's large transformed source field did not accept
+    # the original center tap + immediate input-text. Seed through its real
+    # Find/Replace controls instead. This still makes a genuine editor edit,
+    # using the template's unique heading anchor and ordinary Save action.
+    source_editor("Hello from AstraCode")
+    tap("Find or replace")
+    enter_fixture(find_label("Find word, symbol, or line"), "AstraCode")
     hide_keyboard()
-    save = find_label("Save", enabled=False)
-    if save.get("enabled") == "true":
-        tap_node(save)
-    # Require the real editor to report clean saved state before the cold
-    # restart as well, not merely a recoverable unsaved edit.
+    find_label("1 matches")
+    enter_fixture(find_label("Replace with"), FILE_MARKER)
+    hide_keyboard()
+    find_label("1 matches")
+    tap("Replace all")
+    find_label("Replaced 1 occurrence(s).")
+    find_label("Unsaved")
+    edited = source_editor("Hello from " + FILE_MARKER)
+    require(not named(edited, "Hello from AstraCode", contains=True),
+            "Original heading remains after the real replacement")
+    tap("Save")
+    # The real header must transition from Unsaved to FILE EDITOR, not merely
+    # retain a recoverable unsaved edit.
     find_label("FILE EDITOR")
-    edit_node(FILE_MARKER)
+    source_editor("Hello from " + FILE_MARKER)
     time.sleep(2)
     print("Historical managed Web project and clean saved edit established.", flush=True)
 
@@ -359,9 +401,7 @@ def create_old_draft():
         tap_node(switch)
     find_label("Encrypted for 7 days", contains=True)
     tap("Close history")
-    tap_node(edit_node())
-    type_fixture(DRAFT_MARKER)
-    edit_node(DRAFT_MARKER)
+    enter_fixture(edit_node(), DRAFT_MARKER)
     hide_keyboard()
     # No Send is tapped; no provider credentials/account or request is needed.
     time.sleep(2)
@@ -369,7 +409,7 @@ def create_old_draft():
 
 
 def check_persisted(*, new=False):
-    project_file(FILE_MARKER, new=new)
+    project_file("Hello from " + FILE_MARKER, new=new)
     open_chat(new=new)
     edit_node(DRAFT_MARKER)
 
