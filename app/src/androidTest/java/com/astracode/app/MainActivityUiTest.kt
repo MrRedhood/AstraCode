@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.hasTestTag
@@ -1029,9 +1030,17 @@ class MainActivityUiTest {
         // All bundled and custom choices are within a real dropdown menu.
         composeRule.onNodeWithTag("starter-WEB").assertExists()
         composeRule.onNodeWithTag("framework-option-other").performScrollTo().performClick()
-        composeRule.onNodeWithTag("project-custom-framework").performScrollTo().performTextInput("Custom framework")
-        // The custom input has just held IME focus. Open the displayed
-        // dropdown through its actual click action, then wait for its popup.
+        val customFramework = composeRule.onNodeWithTag("project-custom-framework")
+        customFramework.performScrollTo().performTextInput("Custom framework")
+        // Finish the real input with its Done action. The project form title
+        // is only mounted once the actual IME inset is zero; waiting for it
+        // avoids scrolling against the focused field's relocation request.
+        customFramework.performImeAction()
+        composeRule.waitUntil(5_000) {
+            runCatching { composeRule.onNodeWithText("Scaffold a new project with your preferred stack")
+                .assertIsDisplayed() }.isSuccess
+        }
+        customFramework.performScrollTo().assertTextContains("Custom framework")
         composeRule.onNodeWithTag("project-language").performScrollTo().assertIsDisplayed()
             .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitUntil(10_000) {

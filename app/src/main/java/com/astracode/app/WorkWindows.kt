@@ -3,6 +3,8 @@ package com.astracode.app
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -18,6 +20,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,8 +123,18 @@ private fun ProjectDropdown(
 
 @Composable
 private fun ProjectCustomInput(label: String, value: String, tag: String, change: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     OutlinedTextField(value, { change(it.filterNot(Char::isISOControl).take(80)) },
-        modifier = Modifier.fillMaxWidth().testTag(tag), label = { Text(label) }, singleLine = true)
+        modifier = Modifier.fillMaxWidth().testTag(tag), label = { Text(label) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            // Finish this custom value before continuing through the other
+            // dropdowns. A focused text field otherwise repeatedly requests
+            // visibility while the user scrolls the narrow IME-sized form.
+            focus.clearFocus(force = true)
+            keyboard?.hide()
+        }))
 }
 
 @Composable
