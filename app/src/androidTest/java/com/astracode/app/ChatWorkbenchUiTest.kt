@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -399,7 +401,8 @@ class ChatWorkbenchUiTest {
             assertEquals(1,receipt.activity.count{it.detail=="Main.kt"&&!it.succeeded})
             assertEquals(19L,receipt.inputTokens)
             assertEquals(3L,receipt.outputTokens)
-            compose.onNodeWithTag("ai-chat-composer").assertTextContains("Read Main.kt")
+            compose.onNodeWithTag("ai-chat-composer").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.EditableText,AnnotatedString(originalDraft)))
             compose.runOnIdle{assertEquals("Stop restores exact editable text",originalDraft,drafts.text.value)}
             assertTrue(store.listThreads(workspace).all{thread->store.loadMessages(thread.id).none{
                 it.content=="Not a verified answer."

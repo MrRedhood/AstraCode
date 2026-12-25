@@ -4,6 +4,11 @@ Updated 2026-12-25 · AstraCode 1.2.1 patch candidate (versionCode 19; exact fin
 
 ## 1.2.1 user-reported follow-up
 
+### Exact Android redesign follow-up
+
+Exact `725c81612858d078448f0e04e7d1db771d9d0745` passed Android CI, Testing Systems and signed APK checks; the Home narrow touch targets, reviewed APK disposal/cleanup and attachment-only retry passed on Android 8 and 16. Android 8 ended with one failed assertion and one supported-capability skip in 329 records; Android 16 completed 311 of 313. Both chat cancellation failures showed the exact restored editable text including surrounding spaces, but the older test expected a trimmed string. The regression now requires exact editable semantics and the prior draft-store, verified tool receipt, token and cancellation checks. The remaining Android 16 Options geometry test now measures the fixed clipped form viewport independently from translated scrolling content and snapshots both actual rectangles in one UI-thread frame; positive bounds, hard non-overlap, physical clicks and all prior dirty-draft/retry/file assertions remain. Exact integrated verification pending.
+
+
 ### Additional recoverability and actual design coverage
 
 Ordinary Trash move-failure and successful restore housekeeping never recursively deletes a record directory. The native backend removes only its observed exact metadata and empty nonrecursive shell; unexpected entries, modified metadata and new entries at the empty-shell deletion gate are retained. Document-provider shells are retained where conditional deletion is unavailable. Explicit retention policy is unchanged. Engine regressions exercise real filesystem races and normal restoration. Toolchain recovery protects the one durable transfer slot: both a new SDK download and APT installation refuse to replace an unresolved interrupted native receipt. The user can still restore cached SDK components, and an explicit local package-state inspection can clear recovery while preserving the failed/unverified receipt. The isolated Android preference/controller regression is included in the existing API26 suite and performs no external work.

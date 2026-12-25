@@ -238,85 +238,88 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
             }
             Spacer(Modifier.height(6.dp))
         }
-        Column(Modifier.weight(1f).fillMaxWidth().glass().testTag("project-form-scroll")
-            .verticalScroll(formScroll).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (tab == 3) {
-                PanelLabel(Icons.Outlined.AccountTree,"GitHub repository")
-                SegmentBar(GitAuth.entries.map { it.label }, auth.ordinal) { auth = GitAuth.entries[it] }
-                if (auth == GitAuth.PAT) Note("Connect your token in GitHub with repository contents read access.")
-                if (auth == GitAuth.SSH) Note("Install git and openssh in Terminal. Register ~/.ssh/id_ed25519.pub with GitHub. The matching key must work without a prompt.")
-                OutlinedTextField(repository,{ repository = it },Modifier.fillMaxWidth().testTag("clone-source"),
-                    singleLine = true,placeholder = { Text("owner/repository") },isError = repository.isNotBlank() && remote == null)
-                PanelLabel(Icons.Outlined.Folder,"Project Name")
-                OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("clone-project-name"),
-                    singleLine = true,isError = duplicate||invalidName,placeholder = { Text("my-app") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = nameKeyboardActions)
-                if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
-                else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
-                Note("Clones Git history into a new private project. Choose a small repository without symlinks or submodules. Review its scripts before building.")
-            } else if (tab == 2) {
-                PanelLabel(Icons.Outlined.FolderOpen,"Open an existing project")
-                Note("Choose a project folder with Android’s file picker. Edits stay in that folder.")
-                OutlinedButton(openFolder) { Text("Choose folder") }
-            } else if (tab == 1) {
-                stacks.forEach { (starter,stack) ->
-                    Column(Modifier.fillMaxWidth().glass(selected == starter).clickable { choose(ProjectSetup.fromStarter(starter)); tab = 0 }
-                        .padding(12.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PanelLabel(stack.icon,starter.title)
-                        Note(starter.hint.ifEmpty { "Start with an empty folder" })
+        // Measure and clip a fixed viewport independently of the scrolling
+        // content's semantics (which can describe the translated content).
+        Box(Modifier.weight(1f).fillMaxWidth().glass().testTag("project-form-scroll")) {
+            Column(Modifier.fillMaxSize().verticalScroll(formScroll).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (tab == 3) {
+                    PanelLabel(Icons.Outlined.AccountTree,"GitHub repository")
+                    SegmentBar(GitAuth.entries.map { it.label }, auth.ordinal) { auth = GitAuth.entries[it] }
+                    if (auth == GitAuth.PAT) Note("Connect your token in GitHub with repository contents read access.")
+                    if (auth == GitAuth.SSH) Note("Install git and openssh in Terminal. Register ~/.ssh/id_ed25519.pub with GitHub. The matching key must work without a prompt.")
+                    OutlinedTextField(repository,{ repository = it },Modifier.fillMaxWidth().testTag("clone-source"),
+                        singleLine = true,placeholder = { Text("owner/repository") },isError = repository.isNotBlank() && remote == null)
+                    PanelLabel(Icons.Outlined.Folder,"Project Name")
+                    OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("clone-project-name"),
+                        singleLine = true,isError = duplicate||invalidName,placeholder = { Text("my-app") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = nameKeyboardActions)
+                    if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
+                    else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
+                    Note("Clones Git history into a new private project. Choose a small repository without symlinks or submodules. Review its scripts before building.")
+                } else if (tab == 2) {
+                    PanelLabel(Icons.Outlined.FolderOpen,"Open an existing project")
+                    Note("Choose a project folder with Android’s file picker. Edits stay in that folder.")
+                    OutlinedButton(openFolder) { Text("Choose folder") }
+                } else if (tab == 1) {
+                    stacks.forEach { (starter,stack) ->
+                        Column(Modifier.fillMaxWidth().glass(selected == starter).clickable { choose(ProjectSetup.fromStarter(starter)); tab = 0 }
+                            .padding(12.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PanelLabel(stack.icon,starter.title)
+                            Note(starter.hint.ifEmpty { "Start with an empty folder" })
+                        }
                     }
-                }
-            } else {
-                if (options) {
-                    ProjectOption("README.md", "project-create-readme", readme) { readme = it }
-                    ProjectOption(".gitignore", "project-create-ignore", ignore) { ignore = it }
+                } else {
+                    if (options) {
+                        ProjectOption("README.md", "project-create-readme", readme) { readme = it }
+                        ProjectOption(".gitignore", "project-create-ignore", ignore) { ignore = it }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    PanelLabel(Icons.Outlined.Folder,"Project Name")
+                    OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("workspace-create-name"),
+                        placeholder = { Text("my-app") },singleLine = true,isError = duplicate||invalidName,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = nameKeyboardActions,shape = RoundedCornerShape(11.dp))
+                    if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
+                    else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
+                    PanelLabel(Icons.Outlined.FolderOpen,"Location")
+                    Row(Modifier.fillMaxWidth().glass().clickable { tab = 2 }.padding(11.dp),verticalAlignment = Alignment.CenterVertically) {
+                        Text("AstraCode / Private projects",Modifier.weight(1f),style = MaterialTheme.typography.bodyMedium)
+                        Icon(Icons.Outlined.FolderOpen,"Import existing folder",Modifier.size(19.dp))
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-                PanelLabel(Icons.Outlined.Folder,"Project Name")
-                OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("workspace-create-name"),
-                    placeholder = { Text("my-app") },singleLine = true,isError = duplicate||invalidName,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = nameKeyboardActions,shape = RoundedCornerShape(11.dp))
-                if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
-                else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
-                PanelLabel(Icons.Outlined.FolderOpen,"Location")
-                Row(Modifier.fillMaxWidth().glass().clickable { tab = 2 }.padding(11.dp),verticalAlignment = Alignment.CenterVertically) {
-                    Text("AstraCode / Private projects",Modifier.weight(1f),style = MaterialTheme.typography.bodyMedium)
-                    Icon(Icons.Outlined.FolderOpen,"Import existing folder",Modifier.size(19.dp))
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                ProjectDropdown("Framework / Stack", "project-framework", setup.framework,
-                    projectFrameworks.map { ProjectChoice(it.id, it.label) },
-                    tagFor = { id ->
-                        // Retain stable test selectors for existing bundled starter choices.
-                        projectFrameworks.first { it.id == id }.starter.takeIf { it != ProjectStarter.EMPTY }
-                            ?.let { "starter-" + it.name } ?: "framework-option-" + id
-                    }) { choose(setup.chooseFramework(it)) }
-                if (setup.framework == PROJECT_OTHER) ProjectCustomInput(
-                    "Custom framework", setup.customFramework, "project-custom-framework"
-                ) { choose(setup.copy(customFramework = it)) }
-                ProjectDropdown("Programming language", "project-language", setup.language, projectLanguages) {
-                    choose(setup.copy(language = it))
-                }
-                if (setup.language == PROJECT_OTHER) ProjectCustomInput(
-                    "Custom language", setup.customLanguage, "project-custom-language"
-                ) { choose(setup.copy(customLanguage = it)) }
-                ProjectDropdown("Target device / platform", "project-target", setup.target, projectTargets) {
-                    choose(setup.copy(target = it))
-                }
-                if (setup.target == PROJECT_OTHER) ProjectCustomInput(
-                    "Custom target", setup.customTarget, "project-custom-target"
-                ) { choose(setup.copy(customTarget = it)) }
-                if (selected.activityTemplate != null || selected == ProjectStarter.APP_FACTORY) {
-                    Note("Product template: " + selected.title)
-                }
-                Note(setup.hint)
-                if (setup.hasSelection) Note("Framework selection suggests defaults. Change language and target as needed. Toolchain support depends on the target; selecting a stack does not install tools.")
-                if (options && contents.isNotEmpty()) {
-                    PanelLabel(Icons.Outlined.Description, "Included files")
-                    Note(contents.joinToString("\n"))
+                    ProjectDropdown("Framework / Stack", "project-framework", setup.framework,
+                        projectFrameworks.map { ProjectChoice(it.id, it.label) },
+                        tagFor = { id ->
+                            // Retain stable test selectors for existing bundled starter choices.
+                            projectFrameworks.first { it.id == id }.starter.takeIf { it != ProjectStarter.EMPTY }
+                                ?.let { "starter-" + it.name } ?: "framework-option-" + id
+                        }) { choose(setup.chooseFramework(it)) }
+                    if (setup.framework == PROJECT_OTHER) ProjectCustomInput(
+                        "Custom framework", setup.customFramework, "project-custom-framework"
+                    ) { choose(setup.copy(customFramework = it)) }
+                    ProjectDropdown("Programming language", "project-language", setup.language, projectLanguages) {
+                        choose(setup.copy(language = it))
+                    }
+                    if (setup.language == PROJECT_OTHER) ProjectCustomInput(
+                        "Custom language", setup.customLanguage, "project-custom-language"
+                    ) { choose(setup.copy(customLanguage = it)) }
+                    ProjectDropdown("Target device / platform", "project-target", setup.target, projectTargets) {
+                        choose(setup.copy(target = it))
+                    }
+                    if (setup.target == PROJECT_OTHER) ProjectCustomInput(
+                        "Custom target", setup.customTarget, "project-custom-target"
+                    ) { choose(setup.copy(customTarget = it)) }
+                    if (selected.activityTemplate != null || selected == ProjectStarter.APP_FACTORY) {
+                        Note("Product template: " + selected.title)
+                    }
+                    Note(setup.hint)
+                    if (setup.hasSelection) Note("Framework selection suggests defaults. Change language and target as needed. Toolchain support depends on the target; selecting a stack does not install tools.")
+                    if (options && contents.isNotEmpty()) {
+                        PanelLabel(Icons.Outlined.Description, "Included files")
+                        Note(contents.joinToString("\n"))
+                    }
                 }
             }
         }

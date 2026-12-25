@@ -1249,11 +1249,22 @@ class MainActivityUiTest {
             val optionsRow = composeRule.onNodeWithTag("project-options")
             optionsRow.assertIsDisplayed().assertHasClickAction()
             assertEquals("Collapsed", optionsRow.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-            // The fixed disclosure is separate from the scroll viewport and
-            // physically tappable without a scroll-to/clipped-row race.
-            assertTrue("Options must remain above the scrolling form",
-                optionsRow.fetchSemanticsNode().boundsInRoot.bottom <=
-                    composeRule.onNodeWithTag("project-form-scroll").fetchSemanticsNode().boundsInRoot.top + 1f)
+            // Capture both nodes together, then read their clipped bounds
+            // on the UI thread in the same layout frame. Separate synchronized
+            // lookups can straddle an inset/IME transition, especially on API36.
+            val geometry = composeRule.onAllNodes(
+                hasTestTag("project-options") or hasTestTag("project-form-scroll")
+            ).fetchSemanticsNodes()
+            assertEquals(2, geometry.size)
+            val buttonNode = geometry.single { it.config[SemanticsProperties.TestTag] == "project-options" }
+            val viewportNode = geometry.single { it.config[SemanticsProperties.TestTag] == "project-form-scroll" }
+            val (buttonBounds, viewportBounds) = composeRule.runOnIdle {
+                buttonNode.boundsInRoot to viewportNode.boundsInRoot
+            }
+            assertTrue("Options must remain above the scrolling form: button=$buttonBounds viewport=$viewportBounds",
+                buttonBounds.width > 0f && buttonBounds.height > 0f &&
+                    viewportBounds.width > 0f && viewportBounds.height > 0f &&
+                    buttonBounds.bottom <= viewportBounds.top + 1f)
             optionsRow.performClick()
             composeRule.waitUntil(5_000) {
                 composeRule.onAllNodesWithTag("project-create-ignore").fetchSemanticsNodes().isNotEmpty()
