@@ -38,6 +38,7 @@ import com.astracode.app.storage.WorkspaceSearchHit
 import com.astracode.app.storage.WorkspaceSearchOptions
 import com.astracode.app.storage.WorkspaceTrashRecord
 import com.astracode.filesystem.WorkspaceStorage
+import com.astracode.filesystem.WorkspaceStorageType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -337,6 +338,9 @@ internal fun WorkspaceSafetyDialog(
                         ) { Text("Preview rename") }
 
                     } else {
+                        if(storage.storageType==WorkspaceStorageType.DOCUMENT_TREE){
+                            Text("Changed external-folder saves keep hidden .astracode-backup- copies of earlier bytes in the workspace root, or beside the file if the root is not writable. Failed saves show the recovery location. Review these copies in Android's file manager before removing them, and do not include them in commits or exports.")
+                        }
                         if (resultsText.isNotBlank()) Text(resultsText)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Deleted items · " + trashItems.size, modifier = Modifier.weight(1f))

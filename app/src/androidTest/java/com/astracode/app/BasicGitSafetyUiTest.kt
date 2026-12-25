@@ -22,6 +22,47 @@ import java.util.concurrent.atomic.AtomicInteger
 class BasicGitSafetyUiTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun optionalWhitespaceCheckDoesNotTrustTruncatedOrUnreadableTextAndChecksPlusPrefixedLines() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"basic-git-check").toFile()
+        try {
+            val git=WorkspaceGit(root);git.initialize()
+            val hooks=GitProHooks(context,root);hooks.set(true,false)
+            val source=root.resolve("Main.txt")
+            source.writeText("a".repeat(64001)+" \n");git.stage(source.name)
+            val incomplete=runCatching{hooks.beforeCommit(git,git.summary())}.exceptionOrNull()
+            assertTrue(incomplete?.message.orEmpty().contains("smaller staged patch"))
+            assertNull(git.summary().head)
+            git.unstage(source.name)
+            source.writeBytes(byteArrayOf(0,-1));git.stage(source.name)
+            val unreadable=runCatching{hooks.beforeCommit(git,git.summary())}.exceptionOrNull()
+            assertTrue(unreadable?.message.orEmpty().contains("cannot read staged text"))
+            assertNull(git.summary().head)
+            git.unstage(source.name)
+            // This is literal source text, not a truncation receipt.
+            source.writeText("[Truncated]\n");git.stage(source.name)
+            hooks.beforeCommit(git,git.summary())
+            val original=git.commit(git.summary(),"Test","test@example.org","Original")
+            // An added line that itself starts with '++' is not a patch header.
+            source.writeText("++item \n");git.stage(source.name)
+            val whitespace=runCatching{hooks.beforeCommit(git,git.summary())}.exceptionOrNull()
+            assertTrue(whitespace?.message.orEmpty().contains("trailing whitespace"))
+            assertEquals(original,git.summary().head)
+            assertEquals("++item \n",source.readText())
+            // Tracked binary modifications produce header-only JGit patches
+            // but are not complete text checks. A pure deletion adds no bytes.
+            source.writeBytes(byteArrayOf(0,1));git.stage(source.name)
+            val binaryHead=git.commit(git.summary(),"Test","test@example.org","Binary fixture")
+            source.writeBytes(byteArrayOf(0,2));git.stage(source.name)
+            val binary=runCatching{hooks.beforeCommit(git,git.summary())}.exceptionOrNull()
+            assertTrue(binary?.message.orEmpty().contains("cannot read staged text"))
+            assertEquals(binaryHead,git.summary().head)
+            assertTrue(source.delete());git.stage(source.name)
+            hooks.beforeCommit(git,git.summary())
+            assertEquals(binaryHead,git.summary().head)
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun ordinaryGitAllowsReadOnlyReviewButGatesEveryIndexMutation() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val root = Files.createTempDirectory(context.cacheDir.toPath(),"basic-git-safety").toFile()
@@ -34,7 +75,8 @@ class BasicGitSafetyUiTest {
         val git = WorkspaceGit(root)
         git.initialize()
         val source = root.resolve("Main.kt")
-        source.writeText("class SavedSource")
+        val savedSource = "class SavedSource\n// @@ literal text is not a patch"
+        source.writeText(savedSource)
         FileManagementSystem(root.toPath()).use { storage ->
             val gate = GitProMutationGate(tryBegin = {
                 begins.incrementAndGet()
@@ -56,8 +98,10 @@ class BasicGitSafetyUiTest {
                 compose.onNodeWithText("Main.kt").performScrollTo().assertIsDisplayed()
                     .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
                 compose.waitUntil(10_000) {
-                    compose.onAllNodesWithText("class SavedSource").fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodesWithText(savedSource).fetchSemanticsNodes().isNotEmpty()
                 }
+                compose.onNodeWithText("Saved working copy · untracked").assertIsDisplayed()
+                compose.onNodeWithText("Side by side").assertDoesNotExist()
                 compose.onNodeWithText("Close").performClick()
                 assertTrue(git.summary().staged.isEmpty())
                 assertEquals(0,begins.get())
@@ -77,14 +121,21 @@ class BasicGitSafetyUiTest {
                     finishes.get()==1 && compose.onAllNodesWithContentDescription("Unstage Main.kt").fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals(listOf("Main.kt"),git.summary().staged)
-                assertEquals("class SavedSource",source.readText())
+                assertEquals(savedSource,source.readText())
+                compose.onNodeWithText("Main.kt").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText("Staged file · first commit").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText(savedSource).assertExists()
+                compose.onNodeWithText("Side by side").assertDoesNotExist()
+                compose.onNodeWithText("Close").performClick()
                 compose.onNodeWithContentDescription("Unstage Main.kt").performScrollTo().assertIsEnabled().performClick()
                 compose.waitUntil(10_000) {
                     finishes.get()==2 && compose.onAllNodesWithContentDescription("Stage Main.kt").fetchSemanticsNodes().isNotEmpty()
                 }
                 assertTrue(git.summary().staged.isEmpty())
                 assertEquals(3,begins.get())
-                assertEquals("class SavedSource",source.readText())
+                assertEquals(savedSource,source.readText())
             } finally {
                 compose.runOnIdle { visible.value = false }
                 compose.waitForIdle()

@@ -23,6 +23,7 @@ import org.junit.runners.Suite
     GitProDesktopDeskUiTest::class,
     BasicGitSafetyUiTest::class,
     EditorTabControlUiTest::class,
+    EditorFindPanelUiTest::class,
     ThreadMemoryStorageTest::class,
     CloneProgressDialogUiTest::class,
     ExplorerDirectoryStatusUiTest::class,

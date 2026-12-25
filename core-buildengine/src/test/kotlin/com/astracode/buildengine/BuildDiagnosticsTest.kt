@@ -79,6 +79,43 @@ class BuildDiagnosticsTest {
     }
 
     @Test
+    fun recognizesAgpAaptResourceErrorsRangesAndWarningsWithoutInventingSourceLinks() {
+        val root = java.nio.file.Files.createTempDirectory("diagnostics-aapt").toFile()
+        val external = java.nio.file.Files.createTempFile("aapt-external-", ".xml").toFile()
+        try {
+            val xml = File(root, "app/src/main/res/layout/activity_main.xml").apply {
+                parentFile.mkdirs()
+                writeText("<View/>")
+            }
+            val output = listOf(
+                "ERROR: ${xml.absolutePath}:7:4-9:20: AAPT: error: resource drawable/missing not found.",
+                "WARNING: ${xml.toURI()}:8:5: AAPT2: warning: unknown attribute.",
+                "${xml.absolutePath}:9: AAPT: error: invalid value.",
+                "${xml.absolutePath}:10: error: plain resource parser diagnostic.",
+                "ERROR: ${external.absolutePath}:3:1: AAPT: error: outside workspace.",
+                "ERROR: example-mergeDebugResources-1:/values/values.xml:99: AAPT: error: virtual merged resource.",
+                "ERROR: app/src/main/res/values/missing.xml:7: AAPT: error: missing path.",
+                "ERROR: ${xml.absolutePath}:0:5: AAPT: error: invalid line.",
+                "ERROR: ${xml.absolutePath}:7:0: AAPT: error: invalid column.",
+                "ERROR: ${xml.absolutePath}:7:5-9:0: AAPT: error: invalid range.",
+                "ERROR: ${xml.absolutePath}:7:999999999999: AAPT: error: overflowing column.",
+                "e: build.gradle.kts: (4, 2): Unresolved reference"
+            ).joinToString("\n")
+            val parsed = BuildDiagnosticParser().parse(output, root)
+            assertEquals(5, parsed.size)
+            assertEquals(List(4) { "app/src/main/res/layout/activity_main.xml" } + "build.gradle.kts", parsed.map { it.path })
+            assertEquals(listOf(7, 8, 9, 10, 4), parsed.map { it.line })
+            assertEquals(listOf(4, 5, null, null, 2), parsed.map { it.column })
+            assertEquals(BuildDiagnosticSeverity.WARNING, parsed[1].severity)
+            assertEquals("resource drawable/missing not found.", parsed[0].message)
+            assertTrue(parsed[0].rawLine.startsWith("ERROR: "))
+        } finally {
+            root.deleteRecursively()
+            external.delete()
+        }
+    }
+
+    @Test
     fun ignoresMalformedAndExternalCompilerLines() {
         val root = java.nio.file.Files.createTempDirectory("astracode-diagnostics-").toFile()
         try {

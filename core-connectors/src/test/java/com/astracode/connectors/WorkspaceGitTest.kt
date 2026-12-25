@@ -59,6 +59,130 @@ class WorkspaceGitTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun newFilePreviewDistinguishesSourceFromRealPatchAndNeverHidesTruncation() {
+        val root=Files.createTempDirectory("astra-git-preview").toFile()
+        try {
+            val git=WorkspaceGit(root);git.initialize()
+            val source=root.resolve("Main.txt")
+            val literal="diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new"
+            source.writeText(literal)
+            val working=git.diffPreview("Main.txt",false)
+            assertEquals(GitDiffKind.WORKING_FILE,working.kind)
+            assertEquals(literal,working.text)
+            assertFalse(working.hasHunks)
+            assertFalse(working.truncated)
+            git.stage("Main.txt")
+            val indexed=git.diffPreview("Main.txt",true)
+            assertEquals(GitDiffKind.INDEX_FILE,indexed.kind)
+            assertEquals(literal,indexed.text)
+            assertFalse(indexed.hasHunks)
+            git.commit(git.summary(),"Test","test@example.org","Initial source")
+            source.writeText("actual changed content\n")
+            val actual=git.diffPreview("Main.txt",false)
+            assertEquals(GitDiffKind.PATCH,actual.kind)
+            assertTrue(actual.hasHunks)
+            assertContains(actual.text,"+actual changed content")
+            assertFalse(actual.truncated)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun rawPreviewReportsBinaryOverLimitAndWholeUnicodePrefixForWorkingAndStaged() {
+        val root=Files.createTempDirectory("astra-git-preview-bounds").toFile()
+        try {
+            val git=WorkspaceGit(root);git.initialize()
+            val unicode=root.resolve("unicode.txt")
+            val prefix="a".repeat(63999)
+            unicode.writeText(prefix+"😀"+"tail")
+            val exact=root.resolve("exact.txt").apply{writeText("b".repeat(64000))}
+            val binary=root.resolve("binary.dat").apply{writeBytes(byteArrayOf(0,-1,10))}
+            val invalid=root.resolve("invalid.txt").apply{writeBytes(byteArrayOf(-61,40))}
+            val oversized=root.resolve("large.txt").apply{writeText("x".repeat(256*1024+1))}
+            for(staged in listOf(false,true)) {
+                if(staged) listOf(unicode,exact,binary,invalid,oversized).forEach{git.stage(it.name)}
+                val preview=git.diffPreview(unicode.name,staged)
+                assertTrue(preview.truncated)
+                assertEquals(prefix,preview.text)
+                assertEquals(prefix+"\n[Truncated]",git.diff(unicode.name,staged))
+                assertFalse(git.diffPreview(exact.name,staged).truncated)
+                assertEquals(64000,git.diffPreview(exact.name,staged).text.length)
+                for(file in listOf(binary,invalid)){
+                    val unavailable=git.diffPreview(file.name,staged)
+                    assertEquals(GitDiffKind.UNAVAILABLE,unavailable.kind)
+                    assertContains(unavailable.text,"text preview unavailable")
+                    assertFalse(unavailable.hasHunks)
+                    assertFalse(unavailable.text.contains('\uFFFD'))
+                }
+                assertFails { git.diffPreview(oversized.name,staged) }
+            }
+            assertEquals(prefix+"😀"+"tail",unicode.readText())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun trackedUnicodePatchCapNeverDisplaysBrokenCharacterOrClaimsComplete() {
+        val root=Files.createTempDirectory("astra-git-patch-bounds").toFile()
+        try {
+            val git=WorkspaceGit(root);git.initialize()
+            val source=root.resolve("Main.txt")
+            source.writeText("initial\n");git.stage("Main.txt")
+            git.commit(git.summary(),"Test","test@example.org","Initial source")
+            source.writeText(("😀".repeat(100)+"\n").repeat(200))
+            val patch=git.diffPreview("Main.txt",false)
+            assertEquals(GitDiffKind.PATCH,patch.kind)
+            assertTrue(patch.truncated)
+            assertTrue(patch.hasHunks)
+            assertFalse(patch.text.contains('\uFFFD'))
+            assertEquals(patch.text,patch.text.toByteArray().decodeToString(throwOnInvalidSequence=true))
+            assertTrue(patch.displayText.endsWith("[Truncated]"))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun trackedBinaryChangeIsNotTextReviewButDeletionAndModeOnlyNeedNoAddedWhitespaceCheck() {
+        val root=Files.createTempDirectory("astra-git-binary-patch").toFile()
+        try {
+            val git=WorkspaceGit(root);git.initialize()
+            val source=root.resolve("asset.dat")
+            source.writeBytes(byteArrayOf(0,1,2));git.stage(source.name)
+            git.commit(git.summary(),"Test","test@example.org","Initial binary")
+            source.writeBytes(byteArrayOf(0,3,4))
+            val working=git.diffPreview(source.name,false)
+            assertEquals(GitDiffKind.UNAVAILABLE,working.kind)
+            assertTrue(working.checksNewContent)
+            assertFalse(working.hasHunks)
+            git.stage(source.name)
+            val staged=git.diffPreview(source.name,true)
+            assertEquals(GitDiffKind.UNAVAILABLE,staged.kind)
+            assertTrue(staged.checksNewContent)
+            assertContains(staged.text,"Binary content changed")
+            git.unstage(source.name)
+            assertTrue(source.delete())
+            git.stage(source.name)
+            val deletion=git.diffPreview(source.name,true)
+            assertFalse(deletion.checksNewContent)
+            git.unstage(source.name)
+            source.writeBytes(byteArrayOf(0,1,2))
+            // Change just the staged executable mode of the exact same blob;
+            // this avoids depending on the host's filesystem executable bit.
+            org.eclipse.jgit.api.Git.open(root).use { native ->
+                val index=native.repository.lockDirCache()
+                try {
+                    val original=requireNotNull(index.getEntry(source.name))
+                    val changed=org.eclipse.jgit.dircache.DirCacheEntry(source.name).apply {
+                        setFileMode(org.eclipse.jgit.lib.FileMode.EXECUTABLE_FILE)
+                        setObjectId(original.objectId)
+                    }
+                    val builder=index.builder()
+                    builder.add(changed)
+                    assertTrue(builder.commit())
+                } finally { index.unlock() }
+            }
+            val mode=git.diffPreview(source.name,true)
+            assertEquals(GitDiffKind.PATCH,mode.kind)
+            assertFalse(mode.checksNewContent)
+            assertFalse(mode.hasHunks)
+            assertTrue(source.readBytes().contentEquals(byteArrayOf(0,1,2)))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun trackingRefreshUsesExactIsolatedRepositoryAndNeverMovesWorkingBranch() {
         val parent = Files.createTempDirectory("astra-tracking").toFile()
         try {

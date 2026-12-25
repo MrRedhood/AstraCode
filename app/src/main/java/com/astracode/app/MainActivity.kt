@@ -3578,7 +3578,12 @@ private fun FileManagementScreen(
                             requestedStorage.writeTextIfUnchanged(path,persistedDraft,expected)
                         }
                     }
-                } ?: return Result.failure(
+                } ?: if(requestedStorage.storageType==WorkspaceStorageType.DOCUMENT_TREE){
+                    // A blocking document-provider stream may complete or
+                    // partially write after the coroutine deadline. Require
+                    // review rather than silently retrying an uncertain save.
+                    throw WorkspaceTextConflictException(path,"could not be verified before the provider save timed out. Inspect the current file and hidden recovery copies before retrying")
+                } else return Result.failure(
                     java.io.IOException(
                         "Saving timed out after 15 seconds. Your draft remains open; try saving again.",
                     ),
@@ -9680,6 +9685,11 @@ private fun EditorPanel(
     var languageSymbolReference by remember(path) { mutableStateOf<LanguageSymbolReference?>(null) }
     val editorFocusRequester = remember(path) { FocusRequester() }
     var previousVirtualizedEditorMode by remember(path) { mutableStateOf(useVirtualizedEditor) }
+    fun closeFindReplace() {
+        showFindReplace = false
+        editorToolMessage = ""
+        runCatching { editorFocusRequester.requestFocus() }
+    }
     fun commitEditorValue(nextValue: TextFieldValue): Boolean {
         if (nextValue.text == editorFieldValue.text) {
             editorFieldValue = nextValue
@@ -9867,128 +9877,78 @@ private fun EditorPanel(
         }
         Spacer(Modifier.height(2.dp))
         if (showFindReplace) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = findQuery,
-                        onValueChange = { findQuery = it; editorToolMessage = "" },
-                        modifier = Modifier.weight(1f).testTag("editor-find-input"),
-                        label = { Text("Find word, symbol, or line") },
-                        maxLines = 2,
-                    )
-                    TextButton(
-                        onClick = {
-                            if (countMatches(editorFieldValue.text, findQuery) == 0) {
-                                editorToolMessage = if (findQuery.isEmpty()) "Enter text to search for." else "No matches found."
-                            } else {
-                                editorFieldValue = findNextMatch(editorFieldValue, findQuery)
-                                editorFocusRequester.requestFocus()
-                            }
-                        },
-                        enabled = findQuery.isNotEmpty(),
-                        modifier = Modifier.testTag("editor-find-next"),
-                    ) { Text("Next") }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = replacementText,
-                        onValueChange = { replacementText = it; editorToolMessage = "" },
-                        modifier = Modifier.weight(1f).testTag("editor-replace-input"),
-                        label = { Text("Replace with") },
-                        maxLines = 2,
-                    )
-                    TextButton(
-                        onClick = {
-                            if (countMatches(editorFieldValue.text, findQuery) == 0) {
-                                editorToolMessage = if (findQuery.isEmpty()) "Enter text to search for." else "No matches found."
-                            } else {
-                                editorFieldValue = findPreviousMatch(editorFieldValue, findQuery)
-                                editorFocusRequester.requestFocus()
-                            }
-                        },
-                        enabled = findQuery.isNotEmpty(),
-                        modifier = Modifier.testTag("editor-find-previous"),
-                    ) { Text("Previous") }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "${countMatches(editorFieldValue.text, findQuery)} matches",
-                        modifier = Modifier.weight(1f).testTag("editor-find-count"),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    TextButton(
-                        onClick = {
-                            val (updated, didReplace) = replaceOneMatch(editorFieldValue, findQuery, replacementText)
-                            if (didReplace) {
-                                if (commitEditorValue(updated)) {
-                                    editorToolMessage = "Replaced one occurrence."
-                                    editorFocusRequester.requestFocus()
-                                } else {
-                                    editorFieldValue = TextFieldValue(
-                                        text,
-                                        selection = TextRange(updated.selection.end.coerceIn(0, text.length)),
-                                    )
-                                    editorToolMessage = "Replacement blocked by the editor memory limit."
-                                }
-                            } else {
-                                editorToolMessage = if (findQuery.isEmpty()) "Enter text to search for." else "No matches found."
-                            }
-                        },
-                        enabled = !readOnly && findQuery.isNotEmpty(),
-                        modifier = Modifier.testTag("editor-replace-one"),
-                    ) { Text("Replace") }
-                    TextButton(
-                        onClick = {
-                            val matches = countMatches(editorFieldValue.text, findQuery)
-                            val currentBytes = editorFieldValue.text.toByteArray(Charsets.UTF_8).size.toLong()
-                            val replacementBytes = replacementText.toByteArray(Charsets.UTF_8).size.toLong()
-                            val queryBytes = findQuery.toByteArray(Charsets.UTF_8).size.toLong()
-                            val projectedBytes = currentBytes +
-                                matches.toLong() * (replacementBytes - queryBytes)
-                            if (projectedBytes > MAX_OPEN_EDITOR_BUFFER_BYTES) {
-                                editorToolMessage = "Replace all blocked: the result would exceed the editor safety limit."
-                            } else {
-                                val (updated, count) = replaceAllMatches(editorFieldValue, findQuery, replacementText)
-                                if (count > 0) {
-                                    if (commitEditorValue(updated)) {
-                                        editorToolMessage = "Replaced ${count} occurrence(s)."
-                                    } else {
-                                        editorFieldValue = TextFieldValue(
-                                            text,
-                                            selection = TextRange(updated.selection.end.coerceIn(0, text.length)),
-                                        )
-                                        editorToolMessage = "Replacement blocked by the editor memory limit."
-                                    }
-                                } else {
-                                    editorToolMessage = if (findQuery.isEmpty()) "Enter text to search for." else "No matches found."
-                                }
-                            }
-                        },
-                        enabled = !readOnly && findQuery.isNotEmpty(),
-                        modifier = Modifier.testTag("editor-replace-all"),
-                    ) { Text("Replace all") }
-                }
-                if (editorToolMessage.isNotEmpty()) {
-                    Text(
-                        editorToolMessage,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        modifier = Modifier.testTag("editor-find-message"),
-                    )
-                }
+            val matches = remember(editorFieldValue.text, findQuery) {
+                countMatches(editorFieldValue.text, findQuery)
             }
+            EditorFindPanel(
+                query = findQuery,
+                replacement = replacementText,
+                matches = matches,
+                readOnly = readOnly,
+                message = editorToolMessage,
+                onQueryChange = { findQuery = it; editorToolMessage = "" },
+                onReplacementChange = { replacementText = it; editorToolMessage = "" },
+                onClose = ::closeFindReplace,
+                onNext = {
+                    if (countMatches(editorFieldValue.text, findQuery) == 0) {
+                        editorToolMessage = if (findQuery.isEmpty()) "Enter text to search for." else "No matches found."
+                    } else {
+                        editorFieldValue = findNextMatch(editorFieldValue, findQuery)
+                        editorFocusRequester.requestFocus()
+                    }
+                },
+                onPrevious = {
+                    if (countMatches(editorFieldValue.text, findQuery) == 0) {
+                        editorToolMessage = if (findQuery.isEmpty()) "Enter text to search for." else "No matches found."
+                    } else {
+                        editorFieldValue = findPreviousMatch(editorFieldValue, findQuery)
+                        editorFocusRequester.requestFocus()
+                    }
+                },
+                onReplaceOne = {
+                    val (updated, didReplace) = replaceOneMatch(editorFieldValue, findQuery, replacementText)
+                    if (didReplace) {
+                        if (commitEditorValue(updated)) {
+                            editorToolMessage = "Replaced one occurrence."
+                            editorFocusRequester.requestFocus()
+                        } else {
+                            editorFieldValue = TextFieldValue(
+                                text,
+                                selection = TextRange(updated.selection.end.coerceIn(0, text.length)),
+                            )
+                            editorToolMessage = "Replacement blocked by the editor memory limit."
+                        }
+                    } else {
+                        editorToolMessage = if (findQuery.isEmpty()) "Enter text to search for." else "No matches found."
+                    }
+                },
+                onReplaceAll = {
+                    val currentMatches = countMatches(editorFieldValue.text, findQuery)
+                    val currentBytes = editorFieldValue.text.toByteArray(Charsets.UTF_8).size.toLong()
+                    val replacementBytes = replacementText.toByteArray(Charsets.UTF_8).size.toLong()
+                    val queryBytes = findQuery.toByteArray(Charsets.UTF_8).size.toLong()
+                    val projectedBytes = currentBytes +
+                        currentMatches.toLong() * (replacementBytes - queryBytes)
+                    if (projectedBytes > MAX_OPEN_EDITOR_BUFFER_BYTES) {
+                        editorToolMessage = "Replace all blocked: the result would exceed the editor safety limit."
+                    } else {
+                        val (updated, count) = replaceAllMatches(editorFieldValue, findQuery, replacementText)
+                        if (count > 0) {
+                            if (commitEditorValue(updated)) {
+                                editorToolMessage = "Replaced ${count} occurrence(s)."
+                            } else {
+                                editorFieldValue = TextFieldValue(
+                                    text,
+                                    selection = TextRange(updated.selection.end.coerceIn(0, text.length)),
+                                )
+                                editorToolMessage = "Replacement blocked by the editor memory limit."
+                            }
+                        } else {
+                            editorToolMessage = if (findQuery.isEmpty()) "Enter text to search for." else "No matches found."
+                        }
+                    }
+                },
+            )
         }
         if (!showFindReplace && editorToolMessage.isNotEmpty()) {
             Text(
@@ -10126,6 +10086,8 @@ private fun EditorPanel(
                             false
                         } else if (event.key == Key.Tab && advancedEditor.placeholders!=null && !readOnly) {
                             advancedEditor.nextPlaceholder(editorFieldValue,::commitEditorValue)
+                        } else if (event.key == Key.Escape && showFindReplace) {
+                            closeFindReplace(); true
                         } else if (event.key == Key.Escape && (advancedEditor.multi!=null || advancedEditor.placeholders!=null)) {
                             advancedEditor.resetSelections(); true
                         } else if (event.isCtrlPressed && event.key == Key.S && !readOnly) {
@@ -10175,8 +10137,11 @@ private fun EditorPanel(
                 wordWrapEnabled = wordWrapEnabled,
                 onToggleWordWrap = { onWordWrapChanged(!wordWrapEnabled) },
                 onFindReplace = {
-                    showFindReplace = !showFindReplace
-                    editorToolMessage = ""
+                    if (showFindReplace) closeFindReplace()
+                    else {
+                        showFindReplace = true
+                        editorToolMessage = ""
+                    }
                 },
                 foldableRegions = visibleFoldableRegions,
                 collapsedFoldStarts = collapsedFoldStarts,

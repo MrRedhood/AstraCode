@@ -74,10 +74,19 @@ internal class GitProHooks(context:Context,root:File){
     fun beforeCommit(git:WorkspaceGit,summary:GitSummary){
         if(!checkWhitespace())return
         for(path in summary.staged){
-            val patch=git.diff(path,true)
-            require(patch.length<64000&&!patch.contains("[Truncated]")){"Pre-commit whitespace check needs a smaller staged patch: "+path}
-            val added=if(summary.head==null||!patch.startsWith("diff --git "))patch.lineSequence()
-                else patch.lineSequence().filter{it.startsWith("+")&&!it.startsWith("+++")}.map{it.drop(1)}
+            val preview=git.diffPreview(path,true)
+            if(!preview.checksNewContent)continue
+            require(!preview.truncated){"Pre-commit whitespace check needs a smaller staged patch: "+path}
+            require(preview.kind!=com.astracode.connectors.GitDiffKind.UNAVAILABLE){"Pre-commit whitespace check cannot read staged text: "+path}
+            val added=if(preview.kind!=com.astracode.connectors.GitDiffKind.PATCH)preview.text.lineSequence()
+                else sequence {
+                    var hunk=false
+                    for(line in preview.text.lineSequence()){
+                        if(line.startsWith("diff --git "))hunk=false
+                        if(line.startsWith("@@ "))hunk=true
+                        else if(hunk&&line.startsWith("+"))yield(line.drop(1))
+                    }
+                }
             require(added.none{it.endsWith(' ')||it.endsWith('\t')}){"Pre-commit whitespace check found trailing whitespace in "+path}
         }
     }

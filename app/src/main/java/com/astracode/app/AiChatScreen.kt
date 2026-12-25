@@ -267,7 +267,7 @@ internal class ChatDrafts(thread: String? = null, initial: String = "") {
         }
         field(value);field(files.size.toString())
         for(file in files){
-            field(file.uri.toString());field(file.name);field(file.mime);field(file.size?.toString()?:"unknown")
+            field(file.uri.toString());field(file.name);field(file.mime);field(file.size?.toString()?:"unknown");field(file.kind)
         }
         return digest.digest().joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
     }
@@ -1136,7 +1136,7 @@ internal fun AiChatScreen(
         fileProblem(attached,selected,team.isNotEmpty())?.let { chatError = it; return }
         val literalOnly = team.isEmpty() && local == null && !readOnly && attached.isEmpty() &&
             com.astracode.connectors.isStandaloneLiteralPrompt(raw)
-        val names = attached.joinToString("") { "\n📎 " + it.name }
+        val names = attached.joinToString("") { "\n📎 " + attachmentLabel(it.name) }
         val safePrompt = if(literalOnly)raw else AiSecretRedactor.redact(requestPrompt + names).content
         val prepared = mutableListOf<com.astracode.connectors.ChatMedia>()
         val pickedForTurn=explicitlyPickedSkillIds.toSet()
@@ -1189,11 +1189,11 @@ internal fun AiChatScreen(
                     fun stream() = requireNotNull(context.contentResolver.openInputStream(file.uri)) { "Reattach this file." }
                     if (file.kind == "text") {
                         val excerpt = stream().use { if (limited) readExcerpt(it,cap) else budget.read(it) }
-                        excerpts.append("\nReference file ").append(file.name).append("\n").append(excerpt)
-                        preparedReferences += "Text reference · " + cleaned(file.name).take(100) + " · " + excerpt.length + " prepared characters"
+                        excerpts.append(textAttachmentReference(file.name,excerpt))
+                        preparedReferences += "Text reference · " + attachmentLabel(file.name).take(100) + " · " + excerpt.length + " prepared characters"
                     } else {
                         prepared += assistant.prepareMedia(provider,file.kind,file.mime,file.size,::stream)
-                        preparedReferences += "Media prepared · " + cleaned(file.name).take(100) + " · " + file.kind
+                        preparedReferences += "Media prepared · " + attachmentLabel(file.name).take(100) + " · " + file.kind
                     }
                 }
             }

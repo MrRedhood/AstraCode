@@ -30,6 +30,25 @@ data class GitSummary(
     val indexHash: Int,
 )
 
+enum class GitDiffKind { WORKING_FILE, INDEX_FILE, PATCH, UNAVAILABLE }
+
+data class GitDiffPreview(
+    val text: String,
+    val kind: GitDiffKind,
+    val truncated: Boolean = false,
+    // True if the index/worktree contains new or changed blob bytes. Deletions
+    // and mode-only changes need no added-whitespace validation.
+    val checksNewContent: Boolean = true,
+) {
+    val displayText: String get() = text + if (truncated) "\n[Truncated]" else ""
+    // Raw file text can contain any syntax, including a literal diff header.
+    val hasHunks: Boolean get() = kind == GitDiffKind.PATCH &&
+        text.lineSequence().any { it.startsWith("@@ ") && " @@" in it }
+}
+
+private const val GIT_PREVIEW_SOURCE_LIMIT = 256 * 1024
+private const val GIT_PREVIEW_DISPLAY_LIMIT = 64000
+
 data class GitExplorerStatus(
     val branch: String,
     val staged: List<String>,
@@ -355,27 +374,83 @@ class WorkspaceGit(directory: File) {
         }
     }
 
-    fun diff(path: String, staged: Boolean): String {
+    /** Raw new-file previews are bounded by actual bytes read, not just
+     * the size observed before opening. Never decode binary/invalid UTF-8
+     * as apparently valid source and never cut a surrogate pair. */
+    private fun rawPreview(bytes: ByteArray, kind: GitDiffKind): GitDiffPreview {
+        val source = runCatching { bytes.decodeToString(throwOnInvalidSequence = true) }.getOrNull()
+        if (source == null || '\u0000' in source)
+            return GitDiffPreview("Binary or non-UTF-8 file; text preview unavailable.", GitDiffKind.UNAVAILABLE)
+        if (source.length <= GIT_PREVIEW_DISPLAY_LIMIT) return GitDiffPreview(source,kind)
+        val end = GIT_PREVIEW_DISPLAY_LIMIT -
+            (if (Character.isHighSurrogate(source[GIT_PREVIEW_DISPLAY_LIMIT - 1])) 1 else 0)
+        return GitDiffPreview(source.substring(0,end),kind,true)
+    }
+
+    fun diff(path: String, staged: Boolean): String = diffPreview(path, staged).displayText
+
+    fun diffPreview(path: String, staged: Boolean): GitDiffPreview {
         validate(path)
         return read { git ->
             val file = File(root, path)
             val initial = git.repository.resolve(Constants.HEAD) == null
             if (!staged && path in git.status().call().untracked) {
-                require(file.length() <= 256 * 1024) { "File is too large to preview" }
-                return@read file.bufferedReader().use { it.readText().take(64000) }
+                require(file.isFile && file.length() <= GIT_PREVIEW_SOURCE_LIMIT) { "File is too large or unavailable to preview" }
+                val bytes = Files.newInputStream(file.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS).use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = input.read(buffer,0,minOf(buffer.size,GIT_PREVIEW_SOURCE_LIMIT + 1 - output.size()))
+                        if (count < 0) break
+                        require(count > 0 && output.size() + count <= GIT_PREVIEW_SOURCE_LIMIT) {
+                            "File grew beyond the 256 KiB preview limit"
+                        }
+                        output.write(buffer,0,count)
+                    }
+                    output.toByteArray()
+                }
+                validate(path)
+                return@read rawPreview(bytes,GitDiffKind.WORKING_FILE)
             }
             if (initial && staged) {
                 val entry = git.repository.readDirCache().getEntry(path) ?: error("File is no longer staged")
-                return@read git.repository.open(entry.objectId).getBytes(256 * 1024).decodeToString().take(64000)
+                require(entry.fileMode in setOf(FileMode.REGULAR_FILE,FileMode.EXECUTABLE_FILE)) { "Only staged regular files can be previewed" }
+                return@read rawPreview(git.repository.open(entry.objectId).getBytes(GIT_PREVIEW_SOURCE_LIMIT),GitDiffKind.INDEX_FILE)
             }
+            var truncated = false
             val output = object : ByteArrayOutputStream() {
                 override fun write(b: ByteArray, off: Int, len: Int) {
-                    if (size() < 64000) super.write(b, off, minOf(64000 - size(), len))
+                    val count = minOf(GIT_PREVIEW_DISPLAY_LIMIT - size(), len)
+                    if (count < len) truncated = true
+                    if (count > 0) super.write(b, off, count)
                 }
-                override fun write(b: Int) { if (size() < 64000) super.write(b) }
+                override fun write(b: Int) {
+                    if (size() < GIT_PREVIEW_DISPLAY_LIMIT) super.write(b) else truncated = true
+                }
             }
-            git.diff().setCached(staged).setPathFilter(PathFilter.create(path)).setOutputStream(output).call()
-            output.toString("UTF-8") + if (output.size() == 64000) "\n[Truncated]" else ""
+            val changes = git.diff().setCached(staged).setPathFilter(PathFilter.create(path)).setOutputStream(output).call()
+            val checksNewContent = changes.any { entry ->
+                entry.changeType != org.eclipse.jgit.diff.DiffEntry.ChangeType.DELETE &&
+                    !(entry.oldId.isComplete() && entry.newId.isComplete() && entry.oldId == entry.newId)
+            }
+            val bytes = output.toByteArray()
+            // A byte-capped patch may end midway through a code point. Drop at
+            // most three trailing bytes only when the formatter actually wrote
+            // beyond the cap; otherwise a decode failure is not a text patch.
+            val text = (0..(if (truncated) minOf(3,bytes.size) else 0)).firstNotNullOfOrNull { drop ->
+                runCatching { bytes.decodeToString(endIndex=bytes.size-drop,throwOnInvalidSequence=true) }.getOrNull()
+            }
+            if (text == null || '\u0000' in text)
+                GitDiffPreview("Binary or non-UTF-8 patch; text preview unavailable.",GitDiffKind.UNAVAILABLE,truncated,checksNewContent)
+            else if (checksNewContent && text.lineSequence().any {
+                    it == "GIT binary patch" || it == "Binary files differ" ||
+                        (it.startsWith("Binary files ") && it.endsWith(" differ"))
+                })
+                // JGit can produce valid UTF-8 headers for changed binary bytes,
+                // but no textual hunks to validate. Do not claim a complete text
+                // review; deletion and unchanged-blob mode changes stay valid.
+                GitDiffPreview("Binary content changed; text preview unavailable.",GitDiffKind.UNAVAILABLE,truncated,true)
+            else GitDiffPreview(text,GitDiffKind.PATCH,truncated,checksNewContent)
         }
     }
 

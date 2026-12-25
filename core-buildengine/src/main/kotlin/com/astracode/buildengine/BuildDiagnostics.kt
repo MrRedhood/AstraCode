@@ -28,7 +28,7 @@ data class BuildDiagnostic(
 
 class BuildDiagnosticParser {
     private val kotlinDiagnostic = Regex(
-        """^(?:e|w):\s*(.+?\.(?:kt|java)):\s*\((\d+),\s*(\d+)\):\s*(.*)$""",
+        """^(?:e|w):\s*(.+?\.(?:kts?|java)):\s*\((\d+),\s*(\d+)\):\s*(.*)$""",
         RegexOption.IGNORE_CASE,
     )
     private val modernKotlinDiagnostic = Regex(
@@ -37,6 +37,13 @@ class BuildDiagnosticParser {
     )
     private val javaDiagnostic = Regex(
         """^(.+?\.(?:java|kts?|c|cc|cpp|cxx|h|hpp|dart|tsx?|jsx?|xml)):(\d+)(?::(\d+))?:\s*(error|warning):\s*(.*)$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    // AGP/AAPT2 wraps source locations with an outer severity and may include
+    // an XML range. Capture only the beginning of the range for editor navigation.
+    private val androidResourceDiagnostic = Regex(
+        """^(?:(ERROR|WARNING):\s*)?(.+?\.xml):(\d+)(?::(\d+))?(?:-(\d+)(?::(\d+))?)?:\s*(?:(AAPT2?):\s*)?(error|warning):\s*(.*)$""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -63,6 +70,33 @@ class BuildDiagnosticParser {
                     column = kotlinMatch.groupValues[3].toIntOrNull(),
                     severity = severityFromPrefix(line),
                     message = kotlinMatch.groupValues[4].trim(),
+                    rawLine = raw.take(MAX_RAW_LINE_CHARS),
+                )
+                return@forEach
+            }
+
+            val androidMatch = androidResourceDiagnostic.matchEntire(line)
+            if (androidMatch != null && (androidMatch.groupValues[1].isNotEmpty() || androidMatch.groupValues[7].isNotEmpty())) {
+                val reported = androidMatch.groupValues[2].trim().trim('"', '\'')
+                if (':' in reported && !reported.startsWith("file:", ignoreCase = true)) return@forEach
+                val path = resolveWorkspacePath(root, reported) ?: return@forEach
+                // Merged-resource aliases (e.g. module-mergeDebugResources-1:/values/...) and
+                // unlocated/stale paths are not editor source links. Keep their raw log visible.
+                val source = File(root, path)
+                if (!runCatching { source.isFile && source.canonicalFile == source.absoluteFile }.getOrDefault(false)) return@forEach
+                val row = androidMatch.groupValues[3].toIntOrNull()?.takeIf { it > 0 } ?: return@forEach
+                val column = androidMatch.groupValues[4].takeIf { it.isNotEmpty() }?.let {
+                    it.toIntOrNull()?.takeIf { value -> value > 0 } ?: return@forEach
+                }
+                // Reject overflow/zero range components rather than inventing a location.
+                if (androidMatch.groupValues.subList(5, 7).any { it.isNotEmpty() && (it.toIntOrNull() ?: 0) <= 0 }) return@forEach
+                diagnostics += BuildDiagnostic(
+                    path = path,
+                    line = row,
+                    column = column,
+                    severity = if (androidMatch.groupValues[8].equals("warning", true))
+                        BuildDiagnosticSeverity.WARNING else BuildDiagnosticSeverity.ERROR,
+                    message = androidMatch.groupValues[9].trim(),
                     rawLine = raw.take(MAX_RAW_LINE_CHARS),
                 )
                 return@forEach

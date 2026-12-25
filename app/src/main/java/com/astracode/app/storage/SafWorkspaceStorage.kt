@@ -235,7 +235,7 @@ class SafWorkspaceStorage internal constructor(
             if (existing != null && !existing.canWrite()) {
                 throw SecurityException("The storage provider does not allow writing '$path'.")
             }
-            val actualName = writeDocumentSafely(parent, name, mimeTypeFor(name), existing, bytes,expectedSourceSha256)
+            val actualName = writeDocumentSafely(parent, path, name, mimeTypeFor(name), existing, bytes,expectedSourceSha256)
             val actualPath = (requestedParts.dropLast(1) + actualName).joinToString("/")
             publish(FileChangeEvent(if (existing != null) FileChangeType.MODIFIED else FileChangeType.CREATED, actualPath))
             return@providerAccess TextFileWriteResult(actualPath, bytes.size.toLong(), persistedText, replacedCount,MessageDigest.getInstance("SHA-256").digest(bytes).hexDigest())
@@ -288,7 +288,7 @@ class SafWorkspaceStorage internal constructor(
             val existing = parent.findFile(parts.last())
             if (existing?.isDirectory == true || existing?.isVirtual == true) throw IOException("Cannot write bytes to a directory or virtual document: $path")
             if (existing != null && !existing.canWrite()) throw SecurityException("The storage provider does not allow writing '$path'.")
-            val actualName = writeDocumentSafely(parent, parts.last(), mimeTypeFor(parts.last()), existing, bytes)
+            val actualName = writeDocumentSafely(parent, path, parts.last(), mimeTypeFor(parts.last()), existing, bytes)
             val actualPath = (parts.dropLast(1) + actualName).joinToString("/")
             publish(FileChangeEvent(if (existing != null) FileChangeType.MODIFIED else FileChangeType.CREATED, actualPath))
         }
@@ -302,6 +302,7 @@ class SafWorkspaceStorage internal constructor(
      */
     private fun writeDocumentSafely(
         parent: DocumentFile,
+        path: String,
         name: String,
         mimeType: String,
         original: DocumentFile?,
@@ -309,7 +310,7 @@ class SafWorkspaceStorage internal constructor(
         expectedSourceSha256:String?=null,
     ): String {
         if (original != null) {
-            return updateExistingDocumentSafely(parent, name, mimeType, original, bytes,expectedSourceSha256)
+            return updateExistingDocumentSafely(parent, path, name, mimeType, original, bytes,expectedSourceSha256)
         }
         if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(name,"was removed before publication")
 
@@ -384,84 +385,56 @@ class SafWorkspaceStorage internal constructor(
 
     private fun updateExistingDocumentSafely(
         parent: DocumentFile,
+        path: String,
         name: String,
         mimeType: String,
         original: DocumentFile,
         bytes: ByteArray,
         expectedSourceSha256:String?=null,
     ): String {
-        val current = parent.findFile(name)
-            ?: if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(name,"disappeared before saving")
-                else throw IOException("The file disappeared while it was being saved: $name")
-        if (current.uri != original.uri) {
-            if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(name,"changed before saving")
-            throw IOException("The file changed outside AstraCode while it was being saved. Reopen it before saving again.")
-        }
-        if (!current.canWrite()) {
-            throw SecurityException("The storage provider no longer allows writing '$name'.")
-        }
-
-        val originalUri = current.uri
-        val originalSize = current.length().coerceAtLeast(0L)
-        val modifiedAt = current.lastModified()
-        val previousBytes = try{readDocumentBytes(originalUri, name)}
-            catch(error:Exception){
-                if(error is InterruptedException||error is java.util.concurrent.CancellationException)throw error
-                if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(name,"could not be verified before saving",error)
-                throw error
-            }
-        if(expectedSourceSha256!=null&&MessageDigest.getInstance("SHA-256").digest(previousBytes).hexDigest()!=expectedSourceSha256)
-            throw WorkspaceTextConflictException(name)
         val backupSuffix = fileExtensionSuffix(name)
             ?: fileExtensionForMimeType(mimeType)?.let { ".$it" }
             ?: ".bak"
         val backupName = ".astracode-backup-${UUID.randomUUID()}$backupSuffix"
-        val backup = parent.createFile(mimeType, backupName)
-            ?: throw IOException("The storage provider could not create a recovery copy. The original file was not changed.")
-        try {
-            writeDocumentBytes(backup.uri, previousBytes)
-            verifyDocumentBytes(backup.uri, previousBytes)
-        } catch (error: Exception) {
-            runCatching { backup.delete() }
-            throw IOException("The existing file could not be backed up safely; it was not changed.", error)
-        }
-
-        val writable = try {
-            val live = parent.findFile(name) ?: throw IOException("The original document disappeared.")
-            if (live.uri != originalUri || live.length().coerceAtLeast(0L) != originalSize ||
-                live.lastModified() != modifiedAt || !live.canWrite()) {
-                throw IOException("The document identity, metadata or access changed.")
-            }
-            requireUnchangedProviderBytes(previousBytes,readDocumentBytes(live.uri,name))
-            live
-        } catch (changed: Exception) {
-            // Do not enter the rollback path below: no write has been attempted.
-            if(expectedSourceSha256!=null)throw WorkspaceTextConflictException(name,"changed during the final save check; a verified earlier copy remains at '$backupName'",changed)
-            throw IOException("The document was not overwritten. Reopen it before saving again. " +
-                "A verified copy of the earlier version remains at '$backupName'.",changed)
-        }
-
-        try {
-            writeDocumentBytes(writable.uri, bytes)
-            verifyDocumentBytes(writable.uri, bytes)
-        } catch (error: Exception) {
-            try {
-                writeDocumentBytes(writable.uri, previousBytes)
-                verifyDocumentBytes(writable.uri, previousBytes)
-            } catch (restoreError: Exception) {
-                error.addSuppressed(restoreError)
-                throw IOException(
-                    "Save failed and automatic restoration could not be verified. A recovery copy remains at '$backupName'.",
-                    error,
-                )
-            }
-            runCatching { backup.delete() }
-            throw error
-        }
-
-        // A provider refusing deletion leaves a verified recovery copy, never a damaged target.
-        runCatching { backup.delete() }
-        return current.name ?: name
+        // Keep recovery outside nested source folders when the selected root
+        // is writable. A retained internal file must not prevent moving a
+        // previously edited directory between its parents.
+        val backupParent=if(parent.uri==root.uri||root.canWrite())root else parent
+        val backupParentPath=if(backupParent.uri==root.uri)"" else path.substringBeforeLast('/',"")
+        return saveExistingProviderDocument(
+            path=path,
+            name=name,
+            originalUri=original.uri.toString(),
+            backupName=backupName,
+            backupParentPath=backupParentPath,
+            extension=fileExtensionForMimeType(mimeType),
+            desiredBytes=bytes,
+            expectedSourceSha256=expectedSourceSha256,
+            matchingChildren={names->
+                if(backupParent.uri==parent.uri)matchingProviderChildren(parent,names)
+                else{
+                    val targetNames=names.intersect(setOf(name))
+                    val recoveryNames=names-targetNames
+                    val targetMatches=if(targetNames.isEmpty())emptyList() else matchingProviderChildren(parent,targetNames)
+                    val recoveryMatches=if(recoveryNames.isEmpty())emptyList() else matchingProviderChildren(backupParent,recoveryNames)
+                    targetMatches+recoveryMatches
+                }
+            },
+            read={uri->readDocumentBytes(Uri.parse(uri),path)},
+            createBackup={backupParent.createFile(mimeType,backupName)?.uri?.toString()
+                ?: throw IOException("The storage provider could not create a recovery copy.")},
+            canWrite={original.canWrite()},
+            write={uri,data->writeDocumentBytes(Uri.parse(uri),data)},
+            verify={uri,data->verifyDocumentBytes(Uri.parse(uri),data)},
+            refreshUncertain={recoveryPath->
+                publish(FileChangeEvent(FileChangeType.MODIFIED,path))
+                if(recoveryPath!=null)publish(FileChangeEvent(FileChangeType.MODIFIED,recoveryPath))
+            },
+            recoveryRetained={recoveryPath->
+                if(!WorkspaceSafety.isReservedPath(path))
+                    WorkspaceSafety.recordOperation(this,"saf-save-backup",listOf(path,recoveryPath),"success")
+            },
+        )
     }
 
     private fun readDocumentBytes(uri: Uri, path: String): ByteArray {

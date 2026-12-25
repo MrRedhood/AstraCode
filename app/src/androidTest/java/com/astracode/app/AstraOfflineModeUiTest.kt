@@ -100,6 +100,54 @@ class AstraOfflineModeUiTest{
         }
     }
 
+    @Test fun localDocumentTreeExistingSaveRetainsRootRecoveryAndCanMoveEditedFolder(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prior=AstraOfflineNetwork.enabled
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"saf-existing-recovery").toFile()
+        val local=Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AAstraFixture")
+        val nested=File(root,"nested").apply{mkdir()}
+        val original=File(nested,"note.txt").apply{writeText("previous")}
+        try{
+            AstraOfflineNetwork.setOffline(context,true)
+            SafWorkspaceStorage(context,local,FileSystemOptions()){_,_->DocumentFile.fromFile(root)}.use{storage->
+                val baseline=requireNotNull(storage.readTextFresh("nested/note.txt").sourceSha256)
+                original.writeText("outside")
+                assertTrue(runCatching{storage.writeTextIfUnchanged("nested/note.txt","draft",baseline)}.exceptionOrNull()
+                    is com.astracode.filesystem.WorkspaceTextConflictException)
+                assertEquals("outside",original.readText())
+                assertFalse(root.listFiles().orEmpty().any{it.name.startsWith(".astracode-backup-")})
+                val current=requireNotNull(storage.readTextFresh("nested/note.txt").sourceSha256)
+                val saved=storage.writeTextIfUnchanged("nested/note.txt","draft",current)
+                assertEquals("nested/note.txt",saved.path)
+                assertEquals("draft",original.readText())
+                val recovery=root.listFiles().orEmpty().single{it.isFile&&it.name.startsWith(".astracode-backup-")}
+                assertEquals("outside",recovery.readText())
+                val journal=File(root,".astracode-operations/journal").listFiles().orEmpty()
+                    .single{it.isFile}.readText()
+                val encoded=java.util.Base64.getUrlEncoder().withoutPadding()
+                assertTrue(journal.contains("operation=saf-save-backup"))
+                assertTrue(journal.contains(encoded.encodeToString("nested/note.txt".toByteArray())))
+                assertTrue(journal.contains(encoded.encodeToString(recovery.name.toByteArray())))
+                assertFalse(nested.listFiles().orEmpty().any{it.name.startsWith(".astracode-")})
+                storage.writeTextIfUnchanged("nested/note.txt","draft",requireNotNull(saved.persistedSha256))
+                assertEquals(1,root.listFiles().orEmpty().count{it.name.startsWith(".astracode-backup-")})
+                storage.createDirectory("destination")
+                assertEquals("destination/nested",storage.move("nested","destination/nested").path)
+                assertEquals("draft",storage.readTextFresh("destination/nested/note.txt").text)
+                assertFalse(nested.exists())
+                assertEquals("outside",recovery.readText())
+                val binary=File(root,"raw.bin").apply{writeBytes(byteArrayOf(0,-1,5))}
+                storage.writeBytes("raw.bin",byteArrayOf(7,8))
+                assertArrayEquals(byteArrayOf(7,8),binary.readBytes())
+                assertTrue(root.listFiles().orEmpty().filter{it.name.startsWith(".astracode-backup-")}
+                    .any{it.readBytes().contentEquals(byteArrayOf(0,-1,5))})
+            }
+        }finally{
+            root.deleteRecursively()
+            AstraOfflineNetwork.setOffline(context,prior)
+        }
+    }
+
     @Test fun managedSafTreeOperationsGuardTheProviderBeforeMetadataReadOrMutation(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val network=AstraOfflineNetwork

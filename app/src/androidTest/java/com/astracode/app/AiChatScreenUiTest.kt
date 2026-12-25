@@ -1036,6 +1036,82 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun invalidUtf8AttachmentNeverReachesProviderAndReviewedRetryUsesRedactedUnicodeSource() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val workspace = "attachment-fixture-" + java.util.UUID.randomUUID()
+        val prefs = context.getSharedPreferences(workspace, Context.MODE_PRIVATE)
+        val store = AiConversationStore(context)
+        val directory = java.io.File(context.cacheDir, "preview-apks/$workspace").apply {
+            check(mkdirs())
+        }
+        val token = "sk-" + "A".repeat(30)
+        val file = java.io.File(directory, "source-$token." + "x".repeat(160) + ".kt")
+        file.writeBytes(byteArrayOf(65, 0xc3.toByte(), 40, 66))
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".previewfiles", file)
+        val drafts = ChatDrafts(initial = "Review attached source")
+        // Use the real resolver and attachment inspection; bypass only Android's
+        // external document-picker UI to exercise the actual consent/send path.
+        val inspected = ChatFile.inspect(context, uri)
+        assertTrue(inspected.name.contains("[REDACTED]"))
+        assertFalse(inspected.name.endsWith(".kt"))
+        // Some Android document providers omit the source MIME type.
+        // Preserve classification from the pre-redaction extension only.
+        val attachment = inspected.copy(mime = "application/octet-stream")
+        assertEquals("text", attachment.kind)
+        drafts.attachments[null] = listOf(attachment)
+        val sent = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val source = object : ChatReplySource {
+            override fun configured(provider: com.astracode.connectors.AiProvider) = true
+            override fun send(provider: com.astracode.connectors.AiProvider, model: String, baseUrl: String,
+                history: String, prompt: String, media: List<com.astracode.connectors.ChatMedia>,
+                cacheScope: String?, literalOnly: Boolean, onEvent: (AiStreamEvent) -> Unit): String {
+                sent += prompt
+                assertFalse(literalOnly)
+                onEvent(AiStreamEvent.TextDelta("Reviewed attachment."))
+                return "Reviewed attachment."
+            }
+        }
+        prefs.edit().putString("chat_route", "openai").putString("model_openai", "fixture-model").commit()
+        try {
+            composeRule.setContent { AstraCodeTheme {
+                AiChatScreen(workspace, assistant = WorkspaceAiAssistant(context), conversationStore = store,
+                    preferences = prefs, draftStore = drafts, replySource = source)
+            } }
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.onNodeWithText("Send files").performClick()
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithText("Choose a nonempty UTF-8 file.").fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(sent.isEmpty())
+            assertTrue(store.listThreads(workspace).isEmpty())
+            composeRule.onNodeWithTag("ai-chat-composer").assertTextContains("Review attached source")
+            composeRule.onNodeWithContentDescription("Dismiss chat notice").performClick()
+            file.writeText("fun label() = \"界😀\"")
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.onNodeWithText("Send files").performClick()
+            composeRule.waitUntil(10_000) {
+                store.listThreads(workspace).firstOrNull()?.let { thread ->
+                    store.loadMessages(thread.id).any { it.content == "Reviewed attachment." }
+                } == true
+            }
+            val prompt = sent.single()
+            assertTrue(prompt.contains("Reference file " + attachment.name))
+            assertTrue(prompt.contains("fun label() = \"界😀\""))
+            assertFalse(prompt.contains(token))
+            assertFalse(prompt.contains('\ufffd'))
+            val thread = store.listThreads(workspace).single()
+            assertFalse(store.loadMessages(thread.id).any { it.content.contains(token) })
+        } finally {
+            store.listThreads(workspace).forEach { store.deleteThread(it.id) }
+            store.close()
+            prefs.edit().clear().commit()
+            file.delete()
+            directory.delete()
+        }
+    }
+
+    @Test
     fun generatedMarkdownEmphasisIsConvertedToStyledText() {
         val parsed = parseChatMarkdown("**bold** *italic* _also italic_ plain_name")
 

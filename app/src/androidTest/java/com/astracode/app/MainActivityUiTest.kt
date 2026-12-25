@@ -1946,6 +1946,11 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("file-editor-input").assertTextContains("val item = 2", substring = true)
         composeRule.onNodeWithTag("file-editor-input").assertTextContains("val answer = 1", substring = true)
 
+        // Search/replace owns its close control; reopening the floating tools is unnecessary.
+        composeRule.onNodeWithTag("editor-find-close").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("editor-find-panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("file-editor-input").assertTextContains("val item = 2", substring = true)
+        composeRule.onNodeWithTag("file-editor-input").assertTextContains("val answer = 1", substring = true)
         composeRule.onNodeWithTag("save-file-button").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
             String(Files.readAllBytes(sample), Charsets.UTF_8) == "val answer = 1\nval item = 2\n"

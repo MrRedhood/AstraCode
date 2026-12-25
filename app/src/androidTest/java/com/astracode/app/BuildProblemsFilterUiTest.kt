@@ -8,6 +8,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.astracode.buildengine.BuildDiagnostic
 import com.astracode.buildengine.BuildDiagnosticSeverity
+import com.astracode.buildengine.BuildDiagnosticParser
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.nio.file.Files
 import com.astracode.ui.theme.AstraCodeTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -15,6 +19,24 @@ import org.junit.Test
 
 class BuildProblemsFilterUiTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun androidResourceLinkerOutputOpensExactSourceRangeStart(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"resource-diagnostic-").toFile()
+        try{
+            val path="app/src/main/res/layout/main.xml"
+            val file=File(root,path).apply{parentFile!!.mkdirs();writeText("<View/>")}
+            val issues=BuildDiagnosticParser().parse(
+                "ERROR: ${file.absolutePath}:3:2-5:6: AAPT: error: resource drawable/missing not found.\n"+
+                    "ERROR: app-mergeDebugResources-1:/values/values.xml:42: AAPT: error: virtual location.", root)
+            assertEquals(1,issues.size)
+            var chosen=""
+            compose.setContent{AstraCodeTheme{Column(Modifier.verticalScroll(rememberScrollState())){
+                BuildProblems(issues){chosen=it.path+":"+it.line+":"+it.column}
+            }}}
+            compose.onNodeWithTag("build-problem-"+path+":3:2").performScrollTo().assertHasClickAction().performClick()
+            compose.runOnIdle{assertEquals(path+":3:2",chosen)}
+        }finally{root.deleteRecursively()}
+    }
     @Test fun actualParsedProblemsFilterAndOpenExactSource(){
         fun issue(path:String,severity:BuildDiagnosticSeverity,message:String)=BuildDiagnostic(path,7,3,severity,message,"raw-source")
         val issues=listOf(issue("src/Main.kt",BuildDiagnosticSeverity.ERROR,"Unresolved reference"),issue("src/Other.kt",BuildDiagnosticSeverity.ERROR,"Type mismatch"),

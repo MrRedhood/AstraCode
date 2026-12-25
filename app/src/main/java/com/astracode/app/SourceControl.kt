@@ -55,7 +55,7 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
     val tasks = rememberGitProTasks(mutationGate)
     var snapshot by remember(storage) { mutableStateOf<LocalGitSnapshot?>(null) }
     var message by remember(storage) { mutableStateOf("") }
-    var review by remember { mutableStateOf<String?>(null) }
+    var review by remember { mutableStateOf<GitDiffPreview?>(null) }
     var showGraph by remember(storage) { mutableStateOf(false) }
     var commit by remember { mutableStateOf(false) }
     var author by remember { mutableStateOf(prefs.getString("name", "").orEmpty()) }
@@ -105,7 +105,7 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
         tasks.run({
             val link=AstraLink.GitDiff(path,staged)
             require(astraValidLink(link))
-            git.diff(link.path,link.staged)
+            git.diffPreview(link.path,link.staged)
         }) { review=it }
     }
     LaunchedEffect(storage) { refresh() }
@@ -206,13 +206,22 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
     review?.let {
         AlertDialog(onDismissRequest = { review = null }, title = { Text("Changes") },
             text = {
-                val patch = it
-                var split by remember { mutableStateOf(false) }
+                val preview = it
+                val patch = preview.text
+                var split by remember(preview) { mutableStateOf(false) }
                 Column {
-                    if ("@@" in patch) TextButton({ split = !split }) { Text(if (split) "Unified" else "Side by side") }
+                    val label = when (preview.kind) {
+                        GitDiffKind.WORKING_FILE -> "Saved working copy · untracked"
+                        GitDiffKind.INDEX_FILE -> "Staged file · first commit"
+                        GitDiffKind.PATCH -> "Git patch"
+                        GitDiffKind.UNAVAILABLE -> "Text preview unavailable"
+                    }
+                    Text(label, style = MaterialTheme.typography.labelMedium)
+                    if (preview.truncated) Note("Preview truncated. More content exists than shown here.")
+                    if (preview.hasHunks) TextButton({ split = !split }) { Text(if (split) "Unified" else "Side by side") }
                     SelectionContainer {
                         Column(Modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
-                            if (split) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            if (split && preview.hasHunks) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 val lines = remember(patch) { splitDiff(patch) }
                                 Text(lines.first,fontFamily = FontFamily.Monospace,style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error)
