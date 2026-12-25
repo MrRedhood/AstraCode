@@ -261,7 +261,38 @@ def verify_selector_contract():
             "A replacement input was incorrectly accepted as persisted HTML")
     require(choose_source_editor([field, source], FILE_MARKER) is source,
             "Real source fixture was not accepted")
-    print("Verified UI selectors handle enabled XML leaves, actual action targets and source-buffer identity.", flush=True)
+    clean = ET.fromstring('<node text="FILE EDITOR" enabled="true" bounds="[0,0][100,48]"/>')
+    dirty = ET.fromstring('<node text="Unsaved" enabled="true" bounds="[0,0][100,48]"/>')
+    filename = ET.fromstring('<node text="index.html" enabled="true" bounds="[0,0][100,48]"/>')
+    save = ET.fromstring('<node content-desc="Save" enabled="true" bounds="[100,0][148,48]"/>')
+    require(edited_save_state([filename, clean, source, field]) == ("clean", None),
+            "A completed autosave was not accepted")
+    require(edited_save_state([filename, dirty, source, save]) == ("dirty", save),
+            "A genuine dirty editor must use the actual Save action")
+    require(edited_save_state([filename, clean, field]) is None,
+            "A clean header with only a replacement field is not a saved source")
+    require(edited_save_state([filename, dirty, source]) is None,
+            "Dirty source without a Save action is not a save state")
+    require(edited_save_state([filename, clean, dirty, source, save]) is None,
+            "A transitional or conflicting save header must not pass")
+    require(clean_source_editor([filename, dirty, source], "Hello from " + FILE_MARKER) is None,
+            "Dirty source must not pass persisted edit checks")
+    require(clean_source_editor([filename, clean, source], "Hello from " + FILE_MARKER) is source,
+            "Exact clean source was not accepted")
+
+    history = ET.fromstring('<node content-desc="History" enabled="true" bounds="[0,0][48,48]"/>')
+    send = ET.fromstring('<node content-desc="Send message" enabled="false" bounds="[100,400][148,448]"/>')
+    close_history = ET.fromstring('<node content-desc="Close history" enabled="true" bounds="[100,0][148,48]"/>')
+    draft = ET.fromstring('<node class="android.widget.EditText" enabled="true" text="UpgradeDraftMarker20261225" focused="true" bounds="[0,400][100,448]"/>')
+    require(choose_chat_composer([history, send, close_history, draft], DRAFT_MARKER) is None,
+            "History drawer search was accepted as a chat draft")
+    require(choose_chat_composer([history, send, draft, field], DRAFT_MARKER) is None,
+            "Ambiguous editable fields were accepted as a chat draft")
+    require(choose_chat_composer([history, send, draft], DRAFT_MARKER, focused=True) is draft,
+            "Actual focused chat composer was not accepted")
+    require(choose_chat_composer([history, send, draft], DRAFT_MARKER + "x") is None,
+            "Non-exact draft text was accepted")
+    print("Verified UI selectors handle XML leaves, exact clean/dirty source state and chat composer identity.", flush=True)
 
 
 def tap_node(node):
@@ -287,6 +318,61 @@ def choose_source_editor(nodes, marker=None):
 def source_editor(marker=None):
     return wait_for(lambda nodes: choose_source_editor(nodes, marker),
                     "HTML source editor" if marker is None else "HTML source editor with persisted file marker")
+
+
+def clean_source_editor(nodes, marker=None):
+    source = choose_source_editor(nodes, marker)
+    if source is None or choose_label(nodes, "index.html") is None:
+        return None
+    if choose_label(nodes, "FILE EDITOR") is None or choose_label(nodes, "Unsaved") is not None:
+        return None
+    return source
+
+
+def edited_save_state(nodes):
+    # The delivered old app enables autosave by default with a 300 ms debounce.
+    # A UIAutomator dump can therefore find either the dirty edit or a completed
+    # autosave. Require the genuine changed source in the same snapshot as the
+    # header, never mistake a replacement input for the edited HTML.
+    marker = "Hello from " + FILE_MARKER
+    source = choose_source_editor(nodes, marker)
+    if source is None or named(source, "Hello from AstraCode", contains=True):
+        return None
+    if choose_label(nodes, "index.html") is None:
+        return None
+    dirty = choose_label(nodes, "Unsaved") is not None
+    clean = choose_label(nodes, "FILE EDITOR") is not None
+    if clean and not dirty:
+        return ("clean", None)
+    if dirty and not clean:
+        save = choose_label(nodes, "Save", prefer_clickable=True)
+        if save is not None:
+            return ("dirty", save)
+    return None
+
+
+def choose_chat_composer(nodes, marker=None, *, focused=False):
+    # Both old and new ChatBar expose History and Send message. Wait until
+    # the history drawer is actually gone; its own search box also accepts
+    # arbitrary text, but is neither the composer nor a recovered draft.
+    if (choose_label(nodes, "History", enabled=False) is None or
+            choose_label(nodes, "Send message", enabled=False) is None or
+            choose_label(nodes, "Close history", enabled=False) is not None):
+        return None
+    fields = [n for n in nodes if editable(n)]
+    if len(fields) != 1:
+        return None
+    field = fields[0]
+    if focused and field.get("focused") != "true":
+        return None
+    if marker is not None and field.get("text") != marker:
+        return None
+    return field
+
+
+def chat_composer(marker=None, *, focused=False):
+    return wait_for(lambda nodes: choose_chat_composer(nodes, marker, focused=focused),
+                    "chat composer" if marker is None else "chat composer with exact unsent draft")
 
 
 def edit_node(marker=None, *, focused=False):
@@ -336,8 +422,8 @@ def project_file(marker=None, *, new=False):
     tap("Files" if new else "Projects", last=True)
     find_label("index.html", contains=True)
     tap("index.html", contains=True)
-    find_label("FILE EDITOR")
-    return source_editor(marker)
+    return wait_for(lambda nodes: clean_source_editor(nodes, marker),
+                    "clean index.html editor with expected source")
 
 
 def create_old_project():
@@ -368,17 +454,19 @@ def create_old_project():
     find_label("1 matches")
     tap("Replace all")
     find_label("Replaced 1 occurrence(s).")
-    find_label("Unsaved")
-    edited = source_editor("Hello from " + FILE_MARKER)
+    find_label("0 matches")
+    state, save = wait_for(edited_save_state, "actual replaced source and a dirty or clean save state")
+    if state == "dirty":
+        tap_node(save)
+    # The old app may save before the button tap or before the first dump.
+    # Neither branch can pass without the exact clean changed file in the
+    # real editor; cold restart below independently proves persistence.
+    edited = wait_for(lambda nodes: clean_source_editor(nodes, "Hello from " + FILE_MARKER),
+                      "clean index.html with the actual saved replacement")
     require(not named(edited, "Hello from AstraCode", contains=True),
             "Original heading remains after the real replacement")
-    tap("Save")
-    # The real header must transition from Unsaved to FILE EDITOR, not merely
-    # retain a recoverable unsaved edit.
-    find_label("FILE EDITOR")
-    source_editor("Hello from " + FILE_MARKER)
-    time.sleep(2)
-    print("Historical managed Web project and clean saved edit established.", flush=True)
+    print("Historical managed Web project and clean saved edit established (" +
+          ("manual Save requested" if state == "dirty" else "automatic Save completed") + ").", flush=True)
 
 
 def open_chat(*, new=False):
@@ -401,8 +489,12 @@ def create_old_draft():
         tap_node(switch)
     find_label("Encrypted for 7 days", contains=True)
     tap("Close history")
-    enter_fixture(edit_node(), DRAFT_MARKER)
+    tap_node(chat_composer())
+    chat_composer(focused=True)
+    type_fixture(DRAFT_MARKER)
+    chat_composer(DRAFT_MARKER, focused=True)
     hide_keyboard()
+    chat_composer(DRAFT_MARKER)
     # No Send is tapped; no provider credentials/account or request is needed.
     time.sleep(2)
     print("Historical encrypted unsent draft entered without a provider request.", flush=True)
@@ -411,7 +503,7 @@ def create_old_draft():
 def check_persisted(*, new=False):
     project_file("Hello from " + FILE_MARKER, new=new)
     open_chat(new=new)
-    edit_node(DRAFT_MARKER)
+    chat_composer(DRAFT_MARKER)
 
 
 def check_retired_routes():

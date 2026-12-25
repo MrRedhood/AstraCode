@@ -3,6 +3,10 @@ package com.astracode.app
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
@@ -13,10 +17,12 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performImeAction
 import androidx.test.platform.app.InstrumentationRegistry
 import com.astracode.connectors.AiConversationRole
 import com.astracode.connectors.AiConversationStore
@@ -121,12 +127,33 @@ class NewProjectChatAccessUiTest {
         fun create(name:String):String {
             compose.onNodeWithTag("bottom-nav-editor").performClick()
             compose.onNodeWithTag("home-new-project").performScrollTo().performClick()
-            compose.onNodeWithTag("workspace-create-name").performTextInput(name)
-            compose.onNodeWithTag("create-with-chat").performClick()
+            val input=compose.onNodeWithTag("workspace-create-name").assertIsDisplayed()
+            input.performTextInput(name)
+            input.assertIsFocused().assertTextContains(name)
+            // Finish the actual dialog's name input before pressing its fixed
+            // footer. A visible semantics node may still be under the IME
+            // during the second project's transition.
+            input.performImeAction()
+            input.assertIsNotFocused().assertTextContains(name)
+            val chat=compose.onNodeWithTag("create-with-chat")
+            if(compose.onAllNodesWithTag("project-inline-footer").fetchSemanticsNodes().isNotEmpty())chat.performScrollTo()
+            chat.assertIsDisplayed().assertIsEnabled()
+            assertEquals(ToggleableState.Off,chat.fetchSemanticsNode().config[SemanticsProperties.ToggleableState])
+            chat.performClick()
+            assertEquals(ToggleableState.On,chat.fetchSemanticsNode().config[SemanticsProperties.ToggleableState])
             val previous=workspacePrefs.getString("active_workspace_id",null)
-            compose.onNodeWithTag("workspace-create-confirm").performClick()
-            compose.waitUntil(15_000){
-                workspacePrefs.getString("active_workspace_id",null)?.let{it!=previous&&it.startsWith("managed-")}==true
+            compose.onNodeWithTag("workspace-create-confirm").assertIsDisplayed().assertIsEnabled().performClick()
+            try{
+                compose.waitUntil(15_000){
+                    workspacePrefs.getString("active_workspace_id",null)?.let{it!=previous&&it.startsWith("managed-")}==true
+                }
+            }catch(failure:Exception){
+                val view=runCatching{
+                    val form=compose.onNodeWithTag("project-form-scroll").printToString()
+                    val footer=compose.onNodeWithTag("workspace-create-confirm").printToString()
+                    com.astracode.connectors.AiSecretRedactor.redact(form+"\n"+footer).content.take(6000)
+                }.getOrDefault("Project form view unavailable")
+                throw AssertionError("Expected project publication for $name; active workspace unchanged: ${workspacePrefs.getString("active_workspace_id",null)==previous}\n$view",failure)
             }
             val id=requireNotNull(workspacePrefs.getString("active_workspace_id",null))
             created+=id
@@ -166,7 +193,12 @@ class NewProjectChatAccessUiTest {
             compose.waitUntil(10_000){runCatching{compose.onNodeWithContentDescription("Send message").assertIsDisplayed()}.isSuccess}
             compose.onNodeWithContentDescription("Chat menu").performClick()
             compose.onNodeWithText("Close AI chat").performClick()
-            compose.waitUntil(10_000){runCatching{compose.onNodeWithTag("bottom-nav-editor").assertIsDisplayed()}.isSuccess}
+            // Bottom navigation is behind the outgoing chat surface; it can
+            // be visible in semantics before that surface is actually gone.
+            compose.waitUntil(10_000){
+                compose.onAllNodesWithTag("ai-chat-composer").fetchSemanticsNodes().isEmpty() &&
+                    runCatching{compose.onNodeWithTag("bottom-nav-editor").assertIsDisplayed()}.isSuccess
+            }
         }
         try {
             // Start from the Private workspace, without an active named project or a
