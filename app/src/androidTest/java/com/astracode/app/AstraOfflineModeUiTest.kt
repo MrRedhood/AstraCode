@@ -8,6 +8,14 @@ import java.io.File
 import com.astracode.app.storage.SafWorkspaceStorage
 import com.astracode.app.storage.guardedDocumentTreeAccess
 import com.astracode.filesystem.FileSystemOptions
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -46,6 +54,147 @@ class AstraOfflineModeUiTest{
             assertEquals(0,AstraOfflineNetwork.activeExternalCount)
         }finally{
             listener.close();worker.join(2000);AstraOfflineNetwork.setOffline(context,false)
+        }
+    }
+
+
+    @Test fun compactOfflineBrowserRejectsExternalInputThenOpensExactLoopbackWithoutRetainingFocus(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prior=AstraOfflineNetwork.enabled
+        val baseline=AstraOfflineNetwork.activeExternalCount
+        AstraOfflineNetwork.setOffline(context,true)
+        val listener=java.net.ServerSocket(0,1,java.net.InetAddress.getByAddress(byteArrayOf(127,0,0,1)))
+        listener.soTimeout=15000
+        val received=java.util.concurrent.atomic.AtomicInteger()
+        val worker=Thread{
+            runCatching{listener.accept().use{socket->
+                socket.soTimeout=5000
+                received.incrementAndGet()
+                val reader=socket.getInputStream().bufferedReader()
+                while(true){val line=reader.readLine()?:break;if(line.isEmpty())break}
+                val data="Local offline fixture".toByteArray()
+                socket.getOutputStream().apply{
+                    write(("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "+data.size+"\r\nConnection: close\r\n\r\n").toByteArray())
+                    write(data);flush()
+                }
+            }}
+        }
+        worker.start()
+        var visible by mutableStateOf(true)
+        try{
+            compose.setContent{
+                val density=LocalDensity.current.density
+                CompositionLocalProvider(LocalDensity provides Density(density,2f)){
+                    AstraCodeTheme{
+                        if(visible)Box(Modifier.width(240.dp).height(430.dp)){BrowserPane(close={visible=false})}
+                    }
+                }
+            }
+            val input=compose.onNodeWithTag("browser-address")
+            val open=compose.onNodeWithTag("offline-browser-open")
+            input.performScrollTo().assertIsDisplayed().performClick()
+                .performTextReplacement("https://outside.invalid/")
+            input.assertIsFocused().performImeAction()
+            input.performScrollTo().assertIsNotFocused()
+            compose.onNodeWithTag("offline-browser-error").performScrollTo().assertIsDisplayed()
+                .assertTextContains("AstraOffline blocks external navigation.",substring=true)
+            assertEquals(0,received.get())
+            assertEquals(baseline,AstraOfflineNetwork.activeExternalCount)
+            input.performScrollTo().performClick()
+                .performTextReplacement("http://127.0.0.1:${listener.localPort}/fixture")
+            open.performScrollTo().assertIsDisplayed().assertIsEnabled().performTouchInput{click(center)}
+            compose.waitUntil(15000){compose.onAllNodesWithText("Local offline fixture").fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithText("Static local text preview: no scripts, subresources or redirects.").assertExists()
+            assertEquals(1,received.get())
+            assertEquals(baseline,AstraOfflineNetwork.activeExternalCount)
+            compose.onNodeWithText("Close",substring=false).performClick()
+            input.performScrollTo().assertIsNotFocused()
+            compose.onNodeWithTag("offline-browser-error").assertDoesNotExist()
+        }finally{
+            compose.runOnIdle{visible=false}
+            compose.waitForIdle()
+            listener.close();worker.join(2000)
+            AstraOfflineNetwork.setOffline(context,prior)
+        }
+    }
+
+    @Test fun compactOnlineBrowserActionsKeepAddressAndRealLocalHistoryReachable(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prior=AstraOfflineNetwork.enabled
+        AstraOfflineNetwork.setOffline(context,false)
+        val baseline=AstraOfflineNetwork.activeExternalCount
+        val listener=java.net.ServerSocket(0,8,java.net.InetAddress.getByAddress(byteArrayOf(127,0,0,1)))
+        val paths=java.util.Collections.synchronizedList(mutableListOf<String>())
+        val worker=Thread{
+            while(!listener.isClosed){
+                runCatching{listener.accept().use{socket->
+                    socket.soTimeout=5000
+                    val reader=socket.getInputStream().bufferedReader()
+                    val request=reader.readLine().orEmpty()
+                    paths.add(request.substringAfter(' ',"").substringBefore(' '))
+                    while(true){val line=reader.readLine()?:break;if(line.isEmpty())break}
+                    val body="<html><head><title>Local browser fixture</title></head><body>Local browser fixture</body></html>".toByteArray()
+                    socket.getOutputStream().apply{
+                        write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "+body.size+"\r\nConnection: close\r\n\r\n").toByteArray())
+                        write(body);flush()
+                    }
+                }}
+            }
+        }
+        worker.start()
+        val origin="http://127.0.0.1:${listener.localPort}"
+        var visible by mutableStateOf(true)
+        try{
+            compose.setContent{
+                val density=LocalDensity.current.density
+                CompositionLocalProvider(LocalDensity provides Density(density,2f)){
+                    AstraCodeTheme{
+                        if(visible)Box(Modifier.width(240.dp).height(460.dp)){
+                            BrowserPane(initial=origin+"/one",close={visible=false})
+                        }
+                    }
+                }
+            }
+            compose.waitUntil(15000){paths.contains("/one")&&compose.onAllNodesWithTag("browser-loading").fetchSemanticsNodes().isEmpty()}
+            val browser=compose.onNodeWithTag("browser").getUnclippedBoundsInRoot()
+            for(tag in listOf("browser-back","browser-close","browser-edit-address","browser-reload","browser-actions")){
+                val target=compose.onNodeWithTag(tag).assertIsDisplayed().assertHasClickAction()
+                val b=target.getUnclippedBoundsInRoot()
+                assertTrue("Reachable browser target: "+tag,b.left>=browser.left&&b.right<=browser.right&&b.bottom<=browser.bottom)
+            }
+            assertEquals(baseline+1,AstraOfflineNetwork.activeExternalCount)
+            val edit=compose.onNodeWithTag("browser-edit-address")
+            val input=compose.onNodeWithTag("browser-address")
+            edit.performTouchInput{click(center)}
+            input.assertTextContains(origin+"/one")
+            input.performClick().performTextReplacement(origin+"/two")
+            input.performImeAction()
+            compose.waitUntil(15000){paths.contains("/two")&&compose.onAllNodesWithTag("browser-loading").fetchSemanticsNodes().isEmpty()}
+            input.assertDoesNotExist()
+            // Forward is a real native history action, not a cosmetic menu item.
+            compose.onNodeWithTag("browser-back").performTouchInput{click(center)}
+            compose.onNodeWithTag("browser-actions").performTouchInput{click(center)}
+            compose.waitUntil(10000){runCatching{compose.onNodeWithTag("browser-forward").assertIsEnabled()}.isSuccess}
+            compose.onNodeWithTag("browser-forward").assertIsDisplayed().performTouchInput{click(center)}
+            compose.onNodeWithTag("browser-actions").performTouchInput{click(center)}
+            compose.waitUntil(10000){runCatching{compose.onNodeWithTag("browser-forward").assertIsNotEnabled()}.isSuccess}
+            compose.onNodeWithTag("browser-developer-tools").assertIsDisplayed().performTouchInput{click(center)}
+            compose.onNodeWithTag("browser-actions").performTouchInput{click(center)}
+            compose.onNodeWithText("Hide developer tools").assertIsDisplayed().performClick()
+            edit.performTouchInput{click(center)}
+            input.assertTextContains(origin+"/two")
+            compose.onNodeWithTag("browser-back").performTouchInput{click(center)}
+            input.assertDoesNotExist()
+            compose.onNodeWithTag("browser-actions").performTouchInput{click(center)}
+            compose.onNodeWithTag("browser-home").assertIsDisplayed().performTouchInput{click(center)}
+            input.assertIsDisplayed()
+            compose.waitUntil(10000){AstraOfflineNetwork.activeExternalCount==baseline}
+            compose.onNodeWithTag("browser-close").performTouchInput{click(center)}
+            compose.runOnIdle{assertFalse(visible)}
+        }finally{
+            compose.runOnIdle{visible=false};compose.waitForIdle()
+            listener.close();worker.join(6000)
+            AstraOfflineNetwork.setOffline(context,prior)
         }
     }
 

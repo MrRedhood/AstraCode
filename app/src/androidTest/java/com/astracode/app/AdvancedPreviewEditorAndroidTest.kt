@@ -302,7 +302,8 @@ open class AdvancedPreviewEditorAndroidTest {
                     input.assertTextContains("index.html")
                     compose.onNodeWithTag("preview-path-error").assertDoesNotExist()
                     assertSame(initial,web("Local index",false,"index.html"))
-                    input.performClick().performTextReplacement("nested/alternate.html").performImeAction()
+                    input.performClick().performTextReplacement("nested/alternate.html")
+                    input.performImeAction()
                     compose.waitUntil(10_000){compose.onAllNodesWithTag("preview-unapplied-path").fetchSemanticsNodes().isEmpty()}
                     val alternate=web("Local alternate",false,"nested/alternate.html")
                     assertNotSame(initial,alternate)

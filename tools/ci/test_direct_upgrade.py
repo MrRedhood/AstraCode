@@ -1,0 +1,410 @@
+"""Owner-signed Direct upgrade smoke, using only disposable Actions emulator data.
+
+The pinned fixture is the actual main-push 1.2.0 Direct artifact delivered before
+1.2.1. Seed real project/editor and encrypted unsent draft state using the old
+UI, establish persistence on a cold restart, and upgrade in place. This is not
+a test of sent provider conversations or every user's device/migration.
+"""
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from xml.etree import ElementTree as ET
+
+PACKAGE = "com.astracode"
+REPO = "MrRedhood/AstraCode"
+RUN = 51691473582
+ARTIFACT = 17811997426
+HEAD = "f7a0b92b8f5d686c5467b6f4cb659701d0ea6355"
+DIGEST = "fc31c6ebc9d0f9468c8938b5734c07963b3e1fbb59ae53afcbd34a703f26be86"
+SIZE = 169314140
+CERT = "603a3f9af8bd2ac924180e26709953e4438ecf781d289866d78264b230b6f3fa"
+EXPIRES = dt.datetime.fromisoformat("2027-01-08T00:21:46+00:00")
+PROJECT = "UpgradeFixture20261225"
+FILE_MARKER = "UpgradeFileMarker20261225"
+DRAFT_MARKER = "UpgradeDraftMarker20261225"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def command(*args, timeout=45):
+    return subprocess.check_output([str(a) for a in args], timeout=timeout)
+
+
+def adb(*args, timeout=45):
+    return command("adb", *args, timeout=timeout)
+
+
+def ci_guard():
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and
+            os.environ.get("GITHUB_EVENT_NAME") == "push" and
+            os.environ.get("GITHUB_REF") == "refs/heads/main" and
+            os.environ.get("GITHUB_REPOSITORY") == REPO,
+            "Direct upgrade smoke is restricted to this repository's main push on Actions")
+
+
+def baseline_path():
+    return Path(os.environ["RUNNER_TEMP"]) / "astra-direct-upgrade-baseline.apk"
+
+
+def verify_baseline_metadata(meta):
+    run = meta.get("workflow_run") or {}
+    require(meta.get("id") == ARTIFACT and meta.get("name") == "AstraCode-direct-release.apk" and
+            meta.get("size_in_bytes") == SIZE and meta.get("digest") == "sha256:" + DIGEST and
+            meta.get("expired") is False and run.get("id") == RUN and
+            run.get("repository_id") == 1423531623 and run.get("head_repository_id") == 1423531623 and
+            run.get("head_branch") == "main" and run.get("head_sha") == HEAD,
+            "Historical Direct artifact metadata differs from the pinned owner release")
+    require(dt.datetime.fromisoformat(meta["expires_at"].replace("Z", "+00:00")) == EXPIRES,
+            "Historical Direct artifact expiry changed unexpectedly")
+
+
+def file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def fetch():
+    ci_guard()
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+        if dt.datetime.now(dt.timezone.utc) >= EXPIRES:
+            # This is a finite historical release regression, not a permanent
+            # dependence on an expiring Actions artifact or a successful test.
+            print("::notice::Direct 1.2.0 -> 1.2.1 upgrade smoke NOT RUN: pinned artifact retention expired.")
+            output.write("available=false\n")
+            return
+        endpoint = f"repos/{REPO}/actions/artifacts/{ARTIFACT}"
+        # gh consumes the job-scoped actions:read token from GH_TOKEN. Do not
+        # print it, download from a user-provided URL, or use signing secrets.
+        verify_baseline_metadata(json.loads(command("gh", "api", endpoint, timeout=45)))
+        path = baseline_path()
+        require(not path.exists() and not path.is_symlink(), "Baseline destination is not fresh")
+        try:
+            # upload-artifact archive:false returns the original raw APK.
+            # Enforce exact length/digest, and bound writes even if the response
+            # differs from the immutable metadata.
+            with subprocess.Popen(["timeout", "180", "gh", "api", endpoint + "/zip"], stdout=subprocess.PIPE) as process:
+                try:
+                    with path.open("xb") as dest:
+                        remaining = SIZE
+                        while remaining:
+                            block = process.stdout.read(min(1024 * 1024, remaining))
+                            require(block, "Baseline download ended early")
+                            dest.write(block)
+                            remaining -= len(block)
+                        require(not process.stdout.read(1), "Baseline download exceeds pinned length")
+                    require(process.wait(timeout=30) == 0, "Baseline download failed")
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+            require(path.stat().st_size == SIZE and file_digest(path) == DIGEST,
+                    "Historical Direct APK digest does not match the delivered raw APK")
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        output.write("available=true\n")
+    print("Verified exact 1.2.0 Direct artifact bytes; ready for in-place upgrade.")
+
+
+def verify_apk(path, code, name):
+    tools = Path(os.environ["ANDROID_HOME"]) / "build-tools" / "36.0.0"
+    result = command(tools / "apksigner", "verify", "--verbose", "--print-certs", path, timeout=90).decode()
+    signer = re.findall(r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$", result, re.M)
+    require([s.lower() for s in signer] == [CERT], "APK is not signed solely with the pinned owner certificate")
+    badging = command(tools / "aapt", "dump", "badging", path, timeout=60).decode()
+    require(re.search(r"^package: name='com\.astracode' versionCode='" + str(code) +
+                      r"' versionName='" + re.escape(name) + r"'", badging, re.M)
+            and "application-debuggable" not in badging
+            and "targetSdkVersion:'28'" in badging,
+            "Expected non-debuggable Direct APK identity/version/targetSdk")
+
+
+def install(path, replace=False):
+    args = ["install", "--no-incremental"]
+    if replace:
+        args.append("-r")
+    result = adb(*args, path, timeout=150).decode()
+    require("Success" in result, "ADB full APK install did not succeed")
+    print("In-place owner-signed Direct update installed." if replace else "Historical Direct installed.")
+
+
+def installed_identity(code, name):
+    result = adb("shell", "dumpsys", "package", PACKAGE).decode()
+    require(re.search(r"\bversionCode=" + str(code) + r"\b", result) and
+            re.search(r"\bversionName=" + re.escape(name) + r"(?:\s|$)", result),
+            "Installed package version differs from the expected Direct APK")
+    found = re.search(r"\buserId=(\d+)", result)
+    require(found, "No installed application UID")
+    return found.group(1)
+
+
+def launch():
+    result = adb("shell", "am", "start", "-W", "-n", PACKAGE + "/com.astracode.app.MainActivity").decode()
+    require(re.search(r"^Status: ok\s*$", result, re.M), "AstraCode failed to launch")
+    require(adb("shell", "pidof", PACKAGE).strip(), "AstraCode process is not alive")
+
+
+def restart():
+    adb("shell", "am", "force-stop", PACKAGE)
+    launch()
+
+
+def node_bounds(node):
+    values = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
+    return values if len(values) == 4 and values[2] > values[0] and values[3] > values[1] else None
+
+
+def labels(node):
+    return [node.get(k, "").strip() for k in ("text", "content-desc")]
+
+
+def named(node, label, contains=False):
+    if contains:
+        return any(label in value for value in labels(node))
+    return any(label == value or label in value.splitlines() for value in labels(node))
+
+
+def visible_nodes():
+    path = f"/sdcard/astra-upgrade-{time.monotonic_ns()}.xml"
+    try:
+        adb("shell", "uiautomator", "dump", path, timeout=15)
+        tree = ET.fromstring(adb("exec-out", "cat", path, timeout=5))
+        return [n for n in tree.iter("node") if n.get("package") == PACKAGE and node_bounds(n)]
+    finally:
+        adb("shell", "rm", "-f", path, timeout=5)
+
+
+def wait_for(predicate, description, timeout=40):
+    end = time.monotonic() + timeout
+    last = []
+    while time.monotonic() < end:
+        try:
+            last = visible_nodes()
+            result = predicate(last)
+            if result:
+                return result
+        except (ET.ParseError, subprocess.SubprocessError):
+            # Window transitions sometimes have no current accessibility root.
+            # Never use stale bounds to choose an action.
+            pass
+        time.sleep(0.5)
+    # This emulator was empty, and only synthetic fixture text was entered.
+    # Restrict diagnostics to a bounded list from the app's visible nodes.
+    observed = [value[:100] for n in last for value in labels(n) if value]
+    raise RuntimeError(f"UI did not expose {description}. Last visible labels: {observed[:24]}")
+
+
+def choose(nodes, predicate, last=False):
+    matches = [n for n in nodes if predicate(n)]
+    if not matches:
+        return None
+    # Duplicate title/footer text is common. Prioritize the bottom-most matching
+    # control only when explicitly requested, e.g. Create Project action.
+    return max(matches, key=lambda n: node_bounds(n)[1]) if last else matches[0]
+
+
+def find_label(label, contains=False, last=False, enabled=True):
+    return wait_for(lambda nodes: choose(nodes, lambda n: named(n, label, contains)
+                    and (not enabled or n.get("enabled") == "true"), last), label)
+
+
+def tap_node(node):
+    left, top, right, bottom = node_bounds(node)
+    adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
+
+
+def tap(label, **kwargs):
+    tap_node(find_label(label, **kwargs))
+
+
+def edit_node(marker=None):
+    return wait_for(lambda nodes: choose(nodes, lambda n:
+                    n.get("class", "").endswith("EditText") and n.get("enabled") == "true" and
+                    (marker is None or named(n, marker, contains=True))),
+                    "editable field" if marker is None else "editable field with persisted fixture marker")
+
+
+def type_fixture(value):
+    # Only our fixed alphanumeric sentinel strings, no generated shell text.
+    require(re.fullmatch("[A-Za-z0-9]+", value) is not None, "Unsafe fixture input")
+    adb("shell", "input", "text", value)
+
+
+def hide_keyboard():
+    state = adb("shell", "dumpsys", "input_method").decode(errors="replace")
+    if "mInputShown=true" in state or "mIsInputViewShown=true" in state:
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        time.sleep(0.4)
+
+
+def drawer():
+    tap("Open editor drawer")
+    find_label("Close drawer")
+
+
+def home():
+    drawer()
+    tap("Home")
+    find_label("New Project")
+
+
+def project_file(marker=None, *, new=False):
+    # Home is explicitly reopened after a cold restart; a stale/editor-only
+    # view cannot pass the project identity or file-content checks.
+    home()
+    find_label(PROJECT, contains=True)
+    tap("Files" if new else "Projects", last=True)
+    find_label("index.html", contains=True)
+    tap("index.html", contains=True)
+    find_label("FILE EDITOR")
+    return edit_node(marker)
+
+
+def create_old_project():
+    home()
+    tap("New Project")
+    find_label("Scaffold")
+    tap("Templates")
+    tap("HTML and CSS · Open Preview to see index.html", contains=True)
+    find_label("Scaffold")
+    tap_node(edit_node())
+    type_fixture(PROJECT)
+    edit_node(PROJECT)
+    hide_keyboard()
+    tap("Create Project", last=True)
+    find_label(PROJECT, contains=True)
+    editor = project_file()
+    tap_node(editor)
+    type_fixture(FILE_MARKER)
+    edit_node(FILE_MARKER)
+    hide_keyboard()
+    save = find_label("Save", enabled=False)
+    if save.get("enabled") == "true":
+        tap_node(save)
+    # Require the real editor to report clean saved state before the cold
+    # restart as well, not merely a recoverable unsaved edit.
+    find_label("FILE EDITOR")
+    edit_node(FILE_MARKER)
+    time.sleep(2)
+
+
+def open_chat(*, new=False):
+    drawer()
+    tap("Chat")
+    find_label("History")
+    if new:
+        find_label("Project · " + PROJECT, contains=True)
+
+
+def create_old_draft():
+    open_chat()
+    tap("History")
+    find_label("Recover drafts")
+    switch = wait_for(lambda nodes: choose(nodes, lambda n:
+                      n.get("class", "").endswith("Switch") and n.get("checkable") == "true"),
+                      "encrypted draft recovery switch")
+    if switch.get("checked") != "true":
+        tap_node(switch)
+    find_label("Encrypted for 7 days", contains=True)
+    tap("Close history")
+    tap_node(edit_node())
+    type_fixture(DRAFT_MARKER)
+    edit_node(DRAFT_MARKER)
+    hide_keyboard()
+    # No Send is tapped; no provider credentials/account or request is needed.
+    time.sleep(2)
+
+
+def check_persisted(*, new=False):
+    project_file(FILE_MARKER, new=new)
+    open_chat(new=new)
+    edit_node(DRAFT_MARKER)
+
+
+def check_retired_routes():
+    # The new drawer has no Workstations or Project planner routes. Inspect
+    # across its actual scrollable body, not merely the first viewport.
+    restart()
+    home()
+    drawer()
+    seen = set()
+    last = None
+    for _ in range(9):
+        nodes = wait_for(lambda current: current if current else None, "drawer route list")
+        current = {value for n in nodes for value in labels(n) if value}
+        seen.update(current)
+        if current == last:
+            break
+        last = current
+        scrolls = [n for n in nodes if n.get("scrollable") == "true"]
+        if not scrolls:
+            break
+        scroll = max(scrolls, key=lambda n: (node_bounds(n)[2] - node_bounds(n)[0]) *
+                                            (node_bounds(n)[3] - node_bounds(n)[1]))
+        left, top, right, bottom = node_bounds(scroll)
+        x = (left + right) // 2
+        h = bottom - top
+        require(h >= 60, "Drawer scroll surface is too small")
+        adb("shell", "input", "swipe", x, top + 4 * h // 5, x, top + h // 5, 420)
+        time.sleep(0.45)
+    for title in ("Home", "Chat", "Files", "Build & Run", "Terminal", "Settings", "Help & Docs"):
+        require(any(title == value or title in value.splitlines() for value in seen),
+                "Retained drawer destination missing: " + title)
+    for title in ("Workstations", "Project planner"):
+        require(not any(title == value or title in value.splitlines() for value in seen),
+                "Retired drawer destination still visible: " + title)
+    tap("Close drawer")
+
+
+def smoke(new):
+    ci_guard()
+    require(adb("shell", "getprop", "ro.kernel.qemu").strip() == b"1" and
+            adb("shell", "getprop", "ro.build.version.sdk").strip() == b"33",
+            "Expected the disposable API 33 Actions emulator")
+    installed = adb("shell", "pm", "list", "packages", PACKAGE).decode().splitlines()
+    require("package:" + PACKAGE not in installed, "Expected an empty emulator")
+    old = baseline_path()
+    require(old.is_file() and old.stat().st_size == SIZE and file_digest(old) == DIGEST,
+            "Pinned historical Direct APK is not available")
+    verify_apk(old, 18, "1.2.0")
+    verify_apk(new, 19, "1.2.1")
+    adb("shell", "wm", "size", "864x1536")
+    adb("shell", "wm", "density", "320")
+    # No provider requests: the synthetic old conversation remains an unsent,
+    # encrypted local draft. Device networking is disabled for this exercise.
+    adb("shell", "svc", "wifi", "disable")
+    adb("shell", "svc", "data", "disable")
+    install(old)
+    uid = installed_identity(18, "1.2.0")
+    launch()
+    create_old_project()
+    create_old_draft()
+    restart()
+    check_persisted()
+    print("1.2.0 cold restart verified managed project, saved edit and encrypted unsent draft.")
+    adb("shell", "am", "force-stop", PACKAGE)
+    install(new, replace=True)
+    require(installed_identity(19, "1.2.1") == uid, "In-place upgrade changed the package UID")
+    launch()
+    check_persisted(new=True)
+    check_retired_routes()
+    print("PASS: actual owner-signed Direct 1.2.0 -> 1.2.1 in-place upgrade; project, saved edit, encrypted unsent draft and core drawer routes verified.")
+    print("No provider requests sent. Sent conversation history and physical-phone migration were not exercised.")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["fetch"]:
+        fetch()
+    elif sys.argv[1:] == ["smoke", "owner-dist/AstraCode-direct-release.apk"]:
+        smoke(Path(sys.argv[2]))
+    else:
+        raise SystemExit("Expected fetch or smoke owner-dist/AstraCode-direct-release.apk")

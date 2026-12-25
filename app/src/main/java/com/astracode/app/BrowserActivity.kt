@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -264,6 +266,7 @@ internal fun BrowserPane(
     }
     if(offline){OfflineBrowserPane(initial,close,backEnabled);return}
     val focus = LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
     val session = remember(context,initial) { BrowserSession(context) }
     DisposableEffect(session) {
         initial?.let(session::open)
@@ -280,6 +283,7 @@ internal fun BrowserPane(
     val popup = session.popup != null
     var editing by remember(session) { mutableStateOf(false) }
     var text by remember(session) { mutableStateOf("") }
+    var more by remember(page){mutableStateOf(false)}
     var slow by remember(page,page?.loadingId) { mutableStateOf(false) }
     LaunchedEffect(page,page?.busy,page?.loadingId) {
         slow = false
@@ -293,9 +297,11 @@ internal fun BrowserPane(
             }
         }
     }
+    fun endEditing(){focus.clearFocus(force=true);keyboard?.hide();editing=false}
+    fun goHome(){text="";endEditing();session.home()}
     fun back() {
         when {
-            editing -> editing = false
+            editing -> endEditing()
             page?.back == true -> page.view.goBack()
             popup -> session.closeWindow()
             page != null -> session.home()
@@ -305,46 +311,90 @@ internal fun BrowserPane(
     fun go() {
         val link = BrowserAddress.input(text)
         if (link == null) { session.notice = "Enter a website or search term"; return }
-        focus.clearFocus()
-        editing = false
+        endEditing()
         session.open(link)
     }
     fun reload() {
         session.notice = null
+        endEditing()
         if (address.isEmpty()) session.home()
         else if (page?.error != null) session.open(address)
         else page?.view?.reload()
     }
     BackHandler(enabled = backEnabled) { back() }
     Column(Modifier.fillMaxSize().testTag("browser")) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(::back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
-            Text(origin ?: if (popup) "Opening window…" else "Browser",
-                Modifier.weight(1f).clickable(enabled = !popup) { text = address; editing = true },
-                maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.titleSmall)
-            if (!popup) {
-                IconButton({ page?.view?.goForward() },enabled = page?.forward == true) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowForward,"Forward")
+        // Keep the site address and primary navigation usable when a narrow
+        // window cannot fit every 48dp action on a single row.
+        BoxWithConstraints(Modifier.fillMaxWidth()){
+            val compact=maxWidth<400.dp||LocalDensity.current.fontScale>1.3f
+            @Composable fun backButton(){
+                IconButton(::back,Modifier.size(48.dp).testTag("browser-back")){
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back")
                 }
             }
-            if (!popup && page != null) {
-                IconButton({ dev = !dev }) { Icon(Icons.Outlined.Code,"Developer tools") }
-                IconButton({ text = ""; editing = false; session.home() }) { Icon(Icons.Outlined.Home,"Browser home") }
+            @Composable fun closeButton(){
+                IconButton({endEditing();if(popup)session.closeWindow() else close()},
+                    Modifier.size(48.dp).testTag("browser-close")){
+                    Icon(Icons.Outlined.Close,if(popup)"Close window" else "Close browser")
+                }
             }
-            if (page != null) IconButton(::reload) { Icon(Icons.Outlined.Refresh,"Reload") }
-            IconButton({ if (popup) session.closeWindow() else close() }) {
-                Icon(Icons.Outlined.Close,if (popup) "Close window" else "Close browser")
+            @Composable fun addressButton(modifier:Modifier){
+                if(page!=null&&!popup)TextButton({text=address;editing=true},modifier.heightIn(min=48.dp)
+                    .testTag("browser-edit-address"),contentPadding=PaddingValues(horizontal=8.dp,vertical=6.dp)){
+                    Icon(Icons.Outlined.Edit,"Edit browser address",Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(origin?:"Edit address",maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
+                }else Text(origin?:if(popup)"Opening window…" else "Browser",modifier,
+                    maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleMedium)
+            }
+            @Composable fun actions(){
+                if(page!=null)IconButton(::reload,Modifier.size(48.dp).testTag("browser-reload")){
+                    Icon(Icons.Outlined.Refresh,"Reload")
+                }
+                if(!popup&&page!=null)Box{
+                    IconButton({focus.clearFocus(force=true);keyboard?.hide();more=true},
+                        Modifier.size(48.dp).testTag("browser-actions")){
+                        Icon(Icons.Outlined.MoreVert,"Browser actions")
+                    }
+                    DropdownMenu(more,{more=false}){
+                        DropdownMenuItem(text={Text("Forward")},leadingIcon={Icon(Icons.AutoMirrored.Outlined.ArrowForward,null)},
+                            enabled=page.forward,onClick={more=false;endEditing();page.view.goForward()},
+                            modifier=Modifier.testTag("browser-forward"))
+                        DropdownMenuItem(text={Text(if(dev)"Hide developer tools" else "Developer tools")},
+                            leadingIcon={Icon(Icons.Outlined.Code,null)},onClick={more=false;endEditing();dev=!dev},
+                            modifier=Modifier.testTag("browser-developer-tools"))
+                        DropdownMenuItem(text={Text("Browser home")},leadingIcon={Icon(Icons.Outlined.Home,null)},
+                            onClick={more=false;goHome()},modifier=Modifier.testTag("browser-home"))
+                    }
+                }
+            }
+            Column{
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    backButton()
+                    if(compact&&page!=null&&!popup){
+                        Text(origin?:"Browser",Modifier.weight(1f).padding(horizontal=4.dp),maxLines=2,
+                            overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
+                    }else addressButton(Modifier.weight(1f))
+                    if(!compact||popup)actions()
+                    closeButton()
+                }
+                if(compact&&page!=null&&!popup){
+                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                        addressButton(Modifier.weight(1f))
+                        actions()
+                    }
+                }
             }
         }
         if (!popup && (page == null || editing)) {
             OutlinedTextField(text,{ text = it.take(4096) },Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("browser-address"),
-                singleLine = true, placeholder = { Text("Search Google or enter URL") },
+                singleLine = true, label = { Text("Website or search") }, placeholder = { Text("Search Google or enter URL") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { go() }),
                 trailingIcon = { IconButton(::go) { Icon(Icons.AutoMirrored.Outlined.ArrowForward,"Go") } })
         }
         if (dev && page != null) WebLog(page.log) { page.log = emptyList() }
-        if (page?.busy == true) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (page?.busy == true) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("browser-loading"))
         session.notice?.let { note ->
             Row(Modifier.fillMaxWidth().padding(start = 12.dp),verticalAlignment = Alignment.CenterVertically) {
                 Text(note,Modifier.weight(1f),style = MaterialTheme.typography.bodySmall)
@@ -386,24 +436,40 @@ private fun OfflineBrowserPane(initial:String?,close:()->Unit,backEnabled:Boolea
     var text by remember(initial){mutableStateOf(initial.orEmpty())}
     var selected by remember(initial){mutableStateOf(initial?.let(::astraLocalEndpoint)?.toASCIIString())}
     var error by remember(initial){mutableStateOf(if(initial!=null&&selected==null)"Only explicit supported loopback URLs are available while offline." else "")}
+    val focus=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
+    fun endInput(){focus.clearFocus(force=true);keyboard?.hide()}
     fun open(){
         val endpoint=astraLocalEndpoint(text.trim())
+        endInput()
         if(endpoint==null){error="AstraOffline blocks external navigation. Enter a local HTTP endpoint such as http://127.0.0.1:8080.";return}
         error="";selected=endpoint.toASCIIString()
     }
-    BackHandler(enabled=backEnabled&&selected==null){close()}
-    Column(Modifier.fillMaxSize().padding(12.dp).testTag("browser"),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    BackHandler(enabled=backEnabled&&selected==null){endInput();close()}
+    Column(Modifier.fillMaxSize().padding(12.dp).testTag("browser"),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-            IconButton(close){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back")}
-            Column(Modifier.weight(1f)){Text("Offline browser",style=MaterialTheme.typography.titleLarge);Note("Local static text only")}
-            IconButton(close){Icon(Icons.Outlined.Close,"Close browser")}
+            IconButton({endInput();close()},Modifier.size(48.dp)){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back")}
+            Column(Modifier.weight(1f)){
+                Text("Offline browser",style=MaterialTheme.typography.titleMedium)
+                Note("Local static text only")
+            }
+            IconButton({endInput();close()},Modifier.size(48.dp)){Icon(Icons.Outlined.Close,"Close browser")}
         }
-        Note("No general WebView, scripts, external redirects or subresources. Use a supported explicit loopback endpoint with a port.")
-        OutlinedTextField(text,{text=it.take(2000)},modifier=Modifier.fillMaxWidth().testTag("browser-address"),
-            singleLine=true,label={Text("Local endpoint")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),
-            keyboardActions=KeyboardActions(onGo={open()}),trailingIcon={IconButton(::open){Icon(Icons.AutoMirrored.Outlined.ArrowForward,"Go")}})
-        Button(::open,modifier=Modifier.fillMaxWidth().testTag("offline-browser-open")){Text("Open static local endpoint")}
-        if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+        // The address and explanation must remain reachable in split-screen
+        // and with the software keyboard up, even at large font scales.
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("offline-browser-form"),
+            verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Note("No general WebView, scripts, external redirects or subresources. Use a supported explicit loopback endpoint with a port.")
+            OutlinedTextField(text,{text=it.take(2000);error=""},modifier=Modifier.fillMaxWidth().testTag("browser-address"),
+                singleLine=true,label={Text("Local endpoint")},isError=error.isNotBlank(),
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),
+                keyboardActions=KeyboardActions(onGo={open()}),
+                trailingIcon={IconButton(::open,Modifier.size(48.dp)){Icon(Icons.AutoMirrored.Outlined.ArrowForward,"Go")}})
+            if(error.isNotBlank())Text(error,Modifier.testTag("offline-browser-error"),color=MaterialTheme.colorScheme.error)
+            Button(::open,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("offline-browser-open")){
+                Text("Open static local endpoint")
+            }
+        }
     }
     selected?.let{url->AstraLocalEndpointPreview(url){selected=null}}
 }

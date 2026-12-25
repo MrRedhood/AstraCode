@@ -51,6 +51,9 @@ jobs:
     name: Direct release and on-device Java compilation
     runs-on: ubuntu-24.04
     if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -99,6 +102,27 @@ jobs:
           path: owner-dist/AstraCode-direct-release.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Fetch exact historical owner-signed Direct upgrade baseline
+        if: github.repository == 'MrRedhood/AstraCode' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: direct-upgrade-baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/test_direct_upgrade.py fetch
+
+      - name: Verify owner-signed Direct upgrade without uninstalling
+        if: steps.direct-upgrade-baseline.outputs.available == 'true'
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          avd-name: astra-direct-upgrade
+          disk-size: 4096M
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 tools/ci/test_direct_upgrade.py smoke owner-dist/AstraCode-direct-release.apk
 
   detect:
     name: Detect Android app module

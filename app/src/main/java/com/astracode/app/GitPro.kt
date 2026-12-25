@@ -9,16 +9,22 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.astracode.connectors.AstraOfflineNetwork
@@ -241,6 +247,105 @@ internal fun GitProTaskStatus(tasks:GitProUiTasks){
     if(tasks.job!=null){LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(tasks::cancel){Text("Cancel operation")}}
     if(tasks.status.isNotBlank())Note(tasks.status)
 }
+/** Render the complete immutable hunk in bounded pieces without truncation. A
+ * fragment is a display boundary only, never a new line in the staged patch. */
+internal data class GitProReviewFragment(val line:Int,val part:Int,val parts:Int,val text:String)
+internal fun gitProReviewPages(hunk:GitProHunk):List<List<GitProReviewFragment>>{
+    val pages=mutableListOf<List<GitProReviewFragment>>()
+    val pending=mutableListOf<GitProReviewFragment>()
+    var chars=0
+    fun flush(){if(pending.isNotEmpty()){pages+=pending.toList();pending.clear();chars=0}}
+    hunk.lines.forEachIndexed{lineIndex,line->
+        val chunks=mutableListOf<String>()
+        var start=0
+        while(start<line.length){
+            var end=minOf(line.length,start+2048)
+            if(end<line.length&&Character.isHighSurrogate(line[end-1])&&Character.isLowSurrogate(line[end]))end--
+            chunks+=line.substring(start,end)
+            start=end
+        }
+        if(chunks.isEmpty())chunks+=""
+        chunks.forEachIndexed{part,text->
+            if(pending.size>=24||chars+text.length>4096)flush()
+            pending+=GitProReviewFragment(lineIndex,part,chunks.size,text)
+            chars+=text.length
+        }
+    }
+    flush()
+    return pages
+}
+
+@Composable
+internal fun GitProHunkSelection(block:GitProHunk,selected:Set<Int>,onSelect:(Set<Int>)->Unit,enabled:Boolean){
+    val pages=remember(block){gitProReviewPages(block)}
+    if(pages.isEmpty())return
+    val possible=remember(block){block.lines.indices.filter{block.lines[it].startsWith("+")||block.lines[it].startsWith("-")}.toSet()}
+    val linePages=remember(pages){buildMap<Int,Set<Int>>{
+        pages.forEachIndexed{page,fragments->fragments.forEach{fragment->
+            put(fragment.line,get(fragment.line).orEmpty()+page)
+        }}
+    }}
+    var page by remember(block){mutableIntStateOf(0)}
+    var opened by remember(block){mutableStateOf(setOf(0))}
+    fun move(next:Int){page=next;opened=opened+next}
+    Text(block.header,style=MaterialTheme.typography.bodySmall,fontFamily=FontFamily.Monospace)
+    if(pages.size>1){
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            IconButton({move(page-1)},enabled=enabled&&page>0,modifier=Modifier.size(48.dp).testTag("git-pro-review-prev")){
+                Icon(Icons.Outlined.ChevronLeft,"Previous diff page")
+            }
+            Text("Page ${page+1} / ${pages.size}",Modifier.weight(1f).testTag("git-pro-review-page"),
+                textAlign=TextAlign.Center,style=MaterialTheme.typography.labelMedium)
+            IconButton({move(page+1)},enabled=enabled&&page<pages.lastIndex,modifier=Modifier.size(48.dp).testTag("git-pro-review-next")){
+                Icon(Icons.Outlined.ChevronRight,"Next diff page")
+            }
+        }
+        Note("Complete block available. Open every page before selecting the entire block. A long line may continue onto another page.")
+    }
+    val allSelected=selected==possible&&possible.isNotEmpty()
+    OutlinedButton({onSelect(if(allSelected)emptySet() else possible)},
+        enabled=enabled&&(allSelected||(possible.isNotEmpty()&&opened.size==pages.size)),
+        modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("git-pro-review-select-all")){
+        Text(if(allSelected)"Clear selection" else "Select entire block (${possible.size} changes)")
+    }
+    if(selected.isNotEmpty())Text("${selected.size} changes selected in this block",
+        Modifier.testTag("git-pro-review-selected-count"),style=MaterialTheme.typography.labelMedium)
+    val scroll=remember(block,page){ScrollState(0)}
+    Column(Modifier.fillMaxWidth().heightIn(max=320.dp).verticalScroll(scroll).testTag("git-pro-review-lines"),
+        verticalArrangement=Arrangement.spacedBy(4.dp)){
+        pages[page].forEach{fragment->
+            val line=fragment.line
+            val change=line in possible
+            val continuation=fragment.parts>1
+            val completeVisible=linePages[line].orEmpty().all{it in opened}
+            if(change){
+                val checked=line in selected
+                val canSelect=enabled&&(checked||completeVisible)
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
+                    .toggleable(value=checked,enabled=canSelect,role=Role.Checkbox,onValueChange={value->
+                        onSelect(if(value)selected+line else selected-line)
+                    }).testTag("git-pro-review-line-"+line+"-"+fragment.part),
+                    verticalAlignment=Alignment.Top){
+                    Checkbox(checked,onCheckedChange=null,enabled=canSelect,modifier=Modifier.size(48.dp))
+                    Column(Modifier.weight(1f).padding(vertical=4.dp)){
+                        if(continuation){
+                            Text("Diff line ${line+1} · part ${fragment.part+1}/${fragment.parts} · selects entire line",
+                                style=MaterialTheme.typography.labelSmall)
+                            if(!completeVisible&&!checked)Note("Open remaining parts before selecting this line.")
+                        }
+                        Text(fragment.text,fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall,
+                            color=if(block.lines[line].startsWith("+"))MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                    }
+                }
+            }else Column(Modifier.fillMaxWidth().padding(horizontal=8.dp)){
+                if(continuation)Text("Diff line ${line+1} · part ${fragment.part+1}/${fragment.parts}",style=MaterialTheme.typography.labelSmall)
+                Text(fragment.text,fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall,
+                    color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
 @Composable
 private fun GitProStagePanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTasks){
     var files by remember{mutableStateOf(emptyList<String>())}
@@ -258,22 +363,15 @@ private fun GitProStagePanel(client:GitProClient,dirty:Boolean,tasks:GitProUiTas
             Text(draft.path,style=MaterialTheme.typography.titleSmall)
             val block=draft.hunks[hunk]
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                TextButton({hunk--;selected=emptySet()},enabled=hunk>0){Text("Previous")}
-                Text("Block "+(hunk+1)+" / "+draft.hunks.size,Modifier.weight(1f))
-                TextButton({hunk++;selected=emptySet()},enabled=hunk<draft.hunks.lastIndex){Text("Next")}
-            }
-            val possible=block.lines.indices.filter{block.lines[it].startsWith("+")||block.lines[it].startsWith("-")}.toSet()
-            TextButton({selected=if(selected==possible)emptySet()else possible}){Text(if(selected==possible)"Clear selection"else "Select entire block")}
-            Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
-                block.lines.take(180).forEachIndexed{i,line->
-                    if(i in possible)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Checkbox(i in selected,{checked->selected=if(checked)selected+i else selected-i},enabled=tasks.job==null)
-                        Text(line.take(400),Modifier.weight(1f),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall,
-                            color=if(line.startsWith("+"))MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                    }else Text(line.take(400),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton({hunk--;selected=emptySet()},enabled=tasks.job==null&&hunk>0,modifier=Modifier.size(48.dp)){
+                    Icon(Icons.Outlined.ChevronLeft,"Previous diff block")
+                }
+                Text("Block "+(hunk+1)+" / "+draft.hunks.size,Modifier.weight(1f),textAlign=TextAlign.Center)
+                IconButton({hunk++;selected=emptySet()},enabled=tasks.job==null&&hunk<draft.hunks.lastIndex,modifier=Modifier.size(48.dp)){
+                    Icon(Icons.Outlined.ChevronRight,"Next diff block")
                 }
             }
-            if(block.lines.size>180)Note("Showing the first 180 lines; open the full diff before staging an entire block.")
+            key(draft.path,draft.snapshot,hunk){GitProHunkSelection(block,selected,{selected=it},enabled=tasks.job==null)}
             Button({confirm=true},enabled=!dirty&&tasks.job==null&&tasks.canMutate&&selected.isNotEmpty(),modifier=Modifier.testTag("git-pro-stage-selected")){Text("Stage "+selected.size+" selected changes")}
             if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Stage selected lines?")},text={Text("Update the local Git index for "+draft.path+" using this exact reviewed diff.")},
                 confirmButton={TextButton({

@@ -2,18 +2,18 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.connectors.WorkspaceGit
 import com.astracode.filesystem.FileManagementSystem
@@ -101,6 +101,103 @@ class GitProDesktopDeskUiTest {
                     }
                 }finally{compose.runOnIdle{visible.value=false};compose.waitForIdle()}
             }
+        }finally{root.deleteRecursively()}
+    }
+
+    @Test fun completeSelectiveReviewShowsEveryOriginalLineAndNeverSelectsUnopenedLongParts(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"git-pro-complete-review").toFile()
+        val git=WorkspaceGit(root)
+        try{
+            git.initialize()
+            val source=File(root,"fixture.txt")
+            val original=(1..96).joinToString("\n",postfix="\n"){"old-$it"}
+            source.writeText(original)
+            git.stage(source.name)
+            val head=git.commit(git.summary(),"Fixture","fixture@example.invalid","Original")
+            val longLine="L".repeat(2046)+"\uD83D\uDE03"+"X".repeat(4300)+"-exact-end"
+            val marker="LAST-CHANGED-EXACT"
+            val current=(1..96).joinToString("\n",postfix="\n"){"new-$it"}+longLine+"\n"+marker+"\n"
+            source.writeText(current)
+            // Real JGit working-tree patch from the private project; the
+            // UI uses the same immutable parsed hunk/index selection as the
+            // optional native Git adapter. No native executable is needed
+            // for this review regression, and it must not modify Git state.
+            val preview=git.diffPreview(source.name,false)
+            assertFalse(preview.truncated)
+            assertEquals(com.astracode.connectors.GitDiffKind.PATCH,preview.kind)
+            val patch=parseGitProPatch(source.name,preview.text,GitProSnapshot(head,"fixture","",""))
+            val block=patch.hunks.single()
+            val pages=gitProReviewPages(block)
+            val pieces=pages.flatten()
+            assertTrue(block.lines.size>180)
+            assertTrue(pages.size>1)
+            for(index in block.lines.indices){
+                val fragments=pieces.filter{it.line==index}
+                assertEquals(block.lines[index],fragments.joinToString(""){it.text})
+                assertEquals(fragments.indices.toList(),fragments.map{it.part})
+            }
+            assertTrue(pages.all{it.size<=24&&it.sumOf{part->part.text.length}<=4096})
+            assertTrue(pieces.none{it.text.isNotEmpty()&&Character.isHighSurrogate(it.text.last())})
+            var selected by mutableStateOf(emptySet<Int>())
+            compose.setContent{
+                val density=LocalDensity.current.density
+                CompositionLocalProvider(LocalDensity provides Density(density,1.5f)){
+                    AstraCodeTheme{
+                        Box(Modifier.width(240.dp).height(510.dp)){
+                            Column(Modifier.verticalScroll(rememberScrollState())){
+                                GitProHunkSelection(block,selected,{selected=it},true)
+                            }
+                        }
+                    }
+                }
+            }
+            val whole=compose.onNodeWithTag("git-pro-review-select-all")
+            whole.performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            val longIndex=block.lines.indexOfFirst{it.startsWith("+L")}
+            val markerIndex=block.lines.indexOf("+$marker")
+            assertTrue(longIndex>=0&&markerIndex>=0)
+            val firstLongPage=pages.indexOfFirst{parts->parts.any{it.line==longIndex}}
+            assertTrue(pages.lastIndex>firstLongPage)
+            for((page,fragments) in pages.withIndex()){
+                compose.onNodeWithTag("git-pro-review-page").performScrollTo().assertTextContains("Page ${page+1} / ${pages.size}")
+                // Each page's exact source text is present, including the
+                // 200th changed line and the portion beyond the old 400-char cap.
+                (listOf(fragments.first(),fragments.last())+fragments.filter{it.line==longIndex})
+                    .map{it.text}.distinct().forEach{exact->
+                        compose.onAllNodesWithText(exact,useUnmergedTree=true).assertCountEquals(fragments.count{it.text==exact})
+                    }
+                if(page==firstLongPage){
+                    val first=fragments.first{it.line==longIndex}
+                    compose.onNodeWithTag("git-pro-review-line-$longIndex-${first.part}").assertIsNotEnabled()
+                }
+                if(page<pages.lastIndex){
+                    whole.assertIsNotEnabled()
+                    compose.onNodeWithTag("git-pro-review-next").performScrollTo().assertIsDisplayed().performTouchInput{click(center)}
+                }
+            }
+            compose.runOnIdle{assertTrue(selected.isEmpty())}
+            val markerControl=compose.onNodeWithTag("git-pro-review-line-$markerIndex-0")
+            compose.onNodeWithTag("git-pro-review-lines").performScrollTo()
+            markerControl.performScrollTo().assertIsDisplayed().assertIsEnabled().performTouchInput{click(center)}
+            compose.runOnIdle{
+                assertEquals(setOf(markerIndex),selected)
+                val partial=gitProSelectedPatch(patch,0,selected)
+                assertTrue(partial.contains("\n+$marker\n"))
+                assertFalse(partial.contains("\n+$longLine\n"))
+            }
+            whole.performScrollTo().assertIsDisplayed().assertIsEnabled().performTouchInput{click(center)}
+            compose.runOnIdle{
+                val expected=block.lines.indices.filter{block.lines[it].startsWith("+")||block.lines[it].startsWith("-")}.toSet()
+                assertEquals(expected,selected)
+                val full=gitProSelectedPatch(patch,0,selected)
+                assertEquals(block.lines,full.removePrefix(patch.prefix).substringAfter('\n').removeSuffix("\n").split('\n'))
+            }
+            whole.performScrollTo().performTouchInput{click(center)}
+            compose.runOnIdle{assertTrue(selected.isEmpty())}
+            assertEquals(current,source.readText())
+            assertEquals(head,git.summary().head)
+            assertTrue(git.summary().staged.isEmpty())
         }finally{root.deleteRecursively()}
     }
 }
