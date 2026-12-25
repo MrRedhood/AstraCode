@@ -3,6 +3,8 @@ package com.astracode.app
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +29,6 @@ import com.astracode.ui.components.Screen
 import com.astracode.ui.screens.Destination
 import com.astracode.ui.theme.*
 import com.astracode.app.ui.drawer.AppearanceSettings
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun StudioWindow(title: String, subtitle: String, icon: ImageVector, close: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
@@ -122,38 +123,64 @@ internal fun StudioSettings(
 ) {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty() }
-    val state = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val pages = listOf("General" to Icons.Outlined.Settings, "AI & Models" to Icons.Outlined.Layers,
         "Agents" to Icons.Outlined.Hub, "Plugins" to Icons.Outlined.Extension, "Build & Run" to Icons.Outlined.PlayArrow,
         "Workspace" to Icons.Outlined.Folder, "Appearance" to Icons.Outlined.Palette, "Account" to Icons.Outlined.Person) +
         (if (workspaceSettings != null) listOf("Workspace controls" to Icons.Outlined.Settings) else emptyList())+
         listOf("Experience" to Icons.Outlined.Settings)
     val motion=LocalAstraMotionAllowed.current
-    var selected by remember(initialCategory) { mutableIntStateOf(pages.indexOfFirst{it.first==initialCategory}.coerceAtLeast(0)) }
-    LaunchedEffect(initialCategory){if(initialCategory!=null)state.scrollToItem(selected)}
+    val initialIndex=pages.indexOfFirst{it.first==initialCategory}.coerceAtLeast(0)
+    val state=rememberLazyListState(initialFirstVisibleItemIndex=initialIndex)
+    val categoryRail=rememberLazyListState()
+    var requestedCategory by remember{mutableStateOf<Int?>(null)}
+    // Manual vertical scrolling owns the active category. An explicit search or
+    // chip click holds its target only for that one scroll, then the real list
+    // position takes over. Cancelled/older requests cannot clear a newer one.
+    val selected=(requestedCategory?:state.firstVisibleItemIndex).coerceIn(0,pages.lastIndex)
+    LaunchedEffect(initialCategory){
+        if(initialCategory!=null){
+            requestedCategory=null
+            state.scrollToItem(initialIndex)
+        }
+    }
+    LaunchedEffect(requestedCategory){
+        val target=requestedCategory?:return@LaunchedEffect
+        try{
+            if(motion)state.animateScrollToItem(target)else state.scrollToItem(target)
+        }finally{
+            if(requestedCategory==target)requestedCategory=null
+        }
+    }
+    LaunchedEffect(selected,motion){
+        val layout=categoryRail.layoutInfo
+        val chip=layout.visibleItemsInfo.firstOrNull{it.index==selected}
+        val fullyVisible=chip!=null&&chip.offset>=layout.viewportStartOffset&&
+            chip.offset+chip.size<=layout.viewportEndOffset
+        if(!fullyVisible){
+            if(motion)categoryRail.animateScrollToItem(selected)else categoryRail.scrollToItem(selected)
+        }
+    }
     StudioWindow("Settings","Customize AstraCode to your workflow",Icons.Outlined.Settings,close) {
         Column(Modifier.fillMaxSize()){
         ExperienceSettingsSearch(pages.map{it.first}.toSet()){category->
             val index=pages.indexOfFirst{it.first==category}
-            if(index>=0){selected=index;scope.launch{if(motion)state.animateScrollToItem(index)else state.scrollToItem(index)}}
+            if(index>=0)requestedCategory=index
         }
         // Full-width settings on small phones: make categories an explicit, horizontally
         // scrollable rail instead of squeezing text into a narrow permanent sidebar.
         BlueprintLabel("SETTINGS CATEGORIES",Modifier.padding(top=4.dp,bottom=4.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom=8.dp),
-            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            pages.forEachIndexed { index,(title,icon) ->
-                FilterChip(selected == index,
-                    { selected = index; scope.launch { if(motion)state.animateScrollToItem(index)else state.scrollToItem(index) } },
-                    { Text(title) }, leadingIcon = { Icon(icon,null,Modifier.size(18.dp)) },
-                    modifier=Modifier.testTag("settings-category-"+index))
+        LazyRow(Modifier.fillMaxWidth().padding(bottom=8.dp).testTag("settings-category-rail"),
+            state=categoryRail,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            itemsIndexed(pages,key={_,page->page.first}){index,(title,icon)->
+                FilterChip(selected==index,{requestedCategory=index},{Text(title)},
+                    leadingIcon={Icon(icon,null,Modifier.size(18.dp))},
+                    modifier=Modifier.heightIn(min=48.dp).testTag("settings-category-"+index))
             }
         }
         Column(Modifier.weight(1f).fillMaxWidth().padding(bottom=10.dp)) {
-            LazyColumn(Modifier.weight(1f),state = state,verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            LazyColumn(Modifier.weight(1f).testTag("settings-content-list"),state = state,verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 items(pages.size) { index ->
-                    Column(Modifier.fillMaxWidth().glass(radius = 18).padding(16.dp)) {
+                    Column(Modifier.fillMaxWidth().glass(radius = 18).testTag("settings-section-"+index).padding(16.dp)) {
                         val (title,icon) = pages[index]
                         Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(icon,null,Modifier.size(21.dp),tint = MaterialTheme.colorScheme.secondary)

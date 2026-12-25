@@ -73,14 +73,16 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
         snapshot = null
         tasks.run(::observe) { snapshot = it }
     }
-    fun mutate(operation: () -> String): Boolean {
+    fun mutate(operation: (()->Boolean) -> String): Boolean {
         if (dirty) { message = "Save all open drafts before changing Git."; return false }
         if (tasks.job != null) return false
-        val accepted = tasks.mutate({
-            var text = try { operation() }
+        val accepted = tasks.mutateCancellable({ cancelled ->
+            if(cancelled())throw InterruptedException("Git operation cancelled")
+            var text = try { operation(cancelled) }
             catch (cancel: CancellationException) { throw cancel }
             catch (interrupted: InterruptedException) { throw interrupted }
             catch (failure: Exception) { "Git operation stopped: " + cleaned(failure.message ?: "Git operation failed").take(2000) }
+            if(cancelled())throw InterruptedException("Git operation cancelled")
             // A failed operation may already have changed the index or refs.
             // Never leave a stale actionable summary after an error.
             val observed = try { observe() }
@@ -139,7 +141,7 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 GitAuth.entries.forEach { method ->
                     TextButton({
-                        if (mutate { fetchGitHub(context, root, method, origin) }) fetch = false
+                        if (mutate { cancelled -> fetchGitHub(context, root, method, origin,cancelled) }) fetch = false
                     }, enabled = canMutate && !offline) { Text(method.label) }
                 }
             }

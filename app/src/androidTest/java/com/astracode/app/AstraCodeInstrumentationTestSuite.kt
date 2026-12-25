@@ -22,6 +22,7 @@ import org.junit.runners.Suite
     TerminalTaskDiscoveryUiTest::class,
     GitProDesktopDeskUiTest::class,
     BasicGitSafetyUiTest::class,
+    CloneProgressDialogUiTest::class,
     ExplorerDirectoryStatusUiTest::class,
     WorkspacePathReferencesUiTest::class,
     ModelPickerNavigationUiTest::class,

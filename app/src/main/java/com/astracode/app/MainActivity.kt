@@ -503,7 +503,8 @@ class MainActivity : ComponentActivity() {
                     }
             }
 
-            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectSetup, readme: Boolean, ignore: Boolean, remote: CloneSource?): Boolean {
+            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectSetup, readme: Boolean, ignore: Boolean,
+                remote: CloneSource?, cloneControl:CloneRunControl?): Boolean {
                 val name = rawName.trim()
                 if (name.isBlank()) {
                     workspaceNotice = "Enter a workspace name."
@@ -526,17 +527,24 @@ class MainActivity : ComponentActivity() {
                 var ownsTarget = false
                 var allocated: FileManagementSystem? = null
                 return runCatching {
-                    withContext(Dispatchers.IO) {
+                    val prepared = withContext(Dispatchers.IO) {
                         java.nio.file.Files.createDirectories(target.parent)
                         java.nio.file.Files.createDirectory(target)
                         ownsTarget = true
                         createManagedWorkspace(bookmark).also { next ->
                             allocated = next
                             if (remote != null) {
-                                remote.cloneInto(this@MainActivity, target.toFile())
+                                val control=requireNotNull(cloneControl)
+                                kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                                    remote.cloneInto(this@MainActivity, target.toFile(),control)
+                                }
+                                currentCoroutineContext().ensureActive()
+                                control.report(com.astracode.connectors.ProjectCloneProgress(com.astracode.connectors.ProjectClonePhase.INSPECTING))
                                 val scan = try { importReport(projectSources(next)) }
                                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                                    catch (e: Exception) { "Scan incomplete · " + e.message.orEmpty() }
+                                    catch (e: Exception) { "Scan incomplete · " + cleaned(e.message.orEmpty()).take(500) }
+                                currentCoroutineContext().ensureActive()
+                                control.report(com.astracode.connectors.ProjectCloneProgress(com.astracode.connectors.ProjectClonePhase.REVIEW))
                                 check(reviewImport(scan)) { "Import cancelled" }
                                 return@also
                             }
@@ -549,6 +557,11 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    currentCoroutineContext().ensureActive()
+                    // Publication follows synchronously on Main. User
+                    // cancellation is accepted only before this boundary.
+                    cloneControl?.beginPublication()
+                    prepared
                 }.onFailure { failure ->
                     // Only the directory allocated by this operation may be removed.
                     // Cleanup remains off the UI thread even when a clone/import is
@@ -579,7 +592,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onFailure = { error ->
                             workspaceNotice = "Could not create workspace: " +
-                                (error.message ?: "storage error")
+                                cleaned(error.message ?: "storage error").take(500)
                             false
                         },
                     )
@@ -1301,7 +1314,7 @@ private fun FileManagementScreen(
     privateWorkspaceName: String,
     workspaceDisplayName: String,
     onSelectManagedWorkspace: (ManagedWorkspaceBookmark) -> Unit,
-    onCreateManagedWorkspace: suspend (String, ProjectSetup, Boolean, Boolean, CloneSource?) -> Boolean,
+    onCreateManagedWorkspace: suspend (String, ProjectSetup, Boolean, Boolean, CloneSource?, CloneRunControl?) -> Boolean,
     onCreateTimeMachineAlternative: suspend (TimeMachineRestoreRequest) -> String,
     onProtectedLeaseAction: suspend (ProtectedLeaseRequest) -> ProtectedLeaseResult,
     onRenameWorkspaceEntry: (WorkspaceTreeWorkspace, String) -> Boolean,
@@ -1561,6 +1574,13 @@ private fun FileManagementScreen(
     var buildBusy by remember(storage) { mutableStateOf(false) }
     var buildVerifiedAt by remember(storage) { mutableStateOf<Long?>(null) }
     var buildCancellation by remember(storage) { mutableStateOf<BuildCancellationToken?>(null) }
+    var buildDisplay by remember(storage){mutableStateOf<ManualBuildDisplay?>(null)}
+    val latestBuildStorage by rememberUpdatedState(storage)
+    val manualBuildOwner=remember{java.util.concurrent.atomic.AtomicReference<BuildCancellationToken?>(null)}
+    DisposableEffect(storage){
+        // A disposed workspace cannot leave its non-suspending native worker alive.
+        onDispose{buildCancellation?.cancel()}
+    }
     var buildDiagnostics by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildDiagnostic>()) }
     var buildDiagnosticTasks by remember(storage){mutableStateOf(emptyList<String>())}
     var buildArtifacts by remember(storage) { mutableStateOf(emptyList<com.astracode.buildengine.BuildArtifact>()) }
@@ -1684,6 +1704,8 @@ private fun FileManagementScreen(
     var showCreateWorkspaceDialog by remember(storage) { mutableStateOf(false) }
     var projectStarter by remember(storage) { mutableStateOf(ProjectSetup()) }
     var creatingProject by remember(storage) { mutableStateOf(false) }
+    var cloneControl by remember(storage) { mutableStateOf<CloneRunControl?>(null) }
+    var cloneCreationJob by remember(storage) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var projectCreationProblem by remember(storage) { mutableStateOf<String?>(null) }
     var projectCreationFailed by remember(storage) { mutableStateOf(false) }
     LaunchedEffect(showCreateWorkspaceDialog) {
@@ -2488,8 +2510,10 @@ private fun FileManagementScreen(
     fun executeBuildTasks() {
         if (buildBusy) return
         // Every new request clears prior result evidence, even if local preflight rejects it.
+        buildDisplay=ManualBuildDisplay(ManualBuildStage.BLOCKED)
         buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
         if(ToolTransfers.state?.active==true){
+            buildDisplay=ManualBuildDisplay(ManualBuildStage.BLOCKED,recovery=ManualBuildRecovery.TOOLCHAINS)
             buildMessage="Finish the active toolchain download or installation before building."
             return
         }
@@ -2501,8 +2525,8 @@ private fun FileManagementScreen(
             return
         }
         if(com.astracode.connectors.AstraOfflineNetwork.enabled){
-            buildMessage="Offline mode: use Build & Run → Offline build engine. It never invokes the downloading Gradle wrapper."
-            studioPage=StudioPage.BUILD
+            buildDisplay=ManualBuildDisplay(ManualBuildStage.BLOCKED,recovery=ManualBuildRecovery.OFFLINE_BUILDS)
+            buildMessage="Offline mode: use the offline build engine with installed, compatible tools. It never invokes the downloading Gradle wrapper."
             return
         }
         val requestedStorage = storage
@@ -2537,11 +2561,13 @@ private fun FileManagementScreen(
                 development.benchSettings,
                 BuildRuntimeArchitecture.from(System.getProperty("os.arch")),manualLiteralCompileSdk(workspace))
         }.getOrElse{error->
+            buildDisplay=ManualBuildDisplay(ManualBuildStage.BLOCKED,recovery=ManualBuildRecovery.TOOLCHAINS)
             buildMessage=error.message?:"The saved local toolchain is unavailable."
             return
         }
         val runtime=tools.jdk
         if (runtime == null) {
+            buildDisplay=ManualBuildDisplay(ManualBuildStage.BLOCKED,recovery=ManualBuildRecovery.TOOLCHAINS)
             buildMessage = if (dev) "Install OpenJDK in Toolchains or run pkg install openjdk-17 in Terminal."
                 else "No compatible JDK found. Online installation requires the direct release in the primary Android profile."
             return
@@ -2565,6 +2591,7 @@ private fun FileManagementScreen(
         }
 
         buildBusy = true
+        buildDisplay=ManualBuildDisplay.begin(android.os.SystemClock.elapsedRealtime())
         buildDiagnosticTasks=tasks
         buildMessage = "Starting " + profile.taskName + " with JDK " + runtime.version + " (" +
             runtime.architecture.name.lowercase() + ")…"
@@ -2573,6 +2600,8 @@ private fun FileManagementScreen(
         buildArtifacts = emptyList()
         val token = BuildCancellationToken()
         buildCancellation = token
+        manualBuildOwner.set(token)
+        fun currentBuild()=latestBuildStorage===requestedStorage&&manualBuildOwner.get()===token
 
         val ledger=development.operationLedger
         val journal=manualBuildJournal
@@ -2583,25 +2612,35 @@ private fun FileManagementScreen(
             var journalUnavailable=false
             var observedExit:Int?=null
             var observedDiagnostics=0
+            var observedBefore:String?=null
             var observedAfter:String?=null
             var observedArtifacts:List<ManualArtifactEvidence> = emptyList()
             var phase=AstraOperationPhase.INTERRUPTED
+            var outcome=ManualBuildStage.INTERRUPTED
             val lease=runCatching{com.astracode.connectors.AstraOfflineNetwork.beginExternal()}.getOrNull()
             if(lease==null){
                 phase=AstraOperationPhase.BLOCKED
-                buildMessage="AstraOffline blocks the downloading Gradle wrapper. Use Pocket offline builds."
                 ledger.finish(receipt,phase)
-                buildBusy=false;buildCancellation=null
+                if(currentBuild()){
+                    buildMessage="AstraOffline blocks the downloading Gradle wrapper. Use Pocket offline builds."
+                    buildDisplay=buildDisplay?.finish(ManualBuildStage.BLOCKED,android.os.SystemClock.elapsedRealtime(),null,null,null,ManualBuildRecovery.OFFLINE_BUILDS)
+                    buildBusy=false;buildCancellation=null
+                }
+                manualBuildOwner.compareAndSet(token,null)
                 return@launch
             }
             val pendingOutput=java.util.concurrent.atomic.AtomicReference("")
             val pendingStatus=java.util.concurrent.atomic.AtomicReference<String?>(null)
+            val pendingStarted=java.util.concurrent.atomic.AtomicBoolean(false)
             fun flush(){
                 val delta=pendingOutput.getAndSet("")
                 val status=pendingStatus.getAndSet(null)
-                if(storage===requestedStorage){
+                val started=pendingStarted.getAndSet(false)
+                if(currentBuild()){
                     if(delta.isNotEmpty())buildOutput=(buildOutput+delta).takeLast(96*1024)
-                    status?.let{buildMessage=it}
+                    if(started)buildDisplay=buildDisplay?.started()
+                    // A late Started/output receipt cannot undo an explicit stop request.
+                    if(buildDisplay?.stage!=ManualBuildStage.STOPPING)status?.let{buildMessage=it}
                 }
             }
             val pump=launch{
@@ -2609,10 +2648,11 @@ private fun FileManagementScreen(
             }
             try {
                 val beforeSource=eligibleManualBuildSource(requestedStorage)
+                observedBefore=beforeSource
                 if(token.isCancelled)throw CancellationException("Build cancelled")
                 try{
                     journal.beginRetaining(tasks,beforeSource){manualReceipt=it}
-                    if(storage===requestedStorage)manualBuildHistoryRevision++
+                    if(currentBuild())manualBuildHistoryRevision++
                 }catch(cancelled:CancellationException){throw cancelled}
                 catch(_:Exception){journalUnavailable=true}
                 val ctx=currentCoroutineContext()
@@ -2627,7 +2667,7 @@ private fun FileManagementScreen(
                         BuildProcessRunner().run(profile,token){event->
                             when(event){
                                 is BuildExecutionEvent.Output->pendingOutput.updateAndGet{prior->(prior+event.text).takeLast(96*1024)}
-                                is BuildExecutionEvent.Started->pendingStatus.set("Running Gradle tasks…")
+                                is BuildExecutionEvent.Started->{pendingStarted.set(true);pendingStatus.set("Running Gradle tasks…")}
                                 is BuildExecutionEvent.Failed->pendingStatus.set(event.message)
                                 is BuildExecutionEvent.TimedOut->pendingStatus.set("Build timed out after "+event.timeoutMillis/60_000L+" minute(s).")
                                 BuildExecutionEvent.Cancelled->pendingStatus.set("Build cancelled.")
@@ -2641,7 +2681,10 @@ private fun FileManagementScreen(
                     onSuccess={execution->when{execution.cancelled->AstraOperationPhase.INTERRUPTED;execution.succeeded->AstraOperationPhase.COMPLETED;else->AstraOperationPhase.FAILED}},
                     onFailure={AstraOperationPhase.FAILED})
                 result.onSuccess{execution->
+                    outcome=manualBuildResultStage(execution)
                     observedExit=execution.exitCode
+                    if(currentBuild()&&buildDisplay?.stage!=ManualBuildStage.STOPPING)
+                        buildDisplay=buildDisplay?.inspecting()
                     val evidence=withContext(Dispatchers.IO){
                         val diagnostics=BuildDiagnosticParser().parse(execution.output,workspace)
                         val artifacts=if(execution.succeeded)scanner.scanRoots(dirs){file->
@@ -2656,7 +2699,10 @@ private fun FileManagementScreen(
                         runCatching{ManualArtifactEvidence(artifact.file.name,artifact.sha256,artifact.sizeBytes)}.getOrNull()
                     }
                     if(!token.isCancelled&&!execution.cancelled)observedAfter=eligibleManualBuildSource(requestedStorage)
-                    if(storage===requestedStorage){
+                    // Cancellation during source/artifact inspection must never publish success.
+                    if(token.isCancelled&&!execution.cancelled)throw CancellationException("Build inspection cancelled")
+                    if(currentBuild()){
+                        buildDisplay=buildDisplay?.finalizing()
                         buildOutput=execution.output.takeLast(96*1024)
                         buildVerifiedAt=buildAchievementTimestamp(execution,android.os.SystemClock.elapsedRealtime())
                         buildDiagnostics=evidence.first;buildArtifacts=evidence.second
@@ -2664,8 +2710,7 @@ private fun FileManagementScreen(
                             execution.cancelled->"Build cancelled."
                             execution.timedOut->"Build timed out."
                             execution.failureMessage!=null->execution.failureMessage
-                            execution.succeeded->"Build succeeded · "+execution.durationMillis+" ms · "+buildArtifacts.size+" new/changed artifact(s) inspected."+
-                                if(beforeSource!=null&&observedAfter!=null&&beforeSource!=observedAfter)" Eligible saved sources changed during the run; archives do not verify the current source." else ""
+                            execution.succeeded->"Build succeeded · Gradle process "+execution.durationMillis+" ms · "+buildArtifacts.size+" new/changed artifact(s) inspected."
                             else->"Build failed with exit code "+execution.exitCode+" · "+buildDiagnostics.size+" compiler diagnostic(s)."
                         })+when{
                             execution.outputTruncated->" · bounded log incomplete/truncated"
@@ -2673,16 +2718,25 @@ private fun FileManagementScreen(
                             else->""
                         }
                     }
-                }.onFailure{error->if(storage===requestedStorage)buildMessage=error.message?:"The build could not be started."}
+                }.onFailure{error->
+                    outcome=if(token.isCancelled)ManualBuildStage.CANCELLED else ManualBuildStage.FAILED
+                    if(token.isCancelled)phase=AstraOperationPhase.INTERRUPTED
+                    if(currentBuild())buildMessage=if(token.isCancelled)"Build cancelled." else error.message?:"The build could not be started."
+                }
             } catch(cancelled:CancellationException){
                 phase=AstraOperationPhase.INTERRUPTED
+                outcome=if(token.isCancelled)ManualBuildStage.CANCELLED else ManualBuildStage.INTERRUPTED
                 if(token.isCancelled&&currentCoroutineContext().isActive){
-                    if(storage===requestedStorage){buildVerifiedAt=null;buildArtifacts=emptyList();buildMessage="Build inspection cancelled."}
+                    if(currentBuild()){buildVerifiedAt=null;buildArtifacts=emptyList();buildMessage="Build inspection cancelled."}
                 }else throw cancelled
             }
-            catch(error:Exception){phase=AstraOperationPhase.FAILED;if(storage===requestedStorage)buildMessage=error.message?:"Build evidence could not be inspected."}
+            catch(error:Exception){
+                phase=AstraOperationPhase.FAILED;outcome=ManualBuildStage.FAILED
+                if(currentBuild()){buildVerifiedAt=null;buildArtifacts=emptyList();buildMessage=error.message?:"Build evidence could not be inspected."}
+            }
             finally{
                 pump.cancel();lease.close()
+                if(currentBuild())buildDisplay=buildDisplay?.finalizing()
                 val finishedPhase=when(phase){
                     AstraOperationPhase.COMPLETED->ManualBuildPhase.SUCCEEDED
                     AstraOperationPhase.INTERRUPTED->if(token.isCancelled)ManualBuildPhase.CANCELLED else ManualBuildPhase.INTERRUPTED
@@ -2696,11 +2750,13 @@ private fun FileManagementScreen(
                     }
                 }
                 ledger.finish(receipt,phase)
-                if(storage===requestedStorage){
+                if(currentBuild()){
                     manualBuildHistoryRevision++
                     if(journalUnavailable)buildMessage=(buildMessage?:"Build result unavailable.")+" Local build history could not be recorded."
+                    buildDisplay=buildDisplay?.finish(outcome,android.os.SystemClock.elapsedRealtime(),observedExit,observedBefore,observedAfter)
                     buildCancellation=null;buildBusy=false
                 }
+                manualBuildOwner.compareAndSet(token,null)
             }
         }
     }
@@ -5956,15 +6012,16 @@ private fun FileManagementScreen(
                 },
                 diagnostics = buildDiagnostics, onProblem = ::openBuildProblem,
                 onBuildLog = { output ->
-                    buildVerifiedAt=null;buildDiagnosticTasks=emptyList()
-                    buildOutput = output
-                    buildDiagnostics = emptyList()
-                    buildArtifacts = emptyList()
-                    scope.launch {
-                        val parsed = withContext(Dispatchers.IO) {
-                            com.astracode.buildengine.BuildDiagnosticParser().parse(output, terminalWorkspaceRoot)
+                    if(!buildBusy){
+                        buildDisplay=null;buildVerifiedAt=null;buildDiagnosticTasks=emptyList()
+                        buildOutput=output;buildDiagnostics=emptyList();buildArtifacts=emptyList()
+                        scope.launch{
+                            val parsed=withContext(Dispatchers.IO){
+                                com.astracode.buildengine.BuildDiagnosticParser().parse(output,terminalWorkspaceRoot)
+                            }
+                            if(latestBuildStorage===storage&&!buildBusy&&buildDisplay==null&&buildOutput==output)
+                                buildDiagnostics=parsed
                         }
-                        if (buildOutput == output) buildDiagnostics = parsed
                     }
                 },
                 onOpenPlanner = { returnToChat = false; continueInChat("Build") },
@@ -5973,7 +6030,7 @@ private fun FileManagementScreen(
                     if (!buildBusy) {
                         buildTaskInput = task
                         buildMessage = null
-                        buildVerifiedAt=null;buildArtifacts=emptyList();buildDiagnostics=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
+                        buildDisplay=null;buildVerifiedAt=null;buildArtifacts=emptyList();buildDiagnostics=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
                     }
                     returnToChat = false
                     studioPage = null
@@ -6096,7 +6153,7 @@ private fun FileManagementScreen(
         }
         if(showExperienceHub){
             val activeRows=buildList {
-                if(buildBusy)add(GlobalLocalActivity("Local build","Running",AstraLink.BuildOutput))
+                if(buildBusy)add(GlobalLocalActivity("Local build",buildDisplay?.stage?.label?:"Running",AstraLink.BuildOutput))
                 if(terminalBusy)add(GlobalLocalActivity("Quick Run terminal","Running",AstraLink.Terminal))
                 embeddedTerminal.workspaceSessions.sessions.filter{it.terminal.session?.isRunning==true&&!it.terminal.ended}.forEach{add(GlobalLocalActivity(it.label,"PTY running",AstraLink.Terminal))}
                 if(development.active||development.pending||development.gate.pending!=null)add(GlobalLocalActivity("Development",development.status.take(120),AstraLink.Development))
@@ -6319,13 +6376,13 @@ private fun FileManagementScreen(
                                 studioPage = StudioPage.GIT
                             }
                             DrawerAction.RunTests -> {
-                                showEditorDrawer = false
-                                buildVerifiedAt=null;buildDiagnosticTasks=emptyList()
-                                buildOutput = ""
-                                buildDiagnostics = emptyList()
-                                buildArtifacts = emptyList()
-                                buildMessage = null
-                                showBuildPanel = true
+                                showEditorDrawer=false
+                                if(!buildBusy){
+                                    buildDisplay=null;buildVerifiedAt=null;buildDiagnosticTasks=emptyList()
+                                    buildOutput="";buildDiagnostics=emptyList();buildArtifacts=emptyList()
+                                    buildMessage=null
+                                }
+                                showBuildPanel=true
                             }
                         }
                         DrawerEvent.ToggleFileOps -> drawerFileOpsExpanded = !drawerFileOpsExpanded
@@ -6637,21 +6694,36 @@ private fun FileManagementScreen(
                     // and continuation setting must survive until publication.
                     requestWorkspaceSwitch {
                         creatingProject = true
-                        scope.launch {
+                        val control=if(remote!=null)CloneRunControl() else null
+                        cloneControl=control
+                        val creation=scope.launch(start=kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                             try {
-                                if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore, remote)) {
+                                if (onCreateManagedWorkspace(name, selectedStarter, readme, ignore, remote,control)) {
                                     if (useChat) chatAfterCreate = name
                                     newWorkspaceName = ""
                                     showCreateWorkspaceDialog = false
                                 } else projectCreationFailed = true
-                            } finally { creatingProject = false }
+                            } catch(cancel:kotlinx.coroutines.CancellationException) {
+                                if(control?.isCancelled()==true) {
+                                    projectCreationProblem="Clone cancelled. Your previous project and setup are unchanged."
+                                    projectCreationFailed=false
+                                }
+                                throw cancel
+                            } finally {
+                                creatingProject=false
+                                cloneControl=null
+                                cloneCreationJob=null
+                            }
                         }
+                        cloneCreationJob=creation.takeIf{it.isActive}
                     }
                 }
             }
         }
         if (creatingProject) {
-            AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text("Creating project…") })
+            val runningClone=cloneControl
+            if(runningClone!=null) CloneProgressDialog(runningClone) { cloneCreationJob?.cancel() }
+            else AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text("Creating project…") })
         }
 
         renameWorkspaceEntry?.let { entry ->
@@ -7625,7 +7697,7 @@ private fun FileManagementScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "Private workspaces only. Requires a compatible JDK in the app runtime folder.",
+                            "Private workspaces only. Uses your installed compatible JDK and Android SDK selection. Ordinary Gradle wrapper setup may need internet.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -7638,26 +7710,32 @@ private fun FileManagementScreen(
                             singleLine = true,
                             enabled = !buildBusy,
                         )
-                        VisualBuildReceipt(buildBusy,buildVerifiedAt!=null,buildArtifacts.count{it.valid},buildDiagnostics.size,buildMessage!=null)
+                        VisualBuildReceipt(buildBusy,buildVerifiedAt!=null,buildArtifacts.count{it.valid},buildDiagnostics.size,buildMessage!=null,
+                            buildDisplay,dirtyWorkspaceBufferCount>0)
                         ManualBuildJournalPanel(manualBuildJournal,manualBuildHistoryRevision,buildBusy){task->
                             if(!buildBusy){
                                 buildTaskInput=task;buildMessage="Prepared tasks from local history. Review and press Run."
-                                buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
+                                buildDisplay=null;buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
                             }
                         }
-                        BlueprintActivityStrip(buildBusy,"Running Gradle build…",tag="gradle-build-activity")
+                        BlueprintActivityStrip(buildBusy,buildDisplay?.stage?.label?:"Running Gradle build…",tag="gradle-build-activity")
                         buildMessage?.let { message ->
                             Text(
                                 message,
-                                color = if (message.contains("failed", true) ||
-                                    message.contains("not found", true) ||
-                                    message.contains("require", true)
-                                ) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color=if(buildDisplay?.stage in setOf(ManualBuildStage.BLOCKED,ManualBuildStage.FAILED,ManualBuildStage.TIMED_OUT)||
+                                    buildDisplay==null&&(message.contains("failed",true)||message.contains("not found",true)||message.contains("require",true)))
+                                    MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        buildVerifiedAt?.let { at ->
-                            VerifiedOperationBadge("Gradle completed successfully")
+                        if(!buildBusy&&buildVerifiedAt!=null)VerifiedOperationBadge("Gradle completed successfully")
+                        if(!buildBusy)buildDisplay?.recovery?.let{action->
+                            OutlinedButton({
+                                if(!buildBusy){
+                                    showBuildPanel=false;returnToChat=false
+                                    studioPage=if(action==ManualBuildRecovery.TOOLCHAINS)StudioPage.TOOLS else StudioPage.BUILD
+                                }
+                            },modifier=Modifier.fillMaxWidth().testTag("build-recovery-action")){Text(action.label)}
                         }
                         BuildProblems(buildDiagnostics, ::openBuildProblem)
                         val repairBrief=remember(buildDiagnosticTasks,buildDiagnostics){compactBuildRepairBrief(buildDiagnosticTasks,buildDiagnostics)}
@@ -7673,13 +7751,13 @@ private fun FileManagementScreen(
                         }
                         if (buildArtifacts.isNotEmpty()) {
                             BuiltAppPreview(storage,null)
-                            Text("Artifacts", style = MaterialTheme.typography.labelLarge)
+                            Text("Last inspected artifacts", style = MaterialTheme.typography.labelLarge)
                             buildArtifacts.take(12).forEach { artifact ->
                                 Row(Modifier.fillMaxWidth().glass(radius=12).padding(10.dp),verticalAlignment=Alignment.CenterVertically){
                                     Icon(if(artifact.valid)Icons.Outlined.CheckCircle else Icons.Outlined.Warning,null,tint=if(artifact.valid)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
                                     Column(Modifier.weight(1f).padding(start=10.dp)){
                                         Text(artifact.kind.name+" · "+artifact.file.name,style=MaterialTheme.typography.titleSmall)
-                                        Note((artifact.sizeBytes/1024).toString()+" KiB · "+if(artifact.valid)"ZIP integrity verified" else (artifact.validationMessage?:"invalid"))
+                                        Note((artifact.sizeBytes/1024).toString()+" KiB · "+if(artifact.valid)"ZIP integrity verified at inspection" else (artifact.validationMessage?:"invalid"))
                                     }
                                 }
                             }
@@ -7704,9 +7782,20 @@ private fun FileManagementScreen(
                 dismissButton = {
                     Row {
                         if (buildBusy) {
-                            TextButton(
-                                onClick = { buildCancellation?.cancel() },
-                            ) { Text("Cancel build") }
+                            TextButton(onClick={
+                                val receipt=buildDisplay
+                                if(receipt?.stage?.cancellable==true&&buildCancellation?.cancel()==true){
+                                    buildDisplay=receipt.stopping()
+                                    buildMessage="Stop requested. Waiting for the owned build process and inspection to settle."
+                                }
+                            },enabled=buildDisplay?.stage?.cancellable==true,
+                                modifier=Modifier.testTag("cancel-manual-build")){
+                                Text(when(buildDisplay?.stage){
+                                    ManualBuildStage.STOPPING->"Stopping…"
+                                    ManualBuildStage.FINALIZING->"Saving receipt…"
+                                    else->"Cancel build"
+                                })
+                            }
                         }
                         TextButton(
                             onClick = { if (!buildBusy) showBuildPanel = false },

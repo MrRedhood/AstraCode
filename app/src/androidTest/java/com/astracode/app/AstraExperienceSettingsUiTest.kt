@@ -6,6 +6,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
@@ -31,13 +33,28 @@ class AstraExperienceSettingsUiTest{
         try{
             compose.setContent{
                 AstraCodeTheme{
-                    StudioSettings("Fixture",{},false,{},ChatRoute.read(prefs),"Fixture",{}, {}, {}, {},
-                        workspaceSettings=workspace,openDesigner={},designStore=designs,initialCategory="Experience")
+                    CompositionLocalProvider(LocalAstraMotionAllowed provides false){
+                        StudioSettings("Fixture",{},false,{},ChatRoute.read(prefs),"Fixture",{}, {}, {}, {},
+                            workspaceSettings=workspace,openDesigner={},designStore=designs,initialCategory="Experience")
+                    }
                 }
             }
+            compose.onNodeWithTag("settings-section-9").assertIsDisplayed()
+            compose.onNodeWithTag("settings-category-9").assertIsSelected().assertIsDisplayed()
             compose.onNodeWithTag("experience-settings-search").performTextInput("terminal scrollback")
             compose.onNodeWithText("Terminal scrollback · Workspace controls").performClick()
             compose.waitUntil(10000){compose.onAllNodesWithText("Scrollback for new sessions").fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithTag("settings-section-8").assertIsDisplayed()
+            val workspaceChip=compose.onNodeWithTag("settings-category-8").assertIsSelected().assertIsDisplayed()
+            val bounds=workspaceChip.getUnclippedBoundsInRoot()
+            assertTrue("Category remains an accessible touch target",bounds.bottom-bounds.top>=48.dp&&bounds.right-bounds.left>=48.dp)
+
+            // Move the actual vertical list, without selecting a category chip.
+            // The highlight and horizontal rail must follow the displayed page.
+            compose.onNodeWithTag("settings-content-list").performScrollToIndex(0)
+            compose.onNodeWithTag("settings-section-0").assertIsDisplayed()
+            compose.onNodeWithTag("settings-category-0").assertIsSelected().assertIsDisplayed()
+            compose.onAllNodes(hasTestTag("settings-category-8") and isSelected()).assertCountEquals(0)
             compose.runOnIdle{
                 val portable=captureAstraPortableExperience(context,appearance,workspace,designs)
                 val imported=portable.copy(workspace=portable.workspace.copy(terminalFont=20),

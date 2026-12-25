@@ -1,6 +1,10 @@
 package com.astracode.app.storage
 
 import com.astracode.filesystem.FileManagementSystem
+import com.astracode.filesystem.FileEntry
+import com.astracode.filesystem.WorkspaceStorage
+import com.astracode.filesystem.WorkspaceStorageType
+import java.io.IOException
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.util.zip.ZipEntry
@@ -13,6 +17,247 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class WorkspaceArchiveTest {
+    private fun zipOf(vararg entries:Pair<String,String>):ByteArray {
+        val output=ByteArrayOutputStream()
+        ZipOutputStream(output).use{zip->entries.forEach{(name,text)->
+            zip.putNextEntry(ZipEntry(name))
+            zip.write(text.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }}
+        return output.toByteArray()
+    }
+
+    private fun stagingPaths(storage:WorkspaceStorage)=storage.listDirectory()
+        .filter{it.name.startsWith(".astracode-extract-")}.map{it.path}
+
+    @Test fun rejectedEntryNeverDeletesConcurrentDestinationOrItsChangedFile(){
+        val root=Files.createTempDirectory("archive-concurrent-reject")
+        try{
+            FileManagementSystem(root).use{storage->
+                val archive=zipOf("mine.txt" to "archive bytes","excluded.txt" to "reject")
+                var injected=false
+                try{
+                    WorkspaceArchive.extractZipBytes(storage,archive,"restored",entryAllowed={relative->
+                        if(relative=="excluded.txt"){
+                            // The first archive member was already written. Simulate
+                            // an outside writer owning the public destination and
+                            // even the exact filename the archive would contain.
+                            if(!storage.exists("restored"))storage.createDirectory("restored")
+                            storage.writeText("restored/mine.txt","foreign replacement")
+                            storage.writeText("restored/unrelated.txt","foreign data")
+                            injected=true
+                            false
+                        }else true
+                    })
+                    fail("Rejected content must stop extraction.")
+                }catch(expected:SecurityException){
+                    assertTrue(expected.message.orEmpty().contains("excluded"))
+                }
+                assertTrue("The competing write actually happened",injected)
+                assertEquals("foreign replacement",storage.readTextFresh("restored/mine.txt").text)
+                assertEquals("foreign data",storage.readTextFresh("restored/unrelated.txt").text)
+                assertFalse(storage.exists("restored/excluded.txt"))
+                assertTrue("The unchanged owned stage is removed",stagingPaths(storage).isEmpty())
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun completedStageRefusesConcurrentPublicDestinationWithoutWritingIntoIt(){
+        val root=Files.createTempDirectory("archive-concurrent-publication")
+        try{
+            FileManagementSystem(root).use{storage->
+                val archive=zipOf("first.txt" to "one","second.txt" to "two")
+                var injected=false
+                try{
+                    WorkspaceArchive.extractZipBytes(storage,archive,"restored",entryAllowed={relative->
+                        if(relative=="second.txt"){
+                            if(!storage.exists("restored"))storage.createDirectory("restored")
+                            storage.writeText("restored/keep.txt","outside writer")
+                            injected=true
+                        }
+                        true
+                    })
+                    fail("An existing destination must not be published over.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("already exists",ignoreCase=true))
+                }
+                assertTrue(injected)
+                assertEquals(listOf("keep.txt"),storage.listDirectory("restored").map{it.name})
+                assertEquals("outside writer",storage.readTextFresh("restored/keep.txt").text)
+                assertTrue(stagingPaths(storage).isEmpty())
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun changedStagedBytesAndUnownedSymlinkArePreservedOnFailure(){
+        val root=Files.createTempDirectory("archive-owned-cleanup")
+        val outside=Files.createTempFile("archive-unrelated","txt")
+        Files.write(outside,"outside original".toByteArray())
+        try{
+            FileManagementSystem(root).use{real->
+                var stage:String?=null
+                val wrapped=object:WorkspaceStorage by real{
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry {
+                        val moved=real.move(sourcePath,targetPath,replaceExisting)
+                        if(targetPath.startsWith(".astracode-extract-")&&targetPath.endsWith("/mine.txt")){
+                            stage=targetPath.substringBeforeLast('/')
+                            // Same size and timestamp defeats metadata-only ownership.
+                            val target=root.resolve(targetPath)
+                            val time=Files.getLastModifiedTime(target)
+                            Files.write(target,"changed".toByteArray()) 
+                            Files.setLastModifiedTime(target,time)
+                            real.writeText("$stage/foreign.txt","unowned")
+                            Files.createSymbolicLink(root.resolve("$stage/outside-link"),outside)
+                        }
+                        return moved
+                    }
+                }
+                try{
+                    WorkspaceArchive.extractZipBytes(wrapped,zipOf("mine.txt" to "initial","excluded.txt" to "reject"),
+                        "restored",entryAllowed={it!="excluded.txt"})
+                    fail("Rejected content must stop extraction.")
+                }catch(expected:SecurityException){
+                    assertTrue(expected.message.orEmpty().contains("staging data was preserved"))
+                }
+                val retained=requireNotNull(stage)
+                assertEquals("changed",real.readTextFresh("$retained/mine.txt").text)
+                assertEquals("unowned",real.readTextFresh("$retained/foreign.txt").text)
+                assertTrue(Files.isSymbolicLink(root.resolve("$retained/outside-link")))
+                assertEquals("outside original",String(Files.readAllBytes(outside)))
+                assertFalse(real.exists("restored"))
+            }
+        }finally{root.toFile().deleteRecursively();Files.deleteIfExists(outside)}
+    }
+
+    @Test fun stagedFileCollisionNeverOverwritesTheCompetingBytes(){
+        val root=Files.createTempDirectory("archive-stage-collision")
+        try{
+            FileManagementSystem(root).use{real->
+                var foreignPath:String?=null
+                val wrapped=object:WorkspaceStorage by real{
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry{
+                        if(targetPath.startsWith(".astracode-extract-")&&targetPath.endsWith("/mine.txt")){
+                            // Insert the target after the caller's final exists
+                            // check, immediately before the no-replace move.
+                            foreignPath=targetPath
+                            real.writeText(targetPath,"not the archive")
+                        }
+                        return real.move(sourcePath,targetPath,replaceExisting)
+                    }
+                }
+                try{
+                    WorkspaceArchive.extractZipBytes(wrapped,zipOf("mine.txt" to "archive"),"restored")
+                    fail("An extraction must not replace a staged competing file.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("already exists"))
+                    assertTrue(expected.message.orEmpty().contains("staging data was preserved"))
+                }
+                val foreign=requireNotNull(foreignPath)
+                assertEquals("not the archive",real.readTextFresh(foreign).text)
+                assertEquals(listOf("mine.txt"),real.listDirectory(foreign.substringBeforeLast('/')).map{it.name})
+                assertFalse(real.exists("restored"))
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun sameTimestampChangedStagedBytesFailFinalVerificationBeforePublication(){
+        val root=Files.createTempDirectory("archive-stage-verification")
+        try{
+            FileManagementSystem(root).use{real->
+                var changedPath:String?=null
+                val wrapped=object:WorkspaceStorage by real{
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry {
+                        val result=real.move(sourcePath,targetPath,replaceExisting)
+                        if(targetPath.startsWith(".astracode-extract-")&&targetPath.endsWith("/file.txt")){
+                            changedPath=targetPath
+                            val target=root.resolve(targetPath)
+                            val time=Files.getLastModifiedTime(target)
+                            Files.write(target,"changed".toByteArray())
+                            Files.setLastModifiedTime(target,time)
+                        }
+                        return result
+                    }
+                }
+                try{
+                    WorkspaceArchive.extractZipBytes(wrapped,zipOf("file.txt" to "initial"),"restored")
+                    fail("Changed stage bytes must not be published.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("bytes changed before verification"))
+                    assertTrue(expected.message.orEmpty().contains("staging data was preserved"))
+                }
+                assertFalse(real.exists("restored"))
+                assertEquals("changed",real.readTextFresh(requireNotNull(changedPath)).text)
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun unsupportedDocumentProviderPublicationFailsClosedAndRetainsItsStage(){
+        val root=Files.createTempDirectory("archive-provider-publish")
+        try{
+            FileManagementSystem(root).use{real->
+                val wrapped=object:WorkspaceStorage by real{
+                    override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry{
+                        if(targetPath=="restored")throw IOException("Provider directory rename unsupported")
+                        return real.move(sourcePath,targetPath,replaceExisting)
+                    }
+                }
+                real.writeText("untouched.txt","keep")
+                try{
+                    WorkspaceArchive.extractZipBytes(wrapped,zipOf("file.txt" to "data"),"restored")
+                    fail("An unsupported provider must not fall back to direct destructive extraction.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("private project instead"))
+                }
+                assertFalse(real.exists("restored"))
+                assertEquals("keep",real.readTextFresh("untouched.txt").text)
+                val retained=stagingPaths(real).single()
+                assertEquals("data",real.readTextFresh("$retained/file.txt").text)
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun providerFailureAfterPublicationNeverDeletesVisibleDestination(){
+        val root=Files.createTempDirectory("archive-uncertain-publish")
+        try{
+            FileManagementSystem(root).use{real->
+                val wrapped=object:WorkspaceStorage by real{
+                    override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry{
+                        val result=real.move(sourcePath,targetPath,replaceExisting)
+                        if(targetPath=="restored"){
+                            real.writeText("restored/outside.txt","foreign addition")
+                            throw IOException("Provider reported an error after moving the folder")
+                        }
+                        return result
+                    }
+                }
+                try{
+                    WorkspaceArchive.extractZipBytes(wrapped,zipOf("file.txt" to "archive data"),"restored")
+                    fail("An uncertain provider result must not be reported as successful.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("destination was not deleted"))
+                }
+                assertEquals("archive data",real.readTextFresh("restored/file.txt").text)
+                assertEquals("foreign addition",real.readTextFresh("restored/outside.txt").text)
+                assertTrue(stagingPaths(real).isEmpty())
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun successfulExtractionPublishesVerifiedFinalPathsAndNoStageRemains(){
+        val root=Files.createTempDirectory("archive-verified-publish")
+        try{
+            FileManagementSystem(root).use{storage->
+                val files=WorkspaceArchive.extractZipBytes(storage,zipOf("nested/A.kt" to "val a=1","empty.txt" to ""),"restored")
+                assertEquals(listOf("restored/nested/A.kt","restored/empty.txt"),files)
+                assertEquals("val a=1",storage.readTextFresh(files[0]).text)
+                assertEquals(0,storage.readBytes(files[1]).size)
+                assertTrue(stagingPaths(storage).isEmpty())
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
     @Test
     fun zipRoundTripPreservesBytesAndUsesCurrentFolderRelativePaths() {
         val root = Files.createTempDirectory("astracode-workspace-archive").toFile()

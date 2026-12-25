@@ -93,6 +93,14 @@ class WorkspaceGitTest {
                 git.repository.config.unsetSection("url",other.toURI().toString())
                 git.repository.config.save()
             }
+            // A cancellation before the tracking step cannot mutate the local branch.
+            val beforeCancel=org.eclipse.jgit.api.Git.open(project).use { git ->
+                git.repository.resolve("refs/remotes/origin/main")?.name
+            }
+            assertFailsWith<InterruptedException>{ProjectClone.updateTracking(project,isolated,cancelled={true})}
+            org.eclipse.jgit.api.Git.open(project).use { git ->
+                assertEquals(beforeCancel,git.repository.resolve("refs/remotes/origin/main")?.name)
+            }
             // The actual local tracking update must work once the rewrite is gone.
             ProjectClone.updateTracking(project,isolated)
             org.eclipse.jgit.api.Git.open(project).use { git ->

@@ -2,10 +2,12 @@ package com.astracode.app.storage
 
 import com.astracode.filesystem.FileEntry
 import com.astracode.filesystem.FileEntryType
+import com.astracode.filesystem.FileManagementSystem
 import com.astracode.filesystem.WorkspaceStorage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -168,14 +170,19 @@ internal object WorkspaceArchive {
         if (storage.exists(destination)) throw IOException("Destination already exists: $destination")
         requireDirectory(storage, parentPath(destination))
 
-        val createdPaths = ArrayList<String>()
+        // Never extract directly into the public destination. An outside
+        // writer can create it after the initial check; rollback must not
+        // recursively delete that writer's bytes.
+        val stagePath = joinPath(parentPath(destination), ".astracode-extract-${UUID.randomUUID()}")
+        val stage = ExtractionStage(storage,stagePath,maxEntries)
         val seen = HashSet<String>()
         var expandedBytes = 0L
         var entryCount = 0
-        var destinationCreated = false
+        var publicationAttempted = false
+        var publicationReturned = false
         try {
-            storage.createDirectory(destination)
-            destinationCreated = true
+            checkActive()
+            stage.createRoot()
             ZipInputStream(ByteArrayInputStream(archiveBytes)).use { zip ->
                 while (true) {
                     checkActive()
@@ -187,12 +194,10 @@ internal object WorkspaceArchive {
                     if (relative.split('/').size > MAX_PATH_DEPTH) throw IOException("The ZIP path is too deep.")
                     if (!seen.add(relative)) throw IOException("The ZIP contains a duplicate path: $relative")
 
-                    val outputPath = joinPath(destination, relative)
                     if (entry.isDirectory) {
-                        ensureDirectory(storage, outputPath)
+                        stage.ensureDirectory(relative)
                     } else {
-                        ensureDirectory(storage, parentPath(outputPath))
-                        if (storage.exists(outputPath)) throw IOException("The ZIP contains a conflicting path: $relative")
+                        stage.ensureDirectory(parentPath(relative))
                         val entryBytes = BoundedByteArrayOutputStream(MAX_ENTRY_BYTES)
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
@@ -206,22 +211,208 @@ internal object WorkspaceArchive {
                             }
                             entryBytes.write(buffer, 0, read)
                         }
-                        storage.writeBytes(outputPath, entryBytes.toByteArray())
-                        createdPaths += outputPath
+                        stage.writeNewFile(relative,entryBytes.toByteArray(),checkActive)
                     }
                     zip.closeEntry()
                 }
             }
-            if (requireFiles && createdPaths.isEmpty()) throw IOException("The backup contains no files.")
+            if (requireFiles && stage.fileCount == 0) throw IOException("The backup contains no files.")
+            // Check exact membership, regular entry types and all recorded bytes
+            // before publication. The provider receives a no-replace move only.
+            stage.verifyTree(stagePath,checkActive)
+            checkActive()
+            if(storage.exists(destination))throw IOException("Destination already exists: $destination")
+            publicationAttempted=true
+            val moved=storage.move(stagePath,destination,replaceExisting=false)
+            publicationReturned=true
+            if(moved.path!=destination||moved.type!=FileEntryType.DIRECTORY||storage.exists(stagePath))
+                throw IOException("The storage provider did not confirm the exact archive destination.")
+            // After publication, cancellation or a provider error must never
+            // cause a recursive deletion of the newly visible destination.
+            stage.verifyTree(destination){}
         } catch (error: Exception) {
-            if (destinationCreated) {
-                runCatching {
-                    if (storage.exists(destination)) storage.delete(destination, recursive = true)
-                }.onFailure { rollbackError -> error.addSuppressed(rollbackError) }
+            val stagePresentBeforeCleanup=runCatching{storage.exists(stagePath)}.getOrNull()
+            val publicationUncertain=publicationAttempted&&(publicationReturned||stagePresentBeforeCleanup!=true||
+                storage.storageType==com.astracode.filesystem.WorkspaceStorageType.DOCUMENT_TREE)
+            val retained=stage.cleanupOwned()
+            val note=buildList {
+                if(retained)add(if(storage.storageType==com.astracode.filesystem.WorkspaceStorageType.DOCUMENT_TREE)
+                    "Extraction staging data was preserved at $stagePath because document-provider rollback cannot be guaranteed safe."
+                    else "Unexpected or changed staging data was preserved at $stagePath.")
+                if(publicationUncertain)add("Archive publication could not be verified. The destination was not deleted; inspect it before retrying.")
+                if((publicationAttempted||retained)&&storage.storageType==com.astracode.filesystem.WorkspaceStorageType.DOCUMENT_TREE)
+                    add("If your document provider cannot safely rename the staged entries, extract in a private project instead.")
+            }.joinToString(" ")
+            if(note.isEmpty())throw error
+            if(error is java.util.concurrent.CancellationException){
+                error.addSuppressed(IOException(note));throw error
             }
-            throw error
+            val message=(error.message?:"Archive extraction failed.")+" "+note
+            if(error is SecurityException)throw SecurityException(message,error)
+            throw IOException(message,error)
         }
-        return createdPaths
+        return stage.publishedPaths(destination)
+    }
+
+    private data class ExtractionReceipt(val bytes:Int,val digest:ByteArray)
+
+    /** The stage's paths are internal, reserved and generated here; archive
+     * member names and the public destination were validated independently.
+     * Only confirmed, exact byte receipts are eligible for rollback deletion. */
+    private class ExtractionStage(
+        private val storage:WorkspaceStorage,
+        private val root:String,
+        maxEntries:Int,
+    ){
+        private val directories=linkedSetOf<String>()
+        private val files=linkedMapOf<String,ExtractionReceipt>()
+        private val temporary=linkedMapOf<String,ExtractionReceipt>()
+        // Count implicit parents too; an entry list containing thousands of deep
+        // disjoint paths must not allocate an unbounded extraction tree.
+        private val maxNodes=(maxEntries.coerceIn(1,MAX_ENTRIES)*2)+1
+        val fileCount:Int get()=files.size
+
+        private fun full(relative:String,base:String=root)=if(relative.isEmpty())base else joinPath(base,relative)
+
+        private fun exactEntry(path:String):FileEntry?{
+            val matches=storage.listDirectory(parentPath(path)).filter{it.name==fileName(path)}
+            if(matches.size>1)throw IOException("Ambiguous archive path: $path")
+            return matches.singleOrNull()?.also{
+                if(it.path!=path)throw IOException("Provider returned a different archive path: $path")
+            }
+        }
+
+        private fun checkNodeLimit(){
+            if(directories.size+files.size>=maxNodes)throw IOException("The ZIP has too many files and implicit folders.")
+        }
+
+        fun createRoot(){
+            if(storage.exists(root))throw IOException("Extraction staging name already exists.")
+            val entry=storage.createDirectory(root)
+            if(entry.path!=root||entry.type!=FileEntryType.DIRECTORY)
+                throw IOException("The storage provider did not create the exact extraction staging directory.")
+            directories+=""
+            requireDirectoryExact(root)
+        }
+
+        private fun requireDirectoryExact(path:String){
+            if(exactEntry(path)?.type!=FileEntryType.DIRECTORY)
+                throw IOException("Extraction folder changed or is not a regular directory: $path")
+        }
+
+        fun ensureDirectory(relative:String){
+            requireDirectoryExact(root)
+            if(relative.isEmpty())return
+            var current=""
+            for(part in relative.split('/')){
+                current=joinPath(current,part)
+                val path=full(current)
+                if(current !in directories){
+                    checkNodeLimit()
+                    if(storage.exists(path))throw IOException("Extraction folder has a conflicting item: $current")
+                    val entry=storage.createDirectory(path)
+                    if(entry.path!=path||entry.type!=FileEntryType.DIRECTORY)
+                        throw IOException("The storage provider did not create the exact extraction folder: $current")
+                    directories+=current
+                }
+                requireDirectoryExact(path)
+            }
+        }
+
+        private fun receipt(bytes:ByteArray)=ExtractionReceipt(bytes.size,MessageDigest.getInstance("SHA-256").digest(bytes))
+
+        private fun matches(path:String,expected:ExtractionReceipt,entry:FileEntry?=null,checkActive:()->Unit={}):Boolean{
+            checkActive()
+            val item=entry?:exactEntry(path)?:return false
+            if(item.path!=path||item.type!=FileEntryType.FILE)return false
+            val bytes=if(storage is FileManagementSystem)storage.readBytesBounded(path,expected.bytes.toLong(),checkActive)
+                else storage.readBytes(path)
+            return bytes.size==expected.bytes&&MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(expected.digest)
+        }
+
+        fun writeNewFile(relative:String,bytes:ByteArray,checkActive:()->Unit){
+            checkNodeLimit()
+            val target=full(relative)
+            requireDirectoryExact(parentPath(target))
+            if(storage.exists(target))throw IOException("The ZIP contains a conflicting path: $relative")
+            // A competing process could populate even the hidden stage during
+            // expansion. Publish each file from a random part with no replace.
+            val part=joinPath(parentPath(target),".astracode-extract-part-${UUID.randomUUID()}")
+            if(storage.exists(part))throw IOException("Extraction staging part already exists.")
+            val expected=receipt(bytes)
+            checkActive()
+            storage.writeBytes(part,bytes)
+            temporary[part]=expected
+            if(!matches(part,expected,checkActive=checkActive))throw IOException("Extraction staging part did not match the ZIP bytes.")
+            checkActive()
+            if(storage.exists(target))throw IOException("The ZIP contains a conflicting path: $relative")
+            val moved=storage.move(part,target,replaceExisting=false)
+            if(moved.path!=target||moved.type!=FileEntryType.FILE)
+                throw IOException("The storage provider did not confirm the staged file: $relative")
+            files[relative]=expected
+            if(storage.exists(part))throw IOException("The storage provider did not finish the staged file move: $relative")
+            temporary.remove(part)
+            // The exact target bytes are verified together with all other
+            // staged entries before the completed tree can be published.
+        }
+
+        fun verifyTree(base:String,checkActive:()->Unit){
+            if(temporary.isNotEmpty())throw IOException("Archive staging has unfinished files.")
+            requireDirectoryExact(base)
+            val expected=directories.associateWith{linkedMapOf<String,FileEntryType>()}
+            directories.filter{it.isNotEmpty()}.forEach{relative->
+                expected.getValue(parentPath(relative))[fileName(relative)]=FileEntryType.DIRECTORY
+            }
+            files.keys.forEach{relative->
+                expected.getValue(parentPath(relative))[fileName(relative)]=FileEntryType.FILE
+            }
+            for((relative,children) in expected){
+                checkActive()
+                val directory=full(relative,base)
+                requireDirectoryExact(directory)
+                val actual=storage.listDirectory(directory)
+                if(actual.size!=children.size||actual.map{it.name}.toSet()!=children.keys)
+                    throw IOException("The archive staging or destination contains unexpected entries: $directory")
+                for(item in actual){
+                    checkActive()
+                    val path=joinPath(directory,item.name)
+                    val child=joinPath(relative,item.name)
+                    if(item.path!=path||item.type!=children[item.name])
+                        throw IOException("The archive contains a changed, linked or unsupported entry: $child")
+                    if(item.type==FileEntryType.FILE&&!matches(path,files.getValue(child),item,checkActive))
+                        throw IOException("Archive file bytes changed before verification: $child")
+                }
+            }
+        }
+
+        fun publishedPaths(destination:String):List<String> = files.keys.map{full(it,destination)}
+
+        /** Cleanup cannot delete the destination, unknown children, symlinks,
+         * changed files or nonempty directories, even after provider failure. */
+        fun cleanupOwned():Boolean{
+            if(!runCatching{storage.exists(root)}.getOrDefault(true))return false
+            // A document provider may recursively delete a folder after an
+            // emptiness check, or change a file after digest verification.
+            // Without conditional deletion, retain the exact staging area.
+            if(storage.storageType==com.astracode.filesystem.WorkspaceStorageType.DOCUMENT_TREE)return true
+            if("" !in directories||runCatching{exactEntry(root)?.type}.getOrNull()!=FileEntryType.DIRECTORY)return true
+            val owned=temporary.toList()+files.map{(relative,expected)->full(relative) to expected}
+            for((path,expected) in owned.asReversed()){
+                runCatching{
+                    if(storage.exists(path)&&matches(path,expected))storage.delete(path,recursive=false)
+                }
+            }
+            for(relative in directories.toList().asReversed()){
+                val path=full(relative)
+                runCatching{
+                    // Never recurse: a foreign file added to a created folder
+                    // remains untouched and prevents removal of that folder.
+                    if(storage.exists(path)&&exactEntry(path)?.type==FileEntryType.DIRECTORY&&
+                        storage.listDirectory(path).isEmpty())storage.delete(path,recursive=false)
+                }
+            }
+            return runCatching{storage.exists(root)}.getOrDefault(true)
+        }
     }
 
     private fun normalizeSources(storage: WorkspaceStorage, paths: List<String>): List<FileEntry> {
@@ -270,20 +461,6 @@ internal object WorkspaceArchive {
         val item = findWorkspaceEntry(storage, path)
             ?: throw IOException("Folder does not exist: $path")
         if (item.type != FileEntryType.DIRECTORY) throw IOException("Not a folder: $path")
-    }
-
-    private fun ensureDirectory(storage: WorkspaceStorage, path: String) {
-        if (path.isBlank()) {
-            storage.listDirectory("")
-            return
-        }
-        val item = findWorkspaceEntry(storage, path)
-        if (item != null) {
-            if (item.type != FileEntryType.DIRECTORY) throw IOException("Not a folder: $path")
-            return
-        }
-        ensureDirectory(storage, parentPath(path))
-        storage.createDirectory(path)
     }
 
     private fun validatePath(rawPath: String): String {

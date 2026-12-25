@@ -22,14 +22,34 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
-internal fun VisualBuildReceipt(running:Boolean,complete:Boolean,artifacts:Int,problems:Int,hasResult:Boolean){
+internal fun VisualBuildReceipt(running:Boolean,complete:Boolean,artifacts:Int,problems:Int,hasResult:Boolean,
+    session:ManualBuildDisplay?=null,unsaved:Boolean=false){
     val colors=MaterialTheme.colorScheme
-    val status=when{running->"Executing";complete->"Build exited successfully";hasResult->"Result available";else->"Ready"}
-    Column(Modifier.fillMaxWidth().glass(active=running,radius=16).padding(12.dp).testTag("build-visual-summary"),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    val status=session?.stage?.label?:when{running->"Executing";complete->"Build exited successfully";hasResult->"Result available";else->"Ready"}
+    val active=session?.stage?.active?:running
+    val success=session?.stage==ManualBuildStage.SUCCEEDED||session==null&&complete&&!running
+    val failed=session?.stage in setOf(ManualBuildStage.BLOCKED,ManualBuildStage.FAILED,ManualBuildStage.TIMED_OUT)
+    var now by remember(session?.beganAt,session?.stage){mutableLongStateOf(android.os.SystemClock.elapsedRealtime())}
+    LaunchedEffect(session?.beganAt,session?.stage){
+        if(session?.stage?.active==true){
+            while(true){now=android.os.SystemClock.elapsedRealtime();delay(1000)}
+        }
+    }
+    Column(Modifier.fillMaxWidth().glass(active=active,radius=16).padding(12.dp).testTag("build-visual-summary"),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-            Icon(Icons.Outlined.Build,null,tint=if(complete&&!running)colors.secondary else colors.primary,modifier=Modifier.size(27.dp))
-            Column(Modifier.weight(1f)){Text("Build session",style=MaterialTheme.typography.titleMedium);Note(status)}
-            if(running&&LocalAstraMotionAllowed.current)CircularProgressIndicator(Modifier.size(24.dp),strokeWidth=2.dp)
+            Icon(when{success->Icons.Outlined.CheckCircle;failed->Icons.Outlined.WarningAmber;else->Icons.Outlined.Build},
+                null,tint=when{success->colors.secondary;failed->colors.error;else->colors.primary},modifier=Modifier.size(27.dp))
+            Column(Modifier.weight(1f)){
+                Text("Build session",style=MaterialTheme.typography.titleMedium)
+                Text(status,style=MaterialTheme.typography.labelMedium,color=if(failed)colors.error else colors.onSurfaceVariant,
+                    modifier=Modifier.testTag("manual-build-stage"))
+                session?.elapsedAt(now)?.let{elapsed->
+                    Text("Elapsed "+manualBuildElapsedLabel(elapsed),style=MaterialTheme.typography.labelSmall,
+                        modifier=Modifier.testTag("manual-build-elapsed"))
+                }
+                session?.exitCode?.let{Text("Process exit "+it,style=MaterialTheme.typography.labelSmall)}
+            }
+            if(active&&LocalAstraMotionAllowed.current)CircularProgressIndicator(Modifier.size(24.dp),strokeWidth=2.dp)
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Column(Modifier.weight(1f).glass(radius=10).padding(9.dp)){
@@ -39,7 +59,13 @@ internal fun VisualBuildReceipt(running:Boolean,complete:Boolean,artifacts:Int,p
                 Icon(Icons.Outlined.BugReport,null,tint=colors.tertiary);Text(problems.toString(),style=MaterialTheme.typography.headlineSmall);Note("Diagnostics")
             }
         }
-        Note("Archive validation is not signing or install verification.")
+        session?.source?.let{evidence->
+            Text(evidence.label,style=MaterialTheme.typography.bodySmall,
+                color=if(evidence==ManualBuildSourceEvidence.CHANGED)colors.error else colors.onSurfaceVariant,
+                modifier=Modifier.testTag("manual-build-source-receipt"))
+        }
+        if(success&&unsaved)Note("Unsaved editor changes are not included in this recorded build.")
+        Note("Archive counts describe the last inspection, not signing, installation or the current project bytes.")
     }
 }
 

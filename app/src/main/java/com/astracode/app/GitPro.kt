@@ -182,9 +182,12 @@ internal class GitProUiTasks(private val scope:CoroutineScope,private val curren
     val canMutate get()=currentGate()!=null
     fun <T> run(operation:()->T,done:(T)->Unit){
         if(job!=null)return
-        start(operation,done,null)
+        start({operation()},done,null)
     }
-    fun <T> mutate(operation:()->T,done:(T)->Unit):Boolean{
+    fun <T> mutate(operation:()->T,done:(T)->Unit):Boolean=
+        mutateCancellable({operation()},done)
+
+    fun <T> mutateCancellable(operation:(()->Boolean)->T,done:(T)->Unit):Boolean{
         if(job!=null)return false
         val gate=currentGate()
         if(gate==null){status="Open Git from the active private workspace before changing refs or files.";return false}
@@ -192,12 +195,18 @@ internal class GitProUiTasks(private val scope:CoroutineScope,private val curren
         start(operation,done,gate)
         return true
     }
-    private fun <T> start(operation:()->T,done:(T)->Unit,gate:GitProMutationGate?){
+    private fun <T> start(operation:(()->Boolean)->T,done:(T)->Unit,gate:GitProMutationGate?){
         // Undispatched entry guarantees the acquired host gate is released even if the
         // composable is cancelled before the blocking command begins.
         val launched=scope.launch(start=CoroutineStart.UNDISPATCHED){
             status=""
-            try{val result=runInterruptible(Dispatchers.IO){operation()};done(result)}
+            val taskJob=currentCoroutineContext()[Job]
+            try {
+                val result=runInterruptible(Dispatchers.IO){
+                    operation { taskJob?.isActive == false || Thread.currentThread().isInterrupted }
+                }
+                done(result)
+            }
             catch(e:CancellationException){status="Cancelled. Refresh before another operation.";throw e}
             catch(e:Exception){status=gitProShow(e.message?:"Git operation failed.")}
             finally{

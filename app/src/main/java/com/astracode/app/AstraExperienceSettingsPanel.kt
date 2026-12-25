@@ -17,6 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.astracode.ui.theme.appearanceStore
@@ -196,6 +198,8 @@ private fun PortableExperienceControls(workspace:AstraWorkspaceSettings,designs:
 
 @Composable
 internal fun ExperienceSettingsSearch(categories:Set<String>,onCategory:(String)->Unit){
+    val focus=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
     var query by remember{mutableStateOf("")}
     OutlinedTextField(query,{query=it.take(100)},label={Text("Search settings")},singleLine=true,modifier=Modifier.fillMaxWidth().testTag("experience-settings-search"))
     if(query.isNotBlank()){
@@ -203,7 +207,12 @@ internal fun ExperienceSettingsSearch(categories:Set<String>,onCategory:(String)
         if(results.isEmpty())Note("No matching setting")
         else Column(Modifier.heightIn(max=150.dp).verticalScroll(rememberScrollState())){
             results.take(20).forEach{entry->
-                TextButton({query="";onCategory(entry.category)}){Text(entry.title+" · "+entry.category)}
+                TextButton({
+                    query=""
+                    focus.clearFocus(force=true)
+                    keyboard?.hide()
+                    onCategory(entry.category)
+                },Modifier.heightIn(min=48.dp)){Text(entry.title+" · "+entry.category)}
             }
         }
     }
