@@ -247,6 +247,102 @@ class WorkspaceSyncTest {
         }
     }
 
+    @Test fun uniqueProviderMoveStillVerifiesAndRemovesOriginalAfterSuccessfulCopy(){
+        FileManagementSystem(temporaryFolder.newFolder("provider-unique-move").toPath()).use{real->
+            val bytes=byteArrayOf(0,1,-1,42)
+            real.writeBytes("source/nested/data.bin",bytes)
+            real.createDirectory("source/empty")
+            val provider=object:WorkspaceStorage by real{
+                override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+            }
+            finishProviderMove("source","target",
+                copy={syncWorkspaceEntry(provider,"source",provider,"target",overwriteExisting=false)},
+                verifyCopy={verifyWorkspaceMoveCopy(provider,"source","target")},
+                removeSource={real.delete("source",recursive=true)},
+                refreshPartial={throw AssertionError("Successful move must not be refreshed as partial")})
+            assertFalse(real.exists("source"))
+            assertArrayEquals(bytes,real.readBytes("target/nested/data.bin"))
+            assertTrue(real.listDirectory("target/empty").isEmpty())
+        }
+    }
+
+    @Test fun duplicateProviderDisplayNamesAfterCopyMustRetainEverySourceDocument(){
+        FileManagementSystem(temporaryFolder.newFolder("provider-duplicate-name").toPath()).use{real->
+            real.writeText("source/Note.txt","copied original")
+            var injected=false
+            var removed=false
+            var refreshed=false
+            val provider=object:WorkspaceStorage by real{
+                override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+                override fun listDirectory(relativePath:String):List<FileEntry>{
+                    val entries=real.listDirectory(relativePath)
+                    // A normal filesystem cannot contain two identical names.
+                    // Model two distinct real documents exposed by SAF with one
+                    // display name after copying; path reads resolve the first.
+                    if(injected&&relativePath=="source")return entries.map{entry->
+                        if(entry.name=="Uncopied.txt")entry.copy(name="Note.txt",path="source/Note.txt") else entry
+                    }
+                    return entries
+                }
+            }
+            val failure=runCatching{
+                finishProviderMove("source","target",
+                    copy={
+                        syncWorkspaceEntry(provider,"source",provider,"target",overwriteExisting=false)
+                        real.writeText("source/Uncopied.txt","different newly arrived document")
+                        injected=true
+                    },
+                    verifyCopy={verifyWorkspaceMoveCopy(provider,"source","target")},
+                    removeSource={removed=true;real.delete("source",recursive=true)},
+                    refreshPartial={refreshed=true})
+            }.exceptionOrNull()
+            assertTrue(injected)
+            assertTrue(failure is IOException)
+            assertTrue(failure?.cause?.message.orEmpty().contains("ambiguous move entries"))
+            assertFalse("No source deletion may start",removed)
+            assertTrue(refreshed)
+            assertEquals("copied original",real.readTextFresh("source/Note.txt").text)
+            assertEquals("different newly arrived document",real.readTextFresh("source/Uncopied.txt").text)
+            assertEquals("copied original",real.readTextFresh("target/Note.txt").text)
+            assertFalse(real.exists("target/Uncopied.txt"))
+        }
+    }
+
+    @Test fun duplicateProviderDestinationNamesMustNotCountAsOneVerifiedCopy(){
+        FileManagementSystem(temporaryFolder.newFolder("provider-duplicate-target").toPath()).use{real->
+            real.writeText("source/Note.txt","source bytes")
+            var injected=false
+            var removed=false
+            val provider=object:WorkspaceStorage by real{
+                override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+                override fun listDirectory(relativePath:String):List<FileEntry>{
+                    val entries=real.listDirectory(relativePath)
+                    if(injected&&relativePath=="target")return entries.map{entry->
+                        if(entry.name=="Other.txt")entry.copy(name="Note.txt",path="target/Note.txt") else entry
+                    }
+                    return entries
+                }
+            }
+            val failure=runCatching{
+                finishProviderMove("source","target",
+                    copy={
+                        syncWorkspaceEntry(provider,"source",provider,"target",overwriteExisting=false)
+                        real.writeText("target/Other.txt","foreign destination")
+                        injected=true
+                    },
+                    verifyCopy={verifyWorkspaceMoveCopy(provider,"source","target")},
+                    removeSource={removed=true;real.delete("source",recursive=true)},
+                    refreshPartial={})
+            }.exceptionOrNull()
+            assertTrue(injected)
+            assertTrue(failure is IOException)
+            assertFalse(removed)
+            assertEquals("source bytes",real.readTextFresh("source/Note.txt").text)
+            assertEquals("source bytes",real.readTextFresh("target/Note.txt").text)
+            assertEquals("foreign destination",real.readTextFresh("target/Other.txt").text)
+        }
+    }
+
     @Test
     fun syncMirrorsNestedFilesPreservesBinaryBytesAndRemovesStaleItems() {
         val sourceRoot = temporaryFolder.newFolder("source").toPath()

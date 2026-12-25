@@ -1848,7 +1848,7 @@ class MainActivityUiTest {
             composeRule.onNodeWithTag("open-editor-drawer-button").performClick()
             composeRule.onNodeWithTag("drawer-Settings").performClick()
             composeRule.onNodeWithText("All settings").performScrollTo().performClick()
-            composeRule.onNodeWithTag("settings-auto-save").assertExists()
+            composeRule.onNodeWithTag("settings-auto-save").assertTextContains("Auto Save").assertHasClickAction()
             composeRule.onNodeWithTag("settings-category-1").assertExists()
             composeRule.onNodeWithTag("studio-window-back").performClick()
             composeRule.waitUntil(5_000){runCatching{assertEquals("unsaved settings draft",currentEditableEditorText())}.isSuccess}

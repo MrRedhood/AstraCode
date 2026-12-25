@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.astracode.ui.theme.AstraCodeTheme
@@ -99,6 +101,44 @@ class AstraExperienceSettingsUiTest{
                 AstraExperienceStore.save(context,AstraExperienceStore.read(context).copy(customColors=true,accent="#A0EED2"))
             }
             compose.waitUntil(7000){color==Color(0xFFA0EED2)}
+        }finally{AstraExperienceStore.save(context,previous)}
+    }
+    @Test fun labeledExperienceSwitchRowsExposeOneActionAndPersistFromLabelTap(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val previous=AstraExperienceStore.read(context)
+        try{
+            AstraExperienceStore.save(context,AstraExperiencePrefs())
+            compose.setContent{
+                AstraCodeTheme{
+                    Column(Modifier.verticalScroll(rememberScrollState())){AstraExperienceSettingsPanel(null,null)}
+                }
+            }
+            val focus=compose.onNodeWithText("Distraction-free focus").performScrollTo()
+            focus.assert(hasClickAction()).assertIsOff()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role,Role.Switch))
+            val bounds=focus.getUnclippedBoundsInRoot()
+            assertTrue("Label shares the accessible full-row switch target",bounds.bottom-bounds.top>=48.dp)
+            focus.performTouchInput{click(centerLeft + androidx.compose.ui.geometry.Offset(12f,0f))}
+            focus.assertIsOn()
+            compose.runOnIdle{assertTrue(AstraExperienceStore.read(context).focus)}
+            val haptics=compose.onNodeWithText("Reach control haptics").performScrollTo()
+            haptics.assert(hasClickAction()).assertIsOff().performClick().assertIsOn()
+            compose.runOnIdle{
+                val stored=AstraExperienceStore.read(context)
+                assertTrue(stored.focus)
+                assertTrue(stored.touchHaptic)
+            }
+            val pointer=compose.onNodeWithText("Mouse and stylus minimap preview").performScrollTo()
+            pointer.assert(hasClickAction()).assertIsOn().performClick().assertIsOff()
+            val preview=compose.onNodeWithText("Preview studio").performScrollTo()
+            preview.assert(hasClickAction()).assertIsOn().performClick().assertIsOff()
+            compose.runOnIdle{
+                val stored=AstraExperienceStore.read(context)
+                assertTrue(stored.focus)
+                assertTrue(stored.touchHaptic)
+                assertFalse(stored.nativePointer)
+                assertTrue(ExperienceModule.PREVIEW in stored.disabled)
+            }
         }finally{AstraExperienceStore.save(context,previous)}
     }
     @Test fun premiumPaletteCardsKeepSelectionAndDurableIdsOnNarrowLargeText(){

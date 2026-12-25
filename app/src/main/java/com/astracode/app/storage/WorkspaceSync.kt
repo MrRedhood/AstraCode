@@ -288,7 +288,18 @@ internal fun verifyWorkspaceMoveCopy(storage: WorkspaceStorage, sourcePath: Stri
             if (originalChildren.any { WorkspaceSafety.isReservedPath(it.path) })
                 throw IOException("Source contains private recovery data and cannot be removed.")
             val copiedChildren = storage.listDirectory(targetPath)
-            if (originalChildren.map { it.name }.toSet() != copiedChildren.map { it.name }.toSet())
+            val originalNames = originalChildren.map { it.name }.toSet()
+            val copiedNames = copiedChildren.map { it.name }.toSet()
+            // SAF providers can expose multiple document identities with one
+            // display name. A set comparison alone would collapse duplicates,
+            // and a path read could verify one document twice. The source
+            // must not be removed unless every child is uniquely addressable.
+            if (originalNames.size != originalChildren.size || copiedNames.size != copiedChildren.size ||
+                originalChildren.any { it.path != joinWorkspacePath(sourcePath, it.name) } ||
+                copiedChildren.any { it.path != joinWorkspacePath(targetPath, it.name) }) {
+                throw IOException("The provider returned ambiguous move entries. The source cannot be safely removed.")
+            }
+            if (originalNames != copiedNames)
                 throw IOException("Source changed while copying.")
             for (child in originalChildren)
                 verifyWorkspaceMoveCopy(storage,child.path,joinWorkspacePath(targetPath,child.name),depth+1)
@@ -306,8 +317,13 @@ private fun findEntry(storage: WorkspaceStorage, path: String): FileEntry? {
     if (!storage.exists(path)) return null
     val parent = path.substringBeforeLast('/', "")
     val name = path.substringAfterLast('/')
-    return storage.listDirectory(parent).firstOrNull { it.name == name }
-        ?: throw IOException("The storage provider reported an item but did not list it: $path")
+    val candidates = storage.listDirectory(parent).filter { it.name == name }
+    if (candidates.isEmpty())
+        throw IOException("The storage provider reported an item but did not list it: $path")
+    val entry = candidates.singleOrNull()
+    if (entry == null || entry.path != path)
+        throw IOException("The storage provider reported an ambiguous or different item: $path")
+    return entry
 }
 
 private fun joinWorkspacePath(parent: String, child: String): String =

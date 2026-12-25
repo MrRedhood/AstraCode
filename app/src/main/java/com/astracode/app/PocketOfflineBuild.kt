@@ -90,7 +90,12 @@ internal fun pocketGradleChooser(version:String):String{
     return """set -eu
 export GRADLE_USER_HOME="${d}{GRADLE_USER_HOME:-${d}HOME/.gradle}"
 astra_gradle=
-if [ -n "${d}{GRADLE_HOME:-}" ] && [ -f "${d}GRADLE_HOME/bin/gradle" ]; then
+if [ -n "${d}{GRADLE_HOME:-}" ]; then
+    # An explicit saved distribution must not silently select another tool.
+    if [ ! -f "${d}GRADLE_HOME/bin/gradle" ] || [ -L "${d}GRADLE_HOME/bin/gradle" ]; then
+        printf '%s\n' 'Saved Gradle home is missing its ordinary bin/gradle launcher. Review Toolchains or clear the saved Gradle choice.' >&2
+        exit 1
+    fi
     astra_gradle="${d}GRADLE_HOME/bin/gradle"
 else
     found=0
@@ -106,7 +111,10 @@ fi
 test -n "${d}astra_gradle"
 test -f "${d}astra_gradle"
 observed=${d}(sh "${d}astra_gradle" --offline --version | sed -n 's/^Gradle //p')
-test "${d}observed" = '$version'
+if [ "${d}observed" != '$version' ]; then
+    printf '%s\n' 'Selected local Gradle does not report required version $version. Review Toolchains.' >&2
+    exit 1
+fi
 printf 'ASTRA_LOCAL_GRADLE:%s\n' "${d}observed"
 """
 }

@@ -4,6 +4,11 @@ Updated 2026-12-25 · AstraCode 1.2.1 patch candidate (versionCode 19; exact fin
 
 ## 1.2.1 user-reported follow-up
 
+### Unambiguous provider moves, accessible settings and exact offline Gradle selection
+
+SAF cross-folder verified moves now refuse deletion when source or target providers expose duplicate display names or mismatched listed paths. Earlier set comparisons could collapse duplicates and repeatedly verify one document while deleting another; real filesystem-backed provider fixtures preserve all original/unknown bytes and verify ordinary nested binary and empty-directory moves still succeed. Experience Focus, haptics, pointer and optional module settings and Auto Save now use single accessible labeled full-width switch rows, with their original persisted behavior and tags. Actual left-label physical interaction, role, state and durable value regressions are included. Offline Gradle preflight/build/test/release respects an explicitly selected distribution: missing or linked launcher and wrong version fail with a local Toolchains explanation rather than silently executing a cache/PATH fallback. Automatic discovery remains when no choice exists. Six actual generated Bash chooser cases passed with every version probe using --offline --version; checked-in preflight fixture covers selected and automatic routes. Exact integrated verification pending.
+
+
 ### Local command visibility after keyboard dismissal
 
 Exact `5822bf3ff747dfdabfb67742869b43f4e02a6d18` passed Android CI, Testing Systems, Android 8 (331 passed, one capability skip) and signed APK checks. The real project dialog keyboard focus and new-chat default-route regressions passed both Android versions. Android 16 completed 314 of 315 tests; the only failure was the local /help command notice existing but not being displayed while composer keyboard insets remained. Local /help, /new, /model(s), /provider, /history and /settings now release actual composer focus and hide the IME before showing their local notice/panel, and each new notice starts at its own scroll beginning. The regression uses physical composer focus and Send, actual visible exact help after platform inset transition, empty editable field, actual model/provider popup and New notice, zero provider requests and zero new persisted threads. Exact integrated verification pending.

@@ -3,6 +3,7 @@ package com.astracode.app
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -203,9 +204,11 @@ internal fun StudioSettings(
                                 }
                                 ParserLicenseNotice()
                                 OutlinedTextField(name, { rename(it.take(30)) },Modifier.fillMaxWidth(),label = { Text("Display name") },singleLine = true)
-                                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).glass(radius=12).padding(horizontal=10.dp),verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).glass(radius=12)
+                                    .toggleable(autoSave,role=Role.Switch,onValueChange=setAutoSave).testTag("settings-auto-save")
+                                    .padding(horizontal=10.dp),verticalAlignment = Alignment.CenterVertically) {
                                     Text("Auto Save",Modifier.weight(1f))
-                                    Switch(autoSave,setAutoSave,Modifier.testTag("settings-auto-save"))
+                                    Switch(autoSave,onCheckedChange=null)
                                 }
                             }
                             1 -> ActionRow(route.label,modelDisplayLabel,{ open(Destination.MODELS) })

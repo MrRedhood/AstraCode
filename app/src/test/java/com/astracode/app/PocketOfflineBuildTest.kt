@@ -73,6 +73,96 @@ class PocketOfflineBuildTest {
         assertFalse(pocketOfflineScript(PocketTarget.ANDROID,"8.14.3",36,emptyMap(),allocation,false,true).contains(":app:assembleDebug"))
         assertTrue(pocketOfflineScript(PocketTarget.PYTHON,"",0,emptyMap(),allocation,false).contains("PIP_NO_INDEX=1"))
     }
+    @Test fun offlineGradleSelectionNeverFallsBackFromAnUnavailableExplicitHome(){
+        val root=Files.createTempDirectory("pocket-gradle-choice").toFile().canonicalFile
+        try{
+            val version="8.14.3"
+            val cacheHome=File(root,"gradle-cache")
+            val cached=File(cacheHome,"wrapper/dists/gradle-$version-bin/fixture/gradle-$version")
+            val explicit=File(root,"selected")
+            val wrong=File(root,"different-version")
+            val missing=File(root,"removed-selection")
+            val linked=File(root,"linked-selection")
+            val pathHome=File(root,"path-tool")
+            val sdk=File(root,"sdk")
+            val jdk=File(root,"jdk")
+            val trace=File(root,"invocations.txt")
+            fun launcher(home:File,label:String,reported:String):File=File(home,"bin/gradle").apply{
+                parentFile!!.mkdirs()
+                val d='$'
+                writeText("""set -eu
+test "${d}#" = 2
+test "${d}1" = --offline
+test "${d}2" = --version
+printf '%s\n' '$label' >> "${d}ASTRA_FIXTURE_TRACE"
+printf 'Gradle %s\n' '$reported'
+""")
+                assertTrue(setExecutable(true,true))
+            }
+            val cacheLauncher=launcher(cached,"cached",version)
+            launcher(explicit,"explicit",version)
+            launcher(wrong,"wrong","8.13")
+            launcher(pathHome,"path",version)
+            File(linked,"bin").mkdirs()
+            Files.createSymbolicLink(File(linked,"bin/gradle").toPath(),cacheLauncher.toPath())
+            File(root,"app/build.gradle.kts").apply{parentFile!!.mkdirs();writeText("android { compileSdk = 36 }")}
+            File(sdk,"platforms/android-36/android.jar").apply{parentFile!!.mkdirs();writeText("SDK fixture")}
+            File(jdk,"bin/javac").apply{parentFile!!.mkdirs();writeText("#!/bin/sh\nexit 0\n");assertTrue(setExecutable(true,true))}
+            fun run(script:String,chosen:File?):Pair<Int,String>{
+                trace.delete()
+                val process=ProcessBuilder("bash","-c",script).directory(root).redirectErrorStream(true).apply{
+                    environment()["GRADLE_USER_HOME"]=cacheHome.path
+                    environment()["HOME"]=root.path
+                    environment()["PATH"]=File(pathHome,"bin").path+File.pathSeparator+"/usr/bin:/bin"
+                    environment()["ASTRA_FIXTURE_TRACE"]=trace.path
+                    if(chosen==null)environment().remove("GRADLE_HOME") else environment()["GRADLE_HOME"]=chosen.path
+                }.start()
+                try{
+                    assertTrue("Offline Gradle fixture timed out",process.waitFor(15,TimeUnit.SECONDS))
+                    return process.exitValue() to process.inputStream.bufferedReader().readText()
+                }finally{if(process.isAlive)process.destroyForcibly()}
+            }
+            fun calls()=if(trace.isFile)trace.readLines()else emptyList()
+            val chooser=pocketGradleChooser(version)
+            for(unavailable in listOf(missing,linked)){
+                val (exit,output)=run(chooser,unavailable)
+                assertNotEquals(0,exit)
+                assertTrue(output,output.contains("Saved Gradle home"))
+                assertTrue("Neither cached nor PATH Gradle may run",calls().isEmpty())
+            }
+            val (badVersion,versionOutput)=run(chooser,wrong)
+            assertNotEquals(0,badVersion)
+            assertTrue(versionOutput,versionOutput.contains("required version $version"))
+            assertEquals(listOf("wrong"),calls())
+            val (explicitExit,explicitOutput)=run(chooser,explicit)
+            assertEquals(explicitOutput,0,explicitExit)
+            assertTrue(explicitOutput.contains("ASTRA_LOCAL_GRADLE:$version"))
+            assertEquals(listOf("explicit"),calls())
+            val (automaticExit,automaticOutput)=run(chooser,null)
+            assertEquals(automaticOutput,0,automaticExit)
+            assertEquals(listOf("cached"),calls())
+            // The actual preflight entrypoint also applies a saved project
+            // tool choice and blocks before invoking another cached tool.
+            fun preflight(home:File)=pocketOfflineScript(PocketTarget.ANDROID,version,36,
+                mapOf("gradle" to home.path,"jdk" to jdk.path,"sdk" to sdk.path),allocation,false,true)
+            val (preflightExit,preflightOutput)=run(preflight(missing),null)
+            assertNotEquals(0,preflightExit)
+            assertTrue(preflightOutput,preflightOutput.contains("Saved Gradle home"))
+            assertTrue(calls().isEmpty())
+            val (goodPreflight,goodOutput)=run(preflight(explicit),null)
+            assertEquals(goodOutput,0,goodPreflight)
+            assertTrue(goodOutput,goodOutput.contains("ASTRA_OFFLINE_PREFLIGHT_OK"))
+            assertEquals(listOf("explicit"),calls())
+            assertTrue(cacheLauncher.delete())
+            val (pathExit,pathOutput)=run(chooser,null)
+            assertEquals(pathOutput,0,pathExit)
+            assertEquals(listOf("path"),calls())
+        }finally{
+            Files.deleteIfExists(File(root,"linked-selection/bin/gradle").toPath())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun recoveryRequiresExplicitReviewedResume(){
         val o=PocketBuildJob("a".repeat(12),PocketTarget.NODE,"",0,emptyMap(),"dist/index.html","b".repeat(64),true)
         assertEquals(o,recoverPocketQueue(listOf(o)).single())

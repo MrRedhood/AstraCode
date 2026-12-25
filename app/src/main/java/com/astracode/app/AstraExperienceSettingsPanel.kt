@@ -5,6 +5,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,9 +54,11 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
                 ExperienceProfile.BATTERY->Icons.Outlined.BatteryFull
             },null,Modifier.size(17.dp))})}
     }
-    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).heightIn(min=48.dp)
+        .toggleable(current.focus,role=Role.Switch,onValueChange={save(current.copy(focus=it))})
+        .padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
         Text("Distraction-free focus",Modifier.weight(1f))
-        Switch(current.focus,{save(current.copy(focus=it))})
+        Switch(current.focus,onCheckedChange=null)
     }
     Note("Focus hides optional presentation controls and pauses decorative animation. Core navigation, errors and approval prompts remain reachable.")
     Text("Motion policy",style=MaterialTheme.typography.bodySmall)
@@ -67,13 +71,17 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
         ExperienceReach.entries.forEach{hand->FilterChip(current.reach==hand,{save(current.copy(reach=hand))},{Text(hand.label)})}
     }
-    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).heightIn(min=48.dp)
+        .toggleable(current.touchHaptic,role=Role.Switch,onValueChange={save(current.copy(touchHaptic=it))})
+        .padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f)){Text("Reach control haptics");Note("Use Android touch feedback for explicit reach shortcuts, respecting system settings.")}
-        Switch(current.touchHaptic,{save(current.copy(touchHaptic=it))})
+        Switch(current.touchHaptic,onCheckedChange=null)
     }
-    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().padding(vertical=3.dp).glass(radius=13).heightIn(min=48.dp)
+        .toggleable(current.nativePointer,role=Role.Switch,onValueChange={save(current.copy(nativePointer=it))})
+        .padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f)){Text("Mouse and stylus minimap preview");Note("Hover over the minimap where supported. Normal typing, taps, selection and stylus input are never intercepted.")}
-        Switch(current.nativePointer,{save(current.copy(nativePointer=it))})
+        Switch(current.nativePointer,onCheckedChange=null)
     }
     SectionHeading("Advanced theme studio")
     Note("Choose accent, surface, foreground and icon/text colors for the app frame and Material controls. Actual core colors must pass minimum contrast before application.")
@@ -123,7 +131,10 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
     SectionHeading("Optional AI and preview controls")
     Note("These preferences do not delete project data or change file permissions.")
     ExperienceModule.entries.filter{it in setOf(ExperienceModule.AGENTS,ExperienceModule.EXTENSIONS,ExperienceModule.PREVIEW)}.forEach{module->
-        Row(Modifier.fillMaxWidth().padding(vertical=2.dp).glass(radius=14).heightIn(min=48.dp).padding(horizontal=10.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().padding(vertical=2.dp).glass(radius=14).heightIn(min=48.dp)
+            .toggleable(module !in current.disabled,role=Role.Switch,onValueChange={on->
+                save(current.copy(disabled=if(on)current.disabled-module else current.disabled+module))
+            }).padding(horizontal=10.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(10.dp)){
             Icon(when(module){
                 ExperienceModule.VISUAL->Icons.Outlined.Palette
@@ -140,7 +151,7 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
                 ExperienceModule.OPERATING->Icons.Outlined.Dashboard
             },null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(22.dp))
             Column(Modifier.weight(1f)){Text(module.label);Note(module.description)}
-            Switch(module !in current.disabled,{on->save(current.copy(disabled=if(on)current.disabled-module else current.disabled+module))})
+            Switch(module !in current.disabled,onCheckedChange=null)
         }
     }
     AstraOfflineSettingsPanel()
