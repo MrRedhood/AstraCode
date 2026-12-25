@@ -72,7 +72,8 @@ class BlueprintHomeUiTest {
         compose.onNodeWithTag("home-active-workspace").performScrollTo().assertTextContains("Demo site").performClick()
         compose.runOnIdle { assertEquals("app",action) }
         val buildCard=compose.onNodeWithTag("home-build-status").performScrollTo().assertTextContains("In progress")
-        assertTrue("Operation cards stay at least 48dp tall",buildCard.getUnclippedBoundsInRoot().height>=48.dp)
+        val bounds=buildCard.getUnclippedBoundsInRoot()
+        assertTrue("Operation cards stay at least 48dp tall",bounds.bottom-bounds.top>=48.dp)
         buildCard.performClick()
         compose.runOnIdle {
             assertEquals("BUILD",action)

@@ -39,7 +39,10 @@ class AstraExperienceTest{
     @Test fun searchReturnsRealSettingCategoryAndRejectsUnknown(){
         assertEquals(experienceSettingCatalog,searchExperienceSettings(""))
         assertEquals("Workspace controls",searchExperienceSettings("terminal scrollback").first().category)
-        assertEquals("Experience",searchExperienceSettings("feature control").first().category)
+        val retained=searchExperienceSettings("optional AI preview controls").single()
+        assertEquals("Optional AI and preview controls",retained.title)
+        assertEquals("Experience",retained.category)
+        assertTrue(searchExperienceSettings("feature control").isEmpty())
         assertTrue(searchExperienceSettings("nonsense-no-match").isEmpty())
     }
     @Test fun presentationBundleRoundTripsAndRejectsSensitiveOrInvalidFields(){
