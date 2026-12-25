@@ -95,6 +95,7 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
     var download by remember{mutableStateOf<PocketSdkComponent?>(null)}
     var downloadNotice by remember{mutableStateOf("")}
     if(AstraOfflineNetwork.enabled)Note("AstraOffline is on. Cached SDK components can still be restored; reconnect explicitly before downloading.")
+    else if(ToolTransfers.state?.recoveryRequired==true)Note("Inspect the previous native package state above before starting another transfer. Cached SDK components can still be restored.")
     else if(!ToolTransfers.canStart())Note("Finish, resume or cancel the previous transfer before downloading another component.")
     if(downloadNotice.isNotBlank())Note(downloadNotice)
     pocketSdkComponents.forEach{component->

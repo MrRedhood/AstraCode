@@ -1343,6 +1343,84 @@ class MainActivityUiTest {
         }
     }
 
+    private val captureWorkspaceScreens: Boolean
+        get() = InstrumentationRegistry.getArguments().getString("captureWorkspaceScreens") == "true"
+
+    /** Only enabled by the explicit screenshot invocation on the empty CI emulator.
+     * All saved images follow actual route/file assertions in the real Activity. */
+    private fun captureWorkspaceScreen(name: String, expectedSize: Pair<Int, Int>? = null) {
+        if (!captureWorkspaceScreens) return
+        composeRule.waitForIdle()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot()) {
+            "Could not capture the current emulator route: $name"
+        }
+        try {
+            if (expectedSize != null) check(bitmap.width == expectedSize.first && bitmap.height == expectedSize.second) {
+                "Unexpected screenshot size for $name: ${bitmap.width}x${bitmap.height}"
+            }
+            val directory = requireNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+            File(directory, "$name.png").outputStream().use {
+                check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun captureWideWorkspaceEditor(): Throwable? {
+        if (!captureWorkspaceScreens) return null
+        // The screenshot workflow runs on an isolated AVD at 320 dpi. Never
+        // change a real user's display, even if a capture argument is supplied.
+        check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish")) {
+            "Wide screenshots require an Android emulator"
+        }
+        val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String =
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(command))
+                .bufferedReader().use { it.readText() }
+        fun hasOverride(width: Int, height: Int): Boolean =
+            shell("wm size").lineSequence().any { it.trim() == "Override size: ${width}x${height}" }
+        fun resize(width: Int, height: Int) {
+            shell("wm size ${width}x${height}")
+            check(hasOverride(width, height)) { "Emulator display override did not apply" }
+        }
+        check(hasOverride(864, 1536)) { "Unexpected initial screenshot emulator size" }
+        val wideFailure = try {
+            runCatching {
+                resize(1514, 1536)
+                composeRule.waitUntil(10_000) {
+                    runCatching {
+                        composeRule.onNodeWithTag("workspace-tree-title").assertIsDisplayed().assertTextEquals("Explorer")
+                        composeRule.onNodeWithTag("workspace-tree-file-index.html").assertIsDisplayed()
+                        composeRule.onNodeWithTag("editor-layout-button").assertIsDisplayed()
+                        composeRule.onNodeWithTag("file-editor-input").assertIsDisplayed()
+                            .assertTextContains("Hello from AstraCode", substring = true)
+                        val tree = composeRule.onNodeWithTag("workspace-tree-list").fetchSemanticsNode().boundsInRoot
+                        val editor = composeRule.onNodeWithTag("file-editor-input").fetchSemanticsNode().boundsInRoot
+                        assertTrue("Wide explorer and editor must be separate panes",
+                            tree.right <= editor.left + 1f || editor.right <= tree.left + 1f)
+                    }.isSuccess
+                }
+                captureWorkspaceScreen("wide", 1514 to 1536)
+            }.exceptionOrNull()
+        } finally {
+            // Restore the known original viewport even if wide adaptation fails.
+            resize(864, 1536)
+        }
+        composeRule.waitUntil(10_000) {
+            runCatching {
+                composeRule.onAllNodesWithTag("workspace-tree-title").assertCountEquals(0)
+                composeRule.onNodeWithTag("file-editor-input").assertIsDisplayed()
+                    .assertTextContains("Hello from AstraCode", substring = true)
+            }.isSuccess
+        }
+        captureWorkspaceScreen("editor-restored", 864 to 1536)
+        // If adaptation failed but the real portrait viewport was restored,
+        // continue other independent captures. The test still fails at the end.
+        return wideFailure
+    }
+
     @Test
     fun webStarterCanBeFilteredAndRecoveryOpensWhileEditing() {
         composeRule.onNodeWithTag("bottom-nav-editor").performClick()
@@ -1371,12 +1449,28 @@ class MainActivityUiTest {
         assertEquals("Web browser", setup.getString("target"))
         composeRule.onNodeWithTag("home-active-workspace").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("home-active-workspace").assertTextContains("Site", substring = false)
+        captureWorkspaceScreen("home-project")
         composeRule.onNodeWithTag("bottom-nav-files").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("App-managed workspace").assertIsDisplayed()
         composeRule.waitUntil(10_000) {
             runCatching { composeRule.onNodeWithTag("entry-style.css").assertIsDisplayed() }.isSuccess
         }
         composeRule.onNodeWithTag("entry-index.html").assertIsDisplayed()
+        captureWorkspaceScreen("project")
+        if (captureWorkspaceScreens) {
+            composeRule.onNodeWithTag("open-workspace-tree-button").assertIsDisplayed().performClick()
+            composeRule.waitUntil(10_000) {
+                runCatching {
+                    composeRule.onNodeWithTag("workspace-tree-active-name").assertTextContains("Site")
+                    composeRule.onNodeWithTag("workspace-tree-file-index.html").assertIsDisplayed()
+                }.isSuccess
+            }
+            captureWorkspaceScreen("project-tree")
+            composeRule.onNodeWithTag("workspace-tree-close").assertIsDisplayed().performClick()
+            composeRule.waitUntil(10_000) {
+                runCatching { composeRule.onNodeWithTag("entry-index.html").assertIsDisplayed() }.isSuccess
+            }
+        }
         composeRule.onNodeWithContentDescription("Filter this folder").performClick()
         composeRule.onNodeWithTag("folder-filter").performTextInput("index")
         composeRule.onAllNodesWithTag("entry-style.css").assertCountEquals(0)
@@ -1385,12 +1479,53 @@ class MainActivityUiTest {
             runCatching { composeRule.onNodeWithTag("file-editor-input")
                 .assertTextContains("Hello from AstraCode", substring = true) }.isSuccess
         }
+        captureWorkspaceScreen("editor")
+        val wideCaptureFailure = captureWideWorkspaceEditor()
         composeRule.onNodeWithTag("open-editor-drawer-button").performClick()
         composeRule.onNodeWithTag("drawer-Settings").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("File recovery").performScrollTo().performClick()
         composeRule.onNodeWithTag("workspace-refresh-trash").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace-safety-close").performClick()
         composeRule.onNodeWithTag("file-editor-input").assertExists()
+        if (captureWorkspaceScreens) {
+            composeRule.onNodeWithTag("editor-back").performClick()
+            composeRule.waitUntil(10_000) {
+                runCatching { composeRule.onNodeWithTag("bottom-nav-build").assertIsDisplayed() }.isSuccess
+            }
+            composeRule.onNodeWithTag("bottom-nav-build").performClick()
+            composeRule.waitUntil(10_000) {
+                runCatching {
+                    composeRule.onNodeWithTag("studio-BUILD").assertIsDisplayed()
+                    composeRule.onNodeWithText("Debug APK").assertExists()
+                }.isSuccess
+            }
+            captureWorkspaceScreen("build")
+            composeRule.onNodeWithTag("studio-PREVIEW").assertIsDisplayed().assertIsEnabled().performClick()
+            composeRule.waitUntil(10_000) {
+                runCatching {
+                    composeRule.onNodeWithTag("preview-path").assertIsDisplayed().assertTextContains("index.html")
+                }.isSuccess
+            }
+            // The native WebView must actually render the page from the verified local
+            // project, not just open the preview chrome or a blank/error placeholder.
+            composeRule.waitUntil(10_000) {
+                runCatching {
+                    androidx.test.espresso.Espresso.onView(
+                        androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom(android.webkit.WebView::class.java)
+                    ).check { view, missing ->
+                        if (missing != null) throw missing
+                        val webView = view as android.webkit.WebView
+                        assertTrue(webView.isShown && webView.width > 0 && webView.height > 0 &&
+                            webView.contentHeight > 0 && webView.progress == 100)
+                        assertEquals("Site", webView.title)
+                        assertTrue(webView.url.orEmpty().endsWith("/index.html"))
+                    }
+                }.isSuccess
+            }
+            captureWorkspaceScreen("preview")
+            composeRule.onNodeWithContentDescription("Back to workspace").assertIsDisplayed().performClick()
+        }
+        wideCaptureFailure?.let { throw IllegalStateException("Wide editor capture failed after restoring portrait", it) }
     }
 
     @Test

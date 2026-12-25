@@ -129,7 +129,7 @@ internal fun ToolTransferCard(state:ToolTransferState,progress:ToolTransferProgr
             ToolTransferPhase.PAUSED,ToolTransferPhase.FAILED->{
                 if(state.resumeAllowed)TransferActions(onResume,onCancel,true)
                 else if(state.phase==ToolTransferPhase.FAILED&&state.spec.sdk==null&&onInspect!=null){
-                    if(state.recoveryRequired)Note("Inspect the previous native package state before starting another APT installation.")
+                    if(state.recoveryRequired)Note("Inspect the previous native package state before starting another tool download or installation.")
                     OutlinedButton(onInspect,Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("inspect-tool-installation")){
                         Icon(Icons.Outlined.Info,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Inspect package state")
                     }

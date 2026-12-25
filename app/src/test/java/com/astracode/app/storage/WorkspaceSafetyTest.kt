@@ -235,6 +235,133 @@ class WorkspaceSafetyTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun successfulNativeRestorePreservesAConcurrentUnknownRecordEntry() {
+        val root=Files.createTempDirectory("trash-restore-late-entry")
+        try {
+            FileManagementSystem(root).use { real ->
+                real.writeText("notes.txt","original")
+                val record=WorkspaceSafety.moveToTrash(real,"notes.txt")
+                val dir="${WorkspaceSafety.TRASH_DIRECTORY}/items/${record.id}"
+                val wrapped=object:WorkspaceStorage by real {
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry {
+                        val moved=real.move(sourcePath,targetPath,replaceExisting)
+                        if(sourcePath=="$dir/payload")real.writeText("$dir/late.txt","outside writer's data")
+                        return moved
+                    }
+                }
+                assertEquals("notes.txt",WorkspaceSafety.restoreFromTrash(wrapped,record.id))
+                assertEquals("original",real.readTextFresh("notes.txt").text)
+                assertEquals("outside writer's data",real.readTextFresh("$dir/late.txt").text)
+                assertTrue(real.exists("$dir/item.properties"))
+                assertFalse(real.exists("$dir/payload"))
+                assertTrue(WorkspaceSafety.listTrash(real).none{it.id==record.id})
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun failedMoveToTrashDoesNotRecursivelyDeleteAnUnknownRecordEntry() {
+        val root=Files.createTempDirectory("trash-failed-move-late-entry")
+        try {
+            FileManagementSystem(root).use { real ->
+                real.writeText("notes.txt","original")
+                var stagedDir=""
+                val wrapped=object:WorkspaceStorage by real {
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry {
+                        if(sourcePath=="notes.txt"&&targetPath.endsWith("/payload")){
+                            stagedDir=targetPath.substringBeforeLast('/')
+                            real.writeText("$stagedDir/late.txt","outside writer's data")
+                            throw IOException("Injected move failure before publication")
+                        }
+                        return real.move(sourcePath,targetPath,replaceExisting)
+                    }
+                }
+                try {
+                    WorkspaceSafety.moveToTrash(wrapped,"notes.txt")
+                    fail("Injected move must fail")
+                } catch(expected:IOException) {
+                    assertTrue(expected.message.orEmpty().contains("Injected move failure"))
+                }
+                assertTrue(stagedDir.isNotEmpty())
+                assertEquals("original",real.readTextFresh("notes.txt").text)
+                assertEquals("outside writer's data",real.readTextFresh("$stagedDir/late.txt").text)
+                assertFalse(real.exists("$stagedDir/payload"))
+                assertTrue(WorkspaceSafety.listTrash(real).isEmpty())
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun lateEntryAtNativeShellDeletionGateSurvivesSuccessfulRestore() {
+        val root=Files.createTempDirectory("trash-restore-final-cleanup-race")
+        try {
+            FileManagementSystem(root).use { real ->
+                real.writeText("notes.txt","original")
+                val record=WorkspaceSafety.moveToTrash(real,"notes.txt")
+                val dir="${WorkspaceSafety.TRASH_DIRECTORY}/items/${record.id}"
+                var injected=false
+                var recursiveRequested=false
+                val wrapped=object:WorkspaceStorage by real {
+                    override fun delete(relativePath:String,recursive:Boolean) {
+                        if(relativePath==dir&&!injected){
+                            injected=true
+                            recursiveRequested=recursive
+                            real.writeText("$dir/late.txt","arrived at the final cleanup gate")
+                        }
+                        real.delete(relativePath,recursive)
+                    }
+                }
+                assertEquals("notes.txt",WorkspaceSafety.restoreFromTrash(wrapped,record.id))
+                assertTrue(injected)
+                assertFalse("The record shell is never recursively removed",recursiveRequested)
+                assertEquals("arrived at the final cleanup gate",real.readTextFresh("$dir/late.txt").text)
+                assertEquals("original",real.readTextFresh("notes.txt").text)
+                assertTrue(WorkspaceSafety.listTrash(real).isEmpty())
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun nativeTrashShellCleanupDeletesOnlyExactMetadataAndProviderShellIsRetained() {
+        val root=Files.createTempDirectory("trash-shell-identity")
+        try {
+            FileManagementSystem(root).use { real ->
+                real.writeText("normal.txt","normal")
+                val normal=WorkspaceSafety.moveToTrash(real,"normal.txt")
+                val normalDir="${WorkspaceSafety.TRASH_DIRECTORY}/items/${normal.id}"
+                WorkspaceSafety.restoreFromTrash(real,normal.id)
+                assertFalse("An unchanged native shell is cleaned",real.exists(normalDir))
+
+                real.writeText("changed.txt","changed")
+                val changed=WorkspaceSafety.moveToTrash(real,"changed.txt")
+                val changedDir="${WorkspaceSafety.TRASH_DIRECTORY}/items/${changed.id}"
+                val changedMetadata=object:WorkspaceStorage by real {
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry {
+                        val moved=real.move(sourcePath,targetPath,replaceExisting)
+                        if(sourcePath=="$changedDir/payload")real.writeText("$changedDir/item.properties","outside metadata")
+                        return moved
+                    }
+                }
+                assertEquals("changed.txt",WorkspaceSafety.restoreFromTrash(changedMetadata,changed.id))
+                assertEquals("outside metadata",real.readTextFresh("$changedDir/item.properties").text)
+
+                real.writeText("provider.txt","provider")
+                val provider=WorkspaceSafety.moveToTrash(real,"provider.txt")
+                val providerDir="${WorkspaceSafety.TRASH_DIRECTORY}/items/${provider.id}"
+                var shellDeleted=false
+                val providerAdapter=object:WorkspaceStorage by real {
+                    override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+                    override fun delete(relativePath:String,recursive:Boolean) {
+                        if(relativePath.startsWith(providerDir))shellDeleted=true
+                        real.delete(relativePath,recursive)
+                    }
+                }
+                assertEquals("provider.txt",WorkspaceSafety.restoreFromTrash(providerAdapter,provider.id))
+                assertFalse("A provider cannot conditionally delete the observed shell",shellDeleted)
+                assertTrue(real.exists("$providerDir/item.properties"))
+                assertEquals("provider",real.readTextFresh("provider.txt").text)
+                assertTrue(WorkspaceSafety.listTrash(real).isEmpty())
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
     @Test fun trashedDirectoryRestoresNestedFilesAndEmptyDirectories() {
         val root = Files.createTempDirectory("safety-trash-directory").toFile()
         try {

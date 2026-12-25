@@ -87,9 +87,33 @@ internal object WorkspaceSafety {
         storage.createDirectory(path)
     }
 
+    private fun trashMetadataText(record:WorkspaceTrashRecord):String {
+        val encoded=Base64.getUrlEncoder().withoutPadding().encodeToString(record.originalPath.toByteArray(Charsets.UTF_8))
+        return "id=${record.id}\npath=$encoded\ndeletedAtMillis=${record.deletedAtMillis}\n"
+    }
+
     private fun writeMetadata(storage: WorkspaceStorage, path: String, record: WorkspaceTrashRecord) {
-        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(record.originalPath.toByteArray(Charsets.UTF_8))
-        storage.writeText(path, "id=${record.id}\npath=$encoded\ndeletedAtMillis=${record.deletedAtMillis}\n")
+        storage.writeText(path,trashMetadataText(record))
+    }
+
+    /** Restore/failure housekeeping owns only the exact record metadata, not
+     * any other contents that appeared inside the hidden directory. Providers
+     * cannot conditionally delete an exact observed document, so retain their
+     * shell. Native cleanup is nonrecursive even if a new entry appears late. */
+    private fun cleanupTrashShell(storage:WorkspaceStorage,recordDir:String,record:WorkspaceTrashRecord) {
+        if(storage.storageType==WorkspaceStorageType.DOCUMENT_TREE)return
+        runCatching {
+            val entries=storage.listDirectory(recordDir)
+            if(entries.isNotEmpty()){
+                val metadata=entries.singleOrNull()?.takeIf{it.name=="item.properties"&&it.type==FileEntryType.FILE}
+                    ?:return@runCatching
+                val path="$recordDir/item.properties"
+                if(metadata.path!=path||!storage.readBytes(path).contentEquals(trashMetadataText(record).toByteArray(Charsets.UTF_8)))
+                    return@runCatching
+                storage.delete(path,recursive=false)
+            }
+            if(storage.listDirectory(recordDir).isEmpty())storage.delete(recordDir,recursive=false)
+        }
     }
 
     private fun parseMetadata(storage: WorkspaceStorage, path: String): WorkspaceTrashRecord? = runCatching {
@@ -117,13 +141,16 @@ internal object WorkspaceSafety {
             storage.createDirectory(recordDir)
             val metadataPath = "$recordDir/item.properties"
             val payloadPath = "$recordDir/payload"
+            val record=WorkspaceTrashRecord(id,normalized,nowMillis)
             try {
-                writeMetadata(storage, metadataPath, WorkspaceTrashRecord(id, normalized, nowMillis))
-                storage.move(normalized, payloadPath, replaceExisting = false)
-                recordOperation(storage, "delete-to-trash", listOf(normalized), "success")
-                WorkspaceTrashRecord(id, normalized, nowMillis)
+                writeMetadata(storage,metadataPath,record)
+                storage.move(normalized,payloadPath,replaceExisting=false)
+                recordOperation(storage,"delete-to-trash",listOf(normalized),"success")
+                record
             } catch (error: Exception) {
-                if (!storage.exists(payloadPath)) runCatching { storage.delete(recordDir, recursive = true) }
+                // An absent destination is not evidence that the entire
+                // record directory still contains only our own staged data.
+                cleanupTrashShell(storage,recordDir,record)
                 recordOperation(storage, "delete-to-trash", listOf(normalized), "failure")
                 throw error
             }
@@ -152,7 +179,7 @@ internal object WorkspaceSafety {
             if (parentPath.isNotEmpty()) ensureDirectory(storage, parentPath)
             try { storage.move("$recordDir/payload", destination, replaceExisting = false) }
             catch (error: Exception) { throw IOException("Could not restore the item. It remains in Trash.", error) }
-            runCatching { storage.delete(recordDir, recursive = true) }
+            cleanupTrashShell(storage,recordDir,record)
             recordOperation(storage, "restore-from-trash", listOf(destination), "success")
             destination
         }

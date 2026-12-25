@@ -61,6 +61,7 @@ import org.junit.runners.Suite
     AdvancedWorkspaceEntryUiTest::class,
     BlueprintActivityUiTest::class,
     ManagedToolTransferUiTest::class,
+    ManagedToolTransferRecoveryTest::class,
     WorkbenchDirectoryUiTest::class,
     AdvancedDirectoryRoutingUiTest::class,
     StudioDeviceTest::class,

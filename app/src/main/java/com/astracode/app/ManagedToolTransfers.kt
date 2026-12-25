@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.astracode.connectors.AstraOfflineNetwork
 import com.astracode.connectors.AiSecretRedactor
+import com.astracode.terminal.TerminalCommandResult
 import kotlinx.coroutines.*
 import java.io.File
 import java.net.URL
@@ -119,8 +120,11 @@ internal fun writeToolJournal(entries:List<ToolJournalEntry>)=org.json.JSONArray
 /** One app-managed tool transfer; the same state is visible again when returning from Chat.
  * Recovery metadata never starts network work automatically. A process lost in installation must be inspected.
  */
-internal object ToolTransfers{
-    private const val STORE="astra-managed-tool-download"
+internal open class ManagedToolTransferController(
+    private val storeName:String="astra-managed-tool-download",
+    private val journalName:String="astra-managed-tool-journal",
+    private val nativeInspection:((Context,List<String>)->TerminalCommandResult)?=null
+){
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var prefs:SharedPreferences?=null
     private var journalPrefs:SharedPreferences?=null
@@ -134,9 +138,9 @@ internal object ToolTransfers{
 
     fun initialize(context:Context){
         if(prefs!=null)return
-        val saved=context.applicationContext.getSharedPreferences(STORE,Context.MODE_PRIVATE)
+        val saved=context.applicationContext.getSharedPreferences(storeName,Context.MODE_PRIVATE)
         prefs=saved
-        journalPrefs=context.applicationContext.getSharedPreferences("astra-managed-tool-journal",Context.MODE_PRIVATE)
+        journalPrefs=context.applicationContext.getSharedPreferences(journalName,Context.MODE_PRIVATE)
         journal=runCatching{readToolJournal(journalPrefs?.getString("entries","[]").orEmpty())}.getOrDefault(emptyList())
         val spec=ToolTransferSpec.restore(saved.getString("target","").orEmpty())?:return
         val phase=runCatching{ToolTransferPhase.valueOf(saved.getString("phase","").orEmpty())}.getOrNull()?:return
@@ -194,8 +198,10 @@ internal object ToolTransfers{
         if(sync)check(editor.commit()){"Could not save installer recovery state."} else editor.apply()
     }
     fun checkpoint(){if(state?.active==true)save()}
-    fun canStart()=job==null&&state?.active!=true&&state?.phase!=ToolTransferPhase.PAUSED
-    fun canStartApt()=canStart()&&state?.recoveryRequired!=true
+    // A single persisted slot represents both SDK and APT work. Replacing it with
+    // an SDK download must never erase the unresolved native installation receipt.
+    fun canStart()=job==null&&state?.active!=true&&state?.phase!=ToolTransferPhase.PAUSED&&state?.recoveryRequired!=true
+    fun canStartApt()=canStart()
     fun start(context:Context,spec:ToolTransferSpec):Boolean{
         initialize(context)
         if((if(spec.sdk==null)!canStartApt()else !canStart())||AstraOfflineNetwork.enabled)return false
@@ -249,9 +255,11 @@ internal object ToolTransfers{
         val next=scope.launch(start=CoroutineStart.LAZY){
             try{
                 val result=runInterruptible(Dispatchers.IO){
-                    val shell=TermuxShell.get(app)
-                    check(shell.developer){"Inspect native packages using the Direct Release in the primary Android profile."}
-                    shell.runner(shell.tmp).execute(aptToolInspectionScript(current.spec.packages),timeoutMillis=30_000L)
+                    nativeInspection?.invoke(app,current.spec.packages) ?: run {
+                        val shell=TermuxShell.get(app)
+                        check(shell.developer){"Inspect native packages using the Direct Release in the primary Android profile."}
+                        shell.runner(shell.tmp).execute(aptToolInspectionScript(current.spec.packages),timeoutMillis=30_000L)
+                    }
                 }
                 val inspection=requireNotNull(parseAptInstallationInspection(current.spec.packages,result)){
                     transferError(result.standardError,result.standardOutput,"Package-state inspection could not be verified.")
@@ -378,3 +386,6 @@ internal object ToolTransfers{
     private fun transferError(error:String,output:String,fallback:String)=AiSecretRedactor.redact(
         (error.ifBlank{output}).trim().takeLast(1800).ifBlank{fallback}).content
 }
+
+/** One production transfer and journal across all toolchain panels. */
+internal object ToolTransfers:ManagedToolTransferController()
