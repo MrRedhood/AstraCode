@@ -292,7 +292,37 @@ def verify_selector_contract():
             "Actual focused chat composer was not accepted")
     require(choose_chat_composer([history, send, draft], DRAFT_MARKER + "x") is None,
             "Non-exact draft text was accepted")
-    print("Verified UI selectors handle XML leaves, exact clean/dirty source state and chat composer identity.", flush=True)
+    drawer_close = ET.fromstring('<node content-desc="Close drawer" enabled="true" bounds="[596,88][644,136]"/>')
+    old_chat = ET.fromstring('<node content-desc="Open AI chat" enabled="true" clickable="false" bounds="[510,1408][558,1456]"/>')
+    new_chat = ET.fromstring('<node content-desc="Open AI chat" enabled="true" clickable="true" bounds="[510,1408][558,1456]"/>')
+    disabled_chat = ET.fromstring('<node content-desc="Open AI chat" enabled="false" clickable="true" bounds="[510,1408][558,1456]"/>')
+    global_chat = ET.fromstring('<node text="Chat" enabled="true" clickable="true" bounds="[0,250][100,300]"/>')
+    for footer in (old_chat, new_chat):
+        require(editor_chat_action([drawer_close, global_chat, footer]) is footer,
+                "Actual editor footer Chat action was not selected")
+    require(editor_chat_action([drawer_close, global_chat]) is None,
+            "A global/Commands text Chat row was mistaken for the editor footer")
+    require(editor_chat_action([drawer_close, disabled_chat]) is None,
+            "Disabled editor Chat action accepted")
+    require(editor_chat_action([old_chat]) is None,
+            "Editor Chat outside its drawer was accepted")
+    require(choose_chat_composer([history, send, drawer_close, draft], DRAFT_MARKER) is None,
+            "Chat composer was accepted while editor drawer still open")
+    recover = ET.fromstring('<node text="Recover drafts" enabled="true" bounds="[0,350][100,390]"/>')
+    encrypted = ET.fromstring('<node text="Encrypted for 7 days · Turn off to clear" enabled="true" bounds="[0,390][100,420]"/>')
+    switch_off = ET.fromstring('<node class="android.widget.Switch" enabled="true" checkable="true" checked="false" bounds="[100,350][148,390]"/>')
+    switch_on = ET.fromstring('<node class="android.widget.Switch" enabled="true" checkable="true" checked="true" bounds="[100,350][148,390]"/>')
+    require(draft_recovery_switch([close_history, recover, switch_off]) is switch_off,
+            "Actual history recovery switch could not be identified")
+    require(draft_recovery_switch([close_history, recover, switch_off, encrypted], checked=True) is None,
+            "Unchecked switch was mistaken for encrypted recovery opt-in")
+    require(draft_recovery_switch([close_history, recover, switch_on], checked=True) is None,
+            "Checked switch without encrypted status was accepted")
+    require(draft_recovery_switch([close_history, recover, switch_on, encrypted], checked=True) is switch_on,
+            "Actual opt-in switch and status were not accepted")
+    require(draft_recovery_switch([recover, switch_on, encrypted], checked=True) is None,
+            "Recovery switch outside History was accepted")
+    print("Verified UI selectors handle XML leaves, exact clean/dirty source state, editor drawer Chat action, encrypted opt-in and composer identity.", flush=True)
 
 
 def tap_node(node):
@@ -357,7 +387,8 @@ def choose_chat_composer(nodes, marker=None, *, focused=False):
     # arbitrary text, but is neither the composer nor a recovered draft.
     if (choose_label(nodes, "History", enabled=False) is None or
             choose_label(nodes, "Send message", enabled=False) is None or
-            choose_label(nodes, "Close history", enabled=False) is not None):
+            choose_label(nodes, "Close history", enabled=False) is not None or
+            choose_label(nodes, "Close drawer", enabled=False) is not None):
         return None
     fields = [n for n in nodes if editable(n)]
     if len(fields) != 1:
@@ -469,25 +500,58 @@ def create_old_project():
           ("manual Save requested" if state == "dirty" else "automatic Save completed") + ").", flush=True)
 
 
+def editor_chat_action(nodes):
+    # A verified open file routes the top-left menu button to AstraEditorDrawer,
+    # not MainMenu. Both the historical and current editor drawers expose the
+    # fixed footer icon's exact accessibility description. The Files tab need
+    # not expose the separate Commands tab's "Chat" text row.
+    if choose_label(nodes, "Close drawer") is None:
+        return None
+    candidates = [n for n in nodes if n.get("content-desc", "").strip() == "Open AI chat"
+                  and n.get("enabled") == "true"]
+    clickable = [n for n in candidates if n.get("clickable") == "true"]
+    return choose(clickable or candidates, lambda n: True)
+
+
 def open_chat(*, new=False):
+    # Every caller has just verified this actual saved project file. Keep the
+    # migration journey bound to that editor drawer rather than the global menu.
+    wait_for(lambda nodes: clean_source_editor(nodes, "Hello from " + FILE_MARKER),
+             "clean project source before opening its AI chat")
     drawer()
-    tap("Chat")
+    tap_node(wait_for(editor_chat_action, "Open AI chat in editor drawer"))
     find_label("History")
     if new:
         find_label("Project · " + PROJECT, contains=True)
+    # Do not start the history interaction until the editor drawer has gone
+    # and the genuine Chat composer is present.
+    chat_composer()
+
+
+def draft_recovery_switch(nodes, *, checked=False):
+    # The history drawer in both revisions has exactly one Switch, in its
+    # Recover drafts footer. Prove the actual opt-in, not a generic switch.
+    if (choose_label(nodes, "Close history") is None or
+            choose_label(nodes, "Recover drafts") is None):
+        return None
+    switches = [n for n in nodes if n.get("class", "").endswith("Switch")
+                and n.get("checkable") == "true" and n.get("enabled") == "true"]
+    if len(switches) != 1:
+        return None
+    if checked and (switches[0].get("checked") != "true" or
+                    choose_label(nodes, "Encrypted for 7 days", contains=True) is None):
+        return None
+    return switches[0]
 
 
 def create_old_draft():
     open_chat()
     tap("History")
-    find_label("Recover drafts")
-    switch = wait_for(lambda nodes: choose(nodes, lambda n:
-                      n.get("class", "").endswith("Switch") and n.get("checkable") == "true" and
-                      n.get("enabled") == "true"),
-                      "encrypted draft recovery switch")
+    switch = wait_for(draft_recovery_switch, "encrypted draft recovery switch in History")
     if switch.get("checked") != "true":
         tap_node(switch)
-    find_label("Encrypted for 7 days", contains=True)
+    wait_for(lambda nodes: draft_recovery_switch(nodes, checked=True),
+             "enabled encrypted draft recovery in History")
     tap("Close history")
     tap_node(chat_composer())
     chat_composer(focused=True)

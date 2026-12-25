@@ -4,6 +4,10 @@ Updated 2026-12-25 · AstraCode 1.2.1 patch candidate (versionCode 19; exact fin
 
 ## 1.2.1 user-reported follow-up
 
+### Historical editor-to-chat upgrade route
+
+Exact b60a2e7bf06fff5dbeb429e33049e5d9e1c2e9bb passed four of five workflows: Android CI, Testing Systems, Android 8 (358 passed, one compatibility skip) and Android 16 (341 passed). Normal signed APK assembly, all four clean install/launch checks, and screenshot capture passed. The mandatory historical Direct upgrade reached a genuine clean saved source edit by actual autosave, then failed navigation in the old editor drawer because the fixture searched for the global Chat label. Both old and new editor drawers instead have the fixed accessible Open AI chat footer. The fixture now requires the exact clean edited project file, real enabled footer action, closed drawer and actual chat composer, and checks the unique history recovery switch plus encrypted status. Source audit of both versions confirms those action labels; host selector regressions reject global Chat, disabled/incorrect drawer action, wrong recovery switch status and composer behind a drawer. Actual old cold restart, same signer/UID in-place update, file and encrypted draft survival, and retained/retired route checks remain mandatory.
+
 ### New-project transition and historical autosave verification
 
 Exact f4bd2a84682845871a755d7594559b5f895f3a57 passed Android CI, Testing Systems and all 341 Android 16 UI tests, including the actual review-dialog Back check. Normal APK signing and all four clean installation/launch checks passed. Android 8 had 357 passes, one compatibility skip, and one second-project creation fixture timeout before beta project publication/chat access. The integration test now waits for the previous chat composer to disappear, enters the exact name and uses the dialog's real IME action, verifies the field is unfocused, verifies a visible enabled checkbox changing Off to On, and taps the visible enabled Create footer. The same real workspace publication predicate, provider, file, permission and isolation assertions remain.
