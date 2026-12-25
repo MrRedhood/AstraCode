@@ -322,6 +322,9 @@ private data class StandaloneRecoveryExport(val document:Uri,val session:Any)
 
 class MainActivity : ComponentActivity() {
     private var activeStorage: WorkspaceStorage? = null
+    // In-process instrumentation can supply recorded provider replies; no intent or
+    // preference enables this seam. Production always uses the configured provider.
+    internal var chatReplySource by mutableStateOf<ChatReplySource?>(null)
     private var astraQuickRequest by mutableStateOf<AstraQuickRequest?>(null)
     override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);astraQuickRequest=AstraQuickAction.parse(intent.action)?.let{AstraQuickRequest(it,android.os.SystemClock.elapsedRealtimeNanos())}}
 
@@ -497,7 +500,7 @@ class MainActivity : ComponentActivity() {
                     }
             }
 
-            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectStarter, readme: Boolean, ignore: Boolean, remote: CloneSource?): Boolean {
+            suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectSetup, readme: Boolean, ignore: Boolean, remote: CloneSource?): Boolean {
                 val name = rawName.trim()
                 if (name.isBlank()) {
                     workspaceNotice = "Enter a workspace name."
@@ -537,7 +540,7 @@ class MainActivity : ComponentActivity() {
                                 next.writeText("README.md", "# $name\n\n" + starter.hint + "\n")
                             }
                             if (ignore && !next.exists(".gitignore")) {
-                                next.writeText(".gitignore", ".gradle/\nbuild/\nlocal.properties\n.env\nnode_modules/\n")
+                                next.writeText(".gitignore", PROJECT_DEFAULT_IGNORE)
                             }
                         }
                     }
@@ -910,6 +913,7 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                 ) {
                     FileManagementScreen(
                         storage = storage,
+                        chatReplySource = chatReplySource,
                         activeWorkspaceId = activeWorkspaceId,
                         savedWorkspaceFolders = savedWorkspaceFolders,
                         savedDocuments = savedDocuments,
@@ -1264,6 +1268,7 @@ private fun com.astracode.app.storage.WorkspaceSearchHit.toAtelierSearchResult()
 @Composable
 private fun FileManagementScreen(
     storage: WorkspaceStorage,
+    chatReplySource: ChatReplySource?,
     activeWorkspaceId: String,
     savedWorkspaceFolders: List<WorkspaceBookmark>,
     savedDocuments: List<DocumentBookmark>,
@@ -1281,7 +1286,7 @@ private fun FileManagementScreen(
     privateWorkspaceName: String,
     workspaceDisplayName: String,
     onSelectManagedWorkspace: (ManagedWorkspaceBookmark) -> Unit,
-    onCreateManagedWorkspace: suspend (String, ProjectStarter, Boolean, Boolean, CloneSource?) -> Boolean,
+    onCreateManagedWorkspace: suspend (String, ProjectSetup, Boolean, Boolean, CloneSource?) -> Boolean,
     onCreateTimeMachineAlternative: suspend (TimeMachineRestoreRequest) -> String,
     onProtectedLeaseAction: suspend (ProtectedLeaseRequest) -> ProtectedLeaseResult,
     onRenameWorkspaceEntry: (WorkspaceTreeWorkspace, String) -> Boolean,
@@ -1338,20 +1343,11 @@ private fun FileManagementScreen(
         try {
             shelf.reload()
             development.load()
-            val savedMission = development.mission
-            if (!development.pending && savedMission?.canResumeAutomatically == true) {
-                studioPage = StudioPage.AUTO
-                if (development.permissions.level == AccessLevel.FULL && !aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false) &&
-                    development.drafts.isEmpty() && savedMission.identity == development.missionIdentity()) {
-                    development.launch(scope,"Mission") { startMission(true) }
-                }
-            } else if (development.pending || development.status.startsWith("Interrupted")) {
+            // Standalone missions are retired. Keep saved data without automatically resuming them.
+            if (development.pending || development.drafts.isNotEmpty()) {
                 studioPage = StudioPage.SOURCE
             }
         } catch (failure: Exception) { development.status = "Cannot read recovery data" }
-    }
-    LaunchedEffect(development,development.benchSettings["watch"]) {
-        if (development.benchSettings["watch"]=="on") development.maintenanceWatch()
     }
     DisposableEffect(development) { onDispose { development.detach() } }
     val terminalRunner = remember(terminalWorkspaceRoot) {
@@ -1666,7 +1662,7 @@ private fun FileManagementScreen(
     val editorWordWrap = LocalAppearance.current.wrap
     var treeWorkspaceContextEntry by remember(storage) { mutableStateOf<WorkspaceTreeWorkspace?>(null) }
     var showCreateWorkspaceDialog by remember(storage) { mutableStateOf(false) }
-    var projectStarter by remember(storage) { mutableStateOf(ProjectStarter.EMPTY) }
+    var projectStarter by remember(storage) { mutableStateOf(ProjectSetup()) }
     var creatingProject by remember(storage) { mutableStateOf(false) }
     var newWorkspaceName by remember(storage) { mutableStateOf("") }
     var renameWorkspaceEntry by remember(storage) { mutableStateOf<WorkspaceTreeWorkspace?>(null) }
@@ -2473,8 +2469,8 @@ private fun FileManagementScreen(
             return
         }
         if(com.astracode.connectors.AstraOfflineNetwork.enabled){
-            buildMessage="AstraOffline: use Workbench → Builds → Pocket offline build engine. It never invokes the downloading Gradle wrapper."
-            studioPage=StudioPage.WORKBENCH
+            buildMessage="Offline mode: use Build & Run → Offline build engine. It never invokes the downloading Gradle wrapper."
+            studioPage=StudioPage.BUILD
             return
         }
         val requestedStorage = storage
@@ -5029,7 +5025,7 @@ private fun FileManagementScreen(
             Destination.AGENTS -> studioPage = StudioPage.AGENTS
             Destination.EXTENSIONS -> studioPage = StudioPage.EXTENSIONS
             Destination.BUILD -> studioPage = StudioPage.BUILD
-            Destination.WORKBENCH -> studioPage = StudioPage.WORKBENCH
+            Destination.WORKBENCH -> studioPage = StudioPage.BUILD // Legacy internal link; no workstation directory.
             Destination.TOOLS -> studioPage = StudioPage.TOOLS
             Destination.GIT -> studioPage = StudioPage.GIT
             Destination.PREVIEW -> studioPage = StudioPage.PREVIEW
@@ -5049,7 +5045,7 @@ private fun FileManagementScreen(
                 AstraQuickAction.TERMINAL->navigate(Destination.TERMINAL)
                 AstraQuickAction.BUILD->navigate(Destination.BUILD)
                 AstraQuickAction.SEARCH->{experienceInitialPage="Search";showExperienceHub=true}
-                AstraQuickAction.NEW_PROJECT->{projectStarter=ProjectStarter.EMPTY;newWorkspaceName="";showCreateWorkspaceDialog=true}
+                AstraQuickAction.NEW_PROJECT->{projectStarter=ProjectSetup();newWorkspaceName="";showCreateWorkspaceDialog=true}
             }
         }
     }
@@ -5080,7 +5076,7 @@ private fun FileManagementScreen(
                 is AstraLink.LocalUrl->astraLocalPreview=astraLocalEndpoint(link.url)?.toASCIIString()
                 AstraLink.BuildOutput->{studioPage=null;showBuildPanel=true}
                 AstraLink.Terminal->showTerminalPanel=true
-                AstraLink.Development->studioPage=StudioPage.AUTO
+                AstraLink.Development->studioPage=StudioPage.SOURCE
                 AstraLink.WorkspaceManager->showWorkspaceManager=true
             }
         }
@@ -5179,7 +5175,7 @@ private fun FileManagementScreen(
             onCreateWorkspace = {
                 showWorkspaceTree = false
                 treeWorkspaceContextEntry = null
-                projectStarter = ProjectStarter.EMPTY
+                projectStarter = ProjectSetup()
                 newWorkspaceName = ""
                 showCreateWorkspaceDialog = true
             },
@@ -5436,7 +5432,7 @@ private fun FileManagementScreen(
                                 showNewFileDialog = true
                             },
                             onNewProject = {
-                                projectStarter = ProjectStarter.EMPTY
+                                projectStarter = ProjectSetup()
                                 newWorkspaceName = ""
                                 showCreateWorkspaceDialog = true
                             },
@@ -5702,20 +5698,14 @@ private fun FileManagementScreen(
                     ChatTool.SANDBOX -> SnippetSandbox.evaluate(context, call.input)
                     ChatTool.BUILD -> buildOutput.takeLast(5200).ifEmpty { "No build output yet" }
                     ChatTool.LIST, ChatTool.READ -> withContext(Dispatchers.IO) {
-                        require(isSafeWorkspaceRelativePath(path, allowEmpty = call.tool == ChatTool.LIST))
-                        if (call.tool == ChatTool.LIST) {
-                            storage.listDirectory(path).asSequence().filter {
-                                !WorkspaceSafety.isReservedPath(it.path) &&
-                                    (it.type == FileEntryType.DIRECTORY || isAiWorkspaceTextFile(it.path))
-                            }.take(100).joinToString("\n") {
-                                it.path + if (it.type == FileEntryType.DIRECTORY) "/" else ""
-                            }
-                        } else {
+                        if (call.tool == ChatTool.LIST) listChatProjectFiles(storage,path)
+                        else {
+                            require(isSafeWorkspaceRelativePath(path, allowEmpty = false))
                             require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
                             val entry = findWorkspaceEntry(storage, path)
                             require(entry != null && entry.readable && entry.type == FileEntryType.FILE &&
                                 entry.sizeBytes in 0L..98304L) { "Choose a readable file under 96 KiB" }
-                            storage.readText(path).text
+                            storage.readTextFresh(path).text
                         }
                     }
                     ChatTool.EDITOR, ChatTool.REPLACE -> {
@@ -5762,16 +5752,13 @@ private fun FileManagementScreen(
             saveWorkspaceTabs = ::saveSmartTabSession,
             restoreWorkspaceTabs = ::restoreSmartTabSession,
             jumpWorkspaceCursor = { path,line,column -> openAstraLink(AstraLink.Source(path,line,column)) },
-            develop = { goal ->
-                if (!development.active && goal.isNotBlank()) development.goal = goal
-                showAiChat = false
-                returnToChat = true
-                studioPage = StudioPage.AUTO
-            },
+            develop = null, // Retired standalone mission UI; ordinary chat tools remain available.
             editor = selectedDocument?.name ?: openedFile,
             directory = terminalWorkingDirectory,
             privateProject = storage is FileManagementSystem,
             excerptStorage = storage as? FileManagementSystem,
+            workspaceId = activeWorkspaceId,
+            workspaceLabel = workspaceDisplayName,
             command = { script, record -> runChatCommand(script,record) },
             privateCommand = { script -> runChatCommand(script,{},privateOutput = true) },
             history = { entry ->
@@ -5824,7 +5811,7 @@ private fun FileManagementScreen(
                 Modifier.padding(12.dp).zIndex(15f)) { Text("Recover editor drafts") }
         }
         if (development.active && studioPage == null && !showAiChat) {
-            androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.AUTO },
+            androidx.compose.material3.FilledTonalButton({ studioPage = StudioPage.SOURCE },
                 Modifier.padding(12.dp).zIndex(15f)) { Text("Project task · " + development.status.take(32)) }
         }
         studioPage?.let { page ->
@@ -5917,7 +5904,7 @@ private fun FileManagementScreen(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background,
             ) {
-                key(planRevision) { AiChatScreen(
+                key(activeWorkspaceId,planRevision) { AiChatScreen(
                     activeWorkspaceId = activeWorkspaceId,
                     assistant = workspaceAiAssistant,
                     conversationStore = aiConversationStore,
@@ -5946,6 +5933,7 @@ private fun FileManagementScreen(
                         }
                     }},
                     onExport = ::exportAiConversation,
+                    replySource = chatReplySource,
                 ) }
             }
         }
@@ -5979,7 +5967,7 @@ private fun FileManagementScreen(
                     DrawerAction.Extensions -> studioPage = StudioPage.EXTENSIONS
                     DrawerAction.Recovery -> { recoveryOnly = true; showWorkspaceSafety = true }
                     DrawerAction.Preview -> studioPage = StudioPage.PREVIEW
-                    DrawerAction.CreateWorkspace -> { newWorkspaceName = ""; projectStarter = ProjectStarter.EMPTY; showCreateWorkspaceDialog = true }
+                    DrawerAction.CreateWorkspace -> { newWorkspaceName = ""; projectStarter = ProjectSetup(); showCreateWorkspaceDialog = true }
                     else -> showWorkspaceTree = true
                 }
             }
@@ -6091,7 +6079,7 @@ private fun FileManagementScreen(
                             }
                             DrawerAction.CreateWorkspace -> {
                                 showEditorDrawer = false
-                                projectStarter = ProjectStarter.EMPTY
+                                projectStarter = ProjectSetup()
                                 newWorkspaceName = ""
                                 showCreateWorkspaceDialog = true
                             }
@@ -10058,7 +10046,7 @@ private fun isAiWorkspaceGitIgnoreFile(path: String): Boolean {
 internal fun isAiWorkspaceTextFile(path: String): Boolean {
     val segments = path.split('/')
     if (segments.any { segment ->
-        segment in setOf(".git", ".gradle", "build", "node_modules", ".astracode") ||
+        segment.lowercase() in setOf(".git", ".gradle", "build", "node_modules", ".astracode") ||
             segment.startsWith(".astracode-", ignoreCase = true) ||
             segment.lowercase() in setOf("local.properties", "key.properties", "keystore.properties") ||
             segment.startsWith(".env", ignoreCase = true) ||
@@ -10103,7 +10091,7 @@ private fun isSimpleName(value: String): Boolean =
         !value.contains('\\') &&
         value.none { it == '\u0000' }
 
-private fun isSafeWorkspaceRelativePath(value: String, allowEmpty: Boolean): Boolean {
+internal fun isSafeWorkspaceRelativePath(value: String, allowEmpty: Boolean): Boolean {
     if (value.isEmpty()) return allowEmpty
     if (value.startsWith("/") || value.contains('\\') || value.indexOf('\u0000') >= 0) return false
     val segments = value.split('/')

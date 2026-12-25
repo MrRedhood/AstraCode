@@ -70,6 +70,32 @@ internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: 
     }
 }
 
+/** Accept the root aliases models use and the exact trailing slash returned by LIST.
+ * Only the root of the selected workspace is exposed, never the OS root. */
+internal fun chatListPath(input: String): String {
+    val path = if (input in setOf("",".","/","./")) "" else input.removeSuffix("/")
+    // Reject absolute paths even when removing a trailing slash; only "/" is a root alias.
+    require(!input.startsWith("/") || input=="/") { "Choose a project-relative folder." }
+    require(isSafeWorkspaceRelativePath(path,allowEmpty=true) && chatVisibleDirectory(path)) { "Invalid or protected workspace-relative folder." }
+    return path
+}
+
+// Reuse the file-tool visibility rule for directory segments without reading a file.
+private fun chatVisibleDirectory(path:String):Boolean = path.isEmpty() || isAiWorkspaceTextFile("$path/preview.txt")
+
+internal fun listChatProjectFiles(storage:WorkspaceStorage,input:String):String {
+    val path=chatListPath(input)
+    val entries=storage.listDirectory(path).asSequence().filter {
+        !WorkspaceSafety.isReservedPath(it.path) &&
+            ((it.type == FileEntryType.DIRECTORY && chatVisibleDirectory(it.path)) ||
+                (it.type == FileEntryType.FILE && isAiWorkspaceTextFile(it.path)))
+    }.take(101).toList()
+    if(entries.isEmpty())return "The connected project folder is empty or has no visible project files."
+    return entries.take(100).joinToString("\n"){
+        it.path+if(it.type==FileEntryType.DIRECTORY)"/" else ""
+    }+if(entries.size>100)"\n[More entries exist; list a subfolder or use source search.]" else ""
+}
+
 // Compare regular file metadata instead of guessing a command's effects from its text.
 // Never follow links or scan package caches. An incomplete scan cannot prove a deletion.
 internal fun chatSnapshot(storage: WorkspaceStorage): Map<String, FileEntry>? {

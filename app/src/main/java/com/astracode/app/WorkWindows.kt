@@ -50,6 +50,7 @@ private val stacks = mapOf(
     ProjectStarter.OFFLINE_INVENTORY to Stack(Icons.Outlined.Layers, "App template", "Android", "Kotlin", Aurora),
     ProjectStarter.APP_FACTORY to Stack(Icons.Outlined.Layers, "App factory", "Android", "Kotlin", Mint),
     ProjectStarter.NODE to Stack(Icons.Outlined.Dns, "Server", "Node.js", "JavaScript", Color(0xFFFFCF52)),
+    ProjectStarter.PYTHON to Stack(Icons.Outlined.Dns, "Server", "Flask", "Python", Mint),
     ProjectStarter.CPP to Stack(Icons.Outlined.Memory, "Native", "CMake", "C++", Color(0xFF83ADFF)),
     ProjectStarter.EMPTY to Stack(Icons.Outlined.Folder, "Empty", "None", "Other", Lilac),
 )
@@ -74,9 +75,47 @@ private fun SegmentBar(labels: List<String>, active: Int, select: (Int) -> Unit)
     }
 }
 
+/** Full-width dropdown instead of squeezing many chip buttons into a phone screen. */
 @Composable
-internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: ProjectStarter,
-    choose: (ProjectStarter) -> Unit, existing: List<String>, openFolder: () -> Unit, close: () -> Unit,
+private fun ProjectDropdown(
+    label: String, tag: String, selected: String, choices: List<ProjectChoice>,
+    tagFor: (String) -> String = { "$tag-option-$it" }, select: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().glass(radius = 11).heightIn(min = 52.dp)
+            .clickable { expanded = true }.testTag(tag).padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(choices.firstOrNull { it.id == selected }?.label.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+            }
+            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) "Close $label choices" else "Open $label choices",
+                modifier = Modifier.size(20.dp))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 320.dp)) {
+            choices.forEach { choice ->
+                DropdownMenuItem(text = { Text(choice.label) }, modifier = Modifier.testTag(tagFor(choice.id)),
+                    trailingIcon = if (choice.id == selected) {
+                        { Icon(Icons.Outlined.CheckCircle, contentDescription = "Selected", modifier = Modifier.size(18.dp)) }
+                    } else null,
+                    onClick = { expanded = false; select(choice.id) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjectCustomInput(label: String, value: String, tag: String, change: (String) -> Unit) {
+    OutlinedTextField(value, { change(it.filterNot(Char::isISOControl).take(80)) },
+        modifier = Modifier.fillMaxWidth().testTag(tag), label = { Text(label) }, singleLine = true)
+}
+
+@Composable
+internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: ProjectSetup,
+    choose: (ProjectSetup) -> Unit, existing: List<String>, openFolder: () -> Unit, close: () -> Unit,
     create: (Boolean,Boolean,CloneSource?,Boolean) -> Unit) {
     var useChat by remember { mutableStateOf(false) }
     var repository by remember { mutableStateOf("") }
@@ -88,9 +127,11 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
     var ignore by remember { mutableStateOf(false) }
     val duplicate = existing.any { it.equals(name.trim(),ignoreCase = true) }
     val context = LocalContext.current
-    val contents = remember(selected) {
+    val selected = setup.starter
+    val starterContents = remember(selected) {
         if (selected == ProjectStarter.EMPTY) emptyList() else runCatching {
             fun files(starter:ProjectStarter):List<String> {
+                if (starter == ProjectStarter.PYTHON) return pythonBackendStarterPaths
                 val base=if(starter.activityTemplate!=null || starter==ProjectStarter.ANDROID)"android" else starter.name.lowercase()
                 val paths=context.assets.open("starters/$base.json").bufferedReader().use {
                     JSONObject(it.readText()).keys().asSequence().toList().sorted()
@@ -102,6 +143,9 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
             else files(selected)
         }.getOrDefault(emptyList())
     }
+    val contents = starterContents + if (setup.hasSelection) {
+        listOf("astracode-project.json") + if (selected == ProjectStarter.EMPTY) listOf("README.md") else emptyList()
+    } else emptyList()
     StudioWindow("Create Project","Scaffold a new project with your preferred stack",Icons.Outlined.Layers,close) {
         SegmentBar(listOf("Scaffold","Templates","Import","Clone"),tab) { tab = it }
         Spacer(Modifier.height(10.dp))
@@ -125,7 +169,7 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
                 OutlinedButton(openFolder) { Text("Choose folder") }
             } else if (tab == 1) {
                 stacks.forEach { (starter,stack) ->
-                    Column(Modifier.fillMaxWidth().glass(selected == starter).clickable { choose(starter); tab = 0 }
+                    Column(Modifier.fillMaxWidth().glass(selected == starter).clickable { choose(ProjectSetup.fromStarter(starter)); tab = 0 }
                         .padding(12.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         PanelLabel(stack.icon,starter.title)
                         Note(starter.hint.ifEmpty { "Start with an empty folder" })
@@ -142,24 +186,34 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
                     Text("AstraCode / Private projects",Modifier.weight(1f),style = MaterialTheme.typography.bodyMedium)
                     Icon(Icons.Outlined.FolderOpen,"Import existing folder",Modifier.size(19.dp))
                 }
-                listOf("Project Type","Framework / Stack","Language").forEachIndexed { index,label ->
-                    HorizontalDivider(color = Lilac.copy(.13f))
-                    PanelLabel(if (index == 0) Icons.Outlined.Layers else Icons.Outlined.Code,label)
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        stacks.forEach { (starter,stack) ->
-                            Column(Modifier.weight(1f).glass(selected == starter,radius = 10)
-                                .clickable { choose(starter) }.then(if (index == 0) Modifier.testTag("starter-" + starter.name)
-                                else Modifier).heightIn(min = 48.dp).padding(vertical = 5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                Icon(when(index) { 0 -> stack.icon; 1 -> Icons.Outlined.Layers; else -> Icons.Outlined.Code },
-                                    null,Modifier.size(18.dp),stack.color)
-                                Text(when (index) { 0 -> stack.type; 1 -> stack.framework; else -> stack.language },
-                                    fontSize = 10.sp,lineHeight = 14.sp,maxLines = 2,overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ProjectDropdown("Framework / Stack", "project-framework", setup.framework,
+                    projectFrameworks.map { ProjectChoice(it.id, it.label) },
+                    tagFor = { id ->
+                        // Retain stable test selectors for existing bundled starter choices.
+                        projectFrameworks.first { it.id == id }.starter.takeIf { it != ProjectStarter.EMPTY }
+                            ?.let { "starter-" + it.name } ?: "framework-option-" + id
+                    }) { choose(setup.chooseFramework(it)) }
+                if (setup.framework == PROJECT_OTHER) ProjectCustomInput(
+                    "Custom framework", setup.customFramework, "project-custom-framework"
+                ) { choose(setup.copy(customFramework = it)) }
+                ProjectDropdown("Programming language", "project-language", setup.language, projectLanguages) {
+                    choose(setup.copy(language = it))
                 }
-                if (selected.hint.isNotEmpty()) Note(selected.hint)
+                if (setup.language == PROJECT_OTHER) ProjectCustomInput(
+                    "Custom language", setup.customLanguage, "project-custom-language"
+                ) { choose(setup.copy(customLanguage = it)) }
+                ProjectDropdown("Target device / platform", "project-target", setup.target, projectTargets) {
+                    choose(setup.copy(target = it))
+                }
+                if (setup.target == PROJECT_OTHER) ProjectCustomInput(
+                    "Custom target", setup.customTarget, "project-custom-target"
+                ) { choose(setup.copy(customTarget = it)) }
+                if (selected.activityTemplate != null || selected == ProjectStarter.APP_FACTORY) {
+                    Note("Product template: " + selected.title)
+                }
+                Note(setup.hint)
+                if (setup.hasSelection) Note("Framework selection suggests defaults. Change language and target as needed. Toolchain support depends on the target; selecting a stack does not install tools.")
                 Row(Modifier.fillMaxWidth().glass().clickable { options = !options }.padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     PanelLabel(Icons.Outlined.Settings,"Options")
@@ -181,7 +235,7 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, selected: Pro
                 Checkbox(useChat, { useChat = it }, Modifier.testTag("create-with-chat"))
                 Text("Continue in AstraCode chat")
             }
-            val enabled = name.isNotBlank() && !duplicate && (tab != 3 || remote != null)
+            val enabled = name.isNotBlank() && !duplicate && (if (tab == 3) remote != null else setup.valid)
             Row(Modifier.fillMaxWidth().padding(vertical = 9.dp).glass(true)
                 .clickable(enabled = enabled) { create(readme, ignore, if (tab == 3 && remote != null) CloneSource(remote, auth) else null, useChat) }.testTag("workspace-create-confirm")
                 .heightIn(min = 46.dp),verticalAlignment = Alignment.CenterVertically,

@@ -36,7 +36,8 @@ internal fun TerminalMultiplexerPane(primary:EmbeddedTerminal,directory:String,m
             TextButton({workspace.create()},enabled=workspace.sessions.size<4,modifier=Modifier.testTag("pty-new-session")){Text("New shell")}
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
-            FilledTonalButton({proOpen=true},modifier=Modifier.testTag("terminal-pro-open")){Text("Terminal Pro")}
+            FilledTonalButton({proOpen=true},modifier=Modifier.heightIn(min=48.dp).testTag("terminal-pro-open"),
+                contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp)){Text("Terminal Pro")}
             TextButton({renaming=active.id;name=active.label}){Text("Rename")}
             if(records!=null)TextButton({captureShell=active},modifier=Modifier.testTag("pty-capture-open")){Text("Session recorder")}
             if(active.id!=1)TextButton({if(active.terminal.session?.isRunning==true&&!active.terminal.ended)closing=active.id else workspace.remove(active.id)}){Text("Close named shell")}
@@ -88,7 +89,8 @@ internal fun TerminalCompletionRow(terminal:EmbeddedTerminal,directory:String,co
     }
     val options=remember(command,paths){localTerminalCompletions(command,paths)}
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
-        FilledTonalButton({commandTools=true},enabled=!busy,modifier=Modifier.testTag("terminal-pro-command-tools")){Text("Command tools")}
+        FilledTonalButton({commandTools=true},enabled=!busy,modifier=Modifier.heightIn(min=48.dp).testTag("terminal-pro-command-tools"),
+            contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp)){Text("Command tools")}
         options.forEach{text->TextButton({edit(text)},enabled=!busy){Text(text)}}
     }
     if(commandTools)TerminalProDialog(terminal,{commandTools=false},command,edit,taskGate)

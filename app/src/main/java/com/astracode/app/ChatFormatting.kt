@@ -173,6 +173,9 @@ internal fun CompletedReplyBlocks(blocks:List<ResponseBlock>,review:((String)->U
     }
 }
 
+/** Identical table enclosure for live and completed Markdown. */
+internal fun Modifier.chatTablePane():Modifier = glass(radius=12).testTag("chat-table-card")
+
 @Composable
 private fun ReplyTextBlock(text:AnnotatedString,table:Boolean,startLatest:Boolean){
     val pages=remember(text){chatTextPages(text.text,8_000)}
@@ -181,7 +184,7 @@ private fun ReplyTextBlock(text:AnnotatedString,table:Boolean,startLatest:Boolea
     val visible=remember(text,range){text.subSequence(range.first,range.last+1)}
     Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
         SelectionContainer {
-            Text(visible,modifier=if(table)Modifier.fillMaxWidth().glass(radius=12).horizontalScroll(rememberScrollState()).padding(10.dp)
+            Text(visible,modifier=if(table)Modifier.fillMaxWidth().chatTablePane().horizontalScroll(rememberScrollState()).padding(10.dp)
                 else Modifier.fillMaxWidth(),
                 color=MaterialTheme.colorScheme.onSurface,
                 style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=19.sp))

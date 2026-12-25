@@ -82,8 +82,8 @@ internal suspend fun DevelopmentRun.makeFiles(files:Map<String,String>) {
 }
 internal fun DevelopmentRun.backend(folder:String):Map<String,String> {
     require(folder.isEmpty() || folder.matches(Regex("[a-zA-Z][a-zA-Z0-9_-]{0,48}")))
-    return listOf("server.py","test_server.py","requirements.txt","deploy.yaml","README.md").associate { name ->
-        (if (folder.isEmpty()) name else "$folder/$name") to app.assets.open("backend/"+name.replace("README.md","README.txt")).bufferedReader().use { it.readText() }
+    return pythonBackendStarterFiles(app.assets).mapKeys { (name, _) ->
+        if (folder.isEmpty()) name else "$folder/$name"
     }
 }
 
@@ -451,10 +451,13 @@ private fun Bench.buildPage(open:(StudioPage)->Unit,focus:WorkbenchFeature?=null
         "Saved ${profile.title} · ${skills.size} matching skills"
     }
     task("Create starter in empty project") {
-        projectRoot()
+        val starterRoot=projectRoot()
         val fs = storage as FileManagementSystem
-        check(!dirty() && fs.listDirectory().isEmpty()) { "Choose a new empty private project" }
-        when(profile) {
+        check(!dirty()) { "Save open drafts before generating a project" }
+        val selectedProfile = profile
+        val guard = withContext(Dispatchers.IO) { frameworkStarterGuard(fs, selectedProfile) }
+            ?: error("Choose a new empty private project or an unchanged matching Android framework plan.")
+        when(selectedProfile) {
             DevProfile.NATIVE -> {
                 authorize(ChatTool.CREATE,"Create Kotlin starter and Gradle wrapper")
                 withContext(Dispatchers.IO) { ProjectStarter.ANDROID.populate(fs,app.assets) }
@@ -463,14 +466,19 @@ private fun Bench.buildPage(open:(StudioPage)->Unit,focus:WorkbenchFeature?=null
             DevProfile.WEB -> makeFiles(webStarter)
             DevProfile.PYTHON -> makeFiles(backend(""))
             else -> {
-                val cmd = if (profile==DevProfile.FLUTTER) "flutter create --project-name astrademo ." else
+                val cmd = if (selectedProfile==DevProfile.FLUTTER) "flutter create --project-name astrademo ." else
                     "npx @react-native-community/cli init AstraDemo --directory . --pm npm"
-                check(gate.review("Generate from external tooling?",cmd+"\nDownloads and runs packages in this folder.","Generate"))
-                val response = commandOnline(envScript(data)+cmd)
+                val retained = if (guard.expected.isEmpty()) "" else
+                    "\nThis folder contains only the original generated project plan and optional default ignore file. The generator may update the generated README or ignore file. No other file is approved for overwrite."
+                check(gate.review("Generate from external tooling?",cmd+"\nDownloads and runs packages in this folder."+retained,"Generate"))
+                check(!dirty() && selectedProfile == profile && projectRoot()==starterRoot && withContext(Dispatchers.IO){frameworkStarterGuard(fs,selectedProfile)}==guard) {
+                    "Project or framework changed during approval; review again."
+                }
+                val response = commandOnline(envScript(data)+"test \"\$(pwd -P)\" = "+shellQuote(starterRoot.canonicalPath)+" || exit 29\n"+guard.shellPrelude()+cmd)
                 require(response.ok) { response.text.takeLast(400) }
             }
         }
-        "Created ${profile.title} starter"
+        "Created ${selectedProfile.title} starter"
     }
     task("Check installed versions") { command(envScript(data)+VERSION_CHECK).text }
     runtimeRecipePanel(profile) { recipe ->

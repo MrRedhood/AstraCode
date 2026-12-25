@@ -43,7 +43,6 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
     var last by remember { mutableLongStateOf(prefs.getLong(key+"_id",0)) }
     var expanded by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
-    var cache by remember { mutableStateOf(true) }
     var activeSetup by remember(run.workspace){ mutableStateOf<String?>(null) }
     var setupStarted by remember(run.workspace){mutableLongStateOf(0)}
     LaunchedEffect(run.active){if(!run.active)activeSetup=null}
@@ -74,17 +73,7 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
             }
         }
         if(run.active)activeSetup?.let{OpaqueToolProgress("Running "+it,"This setup script does not expose aggregate download totals. An installation cannot be paused safely; managed Toolchains downloads provide pause and resume.",setupStarted)}
-        Row {
-            Checkbox(cache,{ cache = it },enabled = idle)
-            Text("Gradle build cache",Modifier.padding(top = 12.dp))
-        }
-        TextButton({
-            val flags = (if (cache) "--build-cache" else "--no-build-cache") + " --max-workers=2" +
-                " -Pandroid.aapt2FromMavenOverride=\"\$PREFIX/bin/aapt2\""
-            run.build = "sh gradlew $flags assembleDebug"
-            run.tests = "sh gradlew $flags test"
-            run.launch(owner,"Android preset") { persist() }
-        },enabled = idle) { Text("Use Android build preset in Develop") }
+
     } else {
         Note("Runs a dispatchable workflow on a GitHub ref. Local edits stay on this device. Push changes before building them remotely. The connected token needs Actions write access.")
         OutlinedTextField(repo,{ repo = it.trim(); last = 0 },label = { Text("owner/repository") },singleLine = true,enabled = idle)

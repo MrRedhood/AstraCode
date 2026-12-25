@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.assertTextContains
 import com.astracode.app.ui.drawer.WorkspaceKind
 import com.astracode.app.ui.drawer.WorkspaceUi
@@ -41,8 +44,11 @@ class BlueprintHomeUiTest {
         compose.onNodeWithTag("home-prompt").performScrollTo().performTextInput("Build a demo")
         compose.onNodeWithTag("home-continue").performScrollTo().performClick()
         compose.runOnIdle{assertEquals("Build a demo",prompt);assertEquals("Build",action)}
-        compose.onNodeWithTag("home-workbench").performScrollTo().performClick()
-        compose.runOnIdle{assertEquals("WORKBENCH",action)}
+        compose.onNodeWithTag("home-workbench").assertDoesNotExist()
+        compose.onNodeWithTag("home-agents").assertDoesNotExist()
+        compose.onNodeWithTag("home-extensions").assertDoesNotExist()
+        compose.onNodeWithTag("home-terminal-status").performScrollTo().performClick()
+        compose.runOnIdle{assertEquals("TERMINAL",action)}
         compose.onNodeWithTag("home-new-project").performScrollTo().performClick()
         compose.runOnIdle{assertEquals("new",action)}
     }
@@ -65,7 +71,9 @@ class BlueprintHomeUiTest {
         }
         compose.onNodeWithTag("home-active-workspace").performScrollTo().assertTextContains("Demo site").performClick()
         compose.runOnIdle { assertEquals("app",action) }
-        compose.onNodeWithTag("home-build-status").performScrollTo().assertTextContains("In progress").performClick()
+        val buildCard=compose.onNodeWithTag("home-build-status").performScrollTo().assertTextContains("In progress")
+        assertTrue("Operation cards stay at least 48dp tall",buildCard.getUnclippedBoundsInRoot().height>=48.dp)
+        buildCard.performClick()
         compose.runOnIdle {
             assertEquals("BUILD",action)
             build=HomeOperationState.ArtifactReady

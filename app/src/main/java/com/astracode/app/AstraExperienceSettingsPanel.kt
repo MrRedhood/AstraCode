@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,designs:AstraDesignStore?){
     val context=LocalContext.current
@@ -110,17 +111,17 @@ internal fun AstraExperienceSettingsPanel(workspace:AstraWorkspaceSettings?,desi
         ExperienceShape.entries.forEach{shape->FilterChip(current.shape==shape,{save(current.copy(shape=shape))},{Text(shape.label)})}
     }
     Text("Navigation icon style",style=MaterialTheme.typography.bodySmall)
-    Column(Modifier.fillMaxWidth()){
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
         ExperienceNavigationIcons.entries.forEach{style->
             FilterChip(current.navigationIcons==style,{save(current.copy(navigationIcons=style))},{Text(style.label)},
-                modifier=Modifier.fillMaxWidth().testTag("experience-nav-icon-"+style.name))
+                modifier=Modifier.heightIn(min=48.dp).testTag("experience-nav-icon-"+style.name))
         }
     }
     Note("Applies to the actual bottom navigation and one-handed reach shortcuts. Icon color comes from the validated custom icon tint (selected navigation uses the accent).")
-    SectionHeading("Feature control center")
-    Note("Select optional module access in Studio and Workbench. Turning off a panel never deletes its data, cancels an operation, disables core recovery/security or replaces the app's actual permission system.")
-    ExperienceModule.entries.forEach{module->
-        Row(Modifier.fillMaxWidth().padding(vertical=4.dp).glass(radius=14).heightIn(min=56.dp).padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
+    SectionHeading("Optional AI and preview controls")
+    Note("These preferences do not delete project data or change file permissions.")
+    ExperienceModule.entries.filter{it in setOf(ExperienceModule.AGENTS,ExperienceModule.EXTENSIONS,ExperienceModule.PREVIEW)}.forEach{module->
+        Row(Modifier.fillMaxWidth().padding(vertical=2.dp).glass(radius=14).heightIn(min=48.dp).padding(horizontal=10.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(10.dp)){
             Icon(when(module){
                 ExperienceModule.VISUAL->Icons.Outlined.Palette

@@ -1,5 +1,7 @@
 package com.astracode.app
 
+import com.astracode.connectors.AstraOfflineNetwork
+
 import com.astracode.ui.theme.*
 
 import android.content.Context
@@ -42,6 +44,13 @@ import kotlinx.coroutines.*
 internal enum class StudioPage(val title: String) {
     BUILD("Build"), WORKBENCH("Workbench"), AUTO("Develop"), SOURCE("Source tools"), INSPECT("Analyze"), VISUAL("Visual"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
 }
+
+// Legacy enum identifiers remain stable for saved data and shared-engine tests,
+// but production windows accept only retained, context-specific pages.
+internal val coreStudioPages=setOf(StudioPage.BUILD,StudioPage.SOURCE,StudioPage.TOOLS,
+    StudioPage.AGENTS,StudioPage.EXTENSIONS,StudioPage.PREVIEW,StudioPage.GIT)
+internal fun coreStudioPage(page:StudioPage,settings:AstraExperiencePrefs):StudioPage=
+    if(page in coreStudioPages && experienceStudioAllowed(page,settings))page else StudioPage.BUILD
 
 @Composable
 internal fun Note(text: String) {
@@ -101,7 +110,7 @@ internal fun StudioPanel(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val experience=rememberAstraExperience()
-    var page by remember(initial) { mutableStateOf(if(experienceStudioAllowed(initial,experience))initial else StudioPage.WORKBENCH) }
+    var page by remember(initial) { mutableStateOf(coreStudioPage(initial,experience)) }
     var job by remember { mutableStateOf<Job?>(null) }
     var pending by remember { mutableStateOf<PhoneBuild?>(null) }
     var installing by remember { mutableStateOf<PackageGroup?>(null) }
@@ -111,7 +120,7 @@ internal fun StudioPanel(
     var status by remember { mutableStateOf("") }
     var logs by remember { mutableStateOf("") }
     LaunchedEffect(experience.disabled,job,page,gitMutationBusy){
-        if(!experienceStudioAllowed(page,experience)&&job==null&&!gitMutationBusy){page=StudioPage.WORKBENCH;status="Optional module disabled in Experience settings"}
+        if(coreStudioPage(page,experience)!=page&&job==null&&!gitMutationBusy){page=StudioPage.BUILD;status="This optional panel is not enabled"}
     }
     val exportKey = "last_editor_copy_$workspaceId"
     var exported by remember(workspaceId) { mutableStateOf(preferences.getString(exportKey, null)) }
@@ -149,11 +158,14 @@ internal fun StudioPanel(
                     Text(page.title, Modifier.glass(active=true,radius=7).padding(horizontal=10.dp,vertical=6.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
 
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=6.dp).glass(radius=8).horizontalScroll(rememberScrollState()).padding(horizontal=8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioPage.entries.filter{experienceStudioAllowed(it,experience)}.sortedByDescending { it == initial }.forEach { target ->
-                        FilterChip(page == target, { page = target; status = ""; logs = "" },
-                            { Text(target.title) }, enabled = job == null && !gitMutationBusy, modifier = Modifier.testTag("studio-${target.name}"))
+                if(page in setOf(StudioPage.BUILD,StudioPage.TOOLS,StudioPage.PREVIEW)){
+                    Row(Modifier.fillMaxWidth().padding(horizontal=10.dp).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        listOf(StudioPage.BUILD,StudioPage.TOOLS,StudioPage.PREVIEW)
+                            .filter{experienceStudioAllowed(it,experience)}.forEach{target->
+                                FilterChip(page==target,{page=target;status="";logs=""},{Text(target.title)},
+                                    enabled=job==null&&!gitMutationBusy&&!run.active,modifier=Modifier.testTag("studio-${target.name}"))
+                            }
                     }
                 }
                 BlueprintActivityStrip(job!=null || (run.active && page !in setOf(StudioPage.WORKBENCH,StudioPage.AUTO,StudioPage.SOURCE)),
@@ -169,7 +181,7 @@ internal fun StudioPanel(
                     }
                     if (android) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
                         BuiltAppPreview(storage,artifact,true)
-                    } else WorkspacePreview(storage,run,owner) { task -> run.goal = task; page = StudioPage.AUTO }
+                    } else WorkspacePreview(storage,run,owner)
                 } else key(page) {
                     val pageScroll=rememberScrollState()
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(pageScroll).padding(18.dp),
@@ -200,10 +212,7 @@ internal fun StudioPanel(
                             }
                         }
                         if (job == null) when (page) {
-                            StudioPage.WORKBENCH -> Workbench(run,owner,access,openTerminal=openProShell,scrollTop={pageScroll.scrollTo(0)},gitMutationGate=gitMutationGate,gitMutationBusy=gitMutationBusy) { page=it }
-                            StudioPage.INSPECT -> { ApiTester(); DeviceInspection(run,owner); PackageInspector(run,access); OfflineDroidArtifactPanel(); DroidHeapAnalyzerPanel() }
-                            StudioPage.VISUAL -> VisualStudio(run,owner,access)
-                            StudioPage.AUTO, StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,page == StudioPage.SOURCE)
+                            StudioPage.SOURCE -> ProjectWorkshop(run,owner,access,true)
                             StudioPage.BUILD -> {
                                 BuiltAppPreview(storage,artifact)
                                 ReleasePanel(run,owner,access)
@@ -238,10 +247,12 @@ internal fun StudioPanel(
                                 }
                                 BuildHistorySection(history)
                                 TextButton(onAdvanced) { Text("App runtime & custom Gradle tasks") }
+                                CoreLocalBuildTools(run,owner,access,toolchain=false) { page=StudioPage.SOURCE }
                             }
                             StudioPage.TOOLS -> {
                                 BuildWorkspace(run,owner,true)
                                 BundledTools(!run.active&&job==null)
+                                CoreLocalBuildTools(run,owner,access,toolchain=true) { page=StudioPage.SOURCE }
                                 if (granted) {
                                     SectionHeading("Optional external toolchains")
                                     Note("The interactive terminal above works offline. Third-party runtimes and vendor CLIs below require the separate Termux package service.")
@@ -276,7 +287,6 @@ internal fun StudioPanel(
                                 }
                             }
                             StudioPage.AGENTS -> {
-                                OutlinedButton({ page = StudioPage.AUTO },Modifier.fillMaxWidth()) { Text("Autonomous development") }
                                 Button(onOpenPlanner, Modifier.fillMaxWidth()) { Text("Plan a workspace change") }
                                 WorkspaceAgentDashboard(run)
                                 AgentPanel(workspaceId, preferences, shelf, access)
@@ -551,7 +561,10 @@ private fun BundledTools(allowInstall:Boolean) {
         Note(runtime.exceptionOrNull()?.message ?: "Bundled tools unavailable")
         return
     }
-    if (shell.developer) DeveloperPackages(shell,allowInstall) else Note("For OpenJDK and online packages, use the direct release in the primary Android profile.")
+    if (shell.developer) DeveloperPackages(shell,allowInstall) else {
+        SectionHeading("Online native toolchains unavailable in this installation")
+        Note("This APK or Android profile cannot execute newly downloaded native programs. Install the owner-signed AstraCode Direct Release APK in the primary Android profile to use OpenJDK, Gradle, Node.js, Python and other authenticated Termux packages. Bundled commands and supported local SDK archives remain usable here.")
+    }
     val catalog = remember(shell) { shell.catalog().filter { it.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9._+-]*")) } }
     var selected by remember { mutableStateOf(catalog.filter(shell::installed).toSet()) }
     var search by remember { mutableStateOf("") }
@@ -597,8 +610,15 @@ private fun DeveloperPackages(shell:TermuxShell,allowInstall:Boolean){
     val context=LocalContext.current
     var name by remember{mutableStateOf("openjdk-17")}
     var confirm by remember{mutableStateOf<ToolTransferSpec?>(null)}
+    var notice by remember{mutableStateOf("")}
     LaunchedEffect(context){ToolTransfers.initialize(context)}
     SectionHeading("Install packages")
+    val offline=AstraOfflineNetwork.enabled
+    val ready=allowInstall&&shell.developer&&!offline&&ToolTransfers.canStart()
+    if(offline)Note("AstraOffline is on. Disable it explicitly in Settings before downloading new packages; installed tools remain available.")
+    else if(!allowInstall)Note("Finish the running project task before installing new tools.")
+    else if(!ToolTransfers.canStart())Note("Finish, resume or cancel the existing transfer first.")
+    if(notice.isNotBlank())Note(notice)
     ManagedToolTransferPanel()
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
         for(pkg in listOf("openjdk-17","openjdk-21","git","python","make","nodejs-lts","gradle")){
@@ -609,7 +629,7 @@ private fun DeveloperPackages(shell:TermuxShell,allowInstall:Boolean){
         ToolIcon(name)
         OutlinedTextField(name,{name=it.trim().take(66)},Modifier.weight(1f),singleLine=true,label={Text("Package name")})
         Button({confirm=ToolTransferSpec.apt(listOf(name))},
-            enabled=allowInstall&&shell.developer&&ToolTransfers.canStart()&&ToolTransferSpec.validPackage(name)){Text("Install")}
+            enabled=ready&&ToolTransferSpec.validPackage(name)){Text("Install")}
     }
     Note("Acquire from the configured authenticated APT repository before installing. Pause and cancel are available during the download stage only. Returning to Chat does not automatically cancel the download.")
     SectionHeading("Toolchains")
@@ -617,7 +637,7 @@ private fun DeveloperPackages(shell:TermuxShell,allowInstall:Boolean){
         Row(Modifier.fillMaxWidth().glass(radius=8).padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             ToolIcon(group.label)
             Column(Modifier.weight(1f)){Text(group.label,fontWeight=FontWeight.Medium);Note(group.packages)}
-            IconButton({confirm=ToolTransferSpec.apt(group.packages.split(' '))},enabled=allowInstall&&shell.developer&&ToolTransfers.canStart()){
+            IconButton({confirm=ToolTransferSpec.apt(group.packages.split(' '))},enabled=ready){
                 Icon(Icons.Filled.Download,"Download "+group.label)
             }
         }
@@ -630,7 +650,11 @@ private fun DeveloperPackages(shell:TermuxShell,allowInstall:Boolean){
                 if("tur-repo" in spec.packages)Note("This adds the community Termux User Repository as a package source.")
                 Note("First acquire verified archives; then install without downloading more packages. You may pause or cancel the acquisition. Installation cannot be paused safely.")
             }},
-            confirmButton={TextButton({confirm=null;ToolTransfers.start(context,spec)}){Text("Install")}},
+            confirmButton={TextButton({
+                confirm=null
+                notice=if(allowInstall&&shell.developer&&ToolTransfers.start(context,spec))""
+                    else "Installation not started. Check AstraOffline and finish or cancel any earlier operation, then review again."
+            }){Text("Install")}},
             dismissButton={TextButton({confirm=null}){Text("Cancel")}})
     }
 }

@@ -33,7 +33,7 @@ internal val experienceSettingCatalog=listOf(
     ExperienceSettingEntry("Interface typography and shapes","Experience","font family text scale corners radius rounded sharp"),
     ExperienceSettingEntry("Configuration profiles","Experience","coding debugging performance battery RAM"),
     ExperienceSettingEntry("Focus mode and adaptive motion","Experience","distraction animations reduced thermal battery"),
-    ExperienceSettingEntry("Feature control center","Experience","enable disable module visual devices agents extensions service"),
+    ExperienceSettingEntry("Optional AI and preview controls","Experience","enable disable agents extensions preview"),
     ExperienceSettingEntry("Portable experience settings","Experience","JSON import export theme bot profiles layout settings no secrets"),
     ExperienceSettingEntry("AstraOffline","Experience","airplane mode offline internet block external network local development")
 )

@@ -23,13 +23,21 @@ internal data class ToolTransferProgress(val percent:Double?,val currentBytes:Lo
 // Debian APT's documented Status-Fd protocol. Only bounded numeric fields are trusted.
 internal fun aptTransferProgress(line:String,installing:Boolean):ToolTransferProgress?{
     if(line.length>4096)return null
-    val pieces=line.split(':',limit=4)
-    if(pieces.size!=4||pieces[0]!=(if(installing)"pmstatus" else "dlstatus"))return null
+    val pieces=line.split(':',limit=5)
+    if(pieces.size<4||pieces[0]!=(if(installing)"pmstatus" else "dlstatus"))return null
     val token=pieces[1]
-    if(installing){
+    val amountField=if(installing){
         if(!token.matches(Regex("[A-Za-z0-9.+_-]{1,100}")))return null
-    }else if(token.toLongOrNull()?.let{it in 0..1_000_000L}!=true)return null
-    val amount=pieces[2].toDoubleOrNull()?:return null
+        // dpkg can identify packages as name:architecture. The free-text message may also
+        // contain colons, so distinguish the numeric progress field before parsing it.
+        if(pieces[2].toDoubleOrNull()!=null)pieces[2]
+        else if(pieces.size==5&&pieces[2].matches(Regex("[a-z0-9][a-z0-9-]{0,30}")))pieces[3]
+        else return null
+    }else{
+        if(token.toLongOrNull()?.let{it in 0..1_000_000L}!=true)return null
+        pieces[2]
+    }
+    val amount=amountField.toDoubleOrNull()?:return null
     return amount.takeIf{it.isFinite()&&it in 0.0..100.0}?.let{ToolTransferProgress(it)}
 }
 
@@ -63,7 +71,10 @@ internal data class ToolTransferSpec private constructor(
 internal fun aptToolDownloadScript(packages:List<String>):String{
     val spec=ToolTransferSpec.apt(packages)
     val names=spec.packages.joinToString(" ")
-    return "set -eo pipefail\nexport LC_ALL=C\n_astra_apt install -y --download-only --no-remove -o APT::Status-Fd=3 "+names+" 3>&1 1>&2"
+    // A fresh signed index is required for the requested tool. A previous successful
+    // install can have added a repository (e.g. TUR) or left an obsolete package index.
+    // Update is part of the reviewed acquisition only, never the cached installation.
+    return "set -eo pipefail\nexport LC_ALL=C\n_astra_apt update 1>&2\n_astra_apt install -y --download-only --no-remove -o APT::Status-Fd=3 "+names+" 3>&1 1>&2"
 }
 internal fun aptToolInstallScript(packages:List<String>):String{
     val spec=ToolTransferSpec.apt(packages)
@@ -162,10 +173,11 @@ internal object ToolTransfers{
     }
     fun checkpoint(){if(state?.active==true)save()}
     fun canStart()=job==null&&state?.active!=true&&state?.phase!=ToolTransferPhase.PAUSED
-    fun start(context:Context,spec:ToolTransferSpec){
+    fun start(context:Context,spec:ToolTransferSpec):Boolean{
         initialize(context)
-        if(!canStart())return
+        if(!canStart()||AstraOfflineNetwork.enabled)return false
         run(context.applicationContext,spec,0L)
+        return true
     }
     fun pause(){
         val current=state?:return
@@ -187,11 +199,12 @@ internal object ToolTransfers{
         save()
         job?.cancel()
     }
-    fun resume(context:Context){
+    fun resume(context:Context):Boolean{
         initialize(context)
-        val current=state?:return
-        if(job!=null||!current.resumeAllowed||current.phase !in setOf(ToolTransferPhase.PAUSED,ToolTransferPhase.FAILED))return
+        val current=state?:return false
+        if(AstraOfflineNetwork.enabled||job!=null||!current.resumeAllowed||current.phase !in setOf(ToolTransferPhase.PAUSED,ToolTransferPhase.FAILED))return false
         run(context.applicationContext,current.spec,current.elapsedMillis)
+        return true
     }
     private fun run(context:Context,spec:ToolTransferSpec,elapsed:Long){
         if(job!=null)return
@@ -247,7 +260,7 @@ internal object ToolTransfers{
                     else "Request cancelled. Shared partial/cache files were left for safe reuse.",pauseRequested)
                 throw cancelled
             }catch(failure:Exception){
-                finish(ToolTransferPhase.FAILED,AiSecretRedactor.redact(failure.message.orEmpty()).content.take(500)
+                finish(ToolTransferPhase.FAILED,AiSecretRedactor.redact(failure.message.orEmpty()).content.takeLast(1600)
                     .ifBlank{"Could not complete the tool operation"},!installing)
             }finally{
                 try{
@@ -280,5 +293,5 @@ internal object ToolTransfers{
         save()
     }
     private fun transferError(error:String,output:String,fallback:String)=AiSecretRedactor.redact(
-        (error.ifBlank{output}).trim().takeLast(600).ifBlank{fallback}).content
+        (error.ifBlank{output}).trim().takeLast(1800).ifBlank{fallback}).content
 }

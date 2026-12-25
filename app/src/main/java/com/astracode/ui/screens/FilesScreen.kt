@@ -286,7 +286,8 @@ internal fun FilesScreen(
 
         if(navigator!=null)Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(7.dp)){
-            OutlinedButton({showNavigator=true},enabled=!selectionMode,modifier=Modifier.weight(1f).testTag("workspace-navigator")){
+            OutlinedButton({showNavigator=true},enabled=!selectionMode,modifier=Modifier.weight(1f,fill=false).heightIn(min=48.dp).testTag("workspace-navigator"),
+                contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=10.dp,vertical=8.dp)){
                 Icon(Icons.Outlined.TrackChanges,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Project navigator")
             }
             if(git.branch!=null)FilterChip(gitChangedOnly,{gitChangedOnly=!gitChangedOnly},{
@@ -515,7 +516,7 @@ private fun AtelierFileRow(
             .testTag("entry-${item.name}"),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min=52.dp).drawBehind {
+            modifier = Modifier.fillMaxWidth().heightIn(min=48.dp).drawBehind {
                 repeat(depth) {
                     val x = (10+10*it).dp.toPx()
                     drawLine(treeGuide.copy(alpha=.8f),Offset(x,0f),Offset(x,size.height),1.dp.toPx())
@@ -585,7 +586,7 @@ private fun AtelierFileRow(
                     )
                 }
                 if (tree && item.isDirectory) {
-                    IconButton(enter,Modifier.size(44.dp)) { Icon(Icons.Outlined.FolderOpen,"Enter ${item.name}",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary) }
+                    IconButton(enter,Modifier.size(48.dp)) { Icon(Icons.Outlined.FolderOpen,"Enter ${item.name}",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary) }
                 }
                 if (selectionMode && selected) {
                     Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)

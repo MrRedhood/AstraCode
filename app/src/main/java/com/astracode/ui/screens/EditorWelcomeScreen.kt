@@ -42,13 +42,8 @@ internal enum class HomeOperationState(val label: String) {
 private data class HomeTile(val title: String, val subtitle: String, val icon: ImageVector, val target: Destination)
 private val homeTiles = listOf(
     HomeTile("AI Chat", "Ask, plan, or code", Icons.Outlined.Forum, Destination.CHAT),
-    HomeTile("Local Build", "Compile & package", Icons.Outlined.ViewInAr, Destination.BUILD),
-    HomeTile("Multi-Agent", "Coordinate tasks", Icons.Outlined.Group, Destination.AGENTS),
-    HomeTile("Terminal", "Run commands", Icons.Outlined.Terminal, Destination.TERMINAL),
     HomeTile("Version control", "Review changes", Icons.Outlined.AccountTree, Destination.GIT),
     HomeTile("Preview", "Open local output", Icons.Outlined.OpenInNew, Destination.PREVIEW),
-    HomeTile("Plugins", "Extend with tools", Icons.Outlined.Extension, Destination.EXTENSIONS),
-    HomeTile("Skill Sets", "Reusable abilities", Icons.Outlined.Layers, Destination.SKILLS),
 )
 
 @Composable
@@ -75,7 +70,7 @@ internal fun EditorWelcomeScreen(
         val narrow = maxWidth < 380.dp
         Column(Modifier.widthIn(max = 820.dp).fillMaxWidth().verticalScroll(rememberScrollState())
             .imePadding().padding(horizontal = screenPadding, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             HomeMasthead(displayName, markPosition)
             HomeProjectCard(projects.firstOrNull { it.isActive }, projects.size, recent.size,
                 onSelectProject, onNewProject, onWorkspaces, { navigate(Destination.TREE) })
@@ -145,7 +140,6 @@ internal fun EditorWelcomeScreen(
                 }
                 if (voiceError) Text("Speech recognition unavailable", style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.error)
             }
-            HomeWorkstations { navigate(Destination.WORKBENCH) }
             HomeSection("Quick access", "Your development tools", Icons.Outlined.Dashboard)
             homeTiles.chunked(columns).forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -278,7 +272,7 @@ private fun HomeMetric(value:String, label:String, icon:ImageVector, modifier:Mo
 private fun HomeAssistantPicker(model:String,navigate:(Destination)->Unit) {
     val colors=MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).heightIn(min=56.dp).homeFrame(radius=18.dp)
+        Row(Modifier.weight(1f).heightIn(min=48.dp).homeFrame(radius=16.dp)
             .clickable(role=Role.Button) { navigate(Destination.MODELS) }.testTag("home-model")
             .padding(horizontal=10.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.AutoAwesome,null,Modifier.size(22.dp),tint=colors.primary)
@@ -289,8 +283,6 @@ private fun HomeAssistantPicker(model:String,navigate:(Destination)->Unit) {
             }
             Icon(Icons.Outlined.ExpandMore,null,Modifier.size(18.dp),tint=colors.onSurfaceVariant)
         }
-        IconButton({ navigate(Destination.SKILLS) },Modifier.size(52.dp).homeFrame(radius=18.dp)) { Icon(Icons.Outlined.Layers,"Select skills") }
-        IconButton({ navigate(Destination.AGENTS) },Modifier.size(52.dp).homeFrame(radius=18.dp)) { Icon(Icons.Outlined.Group,"Choose agents") }
     }
 }
 
@@ -310,10 +302,10 @@ private fun HomeOperationCard(title:String,icon:ImageVector,state:HomeOperationS
     val colors=MaterialTheme.colorScheme
     val moving=state==HomeOperationState.Working
     val accent=if(state==HomeOperationState.Idle) colors.onSurfaceVariant else colors.secondary
-    Column(modifier.heightIn(min=116.dp).homeFrame(radius=18.dp).clickable(role=Role.Button,onClick=onClick)
-        .testTag(tag).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    Column(modifier.heightIn(min=80.dp).homeFrame(radius=16.dp).clickable(role=Role.Button,onClick=onClick)
+        .testTag(tag).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            HomeIcon(icon,accent,35.dp)
+            HomeIcon(icon,accent,32.dp)
             Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -344,31 +336,6 @@ private fun HomeSection(title:String,detail:String,icon:ImageVector) {
 }
 
 @Composable
-private fun HomeWorkstations(onOpen:()->Unit) {
-    val colors=MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-        .background(Brush.horizontalGradient(listOf(colors.surfaceContainerHigh,lerp(colors.surfaceContainerHigh,colors.secondary,.12f))))
-        .border(1.dp,colors.outlineVariant,RoundedCornerShape(24.dp))) {
-        HomeDraftingMotif(Modifier.align(Alignment.TopEnd).size(width=124.dp,height=122.dp))
-        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                HomeIcon(Icons.Outlined.Dashboard,colors.secondary,50.dp)
-                Column(Modifier.weight(1f)) {
-                    Text("Workstations",style=MaterialTheme.typography.titleLarge)
-                    Text("Dedicated studios, one toolbox.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-                }
-            }
-            Text("Build · test · design · inspect · automate",color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-            Button(onOpen,Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("home-workbench"),
-                shape=RoundedCornerShape(14.dp),colors=ButtonDefaults.buttonColors(containerColor=colors.secondary,contentColor=colors.onSecondary)) {
-                Text("Explore workstations",Modifier.weight(1f))
-                Icon(Icons.Outlined.ChevronRight,null)
-            }
-        }
-    }
-}
-
-@Composable
 private fun HomeIcon(icon:ImageVector,accent:Color,size:Dp) {
     val colors=MaterialTheme.colorScheme
     Box(Modifier.size(size).clip(RoundedCornerShape(14.dp))
@@ -381,11 +348,11 @@ private fun HomeIcon(icon:ImageVector,accent:Color,size:Dp) {
 private fun HomeToolCard(tile:HomeTile,modifier:Modifier,secondary:Boolean,onClick:()->Unit) {
     val colors=MaterialTheme.colorScheme
     val accent=if(secondary)colors.secondary else colors.primary
-    Column(modifier.heightIn(min=112.dp).homeFrame(radius=18.dp)
+    Column(modifier.heightIn(min=80.dp).homeFrame(radius=16.dp)
         .clickable(role=Role.Button,onClick=onClick).testTag("home-"+tile.target.name.lowercase())
-        .padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        .padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            HomeIcon(tile.icon,accent,38.dp)
+            HomeIcon(tile.icon,accent,32.dp)
             Spacer(Modifier.weight(1f))
             Icon(Icons.Outlined.ChevronRight,null,Modifier.size(18.dp),tint=colors.onSurfaceVariant)
         }

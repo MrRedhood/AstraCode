@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.astracode.connectors.AstraOfflineNetwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -77,11 +78,15 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
     LaunchedEffect(context){ToolTransfers.initialize(context)}
     ManagedToolTransferPanel()
     var download by remember{mutableStateOf<PocketSdkComponent?>(null)}
+    var downloadNotice by remember{mutableStateOf("")}
+    if(AstraOfflineNetwork.enabled)Note("AstraOffline is on. Cached SDK components can still be restored; reconnect explicitly before downloading.")
+    else if(!ToolTransfers.canStart())Note("Finish, resume or cancel the previous transfer before downloading another component.")
+    if(downloadNotice.isNotBlank())Note(downloadNotice)
     pocketSdkComponents.forEach{component->
         Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             ToolIcon("Android SDK")
             Column(Modifier.weight(1f)){ Text(component.destination); Note("Google repository · SHA-256 pinned") }
-            TextButton({download=component},enabled=idle&&ToolTransfers.canStart()){Text("Download")}
+            TextButton({download=component},enabled=idle&&!AstraOfflineNetwork.enabled&&ToolTransfers.canStart()){Text("Download")}
         }
     }
     download?.let{component->
@@ -90,7 +95,11 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
                 Note("Downloads only "+component.archiveName+" from dl.google.com. It may require substantial storage and bandwidth. Resume requires a matching strong HTTP validator and range; a changed resource restarts. A pinned checksum must match before the archive is available to restore.")
                 TextButton({ runCatching { context.openBrowser("https://developer.android.com/studio#downloads") } }){Text("Review Android SDK license")}
                 Note("Confirm only if you accept the applicable Android SDK license.")
-            }},confirmButton={TextButton({download=null;ToolTransfers.start(context,ToolTransferSpec.sdk(component))}){Text("Accept and download")}},
+            }},confirmButton={TextButton({
+                download=null
+                downloadNotice=if(idle&&ToolTransfers.start(context,ToolTransferSpec.sdk(component)))""
+                    else "Download not started. Check AstraOffline and any earlier operation before accepting again."
+            }){Text("Accept and download")}},
             dismissButton={TextButton({download=null}){Text("Cancel")}})
     }
     task("Inspect cached SDK 36 components"){

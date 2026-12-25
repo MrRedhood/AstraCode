@@ -336,7 +336,8 @@ internal fun AiChatScreen(
         if(route==selected&&assistant.modelSafetyDisplayEpoch()==checkedRevision)routeDisplaySafe=valid
     }
     val displayModelLabel=when(routeDisplaySafe){true->route.modelLabel;false->"Review model ID";null->"Checking model…"}
-    val latestAccess by rememberUpdatedState(access)
+    val boundAccess = access?.takeIf { it.workspaceId == null || it.workspaceId == activeWorkspaceId }
+    val latestAccess by rememberUpdatedState(boundAccess)
     val latestComparisonWorkspace by rememberUpdatedState(activeWorkspaceId)
     val gate = remember(activeWorkspaceId) { ToolGate(InterventionLedger(ProjectRecords(context,activeWorkspaceId),"Chat")) }
     val planKey = "chat-plan-$activeWorkspaceId"
@@ -357,13 +358,13 @@ internal fun AiChatScreen(
     var showProviders by remember { mutableStateOf(false) }
     val options = ChatTool.entries.filter {
         when (it) {
-            ChatTool.INSTALL -> access?.developer == true
+            ChatTool.INSTALL -> boundAccess?.developer == true
             ChatTool.WEB, ChatTool.SEARCH -> true
-            else -> access != null
+            else -> boundAccess != null
         }
     }
     val toolKey = "chat-tools-$activeWorkspaceId"
-    var enabledTools by remember(activeWorkspaceId) {
+    var enabledTools by remember(activeWorkspaceId,options) {
         mutableStateOf(availableTools(preferences,activeWorkspaceId,options))
     }
     var showKeyDialog by remember { mutableStateOf(false) }
@@ -518,11 +519,12 @@ internal fun AiChatScreen(
             chatError = "Install a speech recognizer to dictate messages."
         }
     }
-    val slashSuggestions = remember(draft) {
+    val slashSuggestions = remember(draft,access?.develop!=null) {
         val token = draft.takeIf { it.startsWith("/") && !it.contains('\n') }
             ?.takeIf { value -> value.none { character -> character.isWhitespace() } }
         val query = token?.removePrefix("/") ?: ""
         if (token == null) emptyList() else CHAT_SLASH_COMMANDS
+            .filter { it.name!="/mission"||access?.develop!=null }
             .filter { it.name.removePrefix("/").startsWith(query, ignoreCase = true) }
             .take(6)
     }
@@ -898,6 +900,9 @@ internal fun AiChatScreen(
         if (raw.startsWith("/")) {
             when (commandName) {
                 "/mission", "/auto" -> {
+                    if(access?.develop==null){
+                        chatError="Standalone missions were removed. Use this chat to request project work.";return true
+                    }
                     if (planning) { chatError = "Leave Plan mode to open autonomous development."; return true }
                     val missionRoute=route
                     val missionThread=currentThread?.id
@@ -933,7 +938,8 @@ internal fun AiChatScreen(
                 }
                 "/help" -> {
                     updateDraft("")
-                    chatError = "Commands: /help, /mission, /auto, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
+                    val missionCommands=if(access?.develop!=null)", /mission, /auto" else ""
+                    chatError = "Commands: /help"+missionCommands+", /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
                     return true
                 }
                 "/new" -> {
@@ -1285,10 +1291,12 @@ internal fun AiChatScreen(
                 val tools = toolsForTurn(enabledTools,readOnly,comparison = comparisonRole != null)
                 val startingPermissions=permissions
                 val startingDirectory=latestAccess?.directory
+                val startingAccessId=latestAccess?.workspaceId
                 val startingOffline=com.astracode.connectors.AstraOfflineNetwork.enabled
                 fun resultScopeCurrent(tool:ChatTool):Boolean=
                     latestComparisonWorkspace==workspaceId&&currentThread?.id==thread.id&&
-                    latestAccess?.directory==startingDirectory&&(startingDirectory!=null||tool in setOf(ChatTool.SEARCH,ChatTool.WEB))&&
+                    latestAccess?.workspaceId==startingAccessId&&latestAccess?.directory==startingDirectory&&
+                    (startingDirectory!=null||tool in setOf(ChatTool.SEARCH,ChatTool.WEB))&&
                     permissions==startingPermissions&&ChatPermissions.read(preferences,workspaceId)==startingPermissions&&
                     planning==readOnly&&preferences.getBoolean(planKey,false)==readOnly&&
                     com.astracode.connectors.AstraOfflineNetwork.enabled==startingOffline&&tool in tools&&
@@ -1300,7 +1308,8 @@ internal fun AiChatScreen(
                 val host = latestAccess?.let { original ->
                     fun current(): ChatAccess {
                         val active = requireNotNull(latestAccess)
-                        check(active.directory == original.directory) { "Project changed. Start a new request." }
+                        check(active.workspaceId == original.workspaceId && active.directory == original.directory &&
+                            latestComparisonWorkspace == workspaceId) { "Project changed. Start a new request." }
                         return active
                     }
                     original.copy(recall = cache::recall, mcpRuntime = { current().shelf?.mcp }, checkpoint = { paths, _ ->
@@ -1640,6 +1649,21 @@ internal fun AiChatScreen(
                     onDesignShortcut=onDesignShortcut,
                 )
             }
+            boundAccess?.workspaceLabel?.let { project ->
+                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=2.dp).testTag("chat-active-project"),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Text("Project · "+project,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(if (enabledTools.none{it in setOf(ChatTool.LIST,ChatTool.READ,ChatTool.FIND,ChatTool.CREATE,ChatTool.WRITE,
+                            ChatTool.MOVE,ChatTool.DELETE,ChatTool.MANIFESTS,ChatTool.EDITOR,ChatTool.REPLACE,ChatTool.INSPECT,ChatTool.TERMINAL)})"Tools off"
+                        else when(permissions.level){
+                            AccessLevel.MODERATE->"Ask first"
+                            AccessLevel.FULL->"Full Access"
+                            AccessLevel.CUSTOM->"Custom access"
+                        },
+                        style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("chat-message-list"),
@@ -1753,7 +1777,14 @@ internal fun AiChatScreen(
                     )
                 }
                 if (renderedStream) {
-                    item(key = "streaming-response") { Column(Modifier.fillMaxWidth().padding(horizontal=8.dp).chatPane(18).padding(12.dp)){TypedBody(typing)} }
+                    item(key = "streaming-response") {
+                        AssistantReplyCard {
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                AssistantReplyIdentity(displayModelLabel)
+                            }
+                            TypedBody(typing)
+                        }
+                    }
                 }
                 if (renderedTimeline) {
                     val actions = liveActions.toList().filterNot { it.kind == ActivityKind.SUMMARY }
@@ -2583,6 +2614,27 @@ private data class ChatContextReceipt(
     val references: List<String> = emptyList(),
 )
 
+/** Render the same enclosing assistant card during SSE and after persistence. */
+@Composable
+private fun AssistantReplyCard(content:@Composable androidx.compose.foundation.layout.ColumnScope.()->Unit){
+    Column(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp).chatPane(18)
+        .testTag("assistant-reply-card").padding(12.dp),
+        verticalArrangement=Arrangement.spacedBy(9.dp),content=content)
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.AssistantReplyIdentity(label:String){
+    Box(Modifier.size(32.dp).glass(radius=10),contentAlignment=Alignment.Center){
+        Icon(Icons.Outlined.Forum,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.secondary)
+    }
+    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(1.dp)){
+        Text("Assistant",color=MaterialTheme.colorScheme.onSurface,
+            style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold)
+        Text(label,color=MaterialTheme.colorScheme.onSurfaceVariant,
+            style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
+}
+
 @Composable
 private fun ChatMessageItem(
     latest: Boolean,
@@ -2622,14 +2674,9 @@ private fun ChatMessageItem(
 
         }
     } else {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp).chatPane(18).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        AssistantReplyCard {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(32.dp).glass(radius=10),contentAlignment=Alignment.Center){Icon(Icons.Outlined.Forum,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.secondary)}
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("Assistant", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(providerName + " · " + message.modelId.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                AssistantReplyIdentity(providerName + " · " + message.modelId.orEmpty())
                 message.durationMillis?.let {
                     if(message.content==INTERRUPTED_USAGE_NOTICE)Text("Interrupted",color=MaterialTheme.colorScheme.error,fontSize=11.sp)
                     else if (!ChatProtocol.hasRequest(message.content) && message.activity.none { action -> !action.succeeded })

@@ -143,7 +143,11 @@ internal fun ManagedToolTransferPanel(){
             delay(250)
         }
     }
-    ToolTransferCard(current,snapshot,elapsed,ToolTransfers::pause,{ToolTransfers.resume(context)},ToolTransfers::cancel)
+    var resumeNotice by remember(current.spec.id,current.phase){mutableStateOf("")}
+    if(resumeNotice.isNotBlank())Note(resumeNotice)
+    ToolTransferCard(current,snapshot,elapsed,ToolTransfers::pause,{
+        resumeNotice=if(ToolTransfers.resume(context))"" else "Resume unavailable. Disable AstraOffline explicitly and wait for the previous operation to finish."
+    },ToolTransfers::cancel)
 }
 
 /** External terminal/service progress cannot be observed. Show elapsed and honest indeterminate activity. */

@@ -1,6 +1,12 @@
 # AstraCode — Development Continuity
 
-Updated 2026-12-25 · AstraCode 1.2.0 release candidate (versionCode 18; final exact release gate required)
+Updated 2026-12-25 · AstraCode 1.2.1 patch candidate (versionCode 19; exact final release gate required)
+
+## 1.2.1 user-reported follow-up
+
+1.2.0 was delivered from exact main `f7a0b92b8f5d686c5467b6f4cb659701d0ea6355`: Android CI 51691473447, Testing Systems 51691473506, Android 8 instrumentation 51691473405, Android 16 UI 51691473470, and Android APKs 51691473582 all passed. Both signed release downloads share application ID `com.astracode` and the same owner certificate; the direct release includes additional runtime assets, not a separate application ID.
+
+Fixes in this patch candidate: explicit active-project chat binding and scoped file listings (including safe root/directory aliases and empty-project feedback), project creation dropdowns for framework/language/target and real bundled starters or clearly marked planning-only selections, streamed assistant/code/table enclosures from the first real chunk, and denser accessible mobile controls. Existing per-project permissions remain enforced. Any external framework generator still needs compatible installed tools and reviewed execution. Toolchain acquisition refreshes authenticated APT indexes before download, with bounded official mirror fallback only for the untouched default source. Cached installation remains no-download; direct builds exercise the managed controller and actual Java compile/run. The user's later instruction retires standalone Workbench/Develop (including AstraForge and AstraLab)/Analyze/Visual/mission surfaces and related automatic saved mission/watch resume; normal chat, editor, file explorer, terminal, toolchains, Git, local build/signing/testing, preview, essential settings and project recovery remain. There is no hidden advanced workstation directory; retained internal shared engines and saved records are not deleted. The old 370 active numbered workflow figure is historical for 1.2.0, not a current 1.2.1 feature claim. Final exact CI and owner-signed artifacts are pending.
 
 ## Overnight Advanced Workstation release validation — 2026-12-25
 
@@ -23,7 +29,7 @@ The 05:30 IST feature cutoff was reached without extending implementation. The a
 - Mission request/input/output/command accounting reserves durable encrypted usage before dispatch and resumes only with matching evidence. Partial/cancel/crash retains conservative allowance; initial confirmed HTTP rejection records no observed output, not a billing claim. Reviewed output remains bounded and source/criterion/author/independent reviewer evidence stays exact.
 - Build subprocesses keep caller loader/init variables worker-only, validate ordinary non-symlink Gradle wrappers, cancel owned groups, bound reader drain and mark incomplete logs truthfully. Real host regressions and signed standard/direct emulator startup plus offline edited Kotlin build journey passed prior exact gates.
 - Model-label safety uses reactive nonsecret credential revisions, stream UI avoids global credential-store locking, literal greetings avoid injected context, real native cancellation and scoped evidence/recall remain. Preview, history and chat fixtures use actual enabled UI/scheduler, release composed scopes before closing their databases/stores, and retain all evidence/no-write/no-provider assertions.
-- User deliverables: owner-signed regular and direct APKs with original pinned certificate and incremented versionCode, separately downloadable once final exact gate passes. Direct contains more optional runtime assets, has distinct package ID, and remains subject to Android/device/toolchain constraints. No public tag or GitHub Release created by this workflow.
+- User deliverables: owner-signed regular and direct APKs with original pinned certificate and incremented versionCode, separately downloadable once final exact gate passes. Direct contains more optional runtime assets, shares the standard release's package ID, and remains subject to Android/device/toolchain constraints. No public tag or GitHub Release created by this workflow.
 
 ## Advanced Workstation 5.0 · active implementation and verification ledger
 

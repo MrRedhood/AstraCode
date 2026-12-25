@@ -5,8 +5,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import com.astracode.connectors.AiProvider
@@ -110,6 +110,37 @@ internal class ReplyTyping {
 
 private data class ReplySnapshot(val raw:String,val id:Long?,val generation:Int)
 private const val LIVE_PREVIEW_LIMIT=48_000
+private val LIVE_FENCE_LINE=Regex("(?m)^ {0,3}(`{3,}|~{3,})([^\\n\\r]*)$")
+private data class LiveFence(val marker:String,val info:String)
+
+/**
+ * Keep the live window bounded while retaining the surrounding code-fence
+ * type. Without this, a long code reply reverts to plain, unboxed text until
+ * the final response is parsed. The synthetic opening marker is parsed away;
+ * it is never persisted or passed to command tools.
+ */
+internal fun boundedLiveReplyBlocks(source:String,limit:Int=LIVE_PREVIEW_LIMIT):List<ResponseBlock>{
+    require(limit>0)
+    if(source.length<=limit)return responseBlocks(source)
+    var start=source.length-limit
+    if(source[start].isLowSurrogate()&&source[start-1].isHighSurrogate())start++
+    var open:LiveFence?=null
+    for(match in LIVE_FENCE_LINE.findAll(source)){
+        if(match.range.first>=start)break
+        if(match.range.last>=start)break
+        val marker=match.groupValues[1]
+        val info=match.groupValues[2]
+        val current=open
+        if(current==null){
+            if(marker.first()!='`'||'`' !in info)open=LiveFence(marker,info.trim().take(40))
+        }else if(marker.first()==current.marker.first()&&marker.length>=current.marker.length&&info.isBlank()){
+            open=null
+        }
+    }
+    val tail=source.substring(start)
+    val bounded=open?.let{it.marker+it.info+"\n"+tail}?:tail
+    return responseBlocks(bounded)
+}
 
 @Composable
 internal fun AnimateReply(typing: ReplyTyping) {
@@ -124,8 +155,10 @@ internal fun AnimateReply(typing: ReplyTyping) {
                 val blocks=if(limit){
                     // Keep the active rendering bounded, but don't lose text or allow raw
                     // tool framing to leak. The complete final reply is stored separately.
-                    val tail=source.takeLast(LIVE_PREVIEW_LIMIT).let{if(it.firstOrNull()?.isLowSurrogate()==true)it.drop(1) else it}
-                    tail.chunked(2048).map { ResponseBlock(AnnotatedString(it)) }
+                    runCatching{boundedLiveReplyBlocks(source)}.getOrElse{
+                        val tail=source.takeLast(LIVE_PREVIEW_LIMIT).let{if(it.firstOrNull()?.isLowSurrogate()==true)it.drop(1) else it}
+                        tail.chunked(2048).map { ResponseBlock(AnnotatedString(it)) }
+                    }
                 }else runCatching{responseBlocks(source)}.getOrElse{listOf(ResponseBlock(AnnotatedString(source)))}
                 blocks to limit
             }
@@ -162,14 +195,13 @@ internal fun TypedBody(typing: ReplyTyping, review: ((String) -> Unit)? = null) 
                 key(index,block.language,block.table){
                     when{
                         block.language!=null && isPatchFence(block.language) -> StreamingPatchCard(visible.text,streaming=true)
-                        block.language!=null -> {
-                            // Do not re-run syntax analysis on every partial token.
-                            Text(visible,modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
-                        }
-                        block.table -> Text(visible,modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            style=MaterialTheme.typography.bodyMedium)
-                        else -> Text(visible,style=MaterialTheme.typography.bodyMedium)
+                        block.language!=null -> StreamingCodeMessageCard(block.language,visible)
+                        block.table -> Text(visible,modifier=Modifier.fillMaxWidth().chatTablePane()
+                            .horizontalScroll(rememberScrollState()).padding(10.dp),
+                            color=MaterialTheme.colorScheme.onSurface,
+                            style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=19.sp))
+                        else -> Text(visible,modifier=Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.onSurface,
+                            style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=19.sp))
                     }
                 }
             }

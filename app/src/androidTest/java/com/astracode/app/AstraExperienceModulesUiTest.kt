@@ -43,8 +43,10 @@ class AstraExperienceModulesUiTest{
             compose.onNodeWithTag("experience-nav-icon-FILLED").assertIsSelected()
             compose.onNodeWithTag("bottom-nav-icon-FILLED-editor",useUnmergedTree=true).assertExists()
             compose.onNodeWithTag("bottom-nav-icon-OUTLINED-editor",useUnmergedTree=true).assertDoesNotExist()
+            compose.onNodeWithTag("bottom-nav-agents").assertDoesNotExist()
+            compose.onNodeWithTag("bottom-nav-terminal").performClick()
             compose.onNodeWithTag("bottom-nav-files").performClick()
-            compose.runOnIdle{assertEquals(listOf(Destination.PROJECTS),actions)}
+            compose.runOnIdle{assertEquals(listOf(Destination.TERMINAL,Destination.PROJECTS),actions)}
         }finally{AstraExperienceStore.save(context,previous)}
     }
 }

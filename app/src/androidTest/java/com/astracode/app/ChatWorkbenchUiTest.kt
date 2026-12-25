@@ -180,4 +180,92 @@ class ChatWorkbenchUiTest {
             }
         }
     }
+
+    @Test fun actualWireChunksAppearInsideReplyAndCodeCardsBeforeCompletion(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="chat-live-card-"+UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val assistant=WorkspaceAiAssistant(context)
+        prefs.edit().putString("chat_route","openai").putString("model_openai","fixture").commit()
+        val showCode=java.util.concurrent.CountDownLatch(1)
+        val moreCode=java.util.concurrent.CountDownLatch(1)
+        val finish=java.util.concurrent.CountDownLatch(1)
+        val entered=java.util.concurrent.CountDownLatch(1)
+        val exited=java.util.concurrent.CountDownLatch(1)
+        val first="**Genuine streamed text.**"
+        val opening="\n\n```bash\necho first_live_line"
+        val second="\necho second_live_line"
+        val closing="\n```"
+        val full=first+opening+second+closing
+        var shown by mutableStateOf(true)
+        val transport=object:ChatReplySource{
+            override fun configured(provider:AiProvider)=true
+            override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,
+                media:List<ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                entered.countDown()
+                try{
+                    onEvent(AiStreamEvent.TextDelta(first))
+                    check(showCode.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                    onEvent(AiStreamEvent.TextDelta(opening))
+                    check(moreCode.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                    onEvent(AiStreamEvent.TextDelta(second))
+                    check(finish.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                    onEvent(AiStreamEvent.TextDelta(closing))
+                    return full
+                }finally{exited.countDown()}
+            }
+        }
+        try{
+            compose.setContent{AstraCodeTheme{if(shown)AiChatScreen(workspace,initialPrompt="Show a code example",
+                assistant=assistant,preferences=prefs,conversationStore=store,replySource=transport)}}
+            compose.onNodeWithContentDescription("Send message").performClick()
+            val enclosedText=hasText("Genuine streamed text.") and hasAnyAncestor(hasTestTag("assistant-reply-card"))
+            compose.waitUntil(10_000){compose.onAllNodes(enclosedText,useUnmergedTree=true).fetchSemanticsNodes().isNotEmpty()}
+            compose.onNode(enclosedText,useUnmergedTree=true).assertIsDisplayed()
+            compose.onNodeWithText("**Genuine streamed text.**").assertDoesNotExist()
+            showCode.countDown()
+            val liveCode=hasTestTag("chat-live-code-page") and hasAnyAncestor(hasTestTag("chat-code-card")) and
+                hasAnyAncestor(hasTestTag("assistant-reply-card"))
+            compose.waitUntil(10_000){runCatching{
+                compose.onNode(liveCode,useUnmergedTree=true).assertTextContains("echo first_live_line",substring=true).assertIsDisplayed()
+            }.isSuccess}
+            compose.onNodeWithContentDescription("Copy code").assertDoesNotExist()
+            compose.onNodeWithText("Review command").assertDoesNotExist()
+            moreCode.countDown()
+            compose.waitUntil(10_000){runCatching{
+                compose.onNode(liveCode,useUnmergedTree=true).assertTextContains("echo second_live_line",substring=true)
+            }.isSuccess}
+            assertEquals(1L,exited.count)
+            assertTrue(store.listThreads(workspace).all{thread->
+                store.loadMessages(thread.id).none{it.role==AiConversationRole.ASSISTANT}
+            })
+            finish.countDown()
+            val finalCode=hasTestTag("chat-code-page") and hasAnyAncestor(hasTestTag("chat-code-card")) and
+                hasAnyAncestor(hasTestTag("assistant-reply-card"))
+            compose.waitUntil(10_000){runCatching{
+                compose.onNode(finalCode,useUnmergedTree=true).assertTextContains("echo first_live_line",substring=true)
+                    .assertTextContains("echo second_live_line",substring=true)
+            }.isSuccess}
+            compose.onNodeWithTag("chat-live-code-page").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Copy code").assertExists()
+            assertTrue(store.listThreads(workspace).any{thread->
+                store.loadMessages(thread.id).any{it.role==AiConversationRole.ASSISTANT&&it.content==full}
+            })
+        }finally{
+            showCode.countDown();moreCode.countDown();finish.countDown()
+            val quiet=runCatching{
+                compose.waitUntil(15_000){
+                    (entered.count!=0L||exited.count==0L)&&
+                        compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()
+                }
+                compose.waitForIdle()
+            }.isSuccess
+            val disposed=runCatching{compose.runOnIdle{shown=false};compose.waitForIdle()}.isSuccess
+            if(quiet&&disposed){
+                store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+                store.close();prefs.edit().clear().commit()
+            }
+        }
+    }
 }

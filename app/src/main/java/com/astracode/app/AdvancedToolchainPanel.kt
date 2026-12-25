@@ -151,9 +151,18 @@ private fun Bench.advancedPackagesPanel(){
     val context=LocalContext.current
     var packageName by remember{mutableStateOf("git")}
     var pendingSpec by remember{mutableStateOf<ToolTransferSpec?>(null)}
+    var installNotice by remember{mutableStateOf("")}
     SectionHeading("Authenticated APT catalog")
-    val allowed=ChatTool.INSTALL in run.enabled()&&run.latest?.invoke()?.developer==true&&!AstraOfflineNetwork.enabled
+    val direct=run.latest?.invoke()?.developer==true
+    val installToolEnabled=ChatTool.INSTALL in run.enabled()
+    val offline=AstraOfflineNetwork.enabled
+    val allowed=direct&&installToolEnabled&&!offline
     Note("Native package downloads require compatible direct AstraCode runtime and installation tool access. Acquisition is verified by the configured signed APT repository; install uses authenticated cache without downloading or removing packages. Installed package scripts run with local app access. Existing offline packs are under Archive & reuse.")
+    if(!direct)Note("Online native packages need the owner-signed AstraCode Direct Release APK in the primary Android profile. Standard/preview installations can still use bundled commands and compatible cached archives.")
+    else if(!installToolEnabled)Note("The project Install packages tool is disabled. Enable it in Chat tools, or use the explicitly reviewed manual install in the Toolchains screen.")
+    else if(offline)Note("AstraOffline blocks new acquisition. Reconnect explicitly in Settings before installing.")
+    else if(!ToolTransfers.canStart())Note("Finish, resume or cancel the current transfer first.")
+    if(installNotice.isNotBlank())Note(installNotice)
     ManagedToolTransferPanel()
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         ToolIcon(packageName)
@@ -172,7 +181,11 @@ private fun Bench.advancedPackagesPanel(){
             Note("Acquire authenticated packages and dependencies from configured repository. Pause or cancel only acquisition; installation itself cannot pause safely. No forced downgrade or removal.")
             if("tur-repo" in spec.packages)Note("This adds the Termux community repository source.")
         }},
-        confirmButton={TextButton({pendingSpec=null;if(ChatTool.INSTALL in run.enabled()&&run.latest?.invoke()?.developer==true&&!AstraOfflineNetwork.enabled&&ToolTransfers.canStart())ToolTransfers.start(context,spec)}){Text("Review accepted · install")}},
+        confirmButton={TextButton({
+            pendingSpec=null
+            installNotice=if(ChatTool.INSTALL in run.enabled()&&run.latest?.invoke()?.developer==true&&ToolTransfers.start(context,spec))""
+                else "Installation not started. Check the installation tool, runtime, AstraOffline and earlier transfer before reviewing again."
+        }){Text("Review accepted · install")}},
         dismissButton={TextButton({pendingSpec=null}){Text("Cancel")}})}
 }
 @Composable

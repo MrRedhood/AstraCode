@@ -75,6 +75,58 @@ private fun renderedChatCode(source:String,language:String,completePage:Boolean)
 }
 
 /**
+ * Shared frame and heading for active and immutable code. A live fence uses the
+ * same visual shell, but intentionally cannot expose copy/run/review actions for
+ * an incomplete or clipped model response.
+ */
+@Composable
+private fun ChatCodeFrame(full:Boolean=false,content:@Composable ColumnScope.()->Unit){
+    Column(Modifier.fillMaxWidth().then(if(full)Modifier.fillMaxHeight()else Modifier)
+        .glass(radius=14).testTag("chat-code-card"),
+        verticalArrangement=Arrangement.spacedBy(5.dp),content=content)
+}
+
+@Composable
+private fun ChatCodeHeading(language:String,diff:Boolean,subtitle:String?=null,
+    actions:@Composable RowScope.()->Unit = {}){
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        .padding(horizontal=9.dp,vertical=3.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+        Icon(if(diff)Icons.Outlined.Difference else Icons.Filled.Code,null,Modifier.size(20.dp),
+            tint=MaterialTheme.colorScheme.secondary)
+        Column(Modifier.weight(1f)){
+            Text(if(diff)"Proposed patch"else language.ifBlank{"Code"},style=MaterialTheme.typography.labelLarge,
+                maxLines=1,overflow=TextOverflow.Ellipsis)
+            subtitle?.let{Text(it,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+        }
+        actions()
+    }
+}
+
+@Composable
+internal fun StreamingCodeMessageCard(language:String,code:AnnotatedString){
+    // The live body is already bounded by TypedBody. Do not paginate, compute code
+    // statistics or launch a syntax highlighter on each arriving provider chunk.
+    val y=rememberScrollState()
+    val x=rememberScrollState()
+    var previousMax by remember{mutableIntStateOf(0)}
+    LaunchedEffect(y.maxValue){
+        val max=y.maxValue
+        if(max!=Int.MAX_VALUE){
+            if(y.value>=previousMax) y.scrollTo(max)
+            previousMax=max
+        }
+    }
+    ChatCodeFrame{
+        ChatCodeHeading(language,false,"Streaming")
+        Text(code,fontFamily=FontFamily.Monospace,fontSize=12.sp,lineHeight=17.sp,softWrap=false,
+            color=MaterialTheme.colorScheme.onSurface,
+            modifier=Modifier.fillMaxWidth().heightIn(max=300.dp).verticalScroll(y)
+                .horizontalScroll(x).padding(10.dp).testTag("chat-live-code-page"))
+    }
+}
+
+/**
  * Code stays immutable. A small phone renders only one bounded page; Copy and reviewed
  * command actions always use the exact complete fence, never a visible slice.
  */
@@ -96,16 +148,8 @@ internal fun CodeMessageCard(language:String,code:String,review:((String)->Unit)
         val position=if(full)page.coerceIn(pages.indices)else 0
         val chunk=remember(code,pages[position]){chatPageText(code,pages[position])}
         val colored=renderedChatCode(chunk,language,pages.size==1)
-        Column(Modifier.fillMaxWidth().then(if(full)Modifier.fillMaxHeight()else Modifier).glass(radius=14),
-            verticalArrangement=Arrangement.spacedBy(5.dp)){
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal=9.dp,vertical=3.dp),
-                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                Icon(if(diff)Icons.Outlined.Difference else Icons.Filled.Code,null,Modifier.size(20.dp),tint=MaterialTheme.colorScheme.secondary)
-                Column(Modifier.weight(1f)){
-                    Text(if(diff)"Proposed patch"else language.ifBlank{"Code"},style=MaterialTheme.typography.labelLarge,
-                        maxLines=1,overflow=TextOverflow.Ellipsis)
-                    stats?.let{Text("${it.lines} lines",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                }
+        ChatCodeFrame(full){
+            ChatCodeHeading(language,diff,stats?.let{"${it.lines} lines"}){
                 IconButton({clipboard.setText(AnnotatedString(code))},Modifier.size(48.dp)){
                     Icon(Icons.Filled.ContentCopy,"Copy code",Modifier.size(19.dp))
                 }

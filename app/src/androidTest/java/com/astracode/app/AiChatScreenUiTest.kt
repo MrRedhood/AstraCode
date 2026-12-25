@@ -369,7 +369,7 @@ class AiChatScreenUiTest {
             composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/help")
             composeRule.onNodeWithContentDescription("Send message").performClick()
             composeRule.onNodeWithText(
-                "Commands: /help, /mission, /auto, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests",
+                "Commands: /help, /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests",
             ).assertIsDisplayed()
 
             composeRule.onNodeWithTag("ai-chat-composer").performTextInput("/models")
@@ -680,8 +680,28 @@ class AiChatScreenUiTest {
         val dir = java.io.File(context.cacheDir,"dev-check").apply { mkdirs() }
         java.io.File(dir,"Hello.java").writeText("""public class Hello { public static void main(String[] a) { System.out.println("Hello from AstraCode"); } }""")
         val runner = runtime.runner(dir)
-        val install = runner.execute(packageCommand("openjdk-17 make"),timeoutMillis=750000)
-        assertTrue(("Install: " + install.standardOutput.takeLast(1500) + install.standardError.takeLast(2600)), install.succeeded)
+        // Exercise exactly the reviewed, two-phase native acquisition/installation controller
+        // used by the main Toolchains screen, not the separate terminal pkg shortcut.
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val spec=ToolTransferSpec.apt(listOf("openjdk-17","make"))
+        instrumentation.runOnMainSync {
+            assertTrue("Managed tool transfer did not start",ToolTransfers.start(context,spec))
+        }
+        val deadline=android.os.SystemClock.elapsedRealtime()+25*60_000L
+        var finished:ToolTransferState?=null
+        var phases=emptyList<ToolTransferPhase>()
+        while(android.os.SystemClock.elapsedRealtime()<deadline){
+            instrumentation.runOnMainSync {
+                val current=ToolTransfers.state
+                if(current?.spec==spec&&!current.active)finished=current
+                phases=ToolTransfers.journal.filter{it.target==spec.id}.map{it.phase}
+            }
+            if(finished!=null)break
+            Thread.sleep(250)
+        }
+        assertEquals("Managed install: "+finished?.message,ToolTransferPhase.COMPLETE,finished?.phase)
+        assertTrue("No observed acquisition/install receipts: "+phases,
+            phases.containsAll(listOf(ToolTransferPhase.DOWNLOADING,ToolTransferPhase.INSTALLING,ToolTransferPhase.COMPLETE)))
         val run = runner.execute("make --version && javac Hello.java && java -cp . Hello",timeoutMillis=90000)
         assertTrue(run.standardError + run.standardOutput, run.succeeded && run.standardOutput.contains("Hello from AstraCode"))
     }

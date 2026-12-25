@@ -42,12 +42,10 @@ internal fun WorkspaceRail(editing: Boolean, go: (Destination) -> Unit) {
             }
         }
         action(Icons.Outlined.Folder,"Project tree",Destination.TREE,!editing)
-        action(Icons.Outlined.Dashboard,"Workstations",Destination.WORKBENCH)
         action(Icons.Outlined.Code,"Code search",Destination.SEARCH,editing)
         action(Icons.Outlined.AccountTree,"Source control",Destination.GIT)
         action(Icons.Outlined.PlayArrow,"Build and run",Destination.BUILD)
         action(Icons.Outlined.Terminal,"Workspace terminal",Destination.TERMINAL)
-        action(Icons.Outlined.Extension,"Workspace extensions",Destination.EXTENSIONS)
         if (editing) action(Icons.Outlined.AutoAwesome,"Workspace assistant",Destination.CHAT)
         Spacer(Modifier.weight(1f))
         action(Icons.Outlined.Settings,"Workspace preferences",Destination.SETTINGS)

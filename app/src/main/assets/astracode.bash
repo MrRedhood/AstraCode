@@ -69,17 +69,63 @@ _astra_bootstrap() (
     printf 'deb https://packages.termux.dev/apt/termux-main stable main\n' > "$temp/etc/apt/sources.list"
     /system/bin/mv -T "$temp" "$root/usr" || [[ -x $root/usr/bin/apt-get ]]
 )
+# Refresh an authenticated index, with an alternate official Termux mirror only
+# for the untouched AstraCode default source. Never override a custom repository or
+# bypass signature validation. Temporary source replacement is atomic; if all
+# attempts fail, restore the original source instead of caching an unsuccessful update.
+_astra_signed_update() (
+    local apt="$PREFIX/bin/apt-get" source="$PREFIX/etc/apt/sources.list" original current mirror temp
+    local -a opts=(-o APT::Update::Error-Mode=any -o Acquire::Retries=2 -o Acquire::https::Timeout=30 -o Acquire::http::Timeout=30)
+    rm -f -- "$PREFIX/var/lib/apt/astra-update" || return 1
+    if "$apt" "${opts[@]}" "$@"; then
+        date +%s > "$PREFIX/var/lib/apt/astra-update"
+        return $?
+    fi
+    [[ $# == 1 && $1 == update && -f $source && ! -L $source ]] || return 1
+    original=$(cat "$source") || return 1
+    case "$original" in
+        'deb https://packages.termux.dev/apt/termux-main stable main'|'deb https://packages-cf.termux.dev/apt/termux-main stable main'|'deb https://mirror.accum.se/mirror/termux.dev/termux-main stable main'|'deb https://mirror.mwt.me/termux/main stable main') ;;
+        *) return 1 ;;
+    esac
+    # Never replace sources when the user or an additional repository configured
+    # separate source files. This would silently alter an independently managed setup.
+    if compgen -G "$PREFIX/etc/apt/sources.list.d/*.list" >/dev/null ||
+        compgen -G "$PREFIX/etc/apt/sources.list.d/*.sources" >/dev/null; then return 1; fi
+    current=$original
+    replace_source() {
+        [[ ! -L $source && $(cat "$source") == "$current" ]] || return 1
+        temp=$(mktemp "$PREFIX/etc/apt/astra-source.XXXXXXXX") || return 1
+        printf '%s\n' "$1" > "$temp" && chmod 0644 "$temp" && mv -f -- "$temp" "$source" ||
+            { rm -f -- "$temp"; return 1; }
+        current=$1
+    }
+    for mirror in https://packages.termux.dev/apt/termux-main https://packages-cf.termux.dev/apt/termux-main https://mirror.accum.se/mirror/termux.dev/termux-main https://mirror.mwt.me/termux/main; do
+        local next="deb $mirror stable main"
+        [[ $next == "$original" ]] && continue
+        replace_source "$next" || return 1
+        printf 'Retrying authenticated Termux repository: %s\n' "$mirror" >&2
+        if "$apt" "${opts[@]}" update; then
+            date +%s > "$PREFIX/var/lib/apt/astra-update"
+            return $?
+        fi
+    done
+    replace_source "$original" || return 1
+    return 1
+)
 _astra_apt() {
     _astra_bootstrap || return 1
     _astra_activate
     local rc=0
     if [[ $1 == install || $1 == reinstall || $1 == upgrade || $1 == search ]]; then
         if [[ ! -f $PREFIX/var/lib/apt/astra-update ]] || (( $(date +%s) - $(cat "$PREFIX/var/lib/apt/astra-update") > 21600 )); then
-            "$PREFIX/bin/apt-get" -o APT::Update::Error-Mode=any update || return 1
-            date +%s > "$PREFIX/var/lib/apt/astra-update"
+            _astra_apt update || return 1
         fi
     fi
     case "$1" in
+        update)
+            # Only successful authenticated refreshes count. A failed refresh cannot
+            # mark stale lists as current or authorize cached installation.
+            _astra_signed_update "$@" || return $? ;;
         search|show) "$PREFIX/bin/apt-cache" "$@" || rc=$? ;;
         list-installed) "$PREFIX/bin/dpkg-query" -W || rc=$? ;;
         list-all) "$PREFIX/bin/apt-cache" pkgnames || rc=$? ;;

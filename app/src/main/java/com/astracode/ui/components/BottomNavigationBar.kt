@@ -42,8 +42,8 @@ internal fun AstraCodeBottomNav(
         val tabs = listOf(
             Triple("Home",Icons.Outlined.Home,Destination.HOME),
             Triple("Chat",Icons.Outlined.ChatBubbleOutline,Destination.CHAT),
-            Triple("Agents",Icons.Outlined.Hub,Destination.AGENTS),
-            Triple("Projects",Icons.Outlined.FolderOpen,Destination.PROJECTS),
+            Triple("Terminal",Icons.Outlined.Terminal,Destination.TERMINAL),
+            Triple("Files",Icons.Outlined.FolderOpen,Destination.PROJECTS),
             Triple("Build",Icons.Outlined.PlayArrow,Destination.BUILD))
         tabs.forEach { (title,icon,target) ->
             val active = (target == Destination.HOME && currentScreen == Screen.Editor) ||
@@ -60,7 +60,7 @@ internal fun AstraCodeBottomNav(
             val filled=when(target){
                 Destination.HOME->Icons.Filled.Home
                 Destination.CHAT->Icons.Filled.ChatBubble
-                Destination.AGENTS->Icons.Filled.Hub
+                Destination.TERMINAL->Icons.Filled.Terminal
                 Destination.PROJECTS->Icons.Filled.FolderOpen
                 Destination.BUILD->Icons.Filled.PlayArrow
                 else->icon

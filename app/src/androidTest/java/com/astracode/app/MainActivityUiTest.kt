@@ -783,6 +783,7 @@ class MainActivityUiTest {
         privateCopy.writeText("Private copy must remain intact")
         composeRule.onNodeWithTag("bottom-nav-editor").performClick()
         composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
+        composeRule.onNodeWithTag("project-framework").performScrollTo().performClick()
         composeRule.onNodeWithTag("starter-WEB").performScrollTo().performClick()
         composeRule.onNodeWithTag("workspace-create-name").performTextInput("Managed mirror safety")
         composeRule.onNodeWithTag("workspace-create-confirm").performClick()
@@ -948,10 +949,46 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("ai-chat-composer").assertIsDisplayed()
     }
 
+
+    @Test
+    fun projectDropdownsPersistCustomStackAndTargetWithoutWrongStarter() {
+        composeRule.onNodeWithTag("bottom-nav-editor").performClick()
+        composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
+        composeRule.onNodeWithTag("project-framework").performScrollTo().performClick()
+        // All bundled and custom choices are within a real dropdown menu.
+        composeRule.onNodeWithTag("starter-WEB").assertExists()
+        composeRule.onNodeWithTag("framework-option-other").performScrollTo().performClick()
+        composeRule.onNodeWithTag("project-custom-framework").performScrollTo().performTextInput("Custom framework")
+        composeRule.onNodeWithTag("project-language").performScrollTo().performClick()
+        composeRule.onNodeWithTag("project-language-option-python").performScrollTo().performClick()
+        composeRule.onNodeWithTag("project-target").performScrollTo().performClick()
+        composeRule.onNodeWithTag("project-target-option-embedded").performScrollTo().performClick()
+        composeRule.onNodeWithText("Planning-only project", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace-create-name").performScrollTo().performTextInput("Custom stack")
+        composeRule.onNodeWithTag("workspace-create-confirm").performClick()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("astracode_workspace", android.content.Context.MODE_PRIVATE)
+        composeRule.waitUntil(10_000) {
+            preferences.getString("active_workspace_id", null)?.startsWith("managed-") == true &&
+                composeRule.onAllNodesWithTag("workspace-create-name").fetchSemanticsNodes().isEmpty()
+        }
+        val project = File(context.filesDir, "named-workspaces/" + preferences.getString("active_workspace_id", null))
+        val meta = org.json.JSONObject(File(project, "astracode-project.json").readText())
+        assertEquals("Custom framework", meta.getString("framework"))
+        assertEquals("Python", meta.getString("language"))
+        assertEquals("Embedded / IoT", meta.getString("target"))
+        assertEquals("EMPTY", meta.getString("starter"))
+        assertEquals(false, meta.getBoolean("bundledStarter"))
+        assertTrue(File(project, "README.md").readText().contains("does not yet contain generated framework code"))
+        assertTrue(!File(project, "index.html").exists())
+        assertTrue(!File(project, "app/build.gradle.kts").exists())
+    }
+
     @Test
     fun webStarterCanBeFilteredAndRecoveryOpensWhileEditing() {
         composeRule.onNodeWithTag("bottom-nav-editor").performClick()
         composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
+        composeRule.onNodeWithTag("project-framework").performScrollTo().performClick()
         composeRule.onNodeWithTag("starter-WEB").performScrollTo().performClick()
         composeRule.onNodeWithTag("workspace-create-name").performTextInput("Site")
         composeRule.onNodeWithTag("workspace-create-confirm").performClick()
@@ -964,6 +1001,10 @@ class MainActivityUiTest {
         val project = File(context.filesDir, "named-workspaces/" + preferences.getString("active_workspace_id", null))
         assertTrue("Expected starter stylesheet", File(project, "style.css").isFile)
         assertTrue("Expected starter page", File(project, "index.html").isFile)
+        val setup = org.json.JSONObject(File(project, "astracode-project.json").readText())
+        assertEquals("WEB", setup.getString("starter"))
+        assertEquals("HTML / CSS", setup.getString("language"))
+        assertEquals("Web browser", setup.getString("target"))
         composeRule.onNodeWithTag("home-active-workspace").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("home-active-workspace").assertTextContains("Site", substring = false)
         composeRule.onNodeWithTag("bottom-nav-files").assertIsDisplayed().performClick()

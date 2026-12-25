@@ -14,12 +14,17 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
     APP_FACTORY("Offline App Factory", "Generate independent Android products from reusable offline templates"),
     WEB("Web", "HTML and CSS · Open Preview to see index.html"),
     CPP("C++", "Install C / C++ in Toolchains · Build → CMake"),
-    NODE("Node.js", "Install Node.js in Toolchains · Build → npm ci & build");
+    NODE("Node.js", "Install Node.js in Toolchains · Build → npm ci & build"),
+    PYTHON("Flask API", "Python · Flask API, SQLite and runnable tests. Install requirements with a compatible pip environment before testing.");
 
     /** Called only for an unpublished, newly allocated private workspace. */
     fun populate(files: FileManagementSystem, assets: AssetManager) {
         if (this == EMPTY) return
         require(files.listDirectory().isEmpty()) { "Choose a new workspace for this project" }
+        if (this == PYTHON) {
+            pythonBackendStarterFiles(assets).forEach { (path, text) -> files.writeText(path, text) }
+            return
+        }
         if (this == APP_FACTORY) {
             OFFLINE_NOTES.populateAt(files,assets,"products/notes/")
             OFFLINE_TASKS.populateAt(files,assets,"products/tasks/")
@@ -31,7 +36,7 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
     }
 
     internal fun populateAt(files: FileManagementSystem, assets: AssetManager, prefix:String,displayTitle:String=title) {
-        require(this != APP_FACTORY && this != EMPTY)
+        require(this != APP_FACTORY && this != EMPTY && this != PYTHON)
         require(prefix.isEmpty()||prefix.matches(Regex("products/[a-z][a-z0-9_-]{0,31}/")))
         require(displayTitle.length in 1..80&&displayTitle.first().isLetterOrDigit()&&displayTitle.none(Char::isISOControl))
         val androidBased = this == ANDROID || activityTemplate != null
@@ -67,6 +72,12 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
         }
     }
 }
+
+internal val pythonBackendStarterPaths = listOf("server.py", "test_server.py", "requirements.txt", "deploy.yaml", "README.md")
+internal fun pythonBackendStarterFiles(assets: AssetManager): Map<String,String> =
+    pythonBackendStarterPaths.associateWith { name ->
+        assets.open("backend/" + name.replace("README.md", "README.txt")).bufferedReader().use { it.readText() }
+    }
 
 internal val factoryReadme="""# Offline Android App Factory
 
