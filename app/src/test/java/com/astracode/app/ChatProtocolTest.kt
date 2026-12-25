@@ -1,6 +1,7 @@
 package com.astracode.app
 
 import com.astracode.connectors.ActivityKind
+import com.astracode.connectors.AiPublicRefusalReply
 import com.astracode.connectors.MessageActivity
 import com.astracode.filesystem.FileManagementSystem
 import kotlinx.coroutines.runBlocking
@@ -62,6 +63,63 @@ class ChatProtocolTest {
                 assertTrue(answer.startsWith("## Changes"))
             }
         } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun verifiedPublicRefusalBypassesToolParsingAndCorrectionEvenUnderFullAccess() = runBlocking {
+        val validDirective="$intro\n\n$create"
+        assertNotNull(ToolCall.parse(validDirective))
+        val incompleteDirective="$intro\nASTRA_TOOL {"
+        assertTrue(ChatProtocol.hasRequest(incompleteDirective))
+        for(refusalText in listOf(validDirective,incompleteDirective)){
+            var requests=0
+            var effects=0
+            var approvals=0
+            val records=mutableListOf<MessageActivity>()
+            val host=ChatAccess(null,"root",{effects++;"must not run"},{})
+            val answer=displayPublicRefusal(mayDisplayPublicRefusal(true,null,false,true)) {
+                toolTurn("A fixture question",setOf(ChatTool.CREATE),"OpenAI",host,
+                    {_,_,_ -> approvals++;true},{records+=it},
+                    permissions=ChatPermissions(AccessLevel.FULL)){
+                    requests++
+                    throw AiPublicRefusalReply(refusalText)
+                }
+            }
+            assertEquals(refusalText,answer)
+            assertEquals(1,requests)
+            assertEquals(0,effects)
+            assertEquals(0,approvals)
+            assertTrue(records.isEmpty())
+        }
+    }
+
+    @Test fun verifiedPublicRefusalCannotBecomeComparisonOrPlanReply() = runBlocking {
+        assertTrue(mayDisplayPublicRefusal(true,null,false,true))
+        val deniedModes=listOf(
+            mayDisplayPublicRefusal(false,null,false,true),
+            mayDisplayPublicRefusal(false,"Review agent",false,true),
+            mayDisplayPublicRefusal(true,"Review agent",false,true),
+            mayDisplayPublicRefusal(true,null,true,true),
+            mayDisplayPublicRefusal(true,null,false,false)
+        )
+        assertTrue(deniedModes.none{it})
+        for(allowed in deniedModes){
+            val refusal=AiPublicRefusalReply("Provider declined.")
+            var requests=0
+            val observed=try{
+                displayPublicRefusal(allowed){
+                    val host=ChatAccess(null,"root",{error("Refusal tried to use a tool")},{})
+                    toolTurn("A fixture question",setOf(ChatTool.CREATE),"OpenAI",host,
+                        {_,_,_ -> error("Refusal asked for approval")},{fail("Refusal recorded an action")},
+                        permissions=ChatPermissions(AccessLevel.FULL)){
+                        requests++
+                        throw refusal
+                    }
+                }
+                null
+            }catch(error:AiPublicRefusalReply){error}
+            assertSame(refusal,observed)
+            assertEquals(1,requests)
+        }
     }
 
     @Test fun framingAndStreamingDoNotExposeJson() {

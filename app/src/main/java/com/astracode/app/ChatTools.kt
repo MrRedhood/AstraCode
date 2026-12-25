@@ -508,6 +508,21 @@ internal class ToolSession(
     }
 }
 
+/** Public refusal presentation applies only to an ordinary solo provider chat,
+ * not Plan mode, a comparison or another worker whose reply may be re-fed. */
+internal fun mayDisplayPublicRefusal(teamEmpty:Boolean,comparisonRole:String?,readOnly:Boolean,providerApi:Boolean):Boolean =
+    teamEmpty&&comparisonRole==null&&!readOnly&&providerApi
+
+/** The outer ordinary chat can present a verified public refusal. It must not
+ * go through the textual tool parser or be fed back to a delegated agent. */
+internal suspend fun displayPublicRefusal(allowed:Boolean,turn:suspend ()->String):String {
+    if(!allowed)return turn()
+    return try{turn()}catch(refusal:AiPublicRefusalReply){
+        currentCoroutineContext().ensureActive()
+        refusal.publicText
+    }
+}
+
 internal suspend fun toolTurn(
     question: String, enabled: Set<ChatTool>, destination: String, access: ChatAccess?,
     approve: suspend (String, String, String) -> Boolean, record: (MessageActivity) -> Unit,

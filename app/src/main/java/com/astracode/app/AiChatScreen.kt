@@ -159,6 +159,7 @@ import com.astracode.connectors.AiReviewEntry
 import com.astracode.connectors.AiReviewInbox
 import com.astracode.connectors.AiRecoveredDraftSlot
 import com.astracode.connectors.AiRequestCancelledException
+import com.astracode.connectors.AiPublicRefusalReply
 import com.astracode.connectors.AiModelCapabilities
 import com.astracode.connectors.AiProvider
 import com.astracode.connectors.AiSecretRedactor
@@ -1393,6 +1394,7 @@ internal fun AiChatScreen(
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean,
                 comparisonRole: String? = null,requiredTask:String=requiredQuestion): String {
                 val label = destination.label + " · " + destination.modelLabel
+                val soloPublicRefusal=mayDisplayPublicRefusal(team.isEmpty(),comparisonRole,readOnly,destination.cli==null)
                 val startingHost=currentProjectUiAccess()
                 check(boundAccess==null||startingHost!=null){"Project changed. Open the active project and send again."}
                 check(boundShelf==null||currentProjectShelf(boundShelf)){"Project skills changed. Review the active project and send again."}
@@ -1501,6 +1503,7 @@ internal fun AiChatScreen(
                         }
                         collector.invokeOnCompletion { channel.cancel() }
                         var returned=false
+                        var publicRefusal:AiPublicRefusalReply?=null
                         val response=try {
                             awaitChatTransportChild(register={worker->
                                 // Stop also closes the bounded channel so a callback blocked
@@ -1520,8 +1523,15 @@ internal fun AiChatScreen(
                                 replySource?.send(destination.provider,destination.model,endpoint,history,prompt,prepared,cacheScope,literalOnly,callback)
                                     ?: if(literalOnly)assistant.sendLiteralChatMessage(destination.provider,destination.model,endpoint,prompt,callback)
                                     else assistant.sendChatMessage(destination.provider,destination.model,endpoint,
-                                        history,prompt,media=prepared,cacheScope=cacheScope,onEvent=callback)
+                                        history,prompt,media=prepared,cacheScope=cacheScope,allowPublicRefusal=soloPublicRefusal,onEvent=callback)
                             }.also { returned=true }
+                        } catch(refusal:AiPublicRefusalReply){
+                            if(!soloPublicRefusal)throw refusal
+                            // It is a verified provider reply; settle its normal
+                            // receipts and still honor Stop before publishing.
+                            returned=true
+                            publicRefusal=refusal
+                            refusal.publicText
                         } finally {
                             channel.close()
                             try { collector.join() } finally {
@@ -1538,11 +1548,12 @@ internal fun AiChatScreen(
                         // while the collector was settling. Do not publish it as a
                         // completed response if the user cancelled before commit.
                         if(providerStopRequested)throw AiRequestCancelledException()
+                        publicRefusal?.let{throw it}
                         response
                     }
                 }
                 if(literalOnly)return ask(task)
-                return toolTurn(task, tools, label, host, { title, body, action ->
+                return displayPublicRefusal(soloPublicRefusal) { toolTurn(task, tools, label, host, { title, body, action ->
                     typing.reset(); streamedText = ""
                     activityStatus = title
                     gate.review(title, body, action)
@@ -1562,7 +1573,7 @@ internal fun AiChatScreen(
                     typing.reset()
                     streamedText = ""
                     activityStatus = status
-                }, requiredCurrentRequest=requiredTask,resultScopeCurrent=::resultScopeCurrent,ask=ask)
+                }, requiredCurrentRequest=requiredTask,resultScopeCurrent=::resultScopeCurrent,ask=ask) }
             }
             val teamReplies = mutableMapOf<ChatAgent,String>()
             val comparison = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {

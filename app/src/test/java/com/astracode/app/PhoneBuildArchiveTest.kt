@@ -6,7 +6,12 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -28,6 +33,48 @@ class PhoneBuildArchiveTest {
                 zip.write(bytes)
                 zip.closeEntry()
             }
+        }
+    }
+
+    @Test
+    fun quietBuildPublishesLatestProgressAndCancelsQueuedUpdateBeforeFinal() = runBlocking {
+        val signals = Channel<Unit>(Channel.CONFLATED)
+        val ticks = Channel<Unit>()
+        val displayed = Channel<String>(Channel.UNLIMITED)
+        var snapshot = "Copying project files…\n"
+        val collector = launch {
+            collectPhoneBuildLogUpdates(signals, { snapshot },
+                { displayed.trySend(it) }, waitForNext = { ticks.receive() })
+        }
+        try {
+            signals.trySend(Unit)
+            assertEquals(snapshot, withTimeout(2_000) { displayed.receive() })
+
+            // Two real chunks arrive before the next 250ms publication slot.
+            // No later output is needed to flush the newest retained snapshot.
+            snapshot += "Building 10%\r"
+            signals.trySend(Unit)
+            snapshot += "Building 50%\r"
+            signals.trySend(Unit)
+            assertTrue(displayed.tryReceive().isFailure)
+            withTimeout(2_000) { ticks.send(Unit) }
+            assertEquals("Copying project files…\nBuilding 10%\nBuilding 50%\n",
+                withTimeout(2_000) { displayed.receive() })
+
+            // Simulate the next CRLF wire fragment and build completion whilst
+            // another update is delayed. The final snapshot owns the display.
+            snapshot += "\nBuild finished\n"
+            signals.trySend(Unit)
+            signals.close()
+            collector.cancelAndJoin()
+            assertTrue(displayed.tryReceive().isFailure)
+            assertEquals("Copying project files…\nBuilding 10%\nBuilding 50%\nBuild finished\n",
+                plainPhoneBuildLog(snapshot))
+        } finally {
+            signals.close()
+            collector.cancelAndJoin()
+            ticks.close()
+            displayed.close()
         }
     }
 

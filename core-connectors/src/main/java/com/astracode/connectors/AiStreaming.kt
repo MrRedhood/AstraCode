@@ -87,10 +87,12 @@ data class AiStreamResult(
     val interactionId: String? = null,
     val usage: AiTokenUsage? = null,
     val toolContinuation:AiToolContinuation?=null,
+    val publicRefusal:Boolean=false,
 )
 
 /** Incrementally converts provider-specific SSE data events into common output. */
-class AiStreamAccumulator(private val provider: AiProvider,private val retainToolContinuation:Boolean=false) {
+class AiStreamAccumulator(private val provider: AiProvider,private val retainToolContinuation:Boolean=false,
+    private val allowRefusalText:Boolean=false) {
     private data class ToolBuilder(
         var id: String = "",
         var name: String = "",
@@ -101,6 +103,13 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
         var argumentsFinalized:Boolean=false,
         var nativeItemId:String="",
     )
+
+    // Responses refusal text is ordinary public output, not private reasoning.
+    // Only a conversational caller may expose it as a reply. Structured and
+    // tool callers must terminate without interpreting it as a proposal.
+    private data class RefusalPart(val value:StringBuilder=StringBuilder(),var done:Boolean=false)
+    private val openAiRefusals=linkedMapOf<Triple<String,Int,Int>,RefusalPart>()
+    private var refusalChars=0
 
     private val text = StringBuilder()
     private val tools = linkedMapOf<String, ToolBuilder>()
@@ -167,6 +176,40 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
         when(provider){
             AiProvider.OPENAI->{
                 protocol(nativeTerminal=="response.completed"&&status=="completed","Contradictory Responses completion")
+                val terminalRefusal=payload.optJSONArray("output")?.let{items->
+                    (0 until items.length()).any{index->
+                        val parts=items.optJSONObject(index)?.optJSONArray("content")
+                        parts!=null&&(0 until parts.length()).any{part->parts.optJSONObject(part)?.optString("type")=="refusal"}
+                    }
+                }==true
+                if(openAiRefusals.isNotEmpty()||terminalRefusal){
+                    if(!allowRefusalText||tools.isNotEmpty())throw AiProviderRequestException(
+                        "OpenAI declined the structured or tool request.",null,false,restrictedFailure=true)
+                    protocol(openAiRefusals.isNotEmpty()&&openAiRefusals.values.all{it.done&&it.value.isNotBlank()},
+                        "OpenAI refusal text did not complete")
+                    // When a final output snapshot is supplied, it must agree
+                    // with each verified streamed public refusal part.
+                    if(payload.has("output")){
+                        val items=payload.optJSONArray("output")
+                            ?:throw AiProviderProtocolException("Invalid Responses refusal terminal output")
+                        val received=linkedMapOf<Triple<String,Int,Int>,String>()
+                        for(outputIndex in 0 until items.length()){
+                            val item=items.optJSONObject(outputIndex)?:continue
+                            val parts=item.optJSONArray("content")?:continue
+                            for(contentIndex in 0 until parts.length()){
+                                val part=parts.optJSONObject(contentIndex)?:continue
+                                if(part.optString("type")!="refusal")continue
+                                val itemId=item.opt("id") as? String
+                                    ?:throw AiProviderProtocolException("Missing terminal Responses refusal item identifier")
+                                val value=part.opt("refusal") as? String
+                                    ?:throw AiProviderProtocolException("Invalid terminal Responses refusal text")
+                                received[Triple(itemId,outputIndex,contentIndex)]=value
+                            }
+                        }
+                        protocol(received==openAiRefusals.mapValues{it.value.value.toString()},
+                            "Terminal Responses refusal contradicts streamed text")
+                    }
+                }
                 // If the terminal snapshot enumerates function calls, they must match
                 // the fully received streamed calls; never manufacture omitted calls.
                 payload.optJSONArray("output")?.let{items->
@@ -266,6 +309,7 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
             geminiInteractionId.ifBlank { null },
             observedUsage(),
             if(observedDeepSeekContinuation&&parsed.isNotEmpty())AiToolContinuation(deepSeekContinuation.toString()) else null,
+            publicRefusal=openAiRefusals.isNotEmpty(),
         )
     }
 
@@ -287,6 +331,7 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
                 if (summary.isNotEmpty()) onEvent(AiStreamEvent.Status(summary.take(1800), publicSummary = true))
             }
             "response.output_text.delta" -> appendText(json.optString("delta"), onEvent)
+            "response.refusal.delta", "response.refusal.done" -> acceptOpenAiRefusal(json,onEvent)
             "response.output_item.added", "response.output_item.done" -> {
                 val item = json.optJSONObject("item") ?: return
                 if (item.optString("type") == "function_call") {
@@ -336,6 +381,35 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
                 }
             }
             "error" -> throw streamError(json, "OpenAI streaming failed")
+        }
+    }
+
+    private fun acceptOpenAiRefusal(json:JSONObject,onEvent:(AiStreamEvent)->Unit){
+        val itemId=json.opt("item_id") as? String?:throw AiProviderProtocolException("Missing Responses refusal item identifier")
+        protocol(itemId.length in 1..256&&itemId.none{it.isWhitespace()||it.isISOControl()},"Invalid Responses refusal item identifier")
+        fun refusalIndex(field:String):Int=nativeIndex(json,field).toIntOrNull()?.takeIf{it in 0..4096}
+            ?:throw AiProviderProtocolException("Invalid Responses refusal index")
+        val outputIndex=refusalIndex("output_index")
+        val contentIndex=refusalIndex("content_index")
+        val key=Triple(itemId,outputIndex,contentIndex)
+        protocol(key in openAiRefusals||openAiRefusals.size<64,"Too many Responses refusal parts")
+        val part=openAiRefusals.getOrPut(key){RefusalPart()}
+        protocol(!part.done,"Responses refusal arrived after its completion")
+        fun append(value:String){
+            protocol(refusalChars+value.length<=MAX_STREAM_TEXT_CHARS,"Responses refusal exceeded the output size limit")
+            refusalChars+=value.length
+            part.value.append(value)
+            if(allowRefusalText)appendText(value,onEvent)
+        }
+        if(json.optString("type")=="response.refusal.delta"){
+            append(json.opt("delta") as? String?:throw AiProviderProtocolException("Invalid Responses refusal delta"))
+        }else{
+            val value=json.opt("refusal") as? String?:throw AiProviderProtocolException("Invalid Responses refusal text")
+            protocol(value.isNotBlank(),"Empty Responses refusal text")
+            // A provider may send the finalized text without partial deltas.
+            if(part.value.isEmpty())append(value)
+            else protocol(part.value.toString()==value,"Final Responses refusal contradicts streamed text")
+            part.done=true
         }
     }
 

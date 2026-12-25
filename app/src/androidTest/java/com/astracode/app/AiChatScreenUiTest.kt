@@ -1226,6 +1226,45 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun providerPublicRefusalIsSavedAsFinalChatReplyWithoutResending() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="public-refusal-"+java.util.UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        prefs.edit().putString("chat_route","openai").putString("model_openai","fixture-model").commit()
+        val store=AiConversationStore(context)
+        val requests=java.util.concurrent.atomic.AtomicInteger()
+        val answer="I cannot help with that request."
+        val source=object:ChatReplySource {
+            override fun configured(provider:com.astracode.connectors.AiProvider)=true
+            override fun send(provider:com.astracode.connectors.AiProvider,model:String,baseUrl:String,history:String,
+                prompt:String,media:List<com.astracode.connectors.ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                check(!literalOnly)
+                requests.incrementAndGet()
+                onEvent(AiStreamEvent.TextDelta("I cannot "))
+                onEvent(AiStreamEvent.TextDelta("help with that request."))
+                onEvent(AiStreamEvent.Usage(com.astracode.connectors.AiTokenUsage(inputTokens=8,outputTokens=2,totalTokens=10)))
+                throw com.astracode.connectors.AiPublicRefusalReply(answer)
+            }
+        }
+        try{
+            composeRule.setContent{AstraCodeTheme{AiChatScreen(workspace,
+                assistant=WorkspaceAiAssistant(context),conversationStore=store,preferences=prefs,replySource=source)}}
+            composeRule.onNodeWithTag("ai-chat-composer").performTextInput("Please review this request.")
+            composeRule.onNodeWithContentDescription("Send message").performClick()
+            composeRule.waitUntil(10_000){store.listThreads(workspace).firstOrNull()?.let{
+                store.loadMessages(it.id).any{message->message.role==AiConversationRole.ASSISTANT&&message.content==answer}
+            }==true}
+            val messages=store.loadMessages(store.listThreads(workspace).single().id)
+            val saved=messages.single{it.role==AiConversationRole.ASSISTANT}
+            assertEquals(answer,saved.content)
+            assertEquals(8L,saved.inputTokens)
+            assertEquals(2L,saved.outputTokens)
+            assertEquals(1,requests.get())
+            composeRule.waitUntil(10_000){composeRule.onAllNodesWithText(answer).fetchSemanticsNodes().isNotEmpty()}
+        }finally{store.listThreads(workspace).forEach{store.deleteThread(it.id)};store.close();prefs.edit().clear().commit()}
+    }
+
+    @Test
     fun standaloneGreetingUsesOnlyLiteralTextButDevelopmentRequestKeepsContext() {
         val context=ApplicationProvider.getApplicationContext<Context>()
         val workspace="literal-fixture-"+java.util.UUID.randomUUID()

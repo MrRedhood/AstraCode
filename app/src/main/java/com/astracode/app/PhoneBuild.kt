@@ -2,10 +2,13 @@ package com.astracode.app
 
 import android.content.Context
 import com.astracode.app.storage.WorkspaceSafety
+import com.astracode.connectors.AiSecretRedactor
 import com.astracode.filesystem.FileEntryType
 import com.astracode.filesystem.WorkspaceStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
@@ -29,6 +32,28 @@ internal enum class PhoneBuild(val label: String, val output: String? = null) {
     DEBUG("Debug APK", "apk"), BUNDLE("Debug bundle", "aab"), TEST("Tests"),
     DEPENDENCIES("Gradle dependencies"), FLUTTER("Flutter APK", "apk"),
     REACT("React Native APK", "apk"), NATIVE("CMake"), NODE("npm ci & build"), EDITOR("VS Code workspace copy")
+}
+
+// Render carriage-return progress as plain readable lines, not terminal control
+// sequences. Normalize the entire retained snapshot so a CRLF split across wire
+// frames still appears as one line break.
+internal fun plainPhoneBuildLog(snapshot:String)=
+    AiSecretRedactor.redact(snapshot.replace("\r\n","\n").replace('\r','\n')).content
+
+/** One conflated notification per bounded retained log, with a trailing publish.
+ * A quiet command still displays the most recently delivered real progress.
+ * The owning build cancels this collector before publishing its final snapshot.
+ */
+internal suspend fun collectPhoneBuildLogUpdates(
+    signals:ReceiveChannel<Unit>,snapshot:()->String,publish:(String)->Unit,
+    waitForNext:suspend ()->Unit={delay(250L)},
+){
+    for(ignored in signals){
+        val raw = snapshot()
+        val display = withContext(Dispatchers.Default) { plainPhoneBuildLog(raw) }
+        publish(display)
+        waitForNext()
+    }
 }
 
 private const val MAX_BYTES = 256 * 1024 * 1024

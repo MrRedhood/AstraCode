@@ -372,6 +372,7 @@ class WorkspaceAiAssistant(context: Context) {
         media: List<ChatMedia> = emptyList(),
         maxOutputTokens:Int=MAX_OUTPUT_TOKENS,
         cacheScope:String?=null,
+        allowPublicRefusal:Boolean=false,
         onEvent: (AiStreamEvent) -> Unit = {},
     ): String {
         require(maxOutputTokens in 1..MAX_OUTPUT_TOKENS)
@@ -412,6 +413,7 @@ class WorkspaceAiAssistant(context: Context) {
             schema = null,
             onEvent = withUsagePricing(onEvent, pricing),
             maxOutputTokens = maxOutputTokens,
+            allowPublicRefusal = allowPublicRefusal,
             promptCacheKey = runCatching { officialOpenAiPromptCacheHint(appContext,provider,cacheScope,model,requestText.length) }.getOrNull(),
         )
         if (response.isBlank()) {
@@ -434,7 +436,7 @@ class WorkspaceAiAssistant(context: Context) {
         require(ProviderReflectionGuard(provider,customBaseUrl,key).permits(model)){"Choose an exact model ID without credential or endpoint data."}
         onEvent(AiStreamEvent.Status("Preparing response…"))
         val result=transport.stream(AiProviderAdapters.forProvider(provider).streamingUrl(customBaseUrl),
-            key,provider,body,withUsagePricing(onEvent,pricing))
+            key,provider,body,withUsagePricing(onEvent,pricing),allowRefusalText=true)
         if(result.toolCalls.isNotEmpty())throw IOException("Provider requested an unsupported tool in standalone chat")
         if(result.text.isBlank())throw AiProviderProtocolException(provider.displayName+" completed the request without returning text")
         return result.text
@@ -1212,6 +1214,7 @@ class WorkspaceAiAssistant(context: Context) {
         maxOutputTokens: Int = MAX_OUTPUT_TOKENS,
         media: List<ChatMedia> = emptyList(),
         promptCacheKey:String?=null,
+        allowPublicRefusal:Boolean=false,
     ): String {
         require(ProviderReflectionGuard(provider,customBaseUrl,key).permits(model)){"Choose an exact model ID without credential or endpoint data."}
         val content = mediaContent(provider,user,media)
@@ -1234,7 +1237,7 @@ class WorkspaceAiAssistant(context: Context) {
                     .put("strict", true).put("schema", schema)))
                 transport.stream(
                     AiProviderAdapters.forProvider(provider).streamingUrl(),
-                    key, provider, body, onEvent,
+                    key, provider, body, onEvent, allowRefusalText=allowPublicRefusal&&schema==null,
                 )
             }
             AiProvider.GOOGLE_GEMINI -> {
@@ -1287,6 +1290,9 @@ class WorkspaceAiAssistant(context: Context) {
         if (response.toolCalls.isNotEmpty()) {
             throw IOException(provider.displayName + " unexpectedly requested a tool while planning")
         }
+        // A refusal is a complete public reply but not executable structured
+        // output. Keep its identity until the outer conversation can display it.
+        if(response.publicRefusal)throw AiPublicRefusalReply(response.text)
         return response.text
     }
 

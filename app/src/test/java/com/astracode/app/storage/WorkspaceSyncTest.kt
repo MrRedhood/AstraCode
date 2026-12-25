@@ -169,6 +169,59 @@ class WorkspaceSyncTest {
         }
     }
 
+    @Test fun mirrorRefusesProviderRenamedNewFileWithoutPruningAnyDestinationOnlyItems() {
+        FileManagementSystem(temporaryFolder.newFolder("source-renamed-mirror").toPath()).use { source ->
+            FileManagementSystem(temporaryFolder.newFolder("target-renamed-mirror").toPath()).use { actual ->
+                // Model a provider that returns success after publishing bytes
+                // under an extension-appended name, just as SAF can do.
+                val target = object : WorkspaceStorage by actual {
+                    override val storageType: WorkspaceStorageType get() = WorkspaceStorageType.DOCUMENT_TREE
+                    override fun writeBytes(relativePath: String, bytes: ByteArray) {
+                        actual.writeBytes(if (relativePath == "mirror/README") "$relativePath.txt" else relativePath, bytes)
+                    }
+                }
+                val original = byteArrayOf(0,1,-1,10)
+                source.writeBytes("project/README", original)
+                actual.writeText("mirror/stale.txt", "destination-only data")
+                actual.writeText("mirror/another.txt", "foreign data")
+                val failure = runCatching { syncWorkspaceEntry(source,"project",target,"mirror") }.exceptionOrNull()
+                assertTrue(failure is IOException)
+                assertTrue(failure?.message.orEmpty().contains("exact destination file"))
+                assertFalse(actual.exists("mirror/README"))
+                assertArrayEquals(original, actual.readBytes("mirror/README.txt"))
+                assertArrayEquals(original, source.readBytes("project/README"))
+                assertEquals("destination-only data", actual.readTextFresh("mirror/stale.txt").text)
+                assertEquals("foreign data", actual.readTextFresh("mirror/another.txt").text)
+            }
+        }
+    }
+
+    @Test fun mirrorRefusesIncorrectFinalBytesWithoutPruningDestinationOnlyData() {
+        FileManagementSystem(temporaryFolder.newFolder("source-corrupt-mirror").toPath()).use { source ->
+            FileManagementSystem(temporaryFolder.newFolder("target-corrupt-mirror").toPath()).use { actual ->
+                val target = object : WorkspaceStorage by actual {
+                    override val storageType: WorkspaceStorageType get() = WorkspaceStorageType.DOCUMENT_TREE
+                    override fun writeBytes(relativePath: String, bytes: ByteArray) {
+                        val finalBytes = if (relativePath == "mirror/asset.bin") bytes.copyOf().apply { this[0] = 42 } else bytes
+                        actual.writeBytes(relativePath, finalBytes)
+                    }
+                }
+                val original = byteArrayOf(0,1,-1,10)
+                val observed = byteArrayOf(42,1,-1,10)
+                source.writeBytes("project/asset.bin", original)
+                actual.writeText("mirror/stale.txt", "keep until copy is verified")
+                val failure = runCatching { syncWorkspaceEntry(source,"project",target,"mirror") }.exceptionOrNull()
+                assertTrue(failure is IOException)
+                assertTrue(failure?.message.orEmpty().contains("destination bytes"))
+                assertArrayEquals(original, source.readBytes("project/asset.bin"))
+                // An uncertain visible publication is retained for inspection,
+                // never deleted as part of speculative rollback.
+                assertArrayEquals(observed, actual.readBytes("mirror/asset.bin"))
+                assertEquals("keep until copy is verified", actual.readTextFresh("mirror/stale.txt").text)
+            }
+        }
+    }
+
     @Test fun overlappingSourceAndDestinationAreRejectedBeforeCreatingAnything() {
         FileManagementSystem(temporaryFolder.newFolder("overlap").toPath()).use { storage ->
             storage.writeText("project/src/Note.kt","keep")

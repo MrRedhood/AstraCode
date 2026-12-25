@@ -175,6 +175,106 @@ class AiTerminalStreamingTest {
         }
     }
 
+    @Test fun actualOpenAiPublicRefusalStreamsThroughConversationAndLiteralEnvelopes(){
+        val wire=frames(
+            """{"type":"response.refusal.delta","item_id":"msg_fixture","output_index":0,"content_index":0,"delta":"I cannot " }""",
+            """{"type":"response.refusal.delta","item_id":"msg_fixture","output_index":0,"content_index":0,"delta":"help with that request."}""",
+            """{"type":"response.refusal.done","item_id":"msg_fixture","output_index":0,"content_index":0,"refusal":"I cannot help with that request."}""",
+            """{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","id":"msg_fixture","content":[{"type":"refusal","refusal":"I cannot help with that request."}]}],"usage":{"input_tokens":8,"output_tokens":2,"total_tokens":10}}}"""
+        )
+        val ordinary=JSONObject().put("model","fixture-model").put("store",false)
+            .put("instructions","Answer the user").put("input",org.json.JSONArray().put(JSONObject().put("role","user").put("content","A request")))
+            .put("max_output_tokens",128)
+        val literal=literalChatRequest(AiProvider.OPENAI,"fixture-model","hello",128)
+        for(body in listOf(ordinary,literal)){
+            withOpenPeer(wire){url->
+                val events=mutableListOf<AiStreamEvent>()
+                val result=AiProviderTransport().stream(url,"synthetic-fixture-key",AiProvider.OPENAI,body,{events+=it},
+                    allowRefusalText=true)
+                assertEquals("I cannot help with that request.",result.text)
+                assertTrue(result.publicRefusal)
+                assertEquals(listOf("I cannot ","help with that request."),events.filterIsInstance<AiStreamEvent.TextDelta>().map{it.text})
+                assertTrue(result.toolCalls.isEmpty())
+                assertEquals(10L,result.usage?.totalTokens)
+                assertEquals(10L,events.filterIsInstance<AiStreamEvent.Usage>().single().usage.totalTokens)
+            }
+        }
+    }
+
+    @Test fun actualOpenAiRefusalCannotBecomeStructuredOrToolOutputOrReplay(){
+        val wire=frames(
+            """{"type":"response.refusal.delta","item_id":"msg_fixture","output_index":0,"content_index":0,"delta":"Provider declined."}""",
+            """{"type":"response.refusal.done","item_id":"msg_fixture","output_index":0,"content_index":0,"refusal":"Provider declined."}""",
+            """{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":8,"output_tokens":2,"total_tokens":10}}}"""
+        )
+        val schema=JSONObject().put("text",JSONObject().put("format",JSONObject().put("type","json_schema")))
+        val tools=JSONObject().put("tools",org.json.JSONArray().put(JSONObject().put("type","function").put("name","list_workspace_files")))
+        // Even a mistaken caller flag cannot allow refusals into a structured
+        // planner or tool request. Non-conversational requests default to deny.
+        for((body,flag) in listOf(schema to true,tools to true,JSONObject() to false)){
+            withOpenPeer(wire){url->
+                val events=mutableListOf<AiStreamEvent>()
+                val failure=assertFailsWith<AiProviderRequestException>{
+                    AiProviderTransport().stream(url,"synthetic-fixture-key",AiProvider.OPENAI,body,{events+=it},
+                        allowRefusalText=flag)
+                }
+                assertTrue(restrictedProviderFailure(failure))
+                assertFalse(failure.initialHttpFailure)
+                assertFalse(failure.retryable)
+                assertFalse(providerOutageFallbackAllowed(failure))
+                assertFalse(sameProviderRetryAllowed(failure))
+                assertTrue(events.filterIsInstance<AiStreamEvent.TextDelta>().isEmpty())
+                assertEquals(10L,events.filterIsInstance<AiStreamEvent.Usage>().single().usage.totalTokens)
+                assertFalse(failure.message.orEmpty().contains("Provider declined."))
+            }
+        }
+        // The terminal output alone can identify a refusal. A previous text
+        // delta must not therefore be interpreted as a valid structured plan.
+        withOpenPeer(frames(
+            """{"type":"response.output_text.delta","delta":"{}"}""",
+            """{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"Provider declined."}]}]}}"""
+        )){url->
+            val failure=assertFailsWith<AiProviderRequestException>{
+                AiProviderTransport().stream(url,"synthetic-fixture-key",AiProvider.OPENAI,JSONObject(),{})
+            }
+            assertTrue(restrictedProviderFailure(failure))
+            assertFalse(providerOutageFallbackAllowed(failure))
+        }
+    }
+
+    @Test fun openAiRefusalFinalOnlyIsNotDuplicatedAndContradictionsFail(){
+        val finalOnly=AiStreamAccumulator(AiProvider.OPENAI,allowRefusalText=true)
+        val events=mutableListOf<AiStreamEvent>()
+        finalOnly.accept("""{"type":"response.refusal.done","item_id":"msg_fixture","output_index":0,"content_index":0,"refusal":"Unable to help."}"""){events+=it}
+        finalOnly.accept("""{"type":"response.completed","response":{"status":"completed"}}""")
+        assertEquals("Unable to help.",finalOnly.completedResult().text)
+        assertEquals(listOf("Unable to help."),events.filterIsInstance<AiStreamEvent.TextDelta>().map{it.text})
+        val contradiction=AiStreamAccumulator(AiProvider.OPENAI,allowRefusalText=true)
+        contradiction.accept("""{"type":"response.refusal.delta","item_id":"msg_fixture","output_index":0,"content_index":0,"delta":"Unable"}""")
+        assertFailsWith<AiProviderProtocolException>{
+            contradiction.accept("""{"type":"response.refusal.done","item_id":"msg_fixture","output_index":0,"content_index":0,"refusal":"Different"}""")
+        }
+        val finalRefusal="""{"type":"response.refusal.done","item_id":"msg_fixture","output_index":0,"content_index":0,"refusal":"Unable to help."}"""
+        for(snapshot in listOf(
+            """{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","id":"msg_fixture","content":[{"type":"refusal","refusal":"Different"}]}]}}""",
+            """{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","id":"other_item","content":[{"type":"refusal","refusal":"Unable to help."}]}]}}""",
+            """{"type":"response.completed","response":{"status":"completed","output":[]}}""",
+            """{"type":"response.completed","response":{"status":"completed","output":{}}}"""
+        )){
+            val accumulator=AiStreamAccumulator(AiProvider.OPENAI,allowRefusalText=true)
+            accumulator.accept(finalRefusal)
+            accumulator.accept(snapshot)
+            assertFailsWith<AiProviderProtocolException>{accumulator.completedResult()}
+        }
+        for(index in listOf("-1","4097","999999999999999999","1.5","\"0\"","null")){
+            for(field in listOf("output_index","content_index")){
+                val accumulator=AiStreamAccumulator(AiProvider.OPENAI,allowRefusalText=true)
+                val malformed=finalRefusal.replace("\"$field\":0","\"$field\":$index")
+                assertFailsWith<AiProviderProtocolException>{accumulator.accept(malformed)}
+            }
+        }
+    }
+
     @Test fun transportRejectsCompletedToolThatWasNotDeclared(){
         val wire=frames(
             """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"list_workspace_files","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}""",

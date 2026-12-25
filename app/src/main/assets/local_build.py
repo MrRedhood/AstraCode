@@ -121,7 +121,9 @@ def execute(sock, args, directory, env, workspace):
                     continue
                 # A pipe read may end halfway through the temporary directory name.
                 data = pending + data
-                cut = data.rfind(b"\n") + 1
+                # CLI progress often updates a line using carriage returns rather than
+                # newlines. Deliver those records immediately as plain log text too.
+                cut = max(data.rfind(b"\n"), data.rfind(b"\r")) + 1
                 if len(data) - cut > 8192:
                     # Long compiler lines must stream too, but an unfinished
                     # workspace prefix must stay with the next pipe read.

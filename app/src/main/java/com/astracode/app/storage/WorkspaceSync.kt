@@ -231,8 +231,22 @@ private fun mirrorNode(
                 throw IOException("The destination has a different item type and was kept: $targetPath")
             }
             val bytes = sourceStorage.readBytes(sourceEntry.path)
-            if(overwriteExisting)targetStorage.writeBytes(targetPath, bytes)
-            else WorkspaceSafety.publishNewVerifiedFile(targetStorage,targetPath,bytes)
+            if (overwriteExisting) {
+                targetStorage.writeBytes(targetPath, bytes)
+                // A SAF provider may successfully publish a new document under
+                // a different display name (for example, append an extension).
+                // The adapter's writeBytes returns Unit, so success alone does
+                // not prove the exact mirror path was published. Never prune
+                // destination-only children after an uncertain publication.
+                val published = findEntry(targetStorage, targetPath)
+                if (published?.type != FileEntryType.FILE)
+                    throw IOException("The exact destination file could not be verified: $targetPath. Destination-only items were kept.")
+                val actual = if (targetStorage is FileManagementSystem)
+                    targetStorage.readBytesBounded(targetPath, bytes.size.toLong())
+                else targetStorage.readBytes(targetPath) // SAF independently bounds the actual stream.
+                if (!bytes.contentEquals(actual))
+                    throw IOException("The destination bytes could not be verified: $targetPath. Destination-only items were kept.")
+            } else WorkspaceSafety.publishNewVerifiedFile(targetStorage,targetPath,bytes)
         }
         FileEntryType.SYMBOLIC_LINK, FileEntryType.OTHER ->
             throw IOException("This item type cannot be synced safely: " + sourceEntry.path)

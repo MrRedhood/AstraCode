@@ -40,6 +40,7 @@ import com.astracode.connectors.providerEndpointIdentity
 import com.astracode.filesystem.WorkspaceStorage
 import java.io.File
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 
 internal enum class StudioPage(val title: String) {
     BUILD("Build"), WORKBENCH("Workbench"), AUTO("Develop"), SOURCE("Source tools"), INSPECT("Analyze"), VISUAL("Visual"), TOOLS("Toolchains"), AGENTS("Agents"), EXTENSIONS("Extensions"), PREVIEW("Preview"), GIT("Source control")
@@ -367,19 +368,21 @@ internal fun StudioPanel(
                     var outputFile: File? = null
                     var outcome = "Failed"
                     val recent = StringBuilder()
-                    var published = 0L
+                    val signals = Channel<Unit>(Channel.CONFLATED)
+                    val publisher = launch {
+                        collectPhoneBuildLogUpdates(signals,
+                            snapshot = { synchronized(recent) { recent.toString() } },
+                            publish = { logs = it })
+                    }
                     try {
                         var destination: String? = null
                         outputFile = com.astracode.connectors.AstraOfflineNetwork.beginExternal().use {
                             assembleOnPhone(context, storage, profile, { destination = it }) { chunk ->
-                            recent.append(chunk)
-                            if (recent.length > 32_768) recent.delete(0, recent.length - 24_576)
-                            val now = android.os.SystemClock.elapsedRealtime()
-                            if (now - published >= 250) {
-                                published = now
-                                val display = AiSecretRedactor.redact(recent.toString()).content
-                                scope.launch { logs = display }
+                            synchronized(recent) {
+                                recent.append(chunk)
+                                if (recent.length > 32_768) recent.delete(0, recent.length - 24_576)
                             }
+                            signals.trySend(Unit)
                             }
                         }
                         destination?.let {
@@ -398,7 +401,10 @@ internal fun StudioPanel(
                     }
                     catch (e: Exception) { status = AiSecretRedactor.redact(e.message ?: "Build failed").content }
                     finally {
-                        logs = AiSecretRedactor.redact(recent.toString()).content
+                        // No delayed publisher may overwrite the final or next build's logs.
+                        signals.close()
+                        publisher.cancel()
+                        logs = plainPhoneBuildLog(synchronized(recent) { recent.toString() })
                         if (record != null) {
                             history.finish(record, outcome, outputFile)
                             onBuildLog(logs)

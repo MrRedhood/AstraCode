@@ -233,6 +233,59 @@ exit 1
         self.assertEqual(b"e: src/Main.kt:3:5 Missing import", b"".join(d for k, d in frames if k == b"L"))
         self.assertEqual(b"E", frames[-1][0])
 
+    def test_carriage_return_progress_streams_before_command_completion(self):
+        # Progress-only carriage returns from real CLIs must reach the UI
+        # while the command is still running, not at EOF or after 8 KiB.
+        with tempfile.TemporaryDirectory() as folder:
+            release = Path(folder, "release")
+            env = dict(os.environ, ASTRA_PROGRESS_RELEASE=str(release))
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w") as project:
+                project.writestr("gradlew", r"""
+printf 'Building file://%s' "$(dirname "$PWD")"
+sleep 0.1
+printf '/%s/src/Main.kt \360' "$(basename "$PWD")"
+sleep 0.1
+printf '\237\214\215\r'
+while [ ! -e "$ASTRA_PROGRESS_RELEASE" ]; do sleep 0.05; done
+printf '\nBuild finished\n'
+""")
+            source = archive.getvalue()
+            with socket.socket() as listener:
+                listener.settimeout(5)
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(1)
+                args = [sys.executable, "-I", "-c", WORKER.read_text(), str(listener.getsockname()[1]), "test"]
+                with subprocess.Popen(args, stdin=subprocess.PIPE, env=env) as process:
+                    try:
+                        process.stdin.write(b"one-use-test-ticket\n")
+                        process.stdin.close()
+                        sock, _ = listener.accept()
+                        with sock, sock.makefile("rb") as response:
+                            sock.settimeout(3)
+                            self.assertEqual(response.read(19), b"one-use-test-ticket")
+                            sock.sendall(struct.pack(">Q", len(source)) + source)
+                            kind, length = struct.unpack(">cI", response.read(5))
+                            self.assertEqual(b"L", kind)
+                            # Both path and UTF-8 fragments were split across pipe reads.
+                            # Android decodes each frame on its own.
+                            self.assertEqual("Building src/Main.kt 🌍\r", response.read(length).decode("utf-8"))
+                            self.assertIsNone(process.poll())
+                            self.assertFalse(release.exists())
+                            release.touch()
+                            logs = []
+                            while True:
+                                kind, length = struct.unpack(">cI", response.read(5))
+                                payload = response.read(length)
+                                if kind != b"L":
+                                    self.assertEqual((b"D", b""), (kind, payload))
+                                    break
+                                logs.append(payload.decode("utf-8"))
+                            self.assertEqual("\nBuild finished\n", "".join(logs))
+                        self.assertEqual(0, process.wait(timeout=5))
+                    finally:
+                        release.touch()
+
     def test_long_diagnostics_keep_transport_limit(self):
         frames = self.run_worker({"gradlew": "printf '%019000d' 1\nexit 1\n"})
         logs = [data for kind, data in frames if kind == b"L"]

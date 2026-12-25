@@ -37,6 +37,9 @@ class AiProviderProtocolException(
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
+/** Verified public conversational output that must bypass textual tool/proposal parsing. */
+class AiPublicRefusalReply(val publicText:String):IOException("The provider declined the request.")
+
 class AiRequestCancelledException(
     message: String = "The AI request was cancelled.",
     cause: Throwable? = null,
@@ -131,6 +134,7 @@ internal class AiProviderTransport(private val cooldowns:ProviderCooldownStore?=
         body: JSONObject,
         onEvent: (AiStreamEvent) -> Unit,
         pricing: AiModelPricing? = null,
+        allowRefusalText:Boolean=false,
     ): AiStreamResult {
         checkAvailable(provider,url,apiKey)
         body.put("stream",true)
@@ -141,7 +145,10 @@ internal class AiProviderTransport(private val cooldowns:ProviderCooldownStore?=
                 checkCancelled(request)
                 val status=response.code
                 if(status !in 200..299)throw initialHttpError(request,response,provider,status)
-                val accumulator=AiStreamAccumulator(provider,retainToolContinuation=body.has("tools"))
+                // Refusals can be ordinary chat output only, never a tool or
+                // JSON-schema plan. Restrict the caller flag to this actual envelope.
+                val accumulator=AiStreamAccumulator(provider,retainToolContinuation=body.has("tools"),
+                    allowRefusalText=allowRefusalText&&provider==AiProvider.OPENAI&&!body.has("tools")&&!body.has("text"))
                 val input=response.body?.byteStream()?.bufferedReader(StandardCharsets.UTF_8)
                     ?:throw AiProviderProtocolException("The AI response had no stream body")
                 var readSucceeded=false
