@@ -1,8 +1,18 @@
 package com.astracode.app
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
@@ -95,4 +105,67 @@ class BlueprintHomeUiTest {
         compose.onNodeWithText("src/index.js").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("src/index.js",action) }
     }
+    @Test fun narrowLargeTextHomeKeepsModesProjectAndOperationRoutesReadableAndSelectable() {
+        var action=""
+        var prompt by mutableStateOf("")
+        val project=WorkspaceUi("demo","Narrow project",WorkspaceKind.Managed,"App-managed workspace","",3,true)
+        compose.setContent {
+            val density=LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,2f)) {
+                AstraCodeTheme {
+                    Box(Modifier.width(240.dp).fillMaxHeight()) {
+                        EditorWelcomeScreen(
+                            modifier=Modifier.fillMaxSize(),displayName="",model="Example model",
+                            markPosition={},prompt=prompt,onPrompt={prompt=it},onContinue={action=it},
+                            navigate={action=it.name},projects=listOf(project),onSelectProject={action=it.id},
+                            onWorkspaces={action="manage"},onNewProject={action="new"},
+                            onNewFile={},onOpenExternalFile={},recent=listOf("src/main.kt"),
+                            onResume={action=it},onAttach={},buildState=HomeOperationState.ArtifactReady,
+                            terminalState=HomeOperationState.SessionOpen
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("home-new-project").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals("new",action) }
+        compose.onNodeWithTag("home-project-files").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals("TREE",action) }
+        compose.onNodeWithTag("home-manage-projects").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals("manage",action) }
+        compose.onNodeWithTag("home-build-status").performScrollTo().assertIsDisplayed()
+            .assertTextContains("Last artifact available").performClick()
+        compose.runOnIdle { assertEquals("BUILD",action) }
+        compose.onNodeWithTag("home-terminal-status").performScrollTo().assertIsDisplayed()
+            .assertTextContains("Session open").performClick()
+        compose.runOnIdle { assertEquals("TERMINAL",action) }
+
+        for(mode in listOf("build","generate","debug")) {
+            val tag="home-request-mode-"+mode
+            val control=compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+            val bounds=control.getUnclippedBoundsInRoot()
+            assertTrue("Large-text mode is full-width and has a reachable touch target",
+                bounds.right-bounds.left>=160.dp && bounds.bottom-bounds.top>=48.dp)
+            val label=compose.onNodeWithTag("$tag-label",useUnmergedTree=true).assertIsDisplayed()
+            val layout=mutableListOf<TextLayoutResult>()
+            label.performSemanticsAction(SemanticsActions.GetTextLayoutResult){ it(layout) }
+            assertTrue("Mode label must not be clipped: "+mode,!layout.single().hasVisualOverflow)
+        }
+        val build=compose.onNodeWithTag("home-request-mode-build").performScrollTo().assertIsSelected()
+        val generate=compose.onNodeWithTag("home-request-mode-generate").performScrollTo().assertIsNotSelected()
+        generate.performClick().assertIsSelected()
+        build.assertIsNotSelected()
+        compose.onNodeWithTag("home-prompt").performScrollTo().performTextInput("Keep my request")
+        compose.onNodeWithTag("home-continue").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("Generate",action); assertEquals("Keep my request",prompt) }
+
+        val debug=compose.onNodeWithTag("home-request-mode-debug").performScrollTo().assertIsNotSelected()
+        debug.performClick().assertIsSelected()
+        generate.assertIsNotSelected()
+        compose.onNodeWithTag("home-continue").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("Debug",action); assertEquals("Keep my request",prompt) }
+        compose.onNodeWithTag("home-git").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals("GIT",action) }
+    }
+
 }

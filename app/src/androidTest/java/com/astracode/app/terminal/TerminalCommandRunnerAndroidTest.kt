@@ -31,6 +31,24 @@ class TerminalCommandRunnerAndroidTest {
     }
 
     @Test
+    fun unicodeOutputCapPreservesCompleteCharactersOnAndroid() {
+        val workspace = createWorkspace()
+        try {
+            val chunks = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val runner = TerminalCommandRunner(workspace, maxOutputCharacters = 2, shellOverride = "/system/bin/sh")
+            val result = runner.executeStreaming("printf 'a😀終'",
+                onOutputChunk = { _, text -> chunks.add(text) })
+            assertTrue(result.succeeded)
+            assertTrue(result.outputTruncated)
+            assertEquals("a", result.standardOutput)
+            assertEquals(result.standardOutput, chunks.joinToString(""))
+            chunks.forEach { assertEquals(it, it.encodeToByteArray(throwOnInvalidSequence = true).decodeToString()) }
+        } finally {
+            workspace.deleteRecursively()
+        }
+    }
+
+    @Test
     fun timeoutTerminatesBackgroundChildOnAndroid() {
         val workspace = createWorkspace()
         try {

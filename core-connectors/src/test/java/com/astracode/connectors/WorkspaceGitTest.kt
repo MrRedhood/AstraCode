@@ -96,9 +96,10 @@ class WorkspaceGitTest {
             val exact=root.resolve("exact.txt").apply{writeText("b".repeat(64000))}
             val binary=root.resolve("binary.dat").apply{writeBytes(byteArrayOf(0,-1,10))}
             val invalid=root.resolve("invalid.txt").apply{writeBytes(byteArrayOf(-61,40))}
+            val sourceLimit=root.resolve("limit.txt").apply{writeText("x".repeat(256*1024))}
             val oversized=root.resolve("large.txt").apply{writeText("x".repeat(256*1024+1))}
             for(staged in listOf(false,true)) {
-                if(staged) listOf(unicode,exact,binary,invalid,oversized).forEach{git.stage(it.name)}
+                if(staged) listOf(unicode,exact,binary,invalid,sourceLimit,oversized).forEach{git.stage(it.name)}
                 val preview=git.diffPreview(unicode.name,staged)
                 assertTrue(preview.truncated)
                 assertEquals(prefix,preview.text)
@@ -112,7 +113,12 @@ class WorkspaceGitTest {
                     assertFalse(unavailable.hasHunks)
                     assertFalse(unavailable.text.contains('\uFFFD'))
                 }
-                assertFails { git.diffPreview(oversized.name,staged) }
+                val boundary=git.diffPreview(sourceLimit.name,staged)
+                assertEquals(if(staged) GitDiffKind.INDEX_FILE else GitDiffKind.WORKING_FILE,boundary.kind)
+                assertTrue(boundary.truncated)
+                assertEquals("x".repeat(64000),boundary.text)
+                val tooLarge=assertFailsWith<IllegalArgumentException> { git.diffPreview(oversized.name,staged) }
+                assertContains(tooLarge.message ?: "", if(staged) "256 KiB preview limit" else "too large")
             }
             assertEquals(prefix+"😀"+"tail",unicode.readText())
         } finally { root.deleteRecursively() }

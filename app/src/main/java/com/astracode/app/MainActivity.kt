@@ -2786,7 +2786,7 @@ private fun FileManagementScreen(
         if(terminalBusy||bulkActionInProgress||buildBusy||development.active||aiBusy){if(!terminalBusy)notify("Finish the current managed workspace task first.");return}
         val command=terminalCommand.trim()
         if(command.isBlank()){
-            terminalOutput=(terminalOutput+"\nEnter a command first.\n").takeLast(QUICK_CONSOLE_LIMIT)
+            terminalOutput=(terminalOutput+"\nEnter a command first.\n").terminalTextTail(QUICK_CONSOLE_LIMIT)
             return
         }
         // Only literal standalone cd is persistent. Compound commands, options
@@ -2796,10 +2796,10 @@ private fun FileManagementScreen(
             terminalSource=null
             val target=resolvePersistentQuickCd(terminalWorkspaceRoot,File(terminalWorkingDirectory),cd)
             if(target==null)terminalOutput=(terminalOutput+"\n$ "+command+"\ncd: directory is outside the terminal workspace or does not exist.\n")
-                .takeLast(QUICK_CONSOLE_LIMIT)
+                .terminalTextTail(QUICK_CONSOLE_LIMIT)
             else{
                 terminalWorkingDirectory=target.absolutePath
-                terminalOutput=(terminalOutput+"\n$ "+command+"\n").takeLast(QUICK_CONSOLE_LIMIT)
+                terminalOutput=(terminalOutput+"\n$ "+command+"\n").terminalTextTail(QUICK_CONSOLE_LIMIT)
             }
             return
         }
@@ -2808,12 +2808,12 @@ private fun FileManagementScreen(
         // action. A dirty draft must never compete with its disk writes.
         if(nativeProjectCommandBlocked()){
             val blocked="Save open drafts, finish recovery and leave Plan mode before running a project command."
-            terminalOutput=(terminalOutput+"\n"+blocked+"\n").takeLast(QUICK_CONSOLE_LIMIT)
+            terminalOutput=(terminalOutput+"\n"+blocked+"\n").terminalTextTail(QUICK_CONSOLE_LIMIT)
             notify(blocked)
             return
         }
         terminalRunner.getOrElse{error->
-            terminalOutput=(terminalOutput+"\nTerminal unavailable: "+(error.message?:"no supported shell was found")+"\n").takeLast(QUICK_CONSOLE_LIMIT)
+            terminalOutput=(terminalOutput+"\nTerminal unavailable: "+(error.message?:"no supported shell was found")+"\n").terminalTextTail(QUICK_CONSOLE_LIMIT)
             return
         }
 
@@ -2830,7 +2830,7 @@ private fun FileManagementScreen(
         fun appendOutput(text:String){
             if(!currentQuick()||text.isEmpty())return
             if(terminalOutput.length+text.length>QUICK_CONSOLE_LIMIT)consoleTrimmed=true
-            terminalOutput=(terminalOutput+text).takeLast(QUICK_CONSOLE_LIMIT)
+            terminalOutput=(terminalOutput+text).terminalTextTail(QUICK_CONSOLE_LIMIT)
         }
         fun outputLine(text:String){
             if(currentQuick())appendOutput((if(terminalOutput.isEmpty()||terminalOutput.endsWith('\n'))"" else "\n")+text+"\n")
@@ -5840,7 +5840,7 @@ private fun FileManagementScreen(
                     if (result.outputTruncated && "exec-out uiautomator dump" in script) error("Screen hierarchy truncated")
                     val label = if (privateOutput) "Private inspection" else if ("| adb pair " in script) "adb pair" else cleaned(script)
                     val displayed = if (privateOutput || "exec-out uiautomator dump" in script || "exec-out run-as " in script) status else cleaned(log)
-                    terminalOutput = (terminalOutput + "\n$ " + label + "\n" + displayed).takeLast(96 * 1024)
+                    terminalOutput = (terminalOutput + "\n$ " + label + "\n" + displayed).terminalTextTail(QUICK_CONSOLE_LIMIT)
                     log
                 } finally {
                     if (storage is FileManagementSystem) withContext(kotlinx.coroutines.NonCancellable) {

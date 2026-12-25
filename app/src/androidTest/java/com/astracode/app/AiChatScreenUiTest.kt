@@ -138,6 +138,70 @@ class AiChatScreenUiTest {
     }
 
     @Test
+    fun selectingOneModelDisablesSavedRoomAndReopeningDoesNotRestoreTeam() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace=java.util.UUID.randomUUID().toString()
+        val prefs=context.getSharedPreferences("room-model-switch-$workspace",Context.MODE_PRIVATE)
+        val assistant=WorkspaceAiAssistant(context)
+        val store=AiConversationStore(context)
+        val thread=store.createThread(workspace,"Saved team")
+        val route=ChatRoute(com.astracode.connectors.AiProvider.OPENAI,"fixture-primary")
+        val visible=androidx.compose.runtime.mutableStateOf(true)
+        val memory=ChatRoomTeamMemory(context,workspace)
+        try {
+            store.appendMessage(thread.id,AiConversationRole.USER,"Saved room history fixture")
+            route.persist(prefs,thread.id)
+            prefs.edit().putString("active_ai_thread_"+workspace,thread.id)
+                .putString("worker_provider_0","groq").putString("worker_role_0","Review")
+                .putString("worker_model_0","fixture-review")
+                .putString("worker_provider_1","groq").putString("worker_role_1","Test")
+                .putString("worker_model_1","fixture-test").commit()
+            val team=configuredWorkers(prefs).map{ChatAgent(it.role,ChatRoute(it.provider,it.model),it.baseUrl)}
+            assertEquals(2,team.size)
+            val initial=memory.beginSelection(prefs,thread.id)
+            assertTrue(memory.finishSelection(prefs,initial,team,true))
+            composeRule.setContent {
+                AstraCodeTheme {
+                    if(visible.value)AiChatScreen(activeWorkspaceId=workspace,assistant=assistant,
+                        conversationStore=store,preferences=prefs)
+                }
+            }
+            composeRule.waitUntil(10_000){
+                composeRule.onAllNodesWithText("2 agents").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Saved room history fixture").assertExists()
+            composeRule.onNodeWithTag("chat-active-model").performClick()
+            composeRule.onNodeWithTag("ai-manual-model-toggle").performClick()
+            composeRule.onNodeWithTag("ai-manual-model-input").performTextReplacement("fixture-solo")
+            composeRule.onNodeWithText("Use").performClick()
+            composeRule.waitUntil(10_000) {
+                !prefs.getBoolean(roomTeamEnabledKey(thread.id),true)&&memory.read(thread.id)==null&&
+                    composeRule.onAllNodesWithText("fixture-solo").fetchSemanticsNodes().isNotEmpty()&&
+                    composeRule.onAllNodesWithTag("chat-room-saving").fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithTag("chat-active-model").assertIsEnabled()
+            composeRule.onAllNodesWithText("2 agents").assertCountEquals(0)
+            composeRule.runOnIdle{visible.value=false}
+            composeRule.waitForIdle()
+            composeRule.runOnIdle{visible.value=true}
+            composeRule.waitUntil(10_000){
+                composeRule.onAllNodesWithText("fixture-solo").fetchSemanticsNodes().isNotEmpty()&&
+                    composeRule.onAllNodesWithText("Saved room history fixture").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onAllNodesWithText("2 agents").assertCountEquals(0)
+            assertFalse(prefs.getBoolean(roomTeamEnabledKey(thread.id),true))
+            assertNull(memory.read(thread.id))
+        } finally {
+            composeRule.runOnIdle{visible.value=false}
+            composeRule.waitForIdle()
+            memory.remove(thread.id)
+            store.deleteThread(thread.id)
+            store.close()
+            prefs.edit().clear().commit()
+        }
+    }
+
+    @Test
     fun offlineDesignerAppliesAndUndoesActualChatMenuVisibility() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preferences = context.getSharedPreferences("design-chat-ui-test", Context.MODE_PRIVATE)

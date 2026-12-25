@@ -122,6 +122,84 @@ class SafWorkspaceStorage internal constructor(
         }
     }
 
+    /** Read-only, bounded metadata inspection of retained backup-shaped names.
+     * Avoid DocumentFile.listFiles() swallowing a failed provider listing or
+     * allocating an unbounded array; no backup contents are opened. */
+    internal fun listRecoveryCopies(): RecoveryCopyInventory = providerAccess {
+        inventoryRecoveryCopies(root.uri.toString()) { identity, limit ->
+            val folderUri = Uri.parse(identity)
+            if (folderUri.scheme == ContentResolver.SCHEME_FILE) {
+                // RawDocumentFile is used by the local Android storage fixtures.
+                val folder = java.nio.file.Paths.get(requireNotNull(folderUri.path))
+                val noFollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
+                if (!java.nio.file.Files.isDirectory(folder, noFollow))
+                    throw IOException("The recovery folder is no longer a regular directory.")
+                val rows = mutableListOf<RecoveryInventoryRow>()
+                java.nio.file.Files.newDirectoryStream(folder).use { entries ->
+                    for (child in entries) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        if (rows.size == limit) return@inventoryRecoveryCopies RecoveryInventoryPage(rows, false)
+                        val attributes = java.nio.file.Files.readAttributes(
+                            child, java.nio.file.attribute.BasicFileAttributes::class.java, noFollow,
+                        )
+                        val type = when {
+                            attributes.isRegularFile -> FileEntryType.FILE
+                            attributes.isDirectory -> FileEntryType.DIRECTORY
+                            else -> FileEntryType.OTHER
+                        }
+                        rows += RecoveryInventoryRow(
+                            Uri.fromFile(child.toFile()).toString(), child.fileName.toString(),
+                            type, attributes.size().takeIf { type == FileEntryType.FILE },
+                        )
+                    }
+                }
+                RecoveryInventoryPage(rows, true)
+            } else {
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                    folderUri, DocumentsContract.getDocumentId(folderUri),
+                )
+                val projection = arrayOf(
+                    Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
+                    Document.COLUMN_FLAGS, Document.COLUMN_SIZE,
+                )
+                val cursor = resolver.query(childrenUri, projection, null, null, null)
+                    ?: throw IOException("The provider could not list the recovery folder.")
+                cursor.use {
+                    if (it.extras.getBoolean(DocumentsContract.EXTRA_LOADING, false))
+                        throw IOException("The recovery folder listing is still loading. Try again.")
+                    val id = it.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
+                    val name = it.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
+                    val mime = it.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
+                    val flags = it.getColumnIndexOrThrow(Document.COLUMN_FLAGS)
+                    val size = it.getColumnIndexOrThrow(Document.COLUMN_SIZE)
+                    val rows = mutableListOf<RecoveryInventoryRow>()
+                    while (it.moveToNext()) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        if (rows.size == limit) return@inventoryRecoveryCopies RecoveryInventoryPage(rows, false)
+                        val documentId = it.getString(id)?.takeIf { value -> value.isNotBlank() }
+                            ?: throw IOException("The provider returned a document without an identity.")
+                        val displayName = it.getString(name)
+                            ?: throw IOException("The provider returned an unnamed document.")
+                        val mimeType = it.getString(mime)
+                            ?: throw IOException("The provider returned an unknown document type.")
+                        if (it.isNull(flags)) throw IOException("The provider did not report document capabilities.")
+                        val type = when {
+                            mimeType == Document.MIME_TYPE_DIR -> FileEntryType.DIRECTORY
+                            (it.getLong(flags) and Document.FLAG_VIRTUAL_DOCUMENT.toLong()) != 0L -> FileEntryType.OTHER
+                            else -> FileEntryType.FILE
+                        }
+                        rows += RecoveryInventoryRow(
+                            DocumentsContract.buildDocumentUriUsingTree(folderUri, documentId).toString(),
+                            displayName, type,
+                            if (type == FileEntryType.FILE && !it.isNull(size)) it.getLong(size) else null,
+                        )
+                    }
+                    RecoveryInventoryPage(rows, !it.extras.getBoolean(DocumentsContract.EXTRA_LOADING, false))
+                }
+            }
+        }
+    }
+
     override fun createDirectory(relativePath: String): FileEntry {
         return providerAccess{
             ensureOpen()

@@ -63,6 +63,52 @@ class TerminalCommandRunnerTest {
     }
 
     @Test
+    fun cappedSupplementaryCharacterNeverLeavesBrokenPrefixOrResumesAfterOmission() {
+        val root = Files.createTempDirectory("astracode-terminal-unicode-cap").toFile()
+        try {
+            val chunks = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val runner = TerminalCommandRunner(root, maxOutputCharacters = 2, shellOverride = "/bin/sh")
+            val result = runner.executeStreaming("printf 'a😀tail'",
+                onOutputChunk = { stream, text -> if (stream == TerminalOutputStream.STDOUT) chunks.add(text) })
+            assertTrue(result.succeeded)
+            assertTrue(result.outputTruncated)
+            assertEquals("a", result.standardOutput)
+            assertEquals("a", chunks.joinToString(""))
+            chunks.forEach { assertEquals(it, it.encodeToByteArray(throwOnInvalidSequence = true).decodeToString()) }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun supplementaryCharactersAcrossReadBoundariesRemainIntactInEachStreamedChunk() {
+        val root = Files.createTempDirectory("astracode-terminal-unicode-read").toFile()
+        try {
+            val stdout = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val stderr = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val runner = TerminalCommandRunner(root, shellOverride = "/bin/sh")
+            val result = runner.executeStreaming(
+                "printf '%04095d' 0; printf '😀終'; printf '%04095d' 0 >&2; printf '🚀界' >&2",
+                onOutputChunk = { stream, text ->
+                    if (stream == TerminalOutputStream.STDOUT) stdout.add(text) else stderr.add(text)
+                },
+            )
+            assertTrue(result.succeeded)
+            assertTrue(!result.outputTruncated)
+            val prefix = "0".repeat(4095)
+            assertEquals(prefix + "😀終", result.standardOutput)
+            assertEquals(prefix + "🚀界", result.standardError)
+            assertEquals(result.standardOutput, stdout.joinToString(""))
+            assertEquals(result.standardError, stderr.joinToString(""))
+            (stdout + stderr).forEach {
+                assertEquals(it, it.encodeToByteArray(throwOnInvalidSequence = true).decodeToString())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun timeoutTerminatesBackgroundChildProcesses() {
         val root = Files.createTempDirectory("astracode-terminal-timeout").toFile()
         try {

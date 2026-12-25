@@ -370,6 +370,8 @@ internal fun AiChatScreen(
     var lookup by remember { mutableStateOf<Boolean?>(null) }
     var seen by remember { mutableStateOf<Long?>(null) }
     var showProviders by remember { mutableStateOf(false) }
+    var savingRoom by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var deletingThread by remember(activeWorkspaceId) { mutableStateOf(false) }
     val options = ChatTool.entries.filter {
         when (it) {
             ChatTool.INSTALL -> boundAccess?.developer == true
@@ -386,9 +388,9 @@ internal fun AiChatScreen(
     // A picker request has exactly one entry page. In particular, reopening a
     // different entry before the previous dialog's disposal must not reuse its
     // mode or leave another entry flag selected.
-    fun openModelsPicker(){showKeyDialog=false;showProviders=false;showModelSheet=true}
-    fun openConnectionPicker(){showModelSheet=false;showProviders=false;showKeyDialog=true}
-    fun openProvidersPicker(){showKeyDialog=false;showModelSheet=false;showProviders=true}
+    fun openModelsPicker(){if(savingRoom||deletingThread)return;showKeyDialog=false;showProviders=false;showModelSheet=true}
+    fun openConnectionPicker(){if(savingRoom||deletingThread)return;showModelSheet=false;showProviders=false;showKeyDialog=true}
+    fun openProvidersPicker(){if(savingRoom||deletingThread)return;showKeyDialog=false;showModelSheet=false;showProviders=true}
     // Network, terminal and durable chat operations use the Android Main
     // dispatcher, while retaining the composition scope's parent Job. Do not
     // run their cancellation/unwind continuations on a frame-deferring UI
@@ -400,7 +402,6 @@ internal fun AiChatScreen(
     var offerSynthesis by remember(activeWorkspaceId) { mutableStateOf(false) }
     val roomTeams = remember(context,activeWorkspaceId) { ChatRoomTeamMemory(context,activeWorkspaceId) }
     var rememberRoomTeam by remember(activeWorkspaceId) { mutableStateOf(false) }
-    var savingRoom by remember(activeWorkspaceId) { mutableStateOf(false) }
     var roomNeedsReview by remember(activeWorkspaceId) { mutableStateOf(false) }
     val compare = workers.isNotEmpty()
     var showTeam by remember { mutableStateOf(false) }
@@ -567,7 +568,7 @@ internal fun AiChatScreen(
 
 
     suspend fun openThread(thread: AiConversationThread) {
-        if (isSending) return
+        if (isSending || savingRoom || deletingThread) return
         if(thread.id!=currentThread?.id)explicitlyPickedSkillIds=emptySet()
         voiceConversation = false
         queuedVoice = null
@@ -629,6 +630,7 @@ internal fun AiChatScreen(
     }
 
     fun openHistoryDrawer(){
+        if(savingRoom||deletingThread)return
         historyKeyboard?.hide()
         historyFocus.clearFocus()
         // Changed search results are cleared; matching rows remain stable until refreshed.
@@ -663,7 +665,7 @@ internal fun AiChatScreen(
 
     fun branchConversation(message: AiConversationMessage) {
         val source = currentThread ?: return
-        if (isSending || opening || message.threadId != source.id) return
+        if (isSending || opening || savingRoom || deletingThread || message.threadId != source.id) return
         val branchRoute = route
         opening = true
         scope.launch {
@@ -685,7 +687,7 @@ internal fun AiChatScreen(
     }
 
     fun createNewConversation() {
-        if (isSending) return
+        if (isSending || savingRoom || deletingThread) return
         if(currentThread==null&&drafts.current==null&&!opening){
             // Already composing a new conversation. A second New action is
             // not consent to discard text or attachment selections.
@@ -1018,7 +1020,7 @@ internal fun AiChatScreen(
     suspend fun sendCurrentMessage() {
         val attached = drafts.attachments[drafts.current].orEmpty()
         val raw = draft.trim().ifBlank { if (attached.isEmpty()) "" else "Describe the attached files." }
-        if (raw.isBlank() || isSending || opening) return
+        if (raw.isBlank() || isSending || opening || savingRoom || deletingThread) return
         val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
         if(consumeLocalChatCommand(raw,attached,commandName))return
         val requestPrompt = if (raw.startsWith("/")) {
@@ -1227,9 +1229,16 @@ internal fun AiChatScreen(
             drafts.select(thread.id)
             if (voiceConversation && voiceConversationThread == null && currentThread == null) voiceConversationThread = thread.id
             currentThread = thread
-            if (rememberRoomTeam && team.isNotEmpty() && !preferences.getBoolean(roomTeamEnabledKey(thread.id),false)) withContext(Dispatchers.IO) {
-                roomTeams.save(thread.id,team,offerSynthesis)
-                check(preferences.edit().putBoolean(roomTeamEnabledKey(thread.id),true).commit()) { "Could not activate saved room team." }
+            if (rememberRoomTeam && team.isNotEmpty() && !preferences.getBoolean(roomTeamEnabledKey(thread.id),false)) {
+                val selection=roomTeams.beginSelection(preferences,thread.id)
+                try{
+                    withContext(Dispatchers.IO) {
+                        check(conversationStore.getThread(thread.id)?.workspaceId==workspaceId){"Conversation no longer exists."}
+                        check(roomTeams.finishSelection(preferences,selection,team,offerSynthesis)) {
+                            "Room team selection changed. Review the team before sending."
+                        }
+                    }
+                }finally{roomTeams.abandonSelection(preferences,selection)}
             }
             selected.persist(preferences, thread.id)
             preferences.edit().putString("active_ai_thread_" + workspaceId, thread.id).apply()
@@ -1689,8 +1698,43 @@ internal fun AiChatScreen(
         }
     }
 
+    /** Exactly one local room write at a time in this chat. A recreated screen
+     * may submit a newer revision; a late worker cannot publish an older team. */
+    fun persistRoomSelection(id:String,agents:List<ChatAgent>?,synthesize:Boolean){
+        savingRoom=true
+        val generation=threadGeneration
+        scope.launch(Dispatchers.Main.immediate) {
+            var pending:RoomTeamSelection?=null
+            try {
+                val selection=roomTeams.beginSelection(preferences,id)
+                pending=selection
+                val committed=withContext(Dispatchers.IO){
+                    check(conversationStore.getThread(id)?.workspaceId==activeWorkspaceId){
+                        "Conversation no longer exists."
+                    }
+                    roomTeams.finishSelection(preferences,selection,agents,synthesize)
+                }
+                if(!committed&&currentThread?.id==id&&threadGeneration==generation&&latestComparisonWorkspace==activeWorkspaceId){
+                    rememberRoomTeam=false
+                    roomNeedsReview=true
+                    chatError="Room team changed while saving. Review the team or choose one model."
+                }
+            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(_:Exception){
+                if(currentThread?.id==id&&threadGeneration==generation&&latestComparisonWorkspace==activeWorkspaceId){
+                    rememberRoomTeam=false
+                    chatError=if(agents==null)"The saved room is disabled, but its previous record could not be removed."
+                        else "Room team could not be saved; this selection is temporary."
+                }
+            }finally{
+                pending?.let{roomTeams.abandonSelection(preferences,it)}
+                savingRoom=false
+            }
+        }
+    }
+
     fun selectRoute(chosen: ChatRoute) {
-        if (isSending || opening) return
+        if (isSending || opening || savingRoom || deletingThread) return
         showProviders = false
         val reviewed=runCatching{chosen.withReviewedEndpoint(preferences)}.getOrElse{
             chatError="Review the custom provider HTTPS endpoint before selecting this model."
@@ -1705,15 +1749,14 @@ internal fun AiChatScreen(
         rememberRoomTeam = false
         roomNeedsReview = false
         currentThread?.id?.let { id ->
-            preferences.edit().putBoolean(roomTeamEnabledKey(id),false).apply()
-            scope.launch { runCatching { withContext(Dispatchers.IO) { roomTeams.remove(id) } } }
+            persistRoomSelection(id,null,false)
         }
         chatError = null
     }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = !isSending,
+        gesturesEnabled = !isSending && !savingRoom && !deletingThread,
         drawerContent = {
             ModalDrawerSheet(
                 modifier = Modifier.fillMaxHeight().fillMaxWidth(0.88f),
@@ -1757,7 +1800,7 @@ internal fun AiChatScreen(
                 ChatBar(
                     provider = if (compare) "Team" else route.label,
                     model = if (compare) "${workers.size} agents" else displayModelLabel,
-                    enabled = !isSending && !opening,
+                    enabled = !isSending && !opening && !savingRoom && !deletingThread,
                     notices = messages.lastOrNull { it.activity.isNotEmpty() }?.id?.let { it != seen } == true,
                     history = ::openHistoryDrawer,
                     search = { lookup = false },
@@ -1770,6 +1813,9 @@ internal fun AiChatScreen(
                     onDesignShortcut=onDesignShortcut,
                 )
             }
+            if(savingRoom||deletingThread)Text(if(deletingThread)"Deleting conversation…" else "Saving room configuration…",
+                Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=3.dp).testTag("chat-room-saving"),
+                style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(access!=null&&boundAccess==null)Text("Project access unavailable · open the active project",
                 Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=3.dp).testTag("chat-project-scope-unavailable"),
                 style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2041,7 +2087,7 @@ internal fun AiChatScreen(
                 planning = planning,
                 togglePlan = { setPlanMode(!planning) },
                 value = draft,
-                enabled = !isSending && !opening,
+                enabled = !isSending && !opening && !savingRoom && !deletingThread,
                 onValueChange = ::updateDraft,
                 onAttach = { showAttachmentTray = !showAttachmentTray },
                 onDocument = ::pickFiles,
@@ -2064,11 +2110,13 @@ internal fun AiChatScreen(
                 onPromptRecipes={showPromptRecipes=true},
                 toolsEnabled = enabledTools.isNotEmpty(),
                 onSkills = boundShelf?.let { { if(currentProjectShelf(it))showSkills=true } },
-                onAgents = { showTeam = true },
+                onAgents = { if(!savingRoom&&!deletingThread)showTeam = true },
                 onSend = {
-                    showAttachmentTray = false
-                    if (files.isNotEmpty()) confirmingFiles = true
-                    else { followReplies=true;sendJob = scope.launch(Dispatchers.Main.immediate) { sendCurrentMessage() } }
+                    if(!savingRoom&&!deletingThread){
+                        showAttachmentTray = false
+                        if (files.isNotEmpty()) confirmingFiles = true
+                        else { followReplies=true;sendJob = scope.launch(Dispatchers.Main.immediate) { sendCurrentMessage() } }
+                    }
                 },
                 onStop = {
                     // A stale touch from the previous frame must not cancel an already
@@ -2441,7 +2489,7 @@ internal fun AiChatScreen(
             showSkills=false
         }
     }
-    if (showTeam) {
+    if (showTeam && !savingRoom && !deletingThread) {
         ChatTeamPicker(preferences, route, workers,
             assistant=assistant,
             manage = onManageAgents?.takeIf{boundAccess!=null}?.let { open ->
@@ -2451,22 +2499,11 @@ internal fun AiChatScreen(
             },
             requestSynthesis = offerSynthesis, rememberRoom = rememberRoomTeam,
             onSelect = { selected, review, remember ->
-                workers = selected; offerSynthesis = review; rememberRoomTeam = remember; roomNeedsReview = false
-                showTeam = false; chatError = null
-                currentThread?.id?.let { id ->
-                    savingRoom = true
-                    preferences.edit().putBoolean(roomTeamEnabledKey(id),false).apply()
-                    scope.launch {
-                        try { withContext(Dispatchers.IO) {
-                            check(preferences.edit().putBoolean(roomTeamEnabledKey(id),false).commit())
-                            if (remember) {
-                                roomTeams.save(id,selected,review)
-                                check(preferences.edit().putBoolean(roomTeamEnabledKey(id),true).commit())
-                            } else roomTeams.remove(id)
-                        } }
-                        catch (cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
-                        catch (_:Exception) { rememberRoomTeam=false; chatError="Room team could not be saved; this selection is temporary." }
-                        finally { savingRoom=false }
+                if(!savingRoom&&!deletingThread&&!isSending&&!opening&&latestComparisonWorkspace==activeWorkspaceId){
+                    workers = selected; offerSynthesis = review; rememberRoomTeam = remember; roomNeedsReview = false
+                    showTeam = false; chatError = null
+                    currentThread?.id?.let { id ->
+                        persistRoomSelection(id,selected.takeIf{remember},review)
                     }
                 }
             },
@@ -2527,31 +2564,50 @@ internal fun AiChatScreen(
 
     deleteTarget?.let { target ->
         AlertDialog(
-            onDismissRequest = { deleteTarget = null },
+            onDismissRequest = { if(!deletingThread)deleteTarget = null },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = { Text("Delete conversation?", color = MaterialTheme.colorScheme.onSurface) },
             text = { Text("This permanently deletes the conversation and its stored messages.", color = MaterialTheme.colorScheme.onSurfaceVariant) },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch {
-                        runCatching {
-                            check(latestComparisonWorkspace==activeWorkspaceId&&target.workspaceId==activeWorkspaceId){
-                                "Open the original project before deleting this conversation."
+                    // A stale confirmation must not change even paired-checkpoint
+                    // metadata while another room mutation or reply is active.
+                    if(!savingRoom&&!deletingThread&&!isSending&&!opening){
+                        deletingThread=true
+                        scope.launch(Dispatchers.Main.immediate) {
+                            var pending:RoomTeamSelection?=null
+                            val result=try {
+                                check(!savingRoom&&latestComparisonWorkspace==activeWorkspaceId&&target.workspaceId==activeWorkspaceId){
+                                    "Open the original project and wait for the room configuration before deleting."
+                                }
+                                val selection=roomTeams.reserveDeletion(target.id)
+                                pending=selection
+                                currentProjectUiAccess()?.pairedCheckpoints?.forgetForThread(target.id)
+                                roomTeams.beginDeletion(preferences,selection)
+                                withContext(Dispatchers.IO) {
+                                    check(roomTeams.finishSelection(preferences,selection,null)){"Room selection changed before deletion."}
+                                    conversationStore.deleteThread(target.id)
+                                }
+                                preferences.edit().remove(roomTeamEnabledKey(target.id)).apply()
+                                Result.success(Unit)
+                            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+                            catch(error:Exception){Result.failure(error)}
+                            finally{
+                                pending?.let{roomTeams.abandonSelection(preferences,it)}
+                                deletingThread=false
                             }
-                            currentProjectUiAccess()?.pairedCheckpoints?.forgetForThread(target.id)
-                            withContext(Dispatchers.IO) { roomTeams.remove(target.id); conversationStore.deleteThread(target.id) }
-                        }
-                            .onSuccess {
+                            result.onSuccess {
                                 drafts.remove(target.id)
                                 if (currentThread?.id == target.id) createNewConversation()
                                 refreshHistory("")
-                                preferences.edit().remove("chat_route_" + target.id).remove("chat_model_" + target.id).remove(roomTeamEnabledKey(target.id)).apply()
+                                preferences.edit().remove("chat_route_" + target.id).remove("chat_model_" + target.id).apply()
                                 deleteTarget = null
                             }.onFailure { chatError = it.message ?: "Conversation could not be deleted." }
+                        }
                     }
-                }) { Text("Delete", color = MaterialTheme.colorScheme.onSurface) }
+                },enabled=!savingRoom&&!deletingThread&&!isSending&&!opening) { Text("Delete", color = MaterialTheme.colorScheme.onSurface) }
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { deleteTarget = null },enabled=!deletingThread) { Text("Cancel") } },
         )
     }
 }

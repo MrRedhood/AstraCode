@@ -114,8 +114,8 @@ internal fun localCommandBlock(result:TerminalCommandResult,recorded:Boolean,wor
     val raw=result.standardOutput+"\n"+result.standardError
     val sensitive=terminalRetentionSensitive(result.command,raw)
     return LocalCommandBlock(
-        if(sensitive)"[Sensitive command withheld]" else safeTerminalDisplay(result.command).take(8192).ifBlank{"Shell command"},
-        if(sensitive)"[Possible sensitive content not retained in command blocks. View existing local Quick Run output if needed.]" else safeTerminalDisplay(raw).take(20000),
+        if(sensitive)"[Sensitive command withheld]" else safeTerminalDisplay(result.command).terminalTextHead(8192).ifBlank{"Shell command"},
+        if(sensitive)"[Possible sensitive content not retained in command blocks. View existing local Quick Run output if needed.]" else safeTerminalDisplay(raw).terminalTextHead(20000),
         result.exitCode?.takeIf{it in 0..255},result.durationMillis.coerceAtLeast(0),result.timedOut,
         result.outputTruncated||raw.length>20000,recorded&&!sensitive,relative)
 }

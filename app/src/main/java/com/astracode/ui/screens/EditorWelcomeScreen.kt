@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -66,35 +69,40 @@ internal fun EditorWelcomeScreen(
             ?.firstOrNull()?.let { onPrompt((prompt + " " + it).trimStart()) }
     }
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val columns = if (maxWidth < 530.dp) 2 else 3
-        val screenPadding = if(maxWidth < 360.dp) 12.dp else 16.dp
-        val narrow = maxWidth < 380.dp
+        // Derive the layout from the measured pane and the user's actual
+        // text scale. A wide tablet pane may still need the compact layout at
+        // large text sizes, and a narrow pane never shrinks readable text.
+        val effectiveWidth = maxWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val compact = effectiveWidth < 340.dp
+        val columns = when {
+            compact -> 1
+            effectiveWidth < 530.dp -> 2
+            else -> 3
+        }
+        val screenPadding = if (maxWidth < 360.dp) 12.dp else 16.dp
         Column(Modifier.widthIn(max = 820.dp).fillMaxWidth().verticalScroll(rememberScrollState())
             .imePadding().padding(horizontal = screenPadding, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             HomeMasthead(displayName, markPosition)
             HomeProjectCard(projects.firstOrNull { it.isActive }, projects.size, recent.size,
-                onSelectProject, onNewProject, onWorkspaces, { navigate(Destination.TREE) })
+                onSelectProject, onNewProject, onWorkspaces, { navigate(Destination.TREE) }, compact)
             HomeAssistantPicker(model,providerLabel,navigate)
-            HomeConsole(buildState, terminalState, navigate)
+            HomeConsole(buildState, terminalState, navigate, compact)
             HomeSection("Development request", "Optional AI", Icons.Outlined.AutoAwesome)
             Column(Modifier.fillMaxWidth().homeFrame().padding(horizontal = 14.dp, vertical = 12.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Build" to Icons.Outlined.Code, "Generate" to Icons.Outlined.AutoAwesome,
-                        "Debug" to Icons.Outlined.BugReport).forEach { (title, icon) ->
-                        val selected = mode == title
-                        val colors = MaterialTheme.colorScheme
-                        val shape = RoundedCornerShape(12.dp)
-                        Row(Modifier.weight(if (title == "Generate") 1.25f else 1f).heightIn(min=48.dp)
-                            .clip(shape)
-                            .background(if (selected) colors.primaryContainer else colors.surfaceContainerHigh)
-                            .border(1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
-                            .clickable(role=Role.Button) { mode = title }
-                            .padding(horizontal=4.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center) {
-                            Icon(icon, null, Modifier.size(16.dp), tint=if(selected)colors.onPrimaryContainer else colors.onSurfaceVariant)
-                            Text(title, Modifier.padding(start=4.dp), style=MaterialTheme.typography.labelMedium,
-                                fontSize=if(narrow) 11.sp else 13.sp, maxLines=1, color=if(selected)colors.onPrimaryContainer else colors.onSurface)
+                val modes = listOf("Build" to Icons.Outlined.Code, "Generate" to Icons.Outlined.AutoAwesome,
+                    "Debug" to Icons.Outlined.BugReport)
+                if (compact) {
+                    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        modes.forEach { (title, icon) ->
+                            HomeRequestMode(title, icon, mode == title, Modifier.fillMaxWidth()) { mode = title }
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        modes.forEach { (title, icon) ->
+                            HomeRequestMode(title, icon, mode == title,
+                                Modifier.weight(if (title == "Generate") 1.25f else 1f)) { mode = title }
                         }
                     }
                 }
@@ -156,6 +164,25 @@ internal fun EditorWelcomeScreen(
     }
 }
 
+/** The prompt mode remains a real choice, with an accessible selected state.
+ * No hardcoded small font or one-line clipping on narrow, large-text panes. */
+@Composable
+private fun HomeRequestMode(title:String, icon:ImageVector, selected:Boolean, modifier:Modifier, onSelect:()->Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    val tag = "home-request-mode-" + title.lowercase(java.util.Locale.ROOT)
+    Row(modifier.heightIn(min=48.dp).clip(shape)
+        .background(if (selected) colors.primaryContainer else colors.surfaceContainerHigh)
+        .border(1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
+        .selectable(selected=selected, role=Role.RadioButton, onClick=onSelect)
+        .testTag(tag).padding(horizontal=6.dp, vertical=8.dp),
+        verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.Center) {
+        Icon(icon, null, Modifier.size(16.dp), tint=if(selected)colors.onPrimaryContainer else colors.onSurfaceVariant)
+        Text(title,Modifier.padding(start=4.dp).testTag("$tag-label"),style=MaterialTheme.typography.labelMedium,
+            color=if(selected)colors.onPrimaryContainer else colors.onSurface)
+    }
+}
+
 /** A bounded, static circuit-like pattern; decoration, not a chart of fabricated activity. */
 @Composable
 private fun HomeDraftingMotif(modifier: Modifier) {
@@ -208,7 +235,7 @@ private fun HomeMasthead(displayName:String, markPosition:(androidx.compose.ui.g
 @Composable
 private fun HomeProjectCard(
     active:WorkspaceUi?, projectCount:Int, openFiles:Int, onSelectProject:(WorkspaceUi)->Unit,
-    onNewProject:()->Unit, onWorkspaces:()->Unit, onFiles:()->Unit,
+    onNewProject:()->Unit, onWorkspaces:()->Unit, onFiles:()->Unit, compact:Boolean,
 ) {
     val colors=MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().homeFrame(radius=24.dp).padding(14.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -235,25 +262,65 @@ private fun HomeProjectCard(
             }
         }
         HorizontalDivider(color=colors.outlineVariant)
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.Top) {
-            HomeMetric(projectCount.toString(),"Workspaces",Icons.Outlined.Layers,Modifier.weight(1f))
-            HomeMetric(openFiles.toString(),"Open files",Icons.Outlined.InsertDriveFile,Modifier.weight(1f))
-            if(active != null) HomeMetric(active.modifiedCount.toString(),"Unsaved files",Icons.Outlined.AccountTree,Modifier.weight(1f))
+        if (compact) {
+            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                HomeCompactMetric(projectCount.toString(),"Workspaces",Icons.Outlined.Layers)
+                HomeCompactMetric(openFiles.toString(),"Open files",Icons.Outlined.InsertDriveFile)
+                if(active!=null)HomeCompactMetric(active.modifiedCount.toString(),"Unsaved files",Icons.Outlined.AccountTree)
+            }
+            HomeNewProjectButton(onNewProject,Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                HomeProjectFilesButton(active,onWorkspaces,onFiles,Modifier.weight(1f))
+                HomeManageProjectsButton(onWorkspaces)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.Top) {
+                HomeMetric(projectCount.toString(),"Workspaces",Icons.Outlined.Layers,Modifier.weight(1f))
+                HomeMetric(openFiles.toString(),"Open files",Icons.Outlined.InsertDriveFile,Modifier.weight(1f))
+                if(active != null) HomeMetric(active.modifiedCount.toString(),"Unsaved files",Icons.Outlined.AccountTree,Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                HomeNewProjectButton(onNewProject,Modifier.weight(1.15f))
+                HomeProjectFilesButton(active,onWorkspaces,onFiles,Modifier.weight(1f))
+                HomeManageProjectsButton(onWorkspaces)
+            }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Button(onNewProject,Modifier.weight(1.15f).heightIn(min=48.dp).testTag("home-new-project"),
-                shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp)) {
-                Icon(Icons.Outlined.Add,null,Modifier.size(18.dp))
-                Text("New Project",Modifier.padding(start=4.dp),style=MaterialTheme.typography.labelLarge)
-            }
-            OutlinedButton(if(active==null)onWorkspaces else onFiles,Modifier.weight(1f).heightIn(min=48.dp),
-                shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)) {
-                Text(if(active==null)"Open workspace" else "Project files",style=MaterialTheme.typography.labelLarge)
-            }
-            IconButton(onWorkspaces,Modifier.size(48.dp).homeFrame(radius=14.dp,raised=true)) {
-                Icon(Icons.Outlined.MoreHoriz,"Manage projects")
-            }
-        }
+    }
+}
+
+@Composable
+private fun HomeNewProjectButton(onClick:()->Unit,modifier:Modifier) {
+    Button(onClick,modifier.heightIn(min=48.dp).testTag("home-new-project"),
+        shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp)) {
+        Icon(Icons.Outlined.Add,null,Modifier.size(18.dp))
+        Text("New Project",Modifier.padding(start=4.dp),style=MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun HomeProjectFilesButton(active:WorkspaceUi?,onWorkspaces:()->Unit,onFiles:()->Unit,modifier:Modifier) {
+    OutlinedButton(if(active==null)onWorkspaces else onFiles,modifier.heightIn(min=48.dp).testTag("home-project-files"),
+        shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)) {
+        Text(if(active==null)"Open workspace" else "Project files",style=MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun HomeManageProjectsButton(onClick:()->Unit) {
+    IconButton(onClick,Modifier.size(48.dp).homeFrame(radius=14.dp,raised=true).testTag("home-manage-projects")) {
+        Icon(Icons.Outlined.MoreHoriz,"Manage projects")
+    }
+}
+
+@Composable
+private fun HomeCompactMetric(value:String,label:String,icon:ImageVector) {
+    val colors=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Icon(icon,null,Modifier.size(15.dp),tint=colors.secondary)
+        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
+        Text(value,style=MaterialTheme.typography.titleMedium,color=colors.onSurface)
     }
 }
 
@@ -289,12 +356,17 @@ private fun HomeAssistantPicker(model:String,providerLabel:String,navigate:(Dest
 }
 
 @Composable
-private fun HomeConsole(buildState:HomeOperationState,terminalState:HomeOperationState,navigate:(Destination)->Unit) {
+private fun HomeConsole(buildState:HomeOperationState,terminalState:HomeOperationState,navigate:(Destination)->Unit,compact:Boolean) {
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
         HomeSection("Workspace console","Current session",Icons.Outlined.Terminal)
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            HomeOperationCard("Build",Icons.Outlined.ViewInAr,buildState,Modifier.weight(1f),"home-build-status") { navigate(Destination.BUILD) }
-            HomeOperationCard("Terminal",Icons.Outlined.Terminal,terminalState,Modifier.weight(1f),"home-terminal-status") { navigate(Destination.TERMINAL) }
+        if(compact) {
+            HomeOperationCard("Build",Icons.Outlined.ViewInAr,buildState,Modifier.fillMaxWidth(),"home-build-status") { navigate(Destination.BUILD) }
+            HomeOperationCard("Terminal",Icons.Outlined.Terminal,terminalState,Modifier.fillMaxWidth(),"home-terminal-status") { navigate(Destination.TERMINAL) }
+        } else {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                HomeOperationCard("Build",Icons.Outlined.ViewInAr,buildState,Modifier.weight(1f),"home-build-status") { navigate(Destination.BUILD) }
+                HomeOperationCard("Terminal",Icons.Outlined.Terminal,terminalState,Modifier.weight(1f),"home-terminal-status") { navigate(Destination.TERMINAL) }
+            }
         }
     }
 }
@@ -308,11 +380,11 @@ private fun HomeOperationCard(title:String,icon:ImageVector,state:HomeOperationS
         .testTag(tag).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             HomeIcon(icon,accent,32.dp)
-            Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
         }
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
-            Text(state.label,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text(state.label,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
         }
         // A live spinner is appropriate only for an actual ongoing operation, without pretending to know percent.
         if(moving && LocalAstraMotionAllowed.current) {

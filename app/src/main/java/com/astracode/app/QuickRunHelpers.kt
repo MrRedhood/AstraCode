@@ -5,6 +5,21 @@ import java.io.File
 
 internal const val QUICK_CONSOLE_LIMIT=96*1024
 
+/** UI/history caps use UTF-16 units; retain a complete-code-point prefix or
+ * suffix rather than creating a broken character at a truncation boundary. */
+internal fun String.terminalTextHead(limit:Int):String{
+    require(limit>=0)
+    if(length<=limit)return this
+    val end=if(limit>0&&this[limit-1].isHighSurrogate()&&this[limit].isLowSurrogate())limit-1 else limit
+    return substring(0,end)
+}
+private fun terminalTailStart(text:CharSequence,limit:Int):Int{
+    require(limit>=0)
+    val start=(text.length-limit).coerceAtLeast(0)
+    return if(start in 1 until text.length&&text[start-1].isHighSurrogate()&&text[start].isLowSurrogate())start+1 else start
+}
+internal fun String.terminalTextTail(limit:Int):String=substring(terminalTailStart(this,limit))
+
 /** One bounded live output buffer shared by the two actual process-reader threads.
  * Capture order is observed arrival, not a claim of an OS-wide stdout/stderr order.
  * Closing also rejects any late callbacks after the owning command has settled.
@@ -24,10 +39,10 @@ internal class QuickRunOutputBuffer(private val limit:Int=QUICK_CONSOLE_LIMIT){
         if(text.length>=limit){
             if(pending.isNotEmpty()||text.length>limit)trimmed=true
             pending.setLength(0)
-            pending.append(text.takeLast(limit))
+            pending.append(text.terminalTextTail(limit))
         }else{
             val excess=(pending.length+text.length-limit).coerceAtLeast(0)
-            if(excess>0){pending.delete(0,excess);trimmed=true}
+            if(excess>0){pending.delete(0,terminalTailStart(pending,pending.length-excess));trimmed=true}
             pending.append(text)
         }
     }

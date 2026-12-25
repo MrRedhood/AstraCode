@@ -148,6 +148,51 @@ class AstraOfflineModeUiTest{
         }
     }
 
+    @Test fun externalFileRecoveryInspectsActualRetainedCopiesWithoutChangingAnyFile(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prior=AstraOfflineNetwork.enabled
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"saf-recovery-inventory").toFile()
+        val local=Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AAstraFixture")
+        val original=File(root,"note.txt").apply{writeText("earlier")}
+        val nested=File(root,"nested").apply{mkdir()}
+        val nestedCopy=File(nested,".astracode-backup-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.txt").apply{writeText("older")}
+        try{
+            AstraOfflineNetwork.setOffline(context,true)
+            SafWorkspaceStorage(context,local,FileSystemOptions()){_,_->DocumentFile.fromFile(root)}.use{storage->
+                storage.writeText("note.txt","current")
+                val retained=root.listFiles().orEmpty().single{it.name.startsWith(".astracode-backup-")}
+                assertEquals("earlier",retained.readText())
+                val before=root.walkTopDown().filter{it.isFile}.associate{it.relativeTo(root).path to it.readBytes().toList()}
+                compose.setContent{AstraCodeTheme{WorkspaceSafetyDialog(storage,"",true,{},{},{})}}
+                compose.onNodeWithTag("workspace-backup-summary").assertDoesNotExist()
+                compose.onNodeWithTag("workspace-backup-scan").performScrollTo().performClick()
+                compose.waitUntil(10_000){
+                    compose.onAllNodesWithTag("workspace-backup-summary").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("workspace-backup-summary").assertTextContains("2 backup-named files · 12 bytes reported")
+                compose.onNodeWithTag("workspace-backup-path-0").assertTextContains(retained.name)
+                compose.onNodeWithTag("workspace-backup-path-1").assertTextContains("nested/"+nestedCopy.name)
+                compose.onNodeWithTag("workspace-backup-partial").assertDoesNotExist()
+                assertEquals(before,root.walkTopDown().filter{it.isFile}.associate{it.relativeTo(root).path to it.readBytes().toList()})
+                assertEquals("current",original.readText())
+                // Explicit user-like external removal followed by Refresh must
+                // re-observe metadata rather than presenting a stale receipt.
+                assertTrue(nestedCopy.delete())
+                compose.onNodeWithTag("workspace-backup-scan").performScrollTo().performClick()
+                compose.waitUntil(10_000){
+                    compose.onAllNodesWithText("1 backup-named files · 7 bytes reported").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("workspace-backup-path-1").assertDoesNotExist()
+                assertEquals("earlier",retained.readText())
+                assertEquals("current",original.readText())
+                compose.onNodeWithTag("workspace-safety-close").performClick()
+            }
+        }finally{
+            root.deleteRecursively()
+            AstraOfflineNetwork.setOffline(context,prior)
+        }
+    }
+
     @Test fun managedSafTreeOperationsGuardTheProviderBeforeMetadataReadOrMutation(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val network=AstraOfflineNetwork
@@ -216,7 +261,7 @@ class AstraOfflineModeUiTest{
                     {storage.readTextFresh("x.txt")},{storage.readBytes("x.txt")},
                     {storage.writeText("x.txt","new")},{storage.writeTextIfUnchanged("x.txt","new","a".repeat(64))},
                     {storage.writeBytes("x.txt",byteArrayOf(1))},{storage.move("folder","other")},
-                    {storage.delete("folder",true)},{storage.scanTree(4)}
+                    {storage.delete("folder",true)},{storage.scanTree(4)},{storage.listRecoveryCopies()}
                 )
                 operations.forEach{action->
                     assertTrue(runCatching{action()}.exceptionOrNull() is AstraOfflineException)

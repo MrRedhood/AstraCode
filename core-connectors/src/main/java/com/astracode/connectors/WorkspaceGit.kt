@@ -415,7 +415,23 @@ class WorkspaceGit(directory: File) {
             if (initial && staged) {
                 val entry = git.repository.readDirCache().getEntry(path) ?: error("File is no longer staged")
                 require(entry.fileMode in setOf(FileMode.REGULAR_FILE,FileMode.EXECUTABLE_FILE)) { "Only staged regular files can be previewed" }
-                return@read rawPreview(git.repository.open(entry.objectId).getBytes(GIT_PREVIEW_SOURCE_LIMIT),GitDiffKind.INDEX_FILE)
+                // ObjectLoader.getBytes(limit) may return already-cached small
+                // objects without enforcing the caller's limit. Check the
+                // declared blob size before allocating and verify the stream.
+                val loader = git.repository.open(entry.objectId, Constants.OBJ_BLOB)
+                val size = loader.size
+                require(size in 0L..GIT_PREVIEW_SOURCE_LIMIT.toLong()) { "Staged file exceeds the 256 KiB preview limit" }
+                val bytes = ByteArray(size.toInt())
+                loader.openStream().use { stream ->
+                    var offset = 0
+                    while (offset < bytes.size) {
+                        val count = stream.read(bytes, offset, bytes.size - offset)
+                        require(count in 1..(bytes.size - offset)) { "Staged file size could not be verified" }
+                        offset += count
+                    }
+                    require(stream.read() == -1) { "Staged file size could not be verified" }
+                }
+                return@read rawPreview(bytes,GitDiffKind.INDEX_FILE)
             }
             var truncated = false
             val output = object : ByteArrayOutputStream() {

@@ -342,7 +342,7 @@ private class TerminalRunLiveBuffer(private val emit:(String)->Unit){
     private var closed=false
     @Synchronized fun line(raw:String){
         if(closed)return
-        val line=if(terminalRetentionSensitive("",raw))"[Possible sensitive line withheld]" else safeTerminalDisplay(raw.take(4096))
+        val line=if(terminalRetentionSensitive("",raw))"[Possible sensitive line withheld]" else safeTerminalDisplay(raw.terminalTextHead(4096))
         buffer.append(line).append('\n');lines++
         while(buffer.length>8192||lines>200){val end=buffer.indexOf("\n");if(end<0)break;buffer.delete(0,end+1);lines--}
         val now=System.nanoTime()
@@ -407,7 +407,7 @@ internal class TerminalTaskRunner(private val root:File,
                 require(result.command==command&&File(result.workingDirectory).canonicalFile==cwd){"Unmatched terminal command receipt"}
                 val captured=result.standardOutput+"\n"+result.standardError
                 val sensitive=terminalRetentionSensitive(command,captured)
-                val tail=if(sensitive)"[Possible sensitive command output withheld]" else safeTerminalDisplay(captured).takeLast(16000)
+                val tail=if(sensitive)"[Possible sensitive command output withheld]" else safeTerminalDisplay(captured).terminalTextTail(16000)
                 val lines=tail.lineSequence().toList()
                 val display=if(lines.size>300)lines.takeLast(300).joinToString("\n")else tail
                 val displayBounded=result.outputTruncated||captured.length>16000||lines.size>300
@@ -433,7 +433,7 @@ internal class TerminalTaskRunner(private val root:File,
         }catch(error:Exception){
             // A failure to persist the write-ahead or result journal also stops the sequence.
             val message=error.message.orEmpty()
-            val otherDetail=if(terminalRetentionSensitive("",message))"Operation failed; potentially sensitive details withheld."else safeTerminalDisplay(message).take(300).ifBlank{"Operation failed."}
+            val otherDetail=if(terminalRetentionSensitive("",message))"Operation failed; potentially sensitive details withheld."else safeTerminalDisplay(message).terminalTextHead(300).ifBlank{"Operation failed."}
             val failedIndex=active
             if(failedIndex!=null&&receipt.steps[failedIndex].phase==TerminalRunPhase.PENDING){
                 receipt=receipt.copy(steps=receipt.steps.toMutableList().apply{set(failedIndex,TerminalRunStepReceipt(config.steps[failedIndex].label,TerminalRunPhase.FAILED))})

@@ -41,11 +41,15 @@ private data class CapturedOutput(
 private class OutputBudget(maxCharacters: Int) {
     private val remaining = AtomicInteger(maxCharacters)
 
-    fun take(requested: Int): Int {
+    // The shared cap is expressed in UTF-16 code units. Never reserve only
+    // the first half of a supplementary Unicode character.
+    fun takePrefix(characters: CharArray, requested: Int): Int {
         while (true) {
             val available = remaining.get()
-            if (available <= 0) return 0
-            val granted = minOf(available, requested)
+            if (available <= 0 || requested <= 0) return 0
+            var granted = minOf(available, requested)
+            if (granted < requested && characters[granted - 1].isHighSurrogate() &&
+                characters[granted].isLowSurrogate()) granted--
             if (remaining.compareAndSet(available, available - granted)) return granted
         }
     }
@@ -286,11 +290,12 @@ class TerminalCommandRunner(
         val output = StringBuilder(minOf(maxOutputCharacters, 8_192))
         var truncated = false
         InputStreamReader(input, StandardCharsets.UTF_8).use { reader ->
-            val buffer = CharArray(4_096)
-            while (true) {
-                val count = reader.read(buffer)
-                if (count < 0) break
-                if (count == 0) continue
+            // InputStreamReader may return the first UTF-16 unit of a
+            // supplementary character at the end of an otherwise full read.
+            // Carry it into the next read rather than publish invalid chunks.
+            val buffer = CharArray(4_097)
+            var carry = 0
+            fun consume(count: Int) {
                 if (onLine != null) for (i in 0 until count) {
                     val ch = buffer[i]
                     if (ch == '\r' || ch == '\n') emit()
@@ -301,12 +306,34 @@ class TerminalCommandRunner(
                         }
                     }
                 }
-                val accepted = budget.take(count)
-                if (accepted > 0) {
-                    output.append(buffer,0,accepted)
-                    if(onChunk!=null)runCatching{onChunk(String(buffer,0,accepted))}
+                // Once this stream loses a prefix character, do not later
+                // append a suffix just because one unused unit remains.
+                if (!truncated) {
+                    val accepted = budget.takePrefix(buffer, count)
+                    if (accepted > 0) {
+                        output.append(buffer, 0, accepted)
+                        if (onChunk != null) runCatching { onChunk(String(buffer, 0, accepted)) }
+                    }
+                    if (accepted < count) truncated = true
                 }
-                if (accepted < count) truncated = true
+            }
+            while (true) {
+                val read = reader.read(buffer, carry, 4_096)
+                if (read < 0) {
+                    // The UTF-8 decoder normally completes every surrogate
+                    // pair, replacing malformed byte sequences. Do not expose
+                    // an isolated high surrogate if EOF is reached with one.
+                    if (carry > 0) {
+                        buffer[0] = '\uFFFD'
+                        consume(1)
+                    }
+                    break
+                }
+                if (read == 0) continue
+                val total = carry + read
+                carry = if (buffer[total - 1].isHighSurrogate()) 1 else 0
+                consume(total - carry)
+                if (carry > 0) buffer[0] = buffer[total - 1]
             }
         }
         if (onLine != null) emit()

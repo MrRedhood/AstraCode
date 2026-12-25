@@ -61,4 +61,30 @@ class QuickRunHelpersTest{
         assertEquals(10L,tail.stdoutChars)
         assertEquals(2L,tail.stderrChars)
     }
+
+    @Test fun utf16ConsoleAndRetentionCapsNeverSplitSupplementaryCharacters(){
+        assertEquals("a", "a😀z".terminalTextHead(2))
+        assertEquals("z", "a😀z".terminalTextTail(2))
+        assertEquals("😀z", "a😀z".terminalTextTail(3))
+        assertEquals("", "😀".terminalTextTail(1))
+        assertEquals("", "😀".terminalTextHead(1))
+        // A single large callback may itself be larger than the display window.
+        val single=QuickRunOutputBuffer(2)
+        single.append(TerminalOutputStream.STDOUT,"😀z")
+        val singleReceipt=single.finish()
+        assertEquals("z",singleReceipt.text)
+        assertTrue(singleReceipt.trimmed)
+        assertEquals(3L,singleReceipt.stdoutChars)
+        // A trim caused by another stream must not leave the low unit of an
+        // earlier complete character at the beginning of the visible console.
+        val across=QuickRunOutputBuffer(4)
+        across.append(TerminalOutputStream.STDOUT,"😀a")
+        across.append(TerminalOutputStream.STDERR,"bc")
+        val receipt=across.finish()
+        assertEquals("abc",receipt.text)
+        assertTrue(receipt.trimmed)
+        assertEquals(3L,receipt.stdoutChars)
+        assertEquals(2L,receipt.stderrChars)
+        assertEquals(receipt.text,receipt.text.encodeToByteArray(throwOnInvalidSequence=true).decodeToString())
+    }
 }
