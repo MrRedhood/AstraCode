@@ -152,7 +152,8 @@ class BlueprintHomeUiTest {
             val tag="home-request-mode-"+mode
             val control=compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
             val bounds=control.getUnclippedBoundsInRoot()
-            assertTrue("Large-text mode is full-width and has a reachable touch target",
+            assertTrue("Large-text mode is full-width and has a reachable touch target: "+mode+
+                " width="+(bounds.right-bounds.left)+" height="+(bounds.bottom-bounds.top),
                 bounds.right-bounds.left>=160.dp && bounds.bottom-bounds.top>=48.dp)
             val title=mode.replaceFirstChar { it.uppercaseChar() }
             val label=compose.onNodeWithTag("$tag-label",useUnmergedTree=true).assertIsDisplayed()

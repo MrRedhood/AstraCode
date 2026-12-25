@@ -12,7 +12,6 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -174,48 +173,89 @@ internal suspend fun matchingLaunch(context: Context, preview: PreviewPackage): 
 }
 
 @Suppress("DEPRECATION")
+private data class ReviewedPreview(val item: PreviewPackage, val update: PreviewUpdate)
+
+/** One owner per mounted preview session, independent of recomposition.
+ * IO completion can race disposal: adopting a staged file after close deletes
+ * that exact temporary file instead of leaking it into the cache. */
+private class PreviewStagingOwner {
+    private var closed = false
+    private var current: File? = null
+    @Synchronized fun adopt(file: File): Boolean {
+        if (closed) { file.delete(); return false }
+        if (current != file) current?.delete()
+        current = file
+        return true
+    }
+    @Synchronized fun clear(expected: File? = null) {
+        if (expected != null && current != expected) return
+        current?.delete()
+        current = null
+    }
+    @Synchronized fun close() {
+        closed = true
+        clear()
+    }
+    @Synchronized fun alive() = !closed
+}
+
 @Composable
 internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expanded: Boolean = false, onlyArtifact: Boolean = false) {
+    // Scope launchers, pending jobs, staged file and result groups to the
+    // exact opened workspace, not to whichever file the user last inspected.
+    key(storage, onlyArtifact) { BuiltAppPreviewSession(storage, artifact, expanded, onlyArtifact) }
+}
+
+@Composable
+private fun BuiltAppPreviewSession(storage: WorkspaceStorage, artifact: File?, expanded: Boolean, onlyArtifact: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val staging = remember { PreviewStagingOwner() }
     var show by remember { mutableStateOf(expanded) }
-    var results by remember(storage) { mutableStateOf(emptyList<File>()) }
-    var app by remember(storage) { mutableStateOf<PreviewPackage?>(null) }
-    var update by remember(storage) { mutableStateOf(PreviewUpdate.NoVisibleInstall) }
+    var results by remember { mutableStateOf(emptyList<File>()) }
+    var review by remember { mutableStateOf<ReviewedPreview?>(null) }
+    val app = review?.item
+    val update = review?.update ?: PreviewUpdate.NoVisibleInstall
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var installing by remember { mutableStateOf(false) }
     var pendingReport by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(app) {
-        val staged = app?.file
-        onDispose { staged?.delete() }
+    DisposableEffect(staging) {
+        onDispose { staging.close() }
     }
     fun work(action: suspend () -> Unit) {
-        if (busy || installing) return
+        if (busy || installing || !staging.alive()) return
         busy = true
-        scope.launch {
+        // Activity launchers and Compose state publication belong to Main,
+        // even when a test or host supplies its own frame dispatcher.
+        scope.launch(Dispatchers.Main.immediate) {
             try { action() }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { message = e.message ?: "Preview unavailable" }
-            finally { busy = false }
+            catch (e: Exception) { if(staging.alive()) message = e.message ?: "Preview unavailable" }
+            finally { if(staging.alive()) busy = false }
         }
     }
     fun choose(open: () -> InputStream) = work {
         message = "Checking APK…"
-        val old = app
-        app = null
-        old?.file?.delete()
+        review = null
+        staging.clear()
         val staged = withContext(Dispatchers.IO) {
             val item = stagePreview(context, open)
-            item to previewUpdate(item.identity, installedPreviewIdentity(context, item.packageName))
+            // Register ownership before returning across the cancellable
+            // dispatcher boundary. If this panel has closed, do not publish.
+            if (!staging.adopt(item.file)) throw CancellationException("Preview closed")
+            try {
+                ReviewedPreview(item, previewUpdate(item.identity, installedPreviewIdentity(context, item.packageName)))
+            } catch(error: Throwable) { staging.clear(item.file); throw error }
         }
-        app = staged.first
-        update = staged.second
-        message = ""
+        if(staging.alive()) {
+            review = staged
+            message = ""
+        }
     }
     fun launchVerified() = work {
-        val item = requireNotNull(app)
+        val item = requireNotNull(review?.item)
         val intent = withContext(Dispatchers.IO) { matchingLaunch(context,item) }
         if (intent == null) message = "Install this exact build first. The app must have a launcher activity."
         else {
@@ -285,7 +325,7 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
     }
     if (!onlyArtifact && results.isEmpty()) Note("Build a debug APK or choose a signed APK from storage.")
     val root = (storage as? FileManagementSystem)?.rootDirectory?.toFile()
-    results.forEach { file ->
+    results.forEach { file -> key(file.absolutePath) {
         ActionRow(if (file == artifact) "Last successful build" else file.name,
             (if (file == artifact || root == null) file.name else file.relativeToOrNull(root)?.path ?: file.name) +
                 " · " + (file.length()/1024) + " KiB",{
@@ -296,19 +336,15 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
                     Files.newInputStream(expected.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)
                 }
             })
-    }
+    } }
     BlueprintActivityStrip(busy || installing,if(installing)"Installing reviewed APK…" else "Inspecting build…",tag="apk-preview-activity")
     if (message.isNotBlank()) Note(message)
-    app?.let { item ->
+    app?.let { item -> key(item.file.absolutePath) {
         Column(Modifier.fillMaxWidth().glass(radius=20).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("APK identity",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.secondary)
-        SelectionContainer {
-            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                Text(item.packageName + " · " + item.version,style = MaterialTheme.typography.titleMedium)
-                Text("SHA-256 · " + item.digest,style=MaterialTheme.typography.bodySmall,fontFamily=FontFamily.Monospace)
-                Note("Version code · " + item.identity.versionCode)
-            }
-        }
+        Text(item.packageName + " · " + item.version,style = MaterialTheme.typography.titleMedium)
+        Text("SHA-256 · " + item.digest,style=MaterialTheme.typography.bodySmall,fontFamily=FontFamily.Monospace)
+        Note("Version code · " + item.identity.versionCode)
         Surface(shape=MaterialTheme.shapes.medium,color=if(update.blocked)MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLowest) {
             Text(update.explanation,Modifier.fillMaxWidth().padding(10.dp),style=MaterialTheme.typography.bodyMedium,
                 color=if(update.blocked)MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface)
@@ -318,10 +354,12 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
             saveReport.launch("AstraCode-APK-review.txt")
         }, enabled = !busy && !installing) { Text("Export APK review") }
         Button({ work {
-            update = withContext(Dispatchers.IO) {
+            val checked = withContext(Dispatchers.IO) {
                 previewUpdate(item.identity, installedPreviewIdentity(context, item.packageName))
             }
-            if (update.blocked) return@work
+            if(!staging.alive() || review?.item != item) return@work
+            review = ReviewedPreview(item, checked)
+            if (checked.blocked) return@work
             runCatching {
                 if (!context.packageManager.canRequestPackageInstalls()) {
                     message = "Android requires permission to install from AstraCode."
@@ -337,5 +375,5 @@ internal fun BuiltAppPreview(storage: WorkspaceStorage, artifact: File?, expande
         } }, modifier=Modifier.fillMaxWidth().heightIn(min=48.dp), enabled = !busy && !installing && !update.blocked) { Text("Install and launch") }
         TextButton({ launchVerified() },Modifier.fillMaxWidth().heightIn(min=48.dp),enabled = !busy && !installing) { Text("Launch build") }
         }
-    }
+    } }
 }

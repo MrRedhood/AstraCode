@@ -89,24 +89,26 @@ internal fun EditorWelcomeScreen(
                 onSelectProject, onNewProject, onWorkspaces, { navigate(Destination.TREE) }, compact)
             HomeSection("Development request", "Optional AI", Icons.Outlined.AutoAwesome)
             HomeAssistantPicker(model,providerLabel,navigate)
-            Column(Modifier.fillMaxWidth().homeFrame(featured = true).padding(horizontal = 14.dp, vertical = 12.dp)) {
-                val modes = listOf("Build" to Icons.Outlined.Code, "Generate" to Icons.Outlined.AutoAwesome,
-                    "Debug" to Icons.Outlined.BugReport)
-                if (compact) {
-                    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        modes.forEach { (title, icon) ->
-                            HomeRequestMode(title, icon, mode == title, Modifier.fillMaxWidth()) { mode = title }
-                        }
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        modes.forEach { (title, icon) ->
-                            HomeRequestMode(title, icon, mode == title,
-                                Modifier.weight(if (title == "Generate") 1.25f else 1f)) { mode = title }
-                        }
+            val modes = listOf("Build" to Icons.Outlined.Code, "Generate" to Icons.Outlined.AutoAwesome,
+                "Debug" to Icons.Outlined.BugReport)
+            // Keep mode choices on the full available content width; the
+            // inset composer has its own decoration and padding, which must
+            // not reduce or clip these independently reachable controls.
+            if (compact) {
+                Column(Modifier.fillMaxWidth().selectableGroup(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    modes.forEach { (title,icon) ->
+                        HomeRequestMode(title,icon,mode==title,Modifier.fillMaxWidth()){mode=title}
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+            } else {
+                Row(Modifier.fillMaxWidth().selectableGroup(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    modes.forEach { (title,icon) ->
+                        HomeRequestMode(title,icon,mode==title,
+                            Modifier.weight(if(title=="Generate")1.25f else 1f)){mode=title}
+                    }
+                }
+            }
+            Column(Modifier.fillMaxWidth().homeFrame(featured=true).padding(horizontal=14.dp,vertical=12.dp)) {
                 BasicTextField(prompt, onPrompt, Modifier.fillMaxWidth().heightIn(min = 76.dp)
                     .homeFrame(radius=12.dp, recessed=true).testTag("home-prompt").padding(horizontal=10.dp,vertical=9.dp), maxLines = 5,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -182,20 +184,26 @@ private fun HomeRequestMode(title:String, icon:ImageVector, selected:Boolean, mo
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     val tag = "home-request-mode-" + title.lowercase(java.util.Locale.ROOT)
-    Row(modifier.heightIn(min=48.dp).clip(shape)
-        .background(if (selected) colors.primaryContainer else colors.surfaceContainerHigh)
-        .border(1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
-        .selectable(selected=selected, role=Role.RadioButton, onClick=onSelect)
-        .testTag(tag).padding(horizontal=6.dp, vertical=8.dp),
-        verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.Start) {
-        Icon(icon, null, Modifier.size(16.dp), tint=if(selected)colors.onPrimaryContainer else colors.onSurfaceVariant)
-        // Reserve the entire remaining row width for the scalable label, rather
-        // than measuring its intrinsic size beside the icon. The annotated
-        // text route also exposes the actual paragraph layout to accessibility;
-        // the fast String route can reconstruct a different layout on request.
-        Text(AnnotatedString(title),Modifier.weight(1f).padding(start=6.dp).testTag("$tag-label"),
-            style=MaterialTheme.typography.labelMedium,softWrap=true,
-            color=if(selected)colors.onPrimaryContainer else colors.onSurface)
+    // Apply accessibility and the touch target to the outer layout.
+    // The Surface clips only its actual visual background; its row padding
+    // does not shrink the selected radio-button semantics bounds.
+    Surface(
+        modifier=modifier.heightIn(min=56.dp)
+            .selectable(selected=selected,role=Role.RadioButton,onClick=onSelect)
+            .testTag(tag),
+        shape=shape,
+        color=if(selected)colors.primaryContainer else colors.surfaceContainerHigh,
+        border=BorderStroke(1.dp,if(selected)colors.primary else colors.outlineVariant),
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=8.dp,vertical=8.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Start) {
+            Icon(icon,null,Modifier.size(16.dp),tint=if(selected)colors.onPrimaryContainer else colors.onSurfaceVariant)
+            // The annotated text route exposes the actual paragraph layout;
+            // the fast String route can reconstruct a different layout.
+            Text(AnnotatedString(title),Modifier.weight(1f).padding(start=6.dp).testTag("$tag-label"),
+                style=MaterialTheme.typography.labelMedium,softWrap=true,
+                color=if(selected)colors.onPrimaryContainer else colors.onSurface)
+        }
     }
 }
 

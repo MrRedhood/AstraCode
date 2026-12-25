@@ -1209,7 +1209,8 @@ class AiChatScreenUiTest {
         val file = java.io.File(directory, "source-$token." + "x".repeat(160) + ".kt")
         file.writeBytes(byteArrayOf(65, 0xc3.toByte(), 40, 66))
         val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".previewfiles", file)
-        val drafts = ChatDrafts(initial = "Review attached source")
+        // An attachment-only request has a generated wire prompt, not an editable draft.
+        val drafts = ChatDrafts()
         // Use the real resolver and attachment inspection; bypass only Android's
         // external document-picker UI to exercise the actual consent/send path.
         val inspected = ChatFile.inspect(context, uri)
@@ -1246,7 +1247,12 @@ class AiChatScreenUiTest {
             }
             assertTrue(sent.isEmpty())
             assertTrue(store.listThreads(workspace).isEmpty())
-            composeRule.onNodeWithTag("ai-chat-composer").assertTextContains("Review attached source")
+            composeRule.onNodeWithTag("ai-chat-composer").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("Send message").assertIsEnabled()
+            composeRule.runOnIdle {
+                assertEquals("Preparation failure must not invent an editable prompt", "", drafts.text.value)
+                assertEquals(listOf(attachment), drafts.attachments[drafts.current])
+            }
             composeRule.onNodeWithContentDescription("Dismiss chat notice").performClick()
             file.writeText("fun label() = \"界😀\"")
             composeRule.onNodeWithContentDescription("Send message").performClick()
@@ -1257,6 +1263,7 @@ class AiChatScreenUiTest {
                 } == true
             }
             val prompt = sent.single()
+            assertTrue(prompt.contains("Describe the attached files."))
             assertTrue(prompt.contains("Reference file " + attachment.name))
             assertTrue(prompt.contains("fun label() = \"界😀\""))
             assertFalse(prompt.contains(token))

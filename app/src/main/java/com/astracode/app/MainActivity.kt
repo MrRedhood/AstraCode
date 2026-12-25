@@ -249,7 +249,6 @@ private const val NAMED_WORKSPACES_KEY = "named_workspaces"
 private const val WORKSPACE_NAME_OVERRIDES_KEY = "workspace_name_overrides"
 private const val SAVED_DOCUMENTS_KEY = "saved_document_uris"
 private const val ACTIVE_DOCUMENT_KEY = "active_document_uri"
-private const val MAX_STANDALONE_DOCUMENT_BYTES = 8L * 1024L * 1024L
 private const val MAX_EDITOR_FILE_BYTES = 8L * 1024L * 1024L
 private const val MAX_OPEN_EDITOR_TABS = 25
 // Count both each draft and its saved snapshot to keep retained editor text bounded.
@@ -1191,6 +1190,8 @@ internal fun readStandaloneDocument(context: Context, uri: Uri): StandaloneDocum
 }
 
 internal fun writeStandaloneDocument(context: Context, uri: Uri, label:String,text: String,expectedSha:String): StandaloneDocumentWrite=standaloneDocumentAccess(uri){
+    // Refuse before normalizing/allocating an oversized encoded document.
+    if (!standaloneTextFits(text)) throw java.io.IOException("Files larger than 8 MB are not supported yet.")
     val (persistedText, _) = replaceUnpairedSurrogates(text)
     val bytes = persistedText.toByteArray(Charsets.UTF_8)
     if (bytes.size.toLong() > MAX_STANDALONE_DOCUMENT_BYTES) {
@@ -3274,6 +3275,11 @@ private fun FileManagementScreen(
     fun updateCurrentEditorText(pathAtEdit: String, newText: String, secondary: Boolean = false): Boolean {
         if (selectedDocument != null) {
             if (secondary || pathAtEdit != selectedDocument.name || standaloneReadFailed || standaloneDocumentLoading || !selectedDocument.writable) return false
+            if (newText == standaloneEditorText) return true
+            if (!standaloneTextFits(newText)) {
+                notify("Standalone file exceeds the 8 MB editor limit. Shorten the edit before saving.")
+                return false
+            }
             standaloneEditorText = newText
             return true
         }
@@ -3320,9 +3326,13 @@ private fun FileManagementScreen(
             if (pathAtEdit != document.name || standaloneReadFailed || standaloneDocumentLoading || !document.writable || startTextIndex < 0 ||
                 endTextIndex < startTextIndex || endTextIndex > standaloneEditorText.length
             ) return null
-            return runCatching {
-                standaloneEditorText.replaceRange(startTextIndex, endTextIndex, replacement)
-            }.getOrNull()?.also { standaloneEditorText = it }
+            val edited = standaloneEditWithinLimit(standaloneEditorText,startTextIndex,endTextIndex,replacement)
+            if (edited == null) {
+                notify("Standalone file exceeds the 8 MB editor limit. Shorten the edit before saving.")
+                return null
+            }
+            standaloneEditorText = edited
+            return edited
         }
         if (replacingOldestTab || pathAtEdit != openedFile) return null
         val path = pathAtEdit

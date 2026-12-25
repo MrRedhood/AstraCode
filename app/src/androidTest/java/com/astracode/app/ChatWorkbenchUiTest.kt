@@ -313,6 +313,8 @@ class ChatWorkbenchUiTest {
         val entered=java.util.concurrent.CountDownLatch(1)
         val exited=java.util.concurrent.CountDownLatch(1)
         val lateCallbackCancelled=java.util.concurrent.atomic.AtomicBoolean()
+        val originalDraft="  Read Main.kt  "
+        val drafts=ChatDrafts(initial=originalDraft)
         var shown by mutableStateOf(true)
         val source=object:ChatReplySource{
             override fun configured(provider:AiProvider)=true
@@ -340,8 +342,8 @@ class ChatWorkbenchUiTest {
         try{
             compose.setContent{AstraCodeTheme{
                 CompositionLocalProvider(LocalAstraMotionAllowed provides true){
-                    if(shown)AiChatScreen(workspace,initialPrompt="Read Main.kt",assistant=assistant,
-                        preferences=prefs,conversationStore=store,replySource=source)
+                    if(shown)AiChatScreen(workspace,assistant=assistant,
+                        preferences=prefs,conversationStore=store,replySource=source,draftStore=drafts)
                 }
             }}
             compose.onNodeWithContentDescription("Send message").performClick()
@@ -398,6 +400,7 @@ class ChatWorkbenchUiTest {
             assertEquals(19L,receipt.inputTokens)
             assertEquals(3L,receipt.outputTokens)
             compose.onNodeWithTag("ai-chat-composer").assertTextContains("Read Main.kt")
+            compose.runOnIdle{assertEquals("Stop restores exact editable text",originalDraft,drafts.text.value)}
             assertTrue(store.listThreads(workspace).all{thread->store.loadMessages(thread.id).none{
                 it.content=="Not a verified answer."
             }})

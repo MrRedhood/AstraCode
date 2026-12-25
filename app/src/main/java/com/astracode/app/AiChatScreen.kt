@@ -1020,7 +1020,11 @@ internal fun AiChatScreen(
 
     suspend fun sendCurrentMessage() {
         val attached = drafts.attachments[drafts.current].orEmpty()
-        val raw = draft.trim().ifBlank { if (attached.isEmpty()) "" else "Describe the attached files." }
+        // Wire normalization and the editable draft are separate. Restoring
+        // a rejected/interrupted turn must not trim the user's text or turn
+        // an attachment-only draft into the generated default prompt.
+        val originalDraft = draft
+        val raw = originalDraft.trim().ifBlank { if (attached.isEmpty()) "" else "Describe the attached files." }
         if (raw.isBlank() || isSending || opening || savingRoom || deletingThread) return
         val commandName = raw.substringBefore(' ').lowercase(Locale.ROOT)
         if(consumeLocalChatCommand(raw,attached,commandName))return
@@ -1106,7 +1110,7 @@ internal fun AiChatScreen(
         val modelCheckWorkspace=activeWorkspaceId
         val modelCheckThread=currentThread?.id
         val modelCheckGeneration=threadGeneration
-        val modelCheckDraft=draft
+        val modelCheckDraft=originalDraft
         isSending=true
         activityStatus="Checking model selection…"
         val unsafeTarget=try{unsafeModelTarget()}finally{isSending=false;activityStatus=""}
@@ -1211,13 +1215,13 @@ internal fun AiChatScreen(
             // asynchronous attachment preparation, before retaining any new conversation data.
             if((team.isEmpty()||synthesize)&&(!customEndpointStillMatches(selected,baseUrl)||
                     chatRouteEndpointReviewRequired(preferences,currentThread?.id,selected)||!customCredentialStillMatches(selected,baseUrl))||team.any{!customEndpointStillMatches(it.route,it.baseUrl)||!customCredentialStillMatches(it.route,it.baseUrl)}){
-                updateDraft(raw)
+                updateDraft(originalDraft)
                 chatError="A custom provider destination or API key binding changed during preparation. Review it before sending."
                 if(team.isEmpty()||synthesize)openModelsPicker() else showTeam=true
                 return null
             }
             val unsafePreparedModel=unsafeModelTarget()
-            if(unsafePreparedModel!=null){updateDraft(raw);showUnsafeModel(unsafePreparedModel);return null}
+            if(unsafePreparedModel!=null){updateDraft(originalDraft);showUnsafeModel(unsafePreparedModel);return null}
             excerpts.clear()
             excerpts.trimToSize()
             val thread = currentThread ?: withContext(Dispatchers.IO) {
@@ -1300,14 +1304,14 @@ internal fun AiChatScreen(
             }
             if((team.isEmpty()||synthesize)&&(!customEndpointStillMatches(selected,baseUrl)||
                     chatRouteEndpointReviewRequired(preferences,thread.id,selected)||!customCredentialStillMatches(selected,baseUrl))||team.any{!customEndpointStillMatches(it.route,it.baseUrl)||!customCredentialStillMatches(it.route,it.baseUrl)}){
-                updateDraft(raw);chatError="A custom provider destination or API key binding changed. Review it before sending."
+                updateDraft(originalDraft);chatError="A custom provider destination or API key binding changed. Review it before sending."
                 if(team.isEmpty()||synthesize)openModelsPicker() else showTeam=true
                 return null
             }
             val providerCacheEnabled=!literalOnly && withContext(Dispatchers.IO){runCatching{ProjectRecords(context,workspaceId).read("workbench")["providerCacheShare"]=="on"}.getOrDefault(false)}
             val historyContext = contextLayers.wireText()
             val unsafeStoredModel=unsafeModelTarget()
-            if(unsafeStoredModel!=null){updateDraft(raw);showUnsafeModel(unsafeStoredModel);return null}
+            if(unsafeStoredModel!=null){updateDraft(originalDraft);showUnsafeModel(unsafeStoredModel);return null}
             if(retry==null)commitChatMessage(persist={
                 conversationStore.appendMessage(
                     threadId = thread.id,
@@ -1637,14 +1641,14 @@ internal fun AiChatScreen(
             dispatchPreparedChatTurn(turn)
         } catch (cancelled: AiRequestCancelledException) {
             if(!responseCommitted){
-                updateDraft(raw)
+                updateDraft(originalDraft)
                 typing.reset(); streamedText = ""
                 chatError = cancelled.message ?: "The AI request was cancelled."
                 activityStatus = "Request cancelled"
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             if(!responseCommitted){
-                updateDraft(raw)
+                updateDraft(originalDraft)
                 typing.reset(); streamedText = ""
                 activityStatus = if (local != null) "Reply detached. The CLI may still finish in Termux." else "Stopped"
             }
@@ -1653,7 +1657,7 @@ internal fun AiChatScreen(
             if(responseCommitted){
                 chatError="Reply saved. Conversation details could not refresh; reopen the conversation."
             }else{
-                updateDraft(raw)
+                updateDraft(originalDraft)
                 typing.reset(); streamedText = ""
                 chatError = error.message ?: "The AI request did not complete."
                 activityStatus = "Request failed"
