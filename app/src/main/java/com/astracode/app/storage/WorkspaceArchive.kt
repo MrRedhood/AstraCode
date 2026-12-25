@@ -102,14 +102,61 @@ internal object WorkspaceArchive {
         }
 
         val temporaryPath = joinPath(parentPath(outputPath), ".astracode-tmp-${UUID.randomUUID()}")
-        try {
-            storage.writeBytes(temporaryPath, output.toByteArray())
+        val expectedSize = output.size()
+        val archiveBytes = output.toByteArray()
+        val expectedDigest = MessageDigest.getInstance("SHA-256").digest(archiveBytes)
+        // A provider may report a successful move without preserving the bytes
+        // or the requested filename. The caller may delete originals only once
+        // a complete, exact archive is independently read back.
+        var stageWritten = false
+        val moved = try {
+            if (storage.exists(temporaryPath)) throw IOException("ZIP staging name already exists.")
+            storage.writeBytes(temporaryPath, archiveBytes)
+            stageWritten = true
             storage.move(temporaryPath, outputPath, replaceExisting = false)
         } catch (error: Exception) {
-            runCatching {
-                if (storage.exists(temporaryPath)) storage.delete(temporaryPath, recursive = false)
+            // Do not remove an unconfirmed, changed, or provider-owned stage.
+            // Only a private regular file with our exact bytes can be cleaned,
+            // and only by nonrecursive deletion.
+            if (stageWritten && storage.storageType == com.astracode.filesystem.WorkspaceStorageType.PRIVATE) {
+                runCatching {
+                    val stage = storage.listDirectory(parentPath(temporaryPath))
+                        .singleOrNull { it.path == temporaryPath && it.type == FileEntryType.FILE }
+                    if (stage != null) {
+                        val bytes = if (storage is FileManagementSystem)
+                            storage.readBytesBounded(temporaryPath, expectedSize.toLong())
+                        else storage.readBytes(temporaryPath)
+                        if (bytes.size == expectedSize &&
+                            MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(expectedDigest)) {
+                            storage.delete(temporaryPath, recursive = false)
+                        }
+                    }
+                }
             }
+            if (error is InterruptedException || error is java.util.concurrent.CancellationException) throw error
+            if (runCatching { storage.exists(temporaryPath) }.getOrDefault(true))
+                throw IOException("ZIP publication failed. Original items were retained; staging data may remain at $temporaryPath.", error)
             throw error
+        }
+        try {
+            val destination = findWorkspaceEntry(storage, outputPath)
+            if (moved.path != outputPath || moved.type != FileEntryType.FILE ||
+                destination == null || destination.path != outputPath || destination.type != FileEntryType.FILE ||
+                storage.exists(temporaryPath)) {
+                throw IOException("The storage provider did not confirm the exact ZIP destination.")
+            }
+            val bytes = if (storage is FileManagementSystem)
+                storage.readBytesBounded(outputPath, expectedSize.toLong())
+            else storage.readBytes(outputPath)
+            if (bytes.size != expectedSize ||
+                !MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(expectedDigest)) {
+                throw IOException("The published ZIP bytes did not match the generated archive.")
+            }
+        } catch (error: Exception) {
+            if (error is InterruptedException || error is java.util.concurrent.CancellationException) throw error
+            // The visible destination may now belong to another writer.
+            // Preserve it for inspection; never remove or overwrite it here.
+            throw IOException("ZIP publication could not be verified. Original items were retained; inspect the archive destination before retrying.", error)
         }
         return outputPath
     }

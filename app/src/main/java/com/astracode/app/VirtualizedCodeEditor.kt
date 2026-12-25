@@ -440,6 +440,7 @@ internal fun VirtualizedCodeEditor(
                             maxLines = if (wordWrapEnabled) Int.MAX_VALUE else 1,
                             modifier = Modifier
                                 .weight(1f)
+                                .testTag("virtual-editor-line-"+lineNumber)
                                 .then(if (isCaretLine) Modifier.focusRequester(focusRequester) else Modifier)
                                 .onPreviewKeyEvent { event ->
                                     handleVirtualEditorKey(
@@ -455,7 +456,7 @@ internal fun VirtualizedCodeEditor(
                                         onValueChange = { next -> onValueChange(next) },
                                         onHistoryAction = onHistoryAction,
                                         onLspAction = onLspAction,
-                                        onTextEdit = { next, editStart, oldEnd, replacement ->
+                                        onTextEdit = { nextSelection, editStart, oldEnd, replacement ->
                                             val updatedText = onTextEdit(editStart, oldEnd, replacement)
                                             if (updatedText != null) {
                                                 lineIndex.update(
@@ -464,7 +465,7 @@ internal fun VirtualizedCodeEditor(
                                                     oldEnd,
                                                     editStart + replacement.length,
                                                 )
-                                                onValueChange(next.copy(text = updatedText))
+                                                onValueChange(virtualKeyboardEditValue(updatedText,nextSelection))
                                             }
                                         },
                                     )
@@ -486,6 +487,11 @@ internal fun VirtualizedCodeEditor(
     )
 }
 
+/** Construct the editor value only against accepted new text; the new
+ * caret may be beyond the previous buffer (for example a paste at EOF). */
+internal fun virtualKeyboardEditValue(updatedText: String,selection: TextRange): TextFieldValue =
+    TextFieldValue(updatedText,selection=selection,composition=null)
+
 private fun handleVirtualEditorKey(
     event: KeyEvent,
     lineNumber: Int,
@@ -497,7 +503,7 @@ private fun handleVirtualEditorKey(
     clipboardManager: ClipboardManager,
     readOnly: Boolean,
     onValueChange: (TextFieldValue) -> Unit,
-    onTextEdit: (TextFieldValue, Int, Int, String) -> Unit,
+    onTextEdit: (TextRange, Int, Int, String) -> Unit,
     onHistoryAction: (Boolean) -> String?,
     onLspAction: (Boolean) -> Unit,
 ): Boolean {
@@ -512,12 +518,10 @@ private fun handleVirtualEditorKey(
     val caret = selection.end.coerceIn(0, source.length)
 
     fun applyEdit(start: Int, end: Int, replacement: String, nextSelection: TextRange) {
-        onTextEdit(
-            value.copy(selection = nextSelection, composition = null),
-            start,
-            end,
-            replacement,
-        )
+        // Keep the raw range until the accepted edit returns the new text.
+        // TextFieldValue would clamp an insertion's new caret against the
+        // old source length, especially at EOF on physical Tab or paste.
+        onTextEdit(nextSelection,start,end,replacement)
     }
 
     if (event.isCtrlPressed && event.key == Key.A) {

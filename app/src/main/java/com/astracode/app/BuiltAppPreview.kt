@@ -9,6 +9,8 @@ import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.system.Os
+import android.system.OsConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -41,10 +43,23 @@ class PreviewApkProvider : FileProvider()
 internal data class PreviewIdentity(
     val versionCode: Long, val signers: Set<String>, val signerHistory: Set<String> = signers,
 )
+internal data class PreviewStageIdentity(val device:Long,val inode:Long)
 internal data class PreviewPackage(
     val file: File, val packageName: String, val version: String, val digest: String,
-    val identity: PreviewIdentity,
+    val identity: PreviewIdentity, val stageIdentity:PreviewStageIdentity? = null, val sizeBytes:Long=0,
 )
+
+/** The cache is shared with other app-owned tools. A replacement at the same
+ * pathname is not the temporary inode this review owns; never unlink it. */
+private fun currentPreviewStageIdentity(file:File):PreviewStageIdentity? = runCatching {
+    if(file.canonicalFile!=file.absoluteFile)return@runCatching null
+    val stat=Os.lstat(file.absolutePath)
+    if(!OsConstants.S_ISREG(stat.st_mode))null else PreviewStageIdentity(stat.st_dev,stat.st_ino)
+}.getOrNull()
+
+private fun deleteOwnedPreview(file:File,identity:PreviewStageIdentity?){
+    if(identity!=null&&currentPreviewStageIdentity(file)==identity)file.delete()
+}
 internal enum class PreviewUpdate(val explanation: String, val blocked: Boolean = false) {
     NoVisibleInstall("No installed version found. Android will check this build."),
     SameSigner("Matches the visible installed signing certificate. Android will check installation."),
@@ -143,11 +158,20 @@ internal suspend fun digestStream(input: InputStream, output: java.io.OutputStre
 
 @Suppress("DEPRECATION")
 internal suspend fun stagePreview(context: Context, open: () -> InputStream): PreviewPackage {
-    val folder = File(context.cacheDir,"preview-apks").apply { mkdirs() }
-    folder.listFiles().orEmpty().filter { System.currentTimeMillis()-it.lastModified() > 86400000 }.forEach { it.delete() }
+    val folder = File(context.cacheDir.canonicalFile,"preview-apks").apply { mkdirs() }
+    require(folder.isDirectory&&folder.canonicalFile==folder.absoluteFile){"Preview cache path is unavailable."}
+    folder.listFiles().orEmpty().filter { it.name.startsWith("preview-")&&it.extension=="apk"&&
+        System.currentTimeMillis()-it.lastModified() > 86400000 }.forEach { stale ->
+        deleteOwnedPreview(stale,currentPreviewStageIdentity(stale))
+    }
     val file = File.createTempFile("preview-",".apk",folder)
+    val owned=requireNotNull(currentPreviewStageIdentity(file)){"Preview cache file is unavailable."}
     try {
-        val digest = open().use { src -> file.outputStream().use { dest -> digestStream(src,dest) } }
+        require(currentPreviewStageIdentity(file)==owned){"Preview cache file changed."}
+        val digest = open().use { src ->
+            Files.newOutputStream(file.toPath(),java.nio.file.StandardOpenOption.WRITE,java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                .use { dest -> digestStream(src,dest) }
+        }
         verifyReturnedBuildArchive(file, "apk")
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val info = requireNotNull(context.packageManager.getPackageArchiveInfo(file.absolutePath,flags)) {
@@ -158,9 +182,30 @@ internal suspend fun stagePreview(context: Context, open: () -> InputStream): Pr
         require(info.packageName != context.packageName) { "Use a different application ID to preview alongside AstraCode." }
         val minimum = info.applicationInfo?.minSdkVersion ?: 0
         require(minimum <= Build.VERSION.SDK_INT) { "This build requires Android API $minimum or later." }
-        return PreviewPackage(file,info.packageName,info.versionName.orEmpty(),digest,identity)
-    } catch (error: Throwable) { file.delete(); throw error }
+        require(currentPreviewStageIdentity(file)==owned){"Preview cache file changed."}
+        return PreviewPackage(file,info.packageName,info.versionName.orEmpty(),digest,identity,owned,file.length())
+    } catch (error: Throwable) { deleteOwnedPreview(file,owned); throw error }
 }
+
+/** A review is a receipt for exact bytes, not a future pathname. Recheck
+ * before opening the system installer (or its permission settings); a stage
+ * changed or removed since inspection requires a new explicit review.
+ * This guards stale/damaged files, not arbitrary concurrent same-UID writes. */
+internal suspend fun reviewedPreviewStillMatches(context:Context, preview:PreviewPackage):Boolean = try {
+    val folder=File(context.cacheDir.canonicalFile,"preview-apks")
+    val expected=File(folder,preview.file.name)
+    require(folder.canonicalFile==folder.absoluteFile&&expected.canonicalFile==expected.absoluteFile&&
+        preview.file.canonicalFile==expected&&preview.stageIdentity!=null&&currentPreviewStageIdentity(expected)==preview.stageIdentity)
+    val before=Files.readAttributes(expected.toPath(),java.nio.file.attribute.BasicFileAttributes::class.java,
+        java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    require(before.isRegularFile&&before.size() in 1L..512L*1024*1024&&before.size()==preview.sizeBytes)
+    val digest=Files.newInputStream(expected.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS).use{digestStream(it)}
+    val after=Files.readAttributes(expected.toPath(),java.nio.file.attribute.BasicFileAttributes::class.java,
+        java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    after.isRegularFile&&before.fileKey()==after.fileKey()&&before.size()==after.size()&&
+        before.lastModifiedTime()==after.lastModifiedTime()&&currentPreviewStageIdentity(expected)==preview.stageIdentity&&digest==preview.digest
+} catch(cancel:CancellationException){throw cancel}
+catch(_:Exception){false}
 
 @Suppress("DEPRECATION")
 internal suspend fun matchingLaunch(context: Context, preview: PreviewPackage): Intent? {
@@ -180,16 +225,19 @@ private data class ReviewedPreview(val item: PreviewPackage, val update: Preview
  * that exact temporary file instead of leaking it into the cache. */
 private class PreviewStagingOwner {
     private var closed = false
-    private var current: File? = null
-    @Synchronized fun adopt(file: File): Boolean {
-        if (closed) { file.delete(); return false }
-        if (current != file) current?.delete()
-        current = file
+    private var current: PreviewPackage? = null
+    @Synchronized fun adopt(item: PreviewPackage): Boolean {
+        if (closed) { deleteOwnedPreview(item.file,item.stageIdentity); return false }
+        if (item.stageIdentity==null || currentPreviewStageIdentity(item.file)!=item.stageIdentity) return false
+        if (current != item) clear()
+        current = item
         return true
     }
+    @Synchronized fun owns(item:PreviewPackage)=!closed&&current==item&&item.stageIdentity!=null&&
+        currentPreviewStageIdentity(item.file)==item.stageIdentity
     @Synchronized fun clear(expected: File? = null) {
-        if (expected != null && current != expected) return
-        current?.delete()
+        if (expected != null && current?.file != expected) return
+        current?.let{deleteOwnedPreview(it.file,it.stageIdentity)}
         current = null
     }
     @Synchronized fun close() {
@@ -244,7 +292,10 @@ private fun BuiltAppPreviewSession(storage: WorkspaceStorage, artifact: File?, e
             val item = stagePreview(context, open)
             // Register ownership before returning across the cancellable
             // dispatcher boundary. If this panel has closed, do not publish.
-            if (!staging.adopt(item.file)) throw CancellationException("Preview closed")
+            if (!staging.adopt(item)) {
+                if(staging.alive()) error("Reviewed APK changed or is missing. Select the build again before installing.")
+                throw CancellationException("Preview closed")
+            }
             try {
                 ReviewedPreview(item, previewUpdate(item.identity, installedPreviewIdentity(context, item.packageName)))
             } catch(error: Throwable) { staging.clear(item.file); throw error }
@@ -253,6 +304,11 @@ private fun BuiltAppPreviewSession(storage: WorkspaceStorage, artifact: File?, e
             review = staged
             message = ""
         }
+    }
+    fun invalidateReview(item:PreviewPackage){
+        staging.clear(item.file)
+        review=null
+        message="Reviewed APK changed or is missing. Select the build again before installing."
     }
     fun launchVerified() = work {
         val item = requireNotNull(review?.item)
@@ -350,14 +406,19 @@ private fun BuiltAppPreviewSession(storage: WorkspaceStorage, artifact: File?, e
                 color=if(update.blocked)MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface)
         }
         TextButton({
-            pendingReport = apkReviewReport(item.packageName, item.version, item.digest, item.file.length(), item.identity, update)
+            pendingReport = apkReviewReport(item.packageName, item.version, item.digest, item.sizeBytes, item.identity, update)
             saveReport.launch("AstraCode-APK-review.txt")
         }, enabled = !busy && !installing) { Text("Export APK review") }
         Button({ work {
-            val checked = withContext(Dispatchers.IO) {
-                previewUpdate(item.identity, installedPreviewIdentity(context, item.packageName))
+            val (checked,exact) = withContext(Dispatchers.IO) {
+                val compatibility=previewUpdate(item.identity, installedPreviewIdentity(context, item.packageName))
+                compatibility to (staging.owns(item)&&reviewedPreviewStillMatches(context,item)&&staging.owns(item))
             }
             if(!staging.alive() || review?.item != item) return@work
+            if(!exact||!staging.owns(item)){
+                invalidateReview(item)
+                return@work
+            }
             review = ReviewedPreview(item, checked)
             if (checked.blocked) return@work
             runCatching {
@@ -366,6 +427,7 @@ private fun BuiltAppPreviewSession(storage: WorkspaceStorage, artifact: File?, e
                     settings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:" + context.packageName)))
                 } else {
                     val uri = FileProvider.getUriForFile(context,context.packageName + ".previewfiles",item.file)
+                    if(!staging.owns(item)){invalidateReview(item);return@work}
                     val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra(Intent.EXTRA_RETURN_RESULT,true)
                     installing = true

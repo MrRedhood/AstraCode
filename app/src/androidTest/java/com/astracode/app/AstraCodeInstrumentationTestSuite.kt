@@ -25,6 +25,7 @@ import org.junit.runners.Suite
     BasicGitSafetyUiTest::class,
     EditorTabControlUiTest::class,
     EditorFindPanelUiTest::class,
+    VirtualizedEditorKeyboardUiTest::class,
     ThreadMemoryStorageTest::class,
     CloneProgressDialogUiTest::class,
     ExplorerDirectoryStatusUiTest::class,

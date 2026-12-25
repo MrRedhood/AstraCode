@@ -354,6 +354,93 @@ class WorkspaceArchiveTest {
         }
     }
 
+    @Test fun moveToZipRetainsOriginalsWhenPublishedBytesAreChangedAtSameLength(){
+        val root=Files.createTempDirectory("archive-corrupt-publication")
+        try{
+            FileManagementSystem(root).use{real->
+                val original=byteArrayOf(0, 1, -1, 42)
+                real.writeBytes("project/src/data.bin",original)
+                var corrupted=false
+                val wrapped=object:WorkspaceStorage by real{
+                    override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry{
+                        val result=real.move(sourcePath,targetPath,replaceExisting)
+                        if(targetPath=="project/release.zip"){
+                            val bytes=real.readBytes(targetPath)
+                            bytes[0]=(bytes[0].toInt() xor 1).toByte()
+                            real.writeBytes(targetPath,bytes)
+                            corrupted=true
+                        }
+                        return result
+                    }
+                }
+                try{
+                    WorkspaceArchive.moveToZip(wrapped,listOf("project/src"),"project/release.zip","project")
+                    fail("An unverified archive must not trigger deletion of originals.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("Original items were retained"))
+                    assertTrue(expected.cause?.message.orEmpty().contains("ZIP bytes did not match"))
+                }
+                assertTrue(corrupted)
+                assertArrayEquals(original,real.readBytes("project/src/data.bin"))
+                assertTrue("Uncertain visible destination is preserved",real.exists("project/release.zip"))
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun failedZipMovePreservesChangedStagingFileAndOriginal(){
+        val root=Files.createTempDirectory("archive-changed-stage")
+        try{
+            FileManagementSystem(root).use{real->
+                real.writeText("source.txt","original bytes")
+                var stagePath:String?=null
+                val wrapped=object:WorkspaceStorage by real{
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry{
+                        stagePath=sourcePath
+                        val bytes=real.readBytes(sourcePath)
+                        bytes[0]=(bytes[0].toInt() xor 1).toByte()
+                        real.writeBytes(sourcePath,bytes)
+                        throw IOException("Injected failed publication")
+                    }
+                }
+                try{
+                    WorkspaceArchive.moveToZip(wrapped,listOf("source.txt"),"release.zip")
+                    fail("Changed staging bytes must not be deleted or reported published.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("staging data may remain"))
+                }
+                val retained=requireNotNull(stagePath)
+                assertTrue(real.exists(retained))
+                assertEquals("original bytes",real.readTextFresh("source.txt").text)
+                assertFalse(real.exists("release.zip"))
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun moveToZipRetainsOriginalWhenProviderMovesToDifferentFilename(){
+        val root=Files.createTempDirectory("archive-wrong-publication")
+        try{
+            FileManagementSystem(root).use{real->
+                real.writeText("source.txt","original bytes")
+                val wrapped=object:WorkspaceStorage by real{
+                    override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry=
+                        real.move(sourcePath,if(targetPath=="release.zip")"release (1).zip" else targetPath,replaceExisting)
+                }
+                try{
+                    WorkspaceArchive.moveToZip(wrapped,listOf("source.txt"),"release.zip")
+                    fail("An incorrectly titled destination must not trigger deletion of originals.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("Original items were retained"))
+                    assertTrue(expected.cause?.message.orEmpty().contains("exact ZIP destination"))
+                }
+                assertEquals("original bytes",real.readTextFresh("source.txt").text)
+                assertTrue(real.exists("release (1).zip"))
+                assertFalse(real.exists("release.zip"))
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
     @Test
     fun rejectsZipSlipAndRollsBackTheExtractionFolder() {
         val root = Files.createTempDirectory("astracode-workspace-zip-slip").toFile()

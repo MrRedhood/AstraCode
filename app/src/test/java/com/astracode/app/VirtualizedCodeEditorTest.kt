@@ -1,11 +1,30 @@
 package com.astracode.app
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VirtualizedCodeEditorTest {
+    @Test
+    fun physicalKeyEditCaretIsNotClampedUntilAcceptedNewTextExists() {
+        val before=TextFieldValue("end",selection=TextRange(3))
+        // This was the old keyboard callback: composing a new selection on
+        // the old buffer clamps it to the old EOF and loses the intended caret.
+        assertEquals(TextRange(3),before.copy(selection=TextRange(7),composition=null).selection)
+        val tab=virtualKeyboardEditValue("end    ",TextRange(7))
+        assertEquals(TextRange(7),tab.selection)
+        assertEquals("end    ",tab.text)
+        val pasted=virtualKeyboardEditValue(tab.text+"XY",TextRange(9))
+        assertEquals(TextRange(9),pasted.selection)
+        val replaced=virtualKeyboardEditValue("end    Z😀",TextRange(10))
+        assertEquals(TextRange(10),replaced.selection)
+        assertEquals(TextRange(7,10),virtualKeyboardEditValue(replaced.text,TextRange(7,10)).selection)
+        assertEquals(null,replaced.composition)
+    }
+
     @Test
     fun lineIndexFindsLogicalLinesIncludingTrailingEmptyLine() {
         val index = VirtualLineIndex("one\ntwo\n")
