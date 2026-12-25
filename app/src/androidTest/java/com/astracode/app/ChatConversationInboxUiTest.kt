@@ -263,10 +263,14 @@ class ChatConversationInboxUiTest {
         store.appendMessage(active.id,AiConversationRole.ASSISTANT,"Currently here")
         val failed=store.appendMessage(source.id,AiConversationRole.ASSISTANT,"Older failing reply",
             activity=listOf(MessageActivity(ActivityKind.COMMAND,"compile",succeeded=false)))
+        repeat(6){index->store.appendMessage(source.id,AiConversationRole.ASSISTANT,
+            "Later reply ${index+1}. "+"Additional retained source details. ".repeat(8))}
         store.appendMessage(source.id,AiConversationRole.ASSISTANT,"A later clean reply")
         prefs.edit().putString("active_ai_thread_"+workspace,active.id).commit()
+        val assistant=WorkspaceAiAssistant(context)
+        var shown by mutableStateOf(true)
         try{
-            compose.setContent{AstraCodeTheme{AiChatScreen(workspace,assistant=WorkspaceAiAssistant(context),
+            compose.setContent{AstraCodeTheme{if(shown)AiChatScreen(workspace,assistant=assistant,
                 conversationStore=store,preferences=prefs)}}
             compose.waitUntil(10_000){compose.onAllNodesWithText("Currently here").fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithContentDescription("History").performClick()
@@ -283,12 +287,25 @@ class ChatConversationInboxUiTest {
             compose.waitUntil(5_000){runCatching{compose.onNodeWithTag("review-inbox-filter-needsreview").assertIsEnabled()}.isSuccess}
             compose.onNodeWithTag("review-inbox-filter-needsreview").performScrollTo().performClick()
             compose.waitUntil(10_000){compose.onAllNodesWithTag("review-inbox-entry-"+failed.id).fetchSemanticsNodes().isNotEmpty()}
-            compose.onNodeWithTag("review-inbox-open-"+failed.id).performScrollTo().performClick()
+            compose.onNodeWithTag("review-inbox-open-"+failed.id).performScrollTo().assertIsDisplayed().assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(10_000){compose.onAllNodesWithTag("chat-review-inbox").fetchSemanticsNodes().isEmpty()&&
-                compose.onAllNodesWithText("Older failing reply").fetchSemanticsNodes().isNotEmpty()}
+                runCatching{compose.onNodeWithText("Older failing reply").assertIsDisplayed();
+                    compose.onNodeWithTag("chat-follow-toggle").assertIsDisplayed().assertIsEnabled()
+                        .assertTextContains("Jump to latest")}.isSuccess}
+            compose.onNodeWithText("Older failing reply").assertIsDisplayed()
             compose.onNodeWithTag("chat-follow-toggle").assertTextContains("Jump to latest")
             assertEquals(source.id,prefs.getString("active_ai_thread_"+workspace,null))
             assertFalse(store.listReviewInbox(workspace).entries.single().acknowledged)
-        }finally{store.deleteThread(active.id);store.deleteThread(source.id);store.close();prefs.edit().clear().commit()}
+            compose.onNodeWithTag("chat-follow-toggle").performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(10_000){compose.onAllNodesWithTag("chat-follow-toggle").fetchSemanticsNodes().isEmpty()&&
+                runCatching{compose.onNodeWithText("A later clean reply").assertIsDisplayed()}.isSuccess}
+            compose.onNodeWithText("A later clean reply").assertIsDisplayed()
+        }finally{
+            compose.runOnIdle{shown=false}
+            compose.waitForIdle()
+            compose.onNodeWithTag("ai-chat-composer").assertDoesNotExist()
+            store.deleteThread(active.id);store.deleteThread(source.id);store.close();prefs.edit().clear().commit()
+        }
     }
 }

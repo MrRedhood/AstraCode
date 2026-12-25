@@ -2,6 +2,8 @@
 set -euo pipefail
 apk="${RUNNER_TEMP:?}/astra-airplane-journey/journey.apk"
 test -r "$apk"
+# Do not ever dismiss Android system dialogs on a physical/user device.
+[[ "${GITHUB_ACTIONS:-}" == true && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
 # This test uses a fresh disposable starter package only.
 cleanup(){ adb shell cmd connectivity airplane-mode disable >/dev/null || true; adb shell svc wifi enable >/dev/null || true; adb uninstall dev.astra.starter >/dev/null || true; }
 trap cleanup EXIT
@@ -49,14 +51,14 @@ launch_starter "$RUNNER_TEMP/astra-airplane-launch.log"
 
 attempt=0
 attempt_limit=18
-launcher_recovered=0
+overlay_recovered=0
 while ((attempt < attempt_limit)); do
     attempt=$((attempt+1))
     if dump_ui; then
         state="$(classify_ui)"
         case "$state" in
             verified)
-                if ((launcher_recovered)) && ! app_faults_absent; then
+                if ((overlay_recovered)) && ! app_faults_absent; then
                     echo "App/starter ANR or crash observed (or diagnostics unavailable); refusing recovered smoke success"
                     break
                 fi
@@ -68,19 +70,24 @@ while ((attempt < attempt_limit)); do
                 exit 0
                 ;;
             other-anr)
-                echo "An app/system error dialog other than the exact unrelated Pixel Launcher ANR is visible; refusing recovery"
+                echo "An app/system error dialog other than an exact supported unrelated system ANR is visible; refusing recovery"
                 break
                 ;;
-            launcher-anr\ *)
-                if ((launcher_recovered)); then
-                    echo "Pixel Launcher ANR recurred after its one permitted recovery; failing smoke"
+            launcher-anr\ *|system-ui-anr\ *)
+                if ((overlay_recovered)); then
+                    echo "System overlay recurred after the one permitted recovery; failing smoke"
                     break
                 fi
                 # UI may change between dumps. Check the exact same system dialog
-                # and close-button coordinates again immediately before injecting a tap.
-                cp "$ui_dump" "$RUNNER_TEMP/astra-airplane-launcher-anr.xml"
+                # and reviewed button coordinates again immediately before injecting a tap.
+                cp "$ui_dump" "$RUNNER_TEMP/astra-airplane-system-overlay-anr.xml"
                 if ! app_faults_absent; then
-                    echo "App/starter ANR or crash observed (or diagnostics unavailable); refusing Launcher recovery"
+                    echo "App/starter ANR or crash observed (or diagnostics unavailable); refusing system overlay recovery"
+                    break
+                fi
+                if [[ "$state" == system-ui-anr\ * ]] &&
+                   [[ "$(python3 "$CI_DIR/airplane_journey_ui.py" --system-ui-anr "$RUNNER_TEMP/astra-airplane-app-faults.log")" != confirmed ]]; then
+                    echo "System UI title lacks matching latest com.android.systemui ANR event; refusing recovery"
                     break
                 fi
                 if ! dump_ui; then sleep 1; continue; fi
@@ -90,11 +97,15 @@ while ((attempt < attempt_limit)); do
                     break
                 fi
                 if [[ "$current" != "$state" ]]; then sleep 1; continue; fi
-                read -r _ x y <<< "$current"
-                launcher_recovered=1
-                echo "Closing verified unrelated Pixel Launcher ANR through its Android system Close app button ($x,$y)"
+                read -r kind x y <<< "$current"
+                overlay_recovered=1
+                if [[ "$kind" == system-ui-anr ]]; then
+                    echo "Dismissing verified unrelated System UI ANR through its Android system Wait button ($x,$y); no system process killed"
+                else
+                    echo "Closing verified unrelated Pixel Launcher ANR through its Android system Close app button ($x,$y)"
+                fi
                 if ! adb shell input tap "$x" "$y"; then
-                    echo "Could not close the verified Launcher error dialog"
+                    echo "Could not dismiss the verified system error dialog"
                     break
                 fi
 
@@ -106,7 +117,7 @@ while ((attempt < attempt_limit)); do
                     if dump_ui; then
                         closed_state="$(classify_ui)"
                         if [[ "$closed_state" == other-anr ]]; then
-                            echo "Another app/system error appeared after Launcher recovery"
+                            echo "Another app/system error appeared after system overlay recovery"
                             break
                         fi
                         if [[ "$closed_state" == verified || "$closed_state" == pending ]]; then
@@ -116,18 +127,18 @@ while ((attempt < attempt_limit)); do
                     fi
                 done
                 if ((!closed)); then
-                    echo "Launcher error did not disappear after the single verified Close app action"
+                    echo "System error did not disappear after the single verified dialog action"
                     break
                 fi
 
                 # Relaunch the same installed and signed starter, never another
                 # APK/version. The normal edited-label/live-process checks still apply.
                 if ! app_faults_absent; then
-                    echo "App/starter ANR or crash observed after Launcher recovery; refusing relaunch"
+                    echo "App/starter ANR or crash observed after system overlay recovery; refusing relaunch"
                     break
                 fi
                 if ! launch_starter "$RUNNER_TEMP/astra-airplane-relaunch.log"; then
-                    echo "Starter relaunch failed after unrelated Launcher ANR recovery"
+                    echo "Starter relaunch failed after unrelated system overlay recovery"
                     break
                 fi
                 # A late overlay may consume the original polling window. Allow at
@@ -142,9 +153,9 @@ echo "Edited label not observed on the disposable starter UI"
 adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' || true
 adb shell pidof dev.astra.starter || true
 cat "$ui_dump" 2>/dev/null || true
-if [[ -f "$RUNNER_TEMP/astra-airplane-launcher-anr.xml" ]]; then
-    echo "Previously observed Launcher ANR evidence:"
-    cat "$RUNNER_TEMP/astra-airplane-launcher-anr.xml" || true
+if [[ -f "$RUNNER_TEMP/astra-airplane-system-overlay-anr.xml" ]]; then
+    echo "Previously observed system overlay ANR evidence:"
+    cat "$RUNNER_TEMP/astra-airplane-system-overlay-anr.xml" || true
 fi
 if [[ -f "$RUNNER_TEMP/astra-airplane-app-faults.log" ]]; then
     echo "App ANR/crash event evidence:"

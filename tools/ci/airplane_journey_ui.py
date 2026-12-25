@@ -1,7 +1,8 @@
 """Classify one fresh emulator UIAutomator dump for the offline smoke journey.
 
-Only the exact unrelated Pixel Launcher system ANR observed by CI may provide a
-recovery tap target. All other app error dialogs remain failures, not dismissals.
+Only the exact unrelated Launcher or System UI Android ANR observed by CI may
+provide a recovery tap target. System UI additionally requires matching process
+evidence. All other app error dialogs remain failures, not dismissals.
 """
 import re
 import sys
@@ -10,6 +11,7 @@ import xml.etree.ElementTree as ET
 STARTER = "dev.astra.starter"
 LABEL = "AstraOfflineJourneyVerified"
 LAUNCHER_TITLE = "Pixel Launcher isn't responding"
+SYSTEM_UI_TITLE = "System UI isn't responding"
 
 
 def bounds(node):
@@ -39,14 +41,14 @@ def classify(root):
         return "invalid"
 
     # Do not accept a foreground label with a visible app/system error dialog.
-    # Recovery is allowed only for a single unambiguous Android Pixel Launcher ANR.
+    # Recovery is allowed only for one of the two exact Android system ANRs.
     titles = [node for node in nodes if is_system(node, "android:id/alertTitle")]
     error_controls = [node for node in nodes if node.get("package") == "android"
                       and node.get("resource-id", "").startswith("android:id/aerr_")]
     error_titles = [node for node in titles if any(fragment in node.get("text", "").lower()
                     for fragment in ("isn't responding", "is not responding", "keeps stopping", "has stopped"))]
     if error_controls or error_titles:
-        if len(titles) != 1 or titles[0].get("text") != LAUNCHER_TITLE:
+        if len(titles) != 1 or titles[0].get("text") not in (LAUNCHER_TITLE, SYSTEM_UI_TITLE):
             return "other-anr"
         title = titles[0]
         if title.get("class") != "android.widget.TextView":
@@ -69,11 +71,14 @@ def classify(root):
         panel = panels[0]
         if any(node.get("package") != "android" for node in panel.iter("node")):
             return "other-anr"
-        close_bounds = bounds(close)
         if not all(inside(bounds(panel), bounds(node)) for node in (title, close, wait)):
             return "other-anr"
-        x1, y1, x2, y2 = close_bounds
-        return f"launcher-anr {(x1 + x2) // 2} {(y1 + y2) // 2}"
+        # Launcher may be closed. For System UI, use only Wait, not a
+        # process kill or restart of the emulator\'s critical system UI.
+        launcher = title.get("text") == LAUNCHER_TITLE
+        x1, y1, x2, y2 = bounds(close if launcher else wait)
+        kind = "launcher-anr" if launcher else "system-ui-anr"
+        return f"{kind} {(x1 + x2) // 2} {(y1 + y2) // 2}"
 
     if any(node.get("package") == STARTER and node.get("text") == LABEL
            and node.get("class") == "android.widget.TextView" and node.get("enabled") == "true"
@@ -111,14 +116,30 @@ def app_fault_recorded(lines):
     return False
 
 
+def system_ui_anr_confirmed(lines):
+    """Require the latest actual ANR event to identify Android System UI.
+    Older or malformed ANR evidence cannot authorize an overlay tap."""
+    latest = None
+    for line in lines:
+        if not re.search(r"\bam_anr\b", line):
+            continue
+        event = re.search(r"\bam_anr\s*:\s*\[[^,\]]*,[^,\]]*,([^,\]]+)", line)
+        latest = event.group(1).strip().strip('"') if event else None
+    return latest == "com.android.systemui"
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--app-faults":
+    if len(sys.argv) == 3 and sys.argv[1] in ("--app-faults", "--system-ui-anr"):
         try:
             with open(sys.argv[2], encoding="utf-8", errors="replace") as stream:
-                print("app-fault" if app_fault_recorded(stream) else "clear")
+                if sys.argv[1] == "--app-faults":
+                    print("app-fault" if app_fault_recorded(stream) else "clear")
+                else:
+                    events = list(stream)
+                    print("confirmed" if system_ui_anr_confirmed(events) and not app_fault_recorded(events) else "unverified")
         except OSError:
             print("invalid")
     elif len(sys.argv) == 2:
         print(classify_file(sys.argv[1]))
     else:
-        raise SystemExit("Usage: airplane_journey_ui.py <fresh-ui-dump.xml> | --app-faults <event-log>")
+        raise SystemExit("Usage: airplane_journey_ui.py <fresh-ui-dump.xml> | --app-faults/--system-ui-anr <event-log>")

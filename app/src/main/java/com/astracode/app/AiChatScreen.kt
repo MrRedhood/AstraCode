@@ -387,7 +387,9 @@ internal fun AiChatScreen(
     var deleteTarget by remember { mutableStateOf<AiConversationThread?>(null) }
 
     var currentThread by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
-    var followReplies by remember(activeWorkspaceId,currentThread?.id) { mutableStateOf(true) }
+    // Publish the follow preference together with thread selection, rather than resetting it
+    // from a later recomposition which can race a recorded-reply jump.
+    var followReplies by remember(activeWorkspaceId) { mutableStateOf(true) }
     var pendingFollowUp by remember(activeWorkspaceId,currentThread?.id) { mutableStateOf<AiConversationMessage?>(null) }
     LaunchedEffect(listState,activeWorkspaceId,currentThread?.id) {
         listState.interactionSource.interactions.collect { if(it is DragInteraction.Start)followReplies=false }
@@ -558,6 +560,8 @@ internal fun AiChatScreen(
         activityEvents = emptyList()
         agentProgress = emptyList()
         activityStatus = ""
+        if (inboxes.pendingReviewJump?.first == thread.id) followReplies = false
+        else if (currentThread?.id != thread.id) followReplies = true
         currentThread = thread
         contextReceipt = null
         commandReport = null
@@ -659,6 +663,8 @@ internal fun AiChatScreen(
         drafts.select(null)
         explicitlyPickedSkillIds=emptySet()
         currentThread = null
+        followReplies = true
+        inboxes.pendingReviewJump = null
         rememberRoomTeam = false
         roomNeedsReview = false
         offerSynthesis = false
@@ -782,7 +788,10 @@ internal fun AiChatScreen(
                 val thread=withContext(Dispatchers.IO){conversationStore.getThread(entry.threadId)?.takeIf{it.workspaceId==activeWorkspaceId}}
                     ?:error("Conversation no longer available.")
                 inboxes.pendingReviewJump=entry.threadId to entry.messageId
-                if(currentThread?.id!=thread.id)openThread(thread)else drawerState.close()
+                if(currentThread?.id!=thread.id)openThread(thread)else{
+                    followReplies=false
+                    drawerState.close()
+                }
                 if(currentThread?.id==thread.id)inboxes.showReviewInbox=false
                 else{inboxes.pendingReviewJump=null;inboxes.reviewInboxNotice="The original conversation could not be opened."}
             }catch(e:kotlinx.coroutines.CancellationException){throw e}
@@ -1756,7 +1765,7 @@ internal fun AiChatScreen(
                 }
                 item(key="chat-list-end"){Spacer(Modifier.height(1.dp))}
             }
-            if((isSending||!followReplies)&&renderedCount>1&&!renderedWelcome)ChatFollowControl(followReplies){followReplies=!followReplies}
+            if(inboxes.pendingReviewJump==null&&(isSending||!followReplies)&&renderedCount>1&&!renderedWelcome)ChatFollowControl(followReplies){followReplies=!followReplies}
 
             if (isSending) {
                 val streaming = streamedText.isNotBlank()
