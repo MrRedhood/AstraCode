@@ -204,10 +204,15 @@ def wait_for(predicate, description, timeout=40, *, snapshot=None):
         time.sleep(0.5)
     # This emulator was empty, and only synthetic fixture text was entered.
     # Restrict diagnostics to a bounded list from the app's visible nodes.
-    observed = [(value[:100], n.get("class", ""), n.get("enabled"),
-                 n.get("clickable"), n.get("checked"), n.get("focused"), n.get("bounds"))
-                for n in last for value in labels(n) if value]
-    raise RuntimeError(f"UI did not expose {description}. Last visible nodes (label, class, enabled, clickable, checked, focused, bounds): {observed[:24]}")
+    observed = [(tuple(value[:100] for value in labels(n)), n.get("class", ""),
+                 n.get("enabled"), n.get("clickable"), n.get("checkable"),
+                 n.get("checked"), n.get("focused"), n.get("bounds"),
+                 n.get("resource-id", ""), n.get("state-desc", n.get("state-description", "")))
+                for n in last if any(labels(n)) or n.get("checkable") == "true"]
+    checkable = [entry for entry in observed if entry[4] == "true"]
+    raise RuntimeError(f"UI did not expose {description}. Last visible nodes "
+                       f"(labels, class, enabled, clickable, checkable, checked, focused, bounds, resource-id, state): "
+                       f"{observed[:32]}; checkable nodes: {checkable[:16]}")
 
 
 def choose(nodes, predicate, last=False):
@@ -310,15 +315,30 @@ def verify_selector_contract():
             "Chat composer was accepted while editor drawer still open")
     recover = ET.fromstring('<node text="Recover drafts" enabled="true" bounds="[0,350][100,390]"/>')
     encrypted = ET.fromstring('<node text="Encrypted for 7 days · Turn off to clear" enabled="true" bounds="[0,390][100,420]"/>')
-    switch_off = ET.fromstring('<node class="android.widget.Switch" enabled="true" checkable="true" checked="false" bounds="[100,350][148,390]"/>')
-    switch_on = ET.fromstring('<node class="android.widget.Switch" enabled="true" checkable="true" checked="true" bounds="[100,350][148,390]"/>')
-    require(draft_recovery_switch([close_history, recover, switch_off]) is switch_off,
-            "Actual history recovery switch could not be identified")
+    # Compose 1.11.3 Role.Switch uses roleDescription rather than legacy
+    # android.widget.Switch className. UIAutomator exposes the default View
+    # class plus real toggle state. The fixture models that exact contract.
+    switch_off = ET.fromstring('<node class="android.view.View" enabled="true" clickable="true" checkable="true" checked="false" bounds="[120,350][168,398]"/>')
+    switch_on = ET.fromstring('<node class="android.view.View" enabled="true" clickable="true" checkable="true" checked="true" text="On" bounds="[120,350][168,398]"/>')
+    legacy = ET.fromstring('<node class="android.widget.Switch" enabled="true" clickable="true" checkable="true" checked="false" text="Off" bounds="[120,350][168,398]"/>')
+    filter_chip = ET.fromstring('<node class="android.view.View" enabled="true" clickable="true" checkable="true" checked="true" bounds="[120,40][168,88]"/>')
+    disabled = ET.fromstring('<node class="android.view.View" enabled="false" clickable="true" checkable="true" checked="false" bounds="[120,350][168,398]"/>')
+    decorative = ET.fromstring('<node class="android.view.View" enabled="true" clickable="false" checkable="true" checked="false" bounds="[120,350][168,398]"/>')
+    left_toggle = ET.fromstring('<node class="android.view.View" enabled="true" clickable="true" checkable="true" checked="false" bounds="[0,350][48,398]"/>')
+    duplicate = ET.fromstring('<node class="android.view.View" enabled="true" clickable="true" checkable="true" checked="false" bounds="[180,350][228,398]"/>')
+    for footer in (switch_off, legacy):
+        require(draft_recovery_switch([close_history, recover, filter_chip, footer]) is footer,
+                "Actual history recovery switch could not be identified")
+    for other in (filter_chip, disabled, decorative, left_toggle):
+        require(draft_recovery_switch([close_history, recover, other]) is None,
+                "Unrelated or non-actionable control was accepted")
+    require(draft_recovery_switch([close_history, recover, switch_off, duplicate]) is None,
+            "Ambiguous recovery footer toggles were accepted")
     require(draft_recovery_switch([close_history, recover, switch_off, encrypted], checked=True) is None,
             "Unchecked switch was mistaken for encrypted recovery opt-in")
     require(draft_recovery_switch([close_history, recover, switch_on], checked=True) is None,
             "Checked switch without encrypted status was accepted")
-    require(draft_recovery_switch([close_history, recover, switch_on, encrypted], checked=True) is switch_on,
+    require(draft_recovery_switch([close_history, recover, filter_chip, switch_on, encrypted], checked=True) is switch_on,
             "Actual opt-in switch and status were not accepted")
     require(draft_recovery_switch([recover, switch_on, encrypted], checked=True) is None,
             "Recovery switch outside History was accepted")
@@ -529,13 +549,27 @@ def open_chat(*, new=False):
 
 
 def draft_recovery_switch(nodes, *, checked=False):
-    # The history drawer in both revisions has exactly one Switch, in its
-    # Recover drafts footer. Prove the actual opt-in, not a generic switch.
-    if (choose_label(nodes, "Close history") is None or
-            choose_label(nodes, "Recover drafts") is None):
+    # Both versions use a Material3 Switch to the right of Recover drafts.
+    # Compose ui-android 1.11.3 (BOM 2026.06.00) exposes Role.Switch as
+    # roleDescription, leaving className android.view.View; ToggleableState
+    # supplies checkable/checked. UIAutomator does not dump roleDescription.
+    # Identify the actual enabled, clickable checkable footer control by its
+    # measured relation to the label, not a guessed pixel or global chip.
+    recovery = choose_label(nodes, "Recover drafts")
+    if choose_label(nodes, "Close history") is None or recovery is None:
         return None
-    switches = [n for n in nodes if n.get("class", "").endswith("Switch")
-                and n.get("checkable") == "true" and n.get("enabled") == "true"]
+    label = node_bounds(recovery)
+    if label is None:
+        return None
+    switches = []
+    for node in nodes:
+        bounds = node_bounds(node)
+        if (bounds is None or node.get("class") not in ("android.view.View", "android.widget.Switch")
+                or node.get("checkable") != "true" or node.get("enabled") != "true"
+                or node.get("clickable") != "true" or node.get("checked") not in ("true", "false")):
+            continue
+        if bounds[0] >= label[2] and min(bounds[3], label[3]) > max(bounds[1], label[1]):
+            switches.append(node)
     if len(switches) != 1:
         return None
     if checked and (switches[0].get("checked") != "true" or
