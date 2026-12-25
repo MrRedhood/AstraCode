@@ -189,6 +189,68 @@ class WorkspaceGitTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun committedAndConflictSourceCheckBlobByteLimitBeforeTextDecoding() {
+        val root = Files.createTempDirectory("astra-git-source-bounds").toFile()
+        try {
+            val git = WorkspaceGit(root); git.initialize()
+            val source = root.resolve("Main.txt")
+            val smallText = "small committed source\n"
+            source.writeText(smallText); git.stage(source.name)
+            val small = git.commit(git.summary(), "Test", "test@example.org", "Small source")
+            source.writeText("x".repeat(512*1024+1)); git.stage(source.name)
+            val large = git.commit(git.summary(), "Test", "test@example.org", "Oversized source")
+
+            // Two real commits; the small parent remains valid for comparison,
+            // but reading the incoming large blob must hit the actual byte
+            // limit rather than a later decoded-character check.
+            val smallMerge = git.mergeInputs(source.name, small, small)
+            assertEquals(smallText, smallMerge.base)
+            assertEquals(smallText, smallMerge.incoming)
+            val merge = assertFailsWith<IllegalArgumentException> { git.mergeInputs(source.name, small, large) }
+            assertContains(merge.message ?: "", "512 KiB source limit")
+
+            // The saved working source is deliberately smaller than HEAD.
+            // Blame must reject HEAD's oversized blob before comparing bytes.
+            source.writeText(smallText)
+            val blame = assertFailsWith<IllegalArgumentException> { git.blamePage(source.name, 1, 1, smallText) }
+            assertContains(blame.message ?: "", "512 KiB source limit")
+
+            // Supply real stage 1/2/3 entries with the actual repository blob
+            // IDs. This exercises mergeConflictInputs, not a mocked loader.
+            org.eclipse.jgit.api.Git.open(root).use { native ->
+                val repo = native.repository
+                val smallBlob = requireNotNull(repo.resolve("$small:${source.name}"))
+                val largeBlob = requireNotNull(repo.resolve("$large:${source.name}"))
+                fun conflict(incoming: org.eclipse.jgit.lib.ObjectId) {
+                    val index = repo.lockDirCache()
+                    try {
+                        val builder = index.builder()
+                        listOf(smallBlob, smallBlob, incoming).forEachIndexed { i, id ->
+                            builder.add(org.eclipse.jgit.dircache.DirCacheEntry(source.name, i+1).apply {
+                                setFileMode(org.eclipse.jgit.lib.FileMode.REGULAR_FILE)
+                                setObjectId(id)
+                            })
+                        }
+                        assertTrue(builder.commit())
+                    } finally { index.unlock() }
+                }
+                conflict(smallBlob)
+                val smallConflict = git.mergeConflictInputs(source.name)
+                assertEquals(smallText, smallConflict.base)
+                assertEquals(smallText, smallConflict.ours)
+                assertEquals(smallText, smallConflict.incoming)
+                conflict(largeBlob)
+                val error = assertFailsWith<IllegalArgumentException> { git.mergeConflictInputs(source.name) }
+                assertContains(error.message ?: "", "512 KiB source limit")
+                val index = repo.readDirCache()
+                assertEquals(listOf(1,2,3), (0 until index.entryCount).map { index.getEntry(it).stage })
+                assertEquals(largeBlob, index.getEntry(2).objectId)
+                assertEquals(large, repo.resolve("HEAD")?.name)
+            }
+            assertEquals(smallText, source.readText())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun trackingRefreshUsesExactIsolatedRepositoryAndNeverMovesWorkingBranch() {
         val parent = Files.createTempDirectory("astra-tracking").toFile()
         try {

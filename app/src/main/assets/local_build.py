@@ -1,4 +1,5 @@
 """AstraCode's phone-side build worker. Receives a private copy, never edits the original."""
+import codecs
 import os
 import select
 import shutil
@@ -79,9 +80,12 @@ def execute(sock, args, directory, env, workspace):
     uri = workspace.as_uri().encode() + b"/"
     path = os.fsencode(workspace) + b"/"
     pending = b""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
-    def publish(data):
-        data = data.replace(uri, b"").replace(path, b"")
+    def publish(data, final=False):
+        # Each wire frame is decoded individually by the Android client.
+        # Carry a partial UTF-8 character across pipe reads before framing.
+        data = decoder.decode(data.replace(uri, b"").replace(path, b""), final).encode("utf-8")
         while data:
             end = min(8192, len(data))
             while 0 < end < len(data) and data[end] & 0xc0 == 0x80:
@@ -101,13 +105,26 @@ def execute(sock, args, directory, env, workspace):
             if process.stdout in ready:
                 data = os.read(process.stdout.fileno(), 8192)
                 if not data:
-                    publish(pending)
+                    publish(pending, final=True)
                     return process.wait(timeout=max(1, deadline - time.monotonic()))
                 # A pipe read may end halfway through the temporary directory name.
                 data = pending + data
                 cut = data.rfind(b"\n") + 1
                 if len(data) - cut > 8192:
-                    cut = len(data)
+                    # Long compiler lines must stream too, but an unfinished
+                    # workspace prefix must stay with the next pipe read.
+                    # A complete path at the end takes precedence over its
+                    # own trailing slash matching the start of another path.
+                    markers = (uri, path)
+                    last_complete = max((i + len(marker) for marker in markers
+                                         if (i := data.rfind(marker)) >= 0), default=0)
+                    carry = 0
+                    for marker in markers:
+                        for size in range(min(len(marker) - 1, len(data) - last_complete), 0, -1):
+                            if data.endswith(marker[:size]):
+                                carry = max(carry, size)
+                                break
+                    cut = len(data) - carry
                 publish(data[:cut])
                 pending = data[cut:]
         raise TimeoutError("Build timed out")

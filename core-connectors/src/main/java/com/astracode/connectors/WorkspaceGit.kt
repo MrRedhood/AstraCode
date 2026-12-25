@@ -12,6 +12,7 @@ import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.RefUpdate
+import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.lib.RepositoryState
 import org.eclipse.jgit.treewalk.filter.PathFilter
 import org.eclipse.jgit.treewalk.TreeWalk
@@ -212,10 +213,37 @@ class WorkspaceGit(directory: File) {
         }
     }
 
+    /** ObjectLoader.getBytes(limit) may bypass its limit for cached small
+     * blobs. Check the declared size before allocating and verify exact EOF,
+     * consistently for committed, conflict-stage and initial index source. */
+    private fun readBoundedBlob(
+        repo: Repository,
+        id: ObjectId,
+        limit: Int,
+        limitMessage: String,
+        sizeMessage: String,
+    ): ByteArray {
+        val loader = repo.open(id, Constants.OBJ_BLOB)
+        val size = loader.size
+        require(size in 0L..limit.toLong()) { limitMessage }
+        val bytes = ByteArray(size.toInt())
+        loader.openStream().use { stream ->
+            var offset = 0
+            while (offset < bytes.size) {
+                val count = stream.read(bytes, offset, bytes.size - offset)
+                require(count in 1..(bytes.size - offset)) { sizeMessage }
+                offset += count
+            }
+            require(stream.read() == -1) { sizeMessage }
+        }
+        return bytes
+    }
+
     private fun readBlob(git:Git,commit:org.eclipse.jgit.revwalk.RevCommit,path:String):ByteArray{
         return requireNotNull(TreeWalk.forPath(git.repository,path,commit.tree)){"File is absent in selected commit"}.use{walk->
             require(walk.getFileMode(0) in setOf(FileMode.REGULAR_FILE,FileMode.EXECUTABLE_FILE)){"Only committed regular text files are supported"}
-            git.repository.open(walk.getObjectId(0),Constants.OBJ_BLOB).getBytes(512*1024)
+            readBoundedBlob(git.repository,walk.getObjectId(0),512*1024,
+                "Committed file exceeds the 512 KiB source limit", "Committed file size could not be verified")
         }
     }
     private fun requireSavedBlameSource(path:String,bytes:ByteArray){
@@ -304,8 +332,10 @@ class WorkspaceGit(directory: File) {
         validate(path)
         val head=requireNotNull(git.repository.resolve(Constants.HEAD))
         val entries=conflictEntries(git.repository.readDirCache(),path)
-        fun source(entry:org.eclipse.jgit.dircache.DirCacheEntry):String=git.repository.open(entry.objectId,Constants.OBJ_BLOB)
-            .getBytes(512*1024).decodeToString(throwOnInvalidSequence=true).also{
+        fun source(entry:org.eclipse.jgit.dircache.DirCacheEntry):String=readBoundedBlob(
+            git.repository,entry.objectId,512*1024,
+            "Conflict-stage file exceeds the 512 KiB source limit", "Conflict-stage file size could not be verified",
+        ).decodeToString(throwOnInvalidSequence=true).also{
                 require(it.length<=160000&&'\u0000' !in it&&!it.startsWith('\ufeff')){"Unsupported conflict text"}
             }
         GitMergeInputs(head.name,source(entries[0]),source(entries[2]),source(entries[1]),conflictSignature(entries))
@@ -415,22 +445,8 @@ class WorkspaceGit(directory: File) {
             if (initial && staged) {
                 val entry = git.repository.readDirCache().getEntry(path) ?: error("File is no longer staged")
                 require(entry.fileMode in setOf(FileMode.REGULAR_FILE,FileMode.EXECUTABLE_FILE)) { "Only staged regular files can be previewed" }
-                // ObjectLoader.getBytes(limit) may return already-cached small
-                // objects without enforcing the caller's limit. Check the
-                // declared blob size before allocating and verify the stream.
-                val loader = git.repository.open(entry.objectId, Constants.OBJ_BLOB)
-                val size = loader.size
-                require(size in 0L..GIT_PREVIEW_SOURCE_LIMIT.toLong()) { "Staged file exceeds the 256 KiB preview limit" }
-                val bytes = ByteArray(size.toInt())
-                loader.openStream().use { stream ->
-                    var offset = 0
-                    while (offset < bytes.size) {
-                        val count = stream.read(bytes, offset, bytes.size - offset)
-                        require(count in 1..(bytes.size - offset)) { "Staged file size could not be verified" }
-                        offset += count
-                    }
-                    require(stream.read() == -1) { "Staged file size could not be verified" }
-                }
+                val bytes = readBoundedBlob(git.repository,entry.objectId,GIT_PREVIEW_SOURCE_LIMIT,
+                    "Staged file exceeds the 256 KiB preview limit", "Staged file size could not be verified")
                 return@read rawPreview(bytes,GitDiffKind.INDEX_FILE)
             }
             var truncated = false

@@ -239,6 +239,44 @@ exit 1
         self.assertTrue(all(len(chunk) <= 8192 for chunk in logs))
         self.assertEqual(19000, sum(map(len, logs)))
 
+    def test_long_diagnostic_keeps_split_utf8_and_workspace_prefix(self):
+        # An 8 KiB unterminated line previously forced the next raw pipe
+        # read onto the wire, even when a character or path ended mid-token.
+        # Every frame must decode independently, just as in Android.
+        prefix = b"0" * 8191 + b"1"
+        for wrapper, expected in (
+            (r"""
+printf '%08192d' 1
+sleep 0.1
+printf '\360'
+sleep 0.1
+printf '\237\214\215'
+exit 1
+""", prefix + "🌍".encode("utf-8")),
+            ("""
+printf '%08192d' 1
+sleep 0.1
+printf 'e: file://%s' "$(dirname "$PWD")"
+sleep 0.1
+printf '/%s/src/Main.kt:3:5 Missing import' "$(basename "$PWD")"
+exit 1
+""", prefix + b"e: src/Main.kt:3:5 Missing import"),
+            ("""
+printf '%08192d' 1
+sleep 0.1
+printf 'e: %s/' "$PWD"
+sleep 0.1
+printf 'src/Main.kt:3:5 Missing import'
+exit 1
+""", prefix + b"e: src/Main.kt:3:5 Missing import"),
+        ):
+            with self.subTest(expected=expected[-40:]):
+                frames = self.run_worker({"gradlew": wrapper})
+                logs = [data for kind, data in frames if kind == b"L"]
+                self.assertTrue(all(0 < len(chunk) <= 8192 for chunk in logs))
+                self.assertEqual(expected.decode("utf-8"), "".join(chunk.decode("utf-8") for chunk in logs))
+                self.assertEqual(b"E", frames[-1][0])
+
     def test_debug_copy_log_and_binary_return(self):
         frames = self.run_worker({"gradlew": """
 set -e

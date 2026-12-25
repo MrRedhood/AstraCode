@@ -4,6 +4,11 @@ Updated 2026-12-25 · AstraCode 1.2.1 patch candidate (versionCode 19; exact fin
 
 ## 1.2.1 user-reported follow-up
 
+### Bounded Git source and phone-build diagnostics follow-up
+
+The proven JGit cached-object limit issue also affected committed source reads for blame/merge and conflict-stage inputs. A shared declared-size, bounded exact stream and EOF helper now protects all these reads and retains initial staged preview checks. A real Git fixture verifies oversized rejection, valid small committed/conflict reads, and unchanged index/source. Phone builds also retain complete UTF-8 code points and partially arrived temporary workspace paths across long compiler-output pipe reads, before redaction and individually valid bounded wire frames. The focused isolated subprocess/loopback regression failed against the original worker and passed all eight focused worker tests after the change; no live download. Exact Android and host workflows remain pending.
+
+
 ### Layout regressions caught by exact Android verification
 
 Exact `87ff8d2704618a28a9b73691fc62ac8143667320` passed Android CI 51748301343, Testing Systems 51748301274 and signed APKs 51748301227. Android 8 instrumentation completed 323 test records with one failed large-font Home label check; Android 16 UI completed 305/307, with the same Home label and the project Options control still not reliably opening via physical touch. The revised Home labels use remaining measured row width, wrap at true system text scale and expose their actual drawn paragraph layout to accessibility; regression retains no overflow and adds exact font scale, glyph completion and control bounds. Project Options is now an actual fixed, accessible disclosure button above the clipped scrolling form, with full-width readable checkbox rows at the beginning when expanded. Regression retains physical touch, visible scroll geometry, checked options, dirty-draft refusal/retry and exact created files. Exact all-five verification pending.
