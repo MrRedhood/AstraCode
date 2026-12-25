@@ -12,17 +12,23 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -84,6 +90,71 @@ class BlueprintHomeUiTest {
         compose.runOnIdle{assertEquals("TERMINAL",action)}
         compose.onNodeWithTag("home-new-project").performScrollTo().performClick()
         compose.runOnIdle{assertEquals("new",action)}
+    }
+
+    @Test fun phoneHomeShowsPromptAndContinueTogetherBeforeAnyScroll() {
+        var prompt by mutableStateOf("")
+        var paneWidth by mutableStateOf(360.dp)
+        var submitted:Pair<String,String>?=null
+        var minTargetPixels=0
+        val project=WorkspaceUi("private","Private workspace",WorkspaceKind.Private,"Active private workspace","",0,true)
+        compose.setContent {
+            val density=LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,1f)) {
+                AstraCodeTheme {
+                    SideEffect { minTargetPixels=with(Density(density,1f)){48.dp.roundToPx()} }
+                    // The real Home capture has about 576dp of content
+                    // between its top bar and bottom navigation. Exercise
+                    // that measured height rather than a full-screen fixture.
+                    Box(Modifier.width(paneWidth).height(576.dp).testTag("home-phone-pane")) {
+                        EditorWelcomeScreen(
+                            modifier=Modifier.fillMaxSize(),displayName="",model="Choose model",providerLabel="OpenAI",
+                            markPosition={},prompt=prompt,onPrompt={prompt=it},onContinue={submitted=it to prompt},
+                            navigate={},projects=listOf(project),onSelectProject={},onWorkspaces={},
+                            onNewProject={},onNewFile={},onOpenExternalFile={},recent=emptyList(),
+                            onResume={},onAttach={},
+                        )
+                    }
+                }
+            }
+        }
+        fun assertFirstViewport(){
+            val pane=compose.onNodeWithTag("home-phone-pane").getUnclippedBoundsInRoot()
+            val field=compose.onNodeWithTag("home-prompt").assertIsDisplayed()
+            val action=compose.onNodeWithTag("home-continue").assertIsDisplayed().assertIsEnabled()
+            val fieldBounds=field.getUnclippedBoundsInRoot()
+            val actionBounds=action.getUnclippedBoundsInRoot()
+            for(bounds in listOf(fieldBounds,actionBounds)){
+                assertTrue("Complete prompt and primary action must fit initial pane: $bounds inside $pane",
+                    bounds.top>=pane.top && bounds.bottom<=pane.bottom && bounds.left>=pane.left && bounds.right<=pane.right)
+            }
+            assertTrue("Continue belongs beside the prompt, not beneath the secondary tools",
+                actionBounds.left>=fieldBounds.right && actionBounds.top>=fieldBounds.top &&
+                    actionBounds.top<fieldBounds.bottom)
+            val hit=action.fetchSemanticsNode().boundsInRoot
+            assertTrue(minTargetPixels>0 && hit.width>=minTargetPixels && hit.height>=minTargetPixels)
+        }
+        // Deliberately never call performScrollTo here: both the icon action
+        // and the labelled regular-width action must be usable initially.
+        assertFirstViewport()
+        compose.onNodeWithTag("home-model").assertIsDisplayed().assertTextContains("Choose model")
+        compose.onNodeWithTag("home-request-mode-generate").assertIsDisplayed().performTouchInput{click(center)}
+        compose.onNodeWithTag("home-request-mode-generate").assertIsSelected()
+        // The controlled draft can also be restored while Home is visible.
+        compose.runOnIdle { prompt="Generate a demo" }
+        val field=compose.onNodeWithTag("home-prompt")
+        assertEquals("Generate a demo",field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        assertFirstViewport()
+        compose.onNodeWithTag("home-continue").performTouchInput{click(center)}
+        compose.runOnIdle{
+            assertEquals("Generate" to "Generate a demo",submitted)
+            submitted=null
+            paneWidth=384.dp
+        }
+        compose.onNodeWithText("Continue").assertIsDisplayed()
+        assertFirstViewport()
+        compose.onNodeWithTag("home-continue").performTouchInput{click(center)}
+        compose.runOnIdle{assertEquals("Generate" to "Generate a demo",submitted)}
     }
 
     @Test fun currentProjectAndActualOperationCardsNavigateAndReflectChanges() {

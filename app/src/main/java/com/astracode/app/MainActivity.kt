@@ -965,6 +965,7 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                         onRenameWorkspaceEntry = { entry, name -> renameWorkspaceEntry(entry, name) },
                         onDeleteWorkspaceEntry = { entry -> deleteWorkspaceEntry(entry) },
                         pendingQuickAction=astraQuickRequest,consumeQuickAction={astraQuickRequest=null},
+                        onCloseActivity={this@MainActivity.finish()},
                     )
                 }
                 }
@@ -1308,6 +1309,7 @@ private fun FileManagementScreen(
     onRenameWorkspaceEntry: (WorkspaceTreeWorkspace, String) -> Boolean,
     onDeleteWorkspaceEntry: (WorkspaceTreeWorkspace) -> Unit,
     pendingQuickAction:AstraQuickRequest?=null,consumeQuickAction:()->Unit={},
+    onCloseActivity:()->Unit,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -1655,6 +1657,7 @@ private fun FileManagementScreen(
     var bulkInput by remember(storage) { mutableStateOf("") }
     var pendingNavigation by remember(storage) { mutableStateOf<(() -> Unit)?>(null) }
     var showDiscardDialog by remember(storage) { mutableStateOf(false) }
+    val exitDrafts=remember(storage){WorkspaceExitDraftState()}
     var statusMessage by remember(storage) { mutableStateOf<String?>(null) }
     var showExperienceHub by remember(storage){mutableStateOf(false)}
     var experienceInitialPage by remember(storage){mutableStateOf("Search")}
@@ -3513,7 +3516,7 @@ private fun FileManagementScreen(
 
     fun workspaceSwitchBlocked(): Boolean = development.active || terminalBusy || gitMutationLease ||
         bulkActionInProgress || buildBusy || aiBusy || changingWorkspacePath || creatingProject ||
-        workspaceSaveCount>0 || savingEditorPath!=null || autosaveInProgress || standaloneSaveInProgress
+        workspaceSaveCount>0 || savingEditorPath!=null || autosaveInProgress || standaloneSaveInProgress || exitDrafts.saving || exitDrafts.closing
 
     fun workspaceSwitchProblem(): String? = when {
         workspaceSwitchBlocked() -> "Finish the current project task before switching workspaces"
@@ -4875,10 +4878,11 @@ private fun FileManagementScreen(
         replacingOldestTab,
         pendingEditorTabClosePath,
         showEditorTabDiscardDialog,
+        exitDrafts.show,
     ) {
         // Do not start another save while the user is deciding whether to discard a draft.
         // Any save already in flight is tracked and disables the destructive action.
-        if (!autoSave || replacingOldestTab || autosaveInProgress || savingEditorPath != null || showEditorTabDiscardDialog) {
+        if (!autoSave || replacingOldestTab || autosaveInProgress || savingEditorPath != null || showEditorTabDiscardDialog || exitDrafts.show) {
             return@LaunchedEffect
         }
 
@@ -4908,7 +4912,7 @@ private fun FileManagementScreen(
         val tabToSave = editorTabs.firstOrNull { it.path == nextSave.first }
         if (tabToSave != null && !tabToSave.isLoading && !tabToSave.diskConflict && tabToSave.text != tabToSave.savedText &&
             !autosaveInProgress && !replacingOldestTab &&
-            savingEditorPath == null && !showEditorTabDiscardDialog
+            savingEditorPath == null && !showEditorTabDiscardDialog && !exitDrafts.show
         ) {
             val pathToSave = tabToSave.path
             val contentToSave = tabToSave.text
@@ -5009,7 +5013,7 @@ private fun FileManagementScreen(
         showWorkspaceTree || showEditorDrawer || showRecentFilesDialog || showGoToLineDialog ||
         contextMenuEntry != null || treeContextEntry != null || changePathEntry != null || operationEntry != null || syncEntry != null ||
         treeWorkspaceContextEntry != null || showCreateWorkspaceDialog || creatingProject || renameWorkspaceEntry != null ||
-        pendingDeleteWorkspaceEntry != null || showDiscardDialog || showEditorTabDiscardDialog ||
+        pendingDeleteWorkspaceEntry != null || showDiscardDialog || showEditorTabDiscardDialog || exitDrafts.show ||
         showWorkspaceManager || showSavedDocuments || showWorkspaceSafety ||
         inspectorEntry != null || bufferedLargePath!=null || showLspHoverDialog || showLspReferencesDialog || lspPeekReceipt!=null || showLspConfigureDialog ||
         bulkActionKind != null || bulkActionInProgress || showAdvancedFiles || archiveBrowsePath != null || associationPreviewPath!=null || showRenameRecovery ||
@@ -5145,7 +5149,9 @@ private fun FileManagementScreen(
     )
     // One persistent root callback for workspace and chat navigation. Dialogs own
     // their own window Back handling; do not consume their events here.
-    BackHandler(enabled = showAiChat || (!hasModalUi && canNavigateBack)) {
+    // A dirty tab remains open even when Back hides the editor. Root Back
+    // must not finish the Activity before an unsaved draft can be recovered.
+    BackHandler(enabled = showAiChat || (!hasModalUi && (canNavigateBack || dirtyWorkspaceBufferCount>0))) {
         when {
             showAiChat -> if(changingWorkspacePath)notify("Wait for the file change to finish.") else if(!aiBusy)showAiChat=false
             inspectorEntry != null -> inspectorEntry = null
@@ -5186,8 +5192,25 @@ private fun FileManagementScreen(
                 selectionMode = false
                 selectedPaths = emptySet()
             }
+            dirtyWorkspaceBufferCount>0 -> {
+                clearMainNavigationFocus()
+                exitDrafts.open()
+            }
         }
     }
+
+    WorkspaceExitDraftGuard(exitDrafts,dirtyWorkspaceBufferCount,
+        blocked={workspaceSwitchBlocked()||replacingOldestTab||restoringSmartTabs},
+        owned={currentSyncStorage===storage&&currentSyncWorkspace==activeWorkspaceId},
+        drafts={editorTabs.filter{!it.isLoading&&it.text!=it.savedText}.map{ExitDraft(it.path,it.text)}},
+        currentText={path->editorTabs.firstOrNull{it.path==path}?.text},
+        save={tab->
+            val result=saveWorkspaceEditorTab(tab.path,tab.text)
+            if(result.isFailure)result.exceptionOrNull()?.message?:"save failed"
+            else result.getOrThrow().syncError
+        },
+        closeActivity=onCloseActivity,
+    )
 
     fun openPlanner() {
         if (aiBusy) return

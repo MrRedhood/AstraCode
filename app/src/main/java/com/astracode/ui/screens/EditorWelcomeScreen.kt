@@ -73,8 +73,10 @@ internal fun EditorWelcomeScreen(
         // Derive the layout from the measured pane and the user's actual
         // text scale. A wide tablet pane may still need the compact layout at
         // large text sizes, and a narrow pane never shrinks readable text.
-        val effectiveWidth = maxWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val effectiveWidth = maxWidth / fontScale
         val compact = effectiveWidth < 340.dp
+        val showMastheadSubtitle = maxHeight / fontScale >= 620.dp
         val columns = when {
             compact -> 1
             effectiveWidth < 530.dp -> 2
@@ -84,7 +86,7 @@ internal fun EditorWelcomeScreen(
         Column(Modifier.widthIn(max = 820.dp).fillMaxWidth().verticalScroll(rememberScrollState())
             .imePadding().padding(horizontal = screenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(if(compact)10.dp else 8.dp)) {
-            HomeMasthead(displayName, markPosition, compact)
+            HomeMasthead(displayName, markPosition, compact, showMastheadSubtitle)
             HomeProjectCard(projects.firstOrNull { it.isActive }, projects.size, recent.size,
                 onSelectProject, onNewProject, onWorkspaces, { navigate(Destination.TREE) }, compact)
             HomeSection("Development request", "Optional AI", Icons.Outlined.AutoAwesome)
@@ -109,22 +111,22 @@ internal fun EditorWelcomeScreen(
                 }
             }
             Column(Modifier.fillMaxWidth().homeFrame(featured=true).padding(horizontal=14.dp,vertical=12.dp)) {
-                BasicTextField(prompt, onPrompt, Modifier.fillMaxWidth().heightIn(min = 76.dp)
-                    .homeFrame(radius=12.dp, recessed=true).testTag("home-prompt").padding(horizontal=10.dp,vertical=9.dp), maxLines = 5,
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color=MaterialTheme.colorScheme.onSurface),
-                    decorationBox = { input ->
-                        Box {
-                            if (prompt.isEmpty()) Text(when (mode) {
-                                "Debug" -> "What went wrong?"
-                                "Generate" -> "What should I generate?"
-                                else -> "What do you want to build today?"
-                            }, color=MaterialTheme.colorScheme.onSurfaceVariant, style=MaterialTheme.typography.bodyLarge)
-                            input()
-                        }
-                    })
-                HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-                Row(Modifier.fillMaxWidth().padding(top=7.dp),verticalAlignment=Alignment.CenterVertically) {
+                // On a regular phone, keep the primary action alongside its
+                // field, above the secondary tool strip. Even a growing
+                // multi-line request must not push Continue out of view.
+                // Very narrow/large-text panes instead keep the field's
+                // complete width and the scrollable toolbar layout.
+                if (compact) {
+                    HomePromptField(prompt,onPrompt,mode,Modifier.fillMaxWidth(),76.dp)
+                } else {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
+                        verticalAlignment=Alignment.Top) {
+                        HomePromptField(prompt,onPrompt,mode,Modifier.weight(1f),64.dp)
+                        HomeContinueButton(showLabel=effectiveWidth>=380.dp) { onContinue(mode) }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(top=4.dp),color=MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth().padding(top=4.dp),verticalAlignment=Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
                         Box {
                             IconButton({ popup = true }, Modifier.size(48.dp)) { Icon(Icons.Outlined.Add,"Create or open",Modifier.size(22.dp)) }
@@ -142,21 +144,9 @@ internal fun EditorWelcomeScreen(
                                 .onFailure { voiceError = true }
                         }, Modifier.size(48.dp)) { Icon(Icons.Outlined.MicNone,"Dictate",Modifier.size(20.dp)) }
                     }
-                    Spacer(Modifier.width(8.dp))
                     if (compact) {
-                        IconButton({ onContinue(mode) },
-                            Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.primary).testTag("home-continue")) {
-                            Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(21.dp),tint=MaterialTheme.colorScheme.onPrimary)
-                        }
-                    } else {
-                        Button({onContinue(mode)}, Modifier.heightIn(min=48.dp).testTag("home-continue"),
-                            shape=RoundedCornerShape(14.dp),
-                            contentPadding=PaddingValues(horizontal=14.dp,vertical=8.dp)) {
-                            Text("Continue")
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(18.dp))
-                        }
+                        Spacer(Modifier.width(8.dp))
+                        HomeContinueButton(showLabel=false) { onContinue(mode) }
                     }
                 }
                 if (voiceError) Text("Speech recognition unavailable", style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.error)
@@ -173,6 +163,41 @@ internal fun EditorWelcomeScreen(
             }
             HomeRecentlyOpened(projects, recent, onSelectProject, onWorkspaces, onResume)
             Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomePromptField(prompt:String,onPrompt:(String)->Unit,mode:String,modifier:Modifier,minHeight:Dp) {
+    BasicTextField(prompt,onPrompt,modifier.heightIn(min=minHeight)
+        .homeFrame(radius=12.dp,recessed=true).testTag("home-prompt").padding(horizontal=10.dp,vertical=9.dp),maxLines=5,
+        cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
+        textStyle=MaterialTheme.typography.bodyLarge.copy(color=MaterialTheme.colorScheme.onSurface),
+        decorationBox={ input ->
+            Box {
+                if(prompt.isEmpty()) Text(when(mode) {
+                    "Debug" -> "What went wrong?"
+                    "Generate" -> "What should I generate?"
+                    else -> "What do you want to build today?"
+                },color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodyLarge)
+                input()
+            }
+        })
+}
+
+@Composable
+private fun HomeContinueButton(showLabel:Boolean,onContinue:()->Unit) {
+    if(!showLabel) {
+        IconButton(onContinue,Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.primary).testTag("home-continue")) {
+            Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(21.dp),tint=MaterialTheme.colorScheme.onPrimary)
+        }
+    } else {
+        Button(onContinue,Modifier.heightIn(min=48.dp).testTag("home-continue"),
+            shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp)) {
+            Text("Continue")
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.Outlined.Send,"Continue with AI",Modifier.size(18.dp))
         }
     }
 }
@@ -242,7 +267,7 @@ private fun Modifier.homeFrame(radius: Dp = 18.dp, raised:Boolean = false, featu
 }
 
 @Composable
-private fun HomeMasthead(displayName:String, markPosition:(androidx.compose.ui.geometry.Rect)->Unit, compact:Boolean) {
+private fun HomeMasthead(displayName:String, markPosition:(androidx.compose.ui.geometry.Rect)->Unit, compact:Boolean, showSubtitle:Boolean) {
     val colors=MaterialTheme.colorScheme
     // Keep the brand and greeting together on regular phone/tablet panes,
     // freeing the first viewport for the actual workspace and prompt.
@@ -256,7 +281,8 @@ private fun HomeMasthead(displayName:String, markPosition:(androidx.compose.ui.g
                 if(!compact)BlueprintLabel("WORKBENCH · START")
                 Text("Welcome back" + displayName.takeIf { it.isNotBlank() }?.let { ", " + it }.orEmpty(),
                     style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,maxLines=3,overflow=TextOverflow.Ellipsis)
-                Text("Your next idea starts here.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                // Prioritize the actual project and prompt in short panes.
+                if(showSubtitle) Text("Your next idea starts here.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
             }
             Box(Modifier.size(if(compact)60.dp else 52.dp).homeFrame(radius=16.dp,featured=true),contentAlignment=Alignment.Center) {
                 HomeFacetMotif(Modifier.fillMaxSize())

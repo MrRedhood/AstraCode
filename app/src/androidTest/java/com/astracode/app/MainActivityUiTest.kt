@@ -1903,6 +1903,152 @@ class MainActivityUiTest {
         }finally{prefs.edit().putBoolean("editor_auto_save",oldAuto).commit()}
     }
 
+    // Read and edit the real workspace source buffer, then hide it without closing its tab.
+    private fun exitFixtureBuffer(name:String,expected:String,replacement:String?=null){
+        val file=composeRule.onNodeWithTag("entry-"+name)
+        composeRule.waitUntil(10_000){runCatching{file.assertIsDisplayed()}.isSuccess}
+        file.performClick()
+        composeRule.waitUntil(10_000){runCatching{currentEditableEditorText()==expected}.getOrDefault(false)}
+        if(replacement!=null){
+            composeRule.onNodeWithTag("file-editor-input").performTextReplacement(replacement)
+            assertEquals(replacement,currentEditableEditorText())
+        }
+        composeRule.onNodeWithTag("editor-back").performClick()
+        composeRule.onNodeWithTag("workspace-files-screen").assertIsDisplayed()
+    }
+
+    private fun exitHardwareBack(){
+        // Wait for actual Activity window focus and release any IME left by
+        // the just-hidden editor. The key is dispatched to the Android window.
+        composeRule.activityRule.scenario.onActivity{activity->
+            val ime=activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            ime?.hideSoftInputFromWindow(activity.window.decorView.windowToken,0)
+        }
+        composeRule.waitUntil(5_000){
+            var focused=false
+            composeRule.activityRule.scenario.onActivity{activity->
+                val imeVisible=android.os.Build.VERSION.SDK_INT>=30&&activity.window.decorView.rootWindowInsets
+                    ?.isVisible(android.view.WindowInsets.Type.ime())==true
+                focused=activity.hasWindowFocus()&&!imeVisible
+            }
+            focused
+        }
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+    }
+
+    private fun exitFromFilesToDecision(count:Int){
+        // First Back is ordinary Files -> Home; second is the attempted exit
+        // while the editor is hidden but its open buffers remain dirty.
+        exitHardwareBack()
+        composeRule.waitUntil(5_000){runCatching{
+            composeRule.onNodeWithText("Welcome back",substring=true).assertIsDisplayed()
+        }.isSuccess}
+        exitHardwareBack()
+        composeRule.onNodeWithTag("workspace-exit-drafts").assertIsDisplayed()
+        composeRule.onNodeWithText(if(count==1)"One open file has unsaved changes." else "$count open files have unsaved changes.").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace-exit-save").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("workspace-exit-keep").assertIsDisplayed()
+    }
+
+    private fun assertExplicitExitFinished(timeoutMillis:Long=5_000){
+        val scenario=composeRule.activityRule.scenario
+        val deadline=android.os.SystemClock.uptimeMillis()+timeoutMillis
+        while(scenario.state!=androidx.lifecycle.Lifecycle.State.DESTROYED&&android.os.SystemClock.uptimeMillis()<deadline){
+            android.os.SystemClock.sleep(25)
+        }
+        assertEquals(androidx.lifecycle.Lifecycle.State.DESTROYED,scenario.state)
+    }
+
+    @Test
+    fun rootBackPreservesAllHiddenDraftsAndFailedSaveDoesNotClose(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=context.getSharedPreferences("astracode_ai_preferences",android.content.Context.MODE_PRIVATE)
+        val previousAuto=prefs.getBoolean("editor_auto_save",true)
+        val records=ProjectRecords(context,"private")
+        val previousDrafts=records.read("drafts")
+        val previousPending=records.read("pending")
+        val root=File(context.filesDir,"workspace").apply{mkdirs()}
+        val a=File(root,"ExitA.txt").apply{writeText("original A")}
+        val b=File(root,"ExitB.txt").apply{writeText("original B")}
+        try{
+            prefs.edit().putBoolean("editor_auto_save",false).commit()
+            records.save("drafts",emptyMap())
+            records.save("pending",emptyMap())
+            recreateToFiles()
+            exitFixtureBuffer(a.name,"original A","draft A")
+            exitFixtureBuffer(b.name,"original B","draft B")
+            exitFromFilesToDecision(2)
+            composeRule.onNodeWithTag("workspace-exit-keep").performClick()
+            composeRule.onNodeWithTag("workspace-exit-drafts").assertDoesNotExist()
+            composeRule.activityRule.scenario.onActivity{assertTrue(!it.isFinishing)}
+            assertEquals("original A",a.readText())
+            assertEquals("original B",b.readText())
+
+            composeRule.onNodeWithTag("bottom-nav-files").performClick()
+            exitFixtureBuffer(a.name,"draft A")
+            exitFixtureBuffer(b.name,"draft B")
+            // A legitimate external writer changed B after we loaded it.
+            // A may save; the conditional save of B must keep its draft and disk bytes.
+            b.writeText("newer disk B")
+            exitFromFilesToDecision(2)
+            composeRule.onNodeWithTag("workspace-exit-save").performClick()
+            composeRule.waitUntil(15_000){runCatching{
+                composeRule.onNodeWithTag("workspace-exit-problem").assertIsDisplayed()
+            }.isSuccess}
+            composeRule.onNodeWithTag("workspace-exit-problem").assertTextContains("ExitB.txt",substring=true)
+            composeRule.onNodeWithTag("workspace-exit-drafts").assertIsDisplayed()
+            composeRule.activityRule.scenario.onActivity{assertTrue(!it.isFinishing)}
+            assertEquals("draft A",a.readText())
+            assertEquals("newer disk B",b.readText())
+            composeRule.onNodeWithTag("workspace-exit-keep").performClick()
+            composeRule.onNodeWithTag("bottom-nav-files").performClick()
+            exitFixtureBuffer(a.name,"draft A")
+            exitFixtureBuffer(b.name,"draft B")
+
+            exitFromFilesToDecision(1)
+            val discard=composeRule.onNodeWithTag("workspace-exit-discard")
+            if(!runCatching{discard.assertIsDisplayed()}.isSuccess)discard.performScrollTo()
+            discard.assertTextContains("Close without saving").assertIsEnabled().performClick()
+            assertExplicitExitFinished()
+            assertEquals("draft A",a.readText())
+            assertEquals("newer disk B",b.readText())
+        }finally{
+            prefs.edit().putBoolean("editor_auto_save",previousAuto).commit()
+            records.save("drafts",previousDrafts)
+            records.save("pending",previousPending)
+        }
+    }
+
+    @Test
+    fun rootBackSaveAllPersistsHiddenDraftsBeforeExplicitClose(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=context.getSharedPreferences("astracode_ai_preferences",android.content.Context.MODE_PRIVATE)
+        val previousAuto=prefs.getBoolean("editor_auto_save",true)
+        val records=ProjectRecords(context,"private")
+        val previousDrafts=records.read("drafts")
+        val previousPending=records.read("pending")
+        val root=File(context.filesDir,"workspace").apply{mkdirs()}
+        val a=File(root,"ExitSavedA.txt").apply{writeText("first")}
+        val b=File(root,"ExitSavedB.txt").apply{writeText("second")}
+        try{
+            prefs.edit().putBoolean("editor_auto_save",false).commit()
+            records.save("drafts",emptyMap())
+            records.save("pending",emptyMap())
+            recreateToFiles()
+            exitFixtureBuffer(a.name,"first","saved A")
+            exitFixtureBuffer(b.name,"second","saved B")
+            exitFromFilesToDecision(2)
+            composeRule.onNodeWithTag("workspace-exit-save").performClick()
+            assertExplicitExitFinished(15_000)
+            assertEquals("saved A",a.readText())
+            assertEquals("saved B",b.readText())
+        }finally{
+            prefs.edit().putBoolean("editor_auto_save",previousAuto).commit()
+            records.save("drafts",previousDrafts)
+            records.save("pending",previousPending)
+        }
+    }
+
     @Test
     fun mobileBackReturnsToPreviousBottomNavigationScreen() {
         // A previous unsaved editor session must not asynchronously steal the
