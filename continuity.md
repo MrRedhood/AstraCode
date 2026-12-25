@@ -4,6 +4,13 @@ Updated 2026-12-25 · AstraCode 1.2.1 patch candidate (versionCode 19; exact fin
 
 ## 1.2.1 user-reported follow-up
 
+### Real project dialog focus and completed visual proof
+
+Exact `a78781f9530fddfc3e38c8c72e139da99755b2e4` passed Android CI, Testing Systems and Android 8 (330 passed, one compatibility skip); Android 16 passed 313 of 314, with the one project setup test waiting for a decorative subtitle after IME Done instead of observing the actual focused field. The root cause is that ProjectWindow previously captured its parent Activity's focus manager and keyboard controller before creating its separate Studio Dialog. Both Done and pinned Options now resolve and dismiss the real dialog-owned input. The regression tests focused entered text, actual focus release after IME Done, physically re-focusing the input and tapping fixed Options, unchanged frame geometry, checkbox/dirty-draft refusal and exact retry outputs. Exact integrated Android verification pending.
+
+Independent visual inspection of the exact SHA-256/CRC verified 17-image a787 screenshot artifact confirmed the previously invalid expanded, restored portrait and live Web preview are now correctly rendered: distinct non-overlapping wide panes, actual compact editor after restoring, and visible local starter text and page background. The earlier captures were transitional compositor frames. No production preview redesign is required on that evidence.
+
+
 ### Project/toolchain archive integrity and new-chat route durability
 
 A slash-terminated ZIP directory entry can contain compressed payload even though Java reports it as a directory. Project import now rejects data on the first bounded cancellation-aware read before making the stage directory, preventing closeEntry from bypassing the expanded-data limit. Actual malformed and legitimate nested empty ZIP fixtures preserve normal extraction behavior. Toolchain extraction validates every member's CRC32 during streaming before cache/distribution promotion, in addition to the outer SHA and size, and rejects contradictory directory metadata. An actual same-length corrupted STORED launcher with a matching outer SHA and unchanged central CRC is refused without publishing cache or distribution; a legitimate same-version archive remains accepted. Also, starting New chat uses the explicit global model/provider default immediately, the same as reopening an unsent draft, while historical threads retain their saved route and endpoint review remains scoped. Actual historical-to-new and encrypted draft reopen regression asserts exact route, preserved old thread/message and zero provider requests. Exact Kotlin/Android verification pending.
