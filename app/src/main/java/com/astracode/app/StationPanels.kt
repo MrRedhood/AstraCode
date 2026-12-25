@@ -8,6 +8,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -60,63 +61,91 @@ internal fun StudioWindow(title: String, subtitle: String, icon: ImageVector, cl
 internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Destination) -> Unit,
     manage: () -> Unit, tools: () -> Unit, close: () -> Unit,experience:(()->Unit)?=null) {
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Row(Modifier.fillMaxSize().background(Color.Black.copy(.44f)).testTag("editor-hamburger-drawer")) {
-            Surface(Modifier.widthIn(max = 350.dp).fillMaxWidth(.82f).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(topEnd = 24.dp,bottomEnd = 24.dp)) {
-                Box(Modifier.fillMaxSize()) {
-                    Sky(Modifier.fillMaxWidth().height(110.dp))
-                    Column(Modifier.safeDrawingPadding().padding(horizontal = 12.dp)) {
-                        Row(Modifier.padding(top = 9.dp),verticalAlignment = Alignment.CenterVertically) {
-                            Brand(Modifier.weight(1f))
-                            IconButton(close) { Icon(Icons.Outlined.Close,"Close drawer") }
-                        }
-                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).glass(radius = 13).clickable { go(Destination.SETTINGS) }.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(42.dp).background(MaterialTheme.colorScheme.primaryContainer,MaterialTheme.shapes.medium),contentAlignment = Alignment.Center) {
-                                if (name.isBlank()) Icon(Icons.Outlined.Person,null,tint=MaterialTheme.colorScheme.primary) else Text(name.take(1).uppercase(),fontWeight = FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
+        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(.44f)).testTag("editor-hamburger-drawer")) {
+            // Leave a real scrim target on phone-sized windows while using the
+            // available width for long workspace names and larger text.
+            val drawerWidth=if(maxWidth>=240.dp)minOf(maxWidth-48.dp,360.dp)else maxWidth*.82f
+            Row(Modifier.fillMaxSize()){
+                Surface(Modifier.width(drawerWidth).fillMaxHeight().testTag("menu-panel"),
+                    color=MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape=RoundedCornerShape(topEnd=24.dp,bottomEnd=24.dp)){
+                    Box(Modifier.fillMaxSize()){
+                        Sky(Modifier.fillMaxWidth().height(110.dp))
+                        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=12.dp)){
+                            Row(Modifier.fillMaxWidth().padding(top=5.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
+                                Brand(Modifier.weight(1f))
+                                IconButton(close,Modifier.size(48.dp).testTag("menu-close")){Icon(Icons.Outlined.Close,"Close drawer")}
                             }
-                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                Text(name.ifBlank { "Local profile" },fontWeight = FontWeight.SemiBold,maxLines = 1,overflow = TextOverflow.Ellipsis)
-                                Text(workspace,color = MaterialTheme.colorScheme.onSurfaceVariant,fontSize = 12.sp,maxLines = 1)
-                            }
-                            Icon(Icons.Outlined.ExpandMore,null)
-                        }
-                        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                            @Composable fun line(label: String, icon: ImageVector, dest: Destination? = null, action: (() -> Unit)? = null) {
-                                val active = (dest == Destination.HOME && current == Screen.Editor) || (dest == Destination.PROJECTS && current == Screen.Files)
-                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (active) Modifier.glass(true,radius = 12) else Modifier)
-                                    .testTag(if (action == tools) "menu-developer-tools" else "menu-" + label)
-                                    .selectable(selected=active,role=Role.Button,onClick={ if(dest!=null)go(dest) else action?.invoke() })
-                                    .padding(horizontal = 12.dp,vertical = 9.dp),verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.width(3.dp).height(22.dp).background(if(active)MaterialTheme.colorScheme.primary else Color.Transparent))
-                                    Icon(icon,null,Modifier.padding(start=10.dp).size(21.dp),tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(label,Modifier.weight(1f).padding(start = 12.dp),style=MaterialTheme.typography.bodyMedium,
-                                        fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal)
-                                    if(active)Icon(Icons.Outlined.ChevronRight,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
+                                // Keep the common Settings/Help routes stationary on
+                                // normal phones and tall windows. Very short windows
+                                // use the same footer inside the scroll body instead
+                                // of clipping controls or starving navigation.
+                                val fontScale=androidx.compose.ui.platform.LocalDensity.current.fontScale
+                                val pinFooter=maxHeight>=(340f+48f*(fontScale-1f).coerceAtLeast(0f)).dp
+                                @Composable fun line(label:String,icon:ImageVector,dest:Destination?=null,action:(()->Unit)?=null){
+                                    val active=(dest==Destination.HOME&&current==Screen.Editor)||(dest==Destination.PROJECTS&&current==Screen.Files)
+                                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
+                                        .then(if(active)Modifier.glass(true,radius=12)else Modifier)
+                                        .testTag(if(action==tools)"menu-developer-tools" else "menu-"+label)
+                                        .selectable(selected=active,role=Role.Button,onClick={if(dest!=null)go(dest)else action?.invoke()})
+                                        .padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
+                                        horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                                        Box(Modifier.width(3.dp).height(22.dp)
+                                            .background(if(active)MaterialTheme.colorScheme.primary else Color.Transparent))
+                                        Icon(icon,null,Modifier.size(21.dp),
+                                            tint=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,
+                                            fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal)
+                                        if(active)Icon(Icons.Outlined.ChevronRight,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                                @Composable fun footer(){
+                                    HorizontalDivider(Modifier.padding(vertical=4.dp),color=MaterialTheme.colorScheme.outlineVariant)
+                                    line("Settings",Icons.Outlined.Settings,Destination.SETTINGS)
+                                    line("Help & Docs",Icons.Outlined.HelpOutline,Destination.GUIDE)
+                                }
+                                Column(Modifier.fillMaxSize()){
+                                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                                        .testTag("menu-route-list").padding(bottom=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                                        // Context only: the explicit Settings row is the
+                                        // single unambiguous preferences entry point.
+                                        Row(Modifier.fillMaxWidth().padding(vertical=6.dp).glass(radius=13).padding(10.dp),
+                                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                                            Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer,MaterialTheme.shapes.medium),
+                                                contentAlignment=Alignment.Center){
+                                                if(name.isBlank())Icon(Icons.Outlined.Person,null,tint=MaterialTheme.colorScheme.onPrimaryContainer)
+                                                else Text(name.take(1).uppercase(),fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onPrimaryContainer)
+                                            }
+                                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                                Text(name.ifBlank{"Local profile"},fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                                Text(workspace,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines=2,overflow=TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                        BlueprintLabel("NAVIGATION",Modifier.padding(start=10.dp,top=8.dp,bottom=3.dp))
+                                        line("Home",Icons.Outlined.Home,Destination.HOME)
+                                        line("Chat",Icons.Outlined.ChatBubbleOutline,Destination.CHAT)
+                                        line("Browser",Icons.Outlined.Language,Destination.BROWSER)
+                                        BlueprintLabel("DEVELOPMENT",Modifier.padding(start=10.dp,top=8.dp,bottom=3.dp))
+                                        line("Files",Icons.Outlined.FolderOpen,Destination.PROJECTS)
+                                        line("Build & Run",Icons.Outlined.PlayArrow,Destination.BUILD)
+                                        line("Terminal",Icons.Outlined.Terminal,Destination.TERMINAL)
+                                        BlueprintLabel("WORKSPACE",Modifier.padding(start=10.dp,top=8.dp,bottom=3.dp))
+                                        line("Workspaces",Icons.Outlined.FolderCopy,action=manage)
+                                        line("Source control",Icons.Outlined.AccountTree,Destination.GIT)
+                                        line("Project commands",Icons.Outlined.Handyman,action=tools)
+                                        if(!pinFooter)footer()
+                                    }
+                                    if(pinFooter)footer()
                                 }
                             }
-                            BlueprintLabel("NAVIGATION",Modifier.padding(start=10.dp,top=10.dp,bottom=5.dp))
-                            line("Home",Icons.Outlined.Home,Destination.HOME)
-                            line("Chat",Icons.Outlined.ChatBubbleOutline,Destination.CHAT)
-                            line("Browser",Icons.Outlined.Language,Destination.BROWSER)
-                            BlueprintLabel("DEVELOPMENT",Modifier.padding(start=10.dp,top=10.dp,bottom=5.dp))
-                            line("Files",Icons.Outlined.FolderOpen,Destination.PROJECTS)
-                            line("Build & Run",Icons.Outlined.PlayArrow,Destination.BUILD)
-                            line("Terminal",Icons.Outlined.Terminal,Destination.TERMINAL)
-                            HorizontalDivider(Modifier.padding(vertical = 7.dp))
-                            BlueprintLabel("WORKSPACE",Modifier.padding(start=10.dp,top=8.dp,bottom=5.dp))
-                            line("Workspaces",Icons.Outlined.FolderCopy,action = manage)
-                            line("Source control",Icons.Outlined.AccountTree,Destination.GIT)
-                            line("Project commands",Icons.Outlined.Handyman,action = tools)
-                            HorizontalDivider(Modifier.padding(vertical = 7.dp))
-                            BlueprintLabel("PREFERENCES",Modifier.padding(start=10.dp,top=8.dp,bottom=5.dp))
-                            line("Settings",Icons.Outlined.Settings,Destination.SETTINGS)
-                            line("Help & Docs",Icons.Outlined.HelpOutline,Destination.GUIDE)
                         }
                     }
                 }
+                Spacer(Modifier.fillMaxHeight().weight(1f).clickable(role=Role.Button,onClick=close)
+                    .semantics{contentDescription="Dismiss menu"}.testTag("menu-scrim"))
             }
-            Spacer(Modifier.fillMaxHeight().weight(1f).clickable(onClick = close))
         }
     }
 }

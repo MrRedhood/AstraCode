@@ -21,6 +21,28 @@ class ChatProtocolTest {
     private val list = """ASTRA_TOOL {"name":"LIST","input":""}"""
     private val intro = "I am continuing to set up the files for your Android weather app. Let's create the remaining necessary configuration and source files."
 
+    @Test fun reviewPagesPreserveExactWhitespaceAndUnicodeWithoutTruncation(){
+        val bodies=listOf(
+            "",
+            "short exact request\r\n",
+            "x".repeat(REVIEW_PAGE_CHARS-1)+"\uD83D\uDE80"+"\r\n"+"tail",
+            "x".repeat(REVIEW_PAGE_CHARS-1)+"\r\n"+"tail",
+            (0 until 6000).joinToString(""){"Line $it:  keep spacing\r\n"}+"\tFINAL\n",
+            "Z".repeat(128*1024)+"end",
+        )
+        for(body in bodies){
+            val pages=reviewBodyPages(body)
+            assertTrue(pages.isNotEmpty())
+            assertEquals(body,pages.joinToString(""))
+            assertTrue(pages.all{it.length<=REVIEW_PAGE_CHARS})
+            pages.zipWithNext().forEach{(before,after)->
+                assertFalse(before.isEmpty()||after.isEmpty())
+                assertFalse(before.last()=='\r'&&after.first()=='\n')
+                assertFalse(Character.isHighSurrogate(before.last())&&Character.isLowSurrogate(after.first()))
+            }
+        }
+    }
+
     @Test fun geminiWeatherAppCreatesBuildScriptAndReturnsActualListings() {
         val root = Files.createTempDirectory("weather")
         val actions = mutableListOf<MessageActivity>()

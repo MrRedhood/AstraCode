@@ -3,11 +3,21 @@ package com.astracode.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.astracode.connectors.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -151,16 +161,94 @@ internal class ToolGate(private val intervention: InterventionLedger? = null) {
     }
 }
 
+internal const val REVIEW_PAGE_CHARS=4096
+
+/** Bounded presentation, not a different request. Prefer ending at a line
+ * boundary and never split CRLF or a valid UTF-16 surrogate pair. The exact
+ * immutable body is retained and concatenating the pages reproduces it. */
+internal fun reviewBodyPages(body:String):List<String>{
+    if(body.isEmpty())return listOf("")
+    val pages=mutableListOf<String>()
+    var start=0
+    while(start<body.length){
+        var end=minOf(start+REVIEW_PAGE_CHARS,body.length)
+        if(end<body.length){
+            for(index in end-1 downTo start+REVIEW_PAGE_CHARS/2){
+                if(body[index]=='\n'){end=index+1;break}
+            }
+            if((body[end-1]=='\r'&&body[end]=='\n')||
+                (Character.isHighSurrogate(body[end-1])&&Character.isLowSurrogate(body[end])))end--
+        }
+        pages+=body.substring(start,end)
+        start=end
+    }
+    return pages
+}
+
 @Composable
-internal fun ReviewTool(item: ToolReview) {
-    AlertDialog(onDismissRequest = { item.decision.complete(false) },
-        title = { Text(item.title) },
-        text = { Text(item.body, Modifier.verticalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.bodySmall) },
-        confirmButton = {
-            TextButton({ item.decision.complete(true) }) { Text(item.action) }
-        },
-        dismissButton = { TextButton({ item.decision.complete(false) }) { Text("Decline") } })
+internal fun ReviewTool(item:ToolReview,maximumWidth:Dp=560.dp){
+    val pages=remember(item.body){reviewBodyPages(item.body)}
+    var page by remember(item){mutableIntStateOf(0)}
+    var decided by remember(item){mutableStateOf(item.decision.isCompleted)}
+    fun decide(allow:Boolean){
+        if(!decided){decided=true;item.decision.complete(allow)}
+    }
+    Dialog(onDismissRequest={decide(false)},properties=DialogProperties(usePlatformDefaultWidth=false)){
+        BoxWithConstraints(Modifier.fillMaxWidth().safeDrawingPadding().imePadding().padding(12.dp),
+            contentAlignment=Alignment.Center){
+            val stackFooter=minOf(maxWidth,maximumWidth)<340.dp||LocalDensity.current.fontScale>=1.4f
+            Surface(Modifier.widthIn(max=maximumWidth).fillMaxWidth().heightIn(max=maxHeight).testTag("tool-review-dialog"),
+                shape=MaterialTheme.shapes.extraLarge,color=MaterialTheme.colorScheme.surfaceContainerLow){
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text(item.title,style=MaterialTheme.typography.titleMedium)
+                    Text("Review this request before proceeding.",style=MaterialTheme.typography.labelMedium,
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    // Measure only the visible page. The entire review is never
+                    // rendered as one huge selectable text node on the main thread.
+                    val scroll=remember(item,page){androidx.compose.foundation.ScrollState(0)}
+                    Column(Modifier.weight(1f,fill=false).fillMaxWidth().chatPane(12)
+                        .verticalScroll(scroll).padding(8.dp).testTag("tool-review-scroll")){
+                        SelectionContainer{
+                            Text(pages[page],Modifier.fillMaxWidth().testTag("tool-review-body"),
+                                fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if(pages.size>1){
+                        Text("All original text is available. A long line may continue on the next page.",
+                            style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            IconButton({if(page>0)page--},modifier=Modifier.size(48.dp),
+                                enabled=page>0&&!decided){
+                                Icon(Icons.Outlined.ChevronLeft,"Previous review page")
+                            }
+                            Text("Page ${page+1} of ${pages.size}",Modifier.weight(1f).testTag("tool-review-page"),
+                                style=MaterialTheme.typography.labelMedium,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                            IconButton({if(page<pages.lastIndex)page++},modifier=Modifier.size(48.dp),
+                                enabled=page<pages.lastIndex&&!decided){
+                                Icon(Icons.Outlined.ChevronRight,"Next review page")
+                            }
+                        }
+                    }
+                    @Composable fun decline(modifier:Modifier){
+                        OutlinedButton({decide(false)},modifier.heightIn(min=48.dp).testTag("tool-review-decline"),
+                            enabled=!decided){Text("Decline")}
+                    }
+                    @Composable fun approve(modifier:Modifier){
+                        Button({decide(true)},modifier.heightIn(min=48.dp).testTag("tool-review-approve"),
+                            enabled=!decided){Text(item.action)}
+                    }
+                    // Both choices stay separate and visible outside the body
+                    // scroll, including in a narrow UI with large system text.
+                    if(stackFooter)Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        decline(Modifier.fillMaxWidth())
+                        approve(Modifier.fillMaxWidth())
+                    }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        decline(Modifier.weight(1f));approve(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
 }
 
 internal const val MAX_AGENT_STEPS = 12

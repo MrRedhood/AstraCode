@@ -4,11 +4,18 @@ import android.content.Context
 import android.webkit.WebView
 import java.util.concurrent.atomic.AtomicReference
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -227,4 +234,134 @@ open class AdvancedPreviewEditorAndroidTest {
         assertTrue(EditorX.configValidate("TOML","[app]\nversions = [1,2]\noptions = {enabled=true}").let{it.supported&&it.findings.isEmpty()})
         assertTrue(EditorX.configValidate("TOML","key = false\nkey = true").findings.isNotEmpty())
     }
+    @Test fun workspacePreviewCompactControlsPreserveRealLocalPageAndRequireScriptConsent(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"workspace-preview-ui").toFile()
+        val prefs=context.getSharedPreferences("workspace-preview-ui-fixture",Context.MODE_PRIVATE)
+        val id=UUID.randomUUID().toString()
+        try{
+            FileManagementSystem(root.toPath()).use{storage->
+                storage.writeText("index.html","<!doctype html><html><head><title>Local index</title></head><body>Index content</body></html>")
+                storage.writeText("nested/alternate.html","<!doctype html><html><head><title>Local alternate</title></head><body><button>Fixture element</button><script>document.title='Local scripts verified';</script></body></html>")
+                val run=DevelopmentRun(context,id,storage,prefs,ExtensionShelf(context,id),Mutex()).apply{loaded=true}
+                run.latest={ChatAccess(null,root.path,{error("Unexpected external or AI action")},{},shelf=run.shelf)}
+                val visible=mutableStateOf(true)
+                try{
+                    compose.setContent{
+                        val density=LocalDensity.current.density
+                        CompositionLocalProvider(LocalDensity provides Density(density,1.5f)){
+                            AstraCodeTheme{
+                                val scope=rememberCoroutineScope()
+                                Column(Modifier.width(340.dp).height(560.dp)){
+                                    if(visible.value)WorkspacePreview(storage,run,scope)
+                                }
+                            }
+                        }
+                    }
+                    fun web(title:String,scripts:Boolean,path:String):WebView{
+                        var found:WebView?=null
+                        compose.waitUntil(15_000){
+                            runCatching{
+                                androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom(WebView::class.java))
+                                    .check{view,missing->
+                                        if(missing!=null)throw missing
+                                        val actual=view as WebView
+                                        assertTrue(actual.isShown&&actual.width>0&&actual.height>0&&actual.contentHeight>0&&actual.progress==100)
+                                        assertEquals(title,actual.title)
+                                        assertTrue(actual.url.orEmpty().endsWith("/"+path))
+                                        assertEquals(scripts,actual.settings.javaScriptEnabled)
+                                        assertTrue(actual.settings.blockNetworkLoads)
+                                        assertFalse(actual.settings.allowFileAccess)
+                                        assertFalse(actual.settings.allowContentAccess)
+                                        found=actual
+                                    }
+                                true
+                            }.getOrDefault(false)
+                        }
+                        return requireNotNull(found)
+                    }
+                    fun control(tag:String):SemanticsNodeInteraction{
+                        val node=compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+                        val bounds=node.getUnclippedBoundsInRoot()
+                        assertTrue(tag+" remains a 48dp touch target",bounds.bottom-bounds.top>=48.dp&&bounds.right-bounds.left>=48.dp)
+                        return node
+                    }
+                    fun tools(){control("preview-tools").performClick()}
+                    val input=compose.onNodeWithTag("preview-path")
+                    val initial=web("Local index",false,"index.html")
+                    compose.onNodeWithTag("preview-isolation-status").assertTextContains("Network blocked · JS off",substring=true)
+                    control("preview-viewport-picker")
+                    control("preview-tools")
+                    compose.onNodeWithContentDescription("Reload preview").assertIsDisplayed()
+                    input.performTextReplacement("https://not-a-preview.invalid/")
+                    compose.onNodeWithTag("preview-unapplied-path").assertIsDisplayed()
+                    compose.onNodeWithContentDescription("Load preview").assertIsDisplayed().performClick()
+                    compose.onNodeWithTag("preview-path-error").assertIsDisplayed().assertTextContains("not a website URL",substring=true)
+                    assertSame(initial,web("Local index",false,"index.html"))
+                    control("preview-restore-path").performClick()
+                    input.assertTextContains("index.html")
+                    compose.onNodeWithTag("preview-path-error").assertDoesNotExist()
+                    assertSame(initial,web("Local index",false,"index.html"))
+                    input.performClick().performTextReplacement("nested/alternate.html").performImeAction()
+                    compose.waitUntil(10_000){compose.onAllNodesWithTag("preview-unapplied-path").fetchSemanticsNodes().isEmpty()}
+                    val alternate=web("Local alternate",false,"nested/alternate.html")
+                    assertNotSame(initial,alternate)
+                    compose.onNodeWithContentDescription("Reload preview").assertIsDisplayed()
+                    val fullWidth=compose.runOnIdle{(alternate.width/alternate.resources.displayMetrics.density).toInt()}
+                    control("preview-viewport-picker").performClick()
+                    compose.onNodeWithTag("preview-viewport-narrow").performScrollTo().assertIsDisplayed().performClick()
+                    compose.waitUntil(10_000){
+                        compose.runOnIdle{kotlin.math.abs((alternate.width/alternate.resources.displayMetrics.density).toInt()-minOf(fullWidth,320))<=2}
+                    }
+                    assertSame(alternate,web("Local alternate",false,"nested/alternate.html"))
+                    tools()
+                    compose.onNodeWithTag("preview-test-page").assertIsNotEnabled()
+                    compose.onNodeWithTag("preview-pick-element").assertIsNotEnabled()
+                    compose.onNodeWithTag("preview-devtools").performScrollTo().assertIsDisplayed().performClick()
+                    compose.onNodeWithText("Developer tools").assertIsDisplayed()
+                    compose.onNodeWithText("Clear log").assertIsDisplayed()
+                    compose.onNodeWithTag("preview-close-devtools").performClick()
+                    assertSame(alternate,web("Local alternate",false,"nested/alternate.html"))
+                    tools()
+                    compose.onNodeWithTag("preview-script-toggle").performScrollTo().assertIsDisplayed().performClick()
+                    compose.onNodeWithText("Enable trusted project scripts?").assertIsDisplayed()
+                    compose.runOnIdle{assertFalse(alternate.settings.javaScriptEnabled)}
+                    compose.onNodeWithTag("preview-cancel-scripts").assertIsDisplayed().performClick()
+                    assertSame(alternate,web("Local alternate",false,"nested/alternate.html"))
+                    tools()
+                    compose.onNodeWithTag("preview-script-toggle").performScrollTo().assertIsDisplayed().performClick()
+                    compose.onNodeWithTag("preview-enable-scripts").assertIsDisplayed().performClick()
+                    val scripted=web("Local scripts verified",true,"nested/alternate.html")
+                    assertNotSame(alternate,scripted)
+                    compose.onNodeWithTag("preview-isolation-status").assertTextContains("Network blocked · JS on",substring=true)
+                    tools()
+                    compose.onNodeWithTag("preview-test-page").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+                    compose.onNodeWithText("Test this page").assertIsDisplayed()
+                    compose.onNodeWithText("Close",substring=false).assertIsDisplayed().performClick()
+                    assertSame(scripted,web("Local scripts verified",true,"nested/alternate.html"))
+                    tools()
+                    compose.onNodeWithTag("preview-pick-element").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+                    compose.onNodeWithTag("preview-pick-active").assertIsDisplayed()
+                    tools()
+                    compose.onNodeWithTag("preview-pick-element").assertTextContains("Cancel pick & reload").performClick()
+                    val refreshed=web("Local scripts verified",true,"nested/alternate.html")
+                    assertNotSame(scripted,refreshed)
+                    compose.onNodeWithTag("preview-pick-active").assertDoesNotExist()
+                    tools()
+                    compose.onNodeWithTag("preview-script-toggle").performScrollTo().assertIsDisplayed().performClick()
+                    web("Local alternate",false,"nested/alternate.html")
+                    control("preview-viewport-picker").performClick()
+                    compose.onNodeWithTag("preview-viewport-fit").performScrollTo().assertIsDisplayed().performClick()
+                    val fitted=web("Local alternate",false,"nested/alternate.html")
+                    compose.waitUntil(10_000){
+                        compose.runOnIdle{kotlin.math.abs((fitted.width/fitted.resources.displayMetrics.density).toInt()-fullWidth)<=2}
+                    }
+                }finally{
+                    compose.runOnIdle{visible.value=false;run.detach()}
+                    compose.waitForIdle()
+                }
+            }
+        }finally{root.deleteRecursively()}
+    }
+
 }

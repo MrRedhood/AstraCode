@@ -36,6 +36,7 @@ import org.junit.runners.Suite
     WorkspaceGuideUiTest::class,
     ChatTerminalDraftSafetyUiTest::class,
     ProjectSetupStorageUiTest::class,
+    ProjectWindowLayoutUiTest::class,
     NewProjectChatAccessUiTest::class,
     ExplorerNavigatorDomainAndroidTest::class,
     ExplorerNavigatorEntryUiTest::class,

@@ -1,6 +1,7 @@
 package com.astracode.app
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -8,6 +9,9 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
@@ -45,15 +49,16 @@ internal fun EditorKeys(
     val actions:@Composable ()->Unit={
         design.visibleOrder.forEach { id ->
             if(id in design.screen.addedInV3){
-                TextButton({onDesignShortcut?.invoke(id)},Modifier.heightIn(min=48.dp).testTag("design-editor-action-"+id),enabled=onDesignShortcut!=null){Text(design.label(id))}
+                EditorFixedShortcut("design-editor-action-"+id,{onDesignShortcut?.invoke(id)},
+                    enabled=onDesignShortcut!=null,label=design.label(id))
                 return@forEach
             }
             val action: () -> Unit = when (id) { "snippets" -> ({ showSnippets = true }); "source" -> sourceTools; "save" -> onSaveShortcut; else -> onFind }
             val icon = when (id) { "snippets" -> Icons.Filled.Extension; "source" -> Icons.Filled.AutoFixHigh; "save" -> Icons.Filled.Save; else -> Icons.Filled.Search }
             val tag = when (id) { "snippets" -> "insert-snippet"; "source" -> "source-tools"; "save" -> "editor-save-shortcut"; else -> "editor-find-action" }
             val description = if (id == "source") "Source tools and inline edit" else design.screen.controls.getValue(id)
-            if (id in design.labels) TextButton(action, Modifier.heightIn(min=48.dp).testTag(tag)) { Text(design.label(id)) }
-            else IconButton(action, Modifier.size(48.dp).testTag(tag)) { Icon(icon, description,tint=MaterialTheme.colorScheme.primary) }
+            if (id in design.labels) EditorFixedShortcut(tag,action,label=design.label(id))
+            else EditorFixedShortcut(tag,action,icon=icon,description=description)
         }
     }
     val symbolKeys:@Composable ()->Unit={
@@ -67,7 +72,7 @@ internal fun EditorKeys(
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest,shape=MaterialTheme.shapes.medium) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=3.dp)){
             val fixedIconActions=design.visibleOrder.none{it in design.labels||it in design.screen.addedInV3}
-            val estimatedActions=(48*design.visibleOrder.size).dp+gap*(design.visibleOrder.size-1).coerceAtLeast(0).toFloat()
+            val estimatedActions=(50*design.visibleOrder.size).dp+gap*(design.visibleOrder.size-1).coerceAtLeast(0).toFloat()
             val inline=fixedIconActions&&LocalDensity.current.fontScale<=1.3f&&
                 maxWidth>=estimatedActions+104.dp
             if(inline){
@@ -106,4 +111,20 @@ internal fun EditorKeys(
             }.onFailure { onError(it.message ?: "Cannot insert snippet") }
         },
     )
+}
+
+/** Fixed actions have one tagged, clickable surface that owns its entire
+ * padded hit area, rather than relying on a Material button's inner visual
+ * bounds or minimum-interaction expansion around a smaller glyph. */
+@Composable
+private fun EditorFixedShortcut(tag:String,action:()->Unit,enabled:Boolean=true,label:String?=null,
+    icon:ImageVector?=null,description:String?=null){
+    val color=if(enabled)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha=.38f)
+    Box(Modifier.sizeIn(minWidth=50.dp,minHeight=50.dp).clip(MaterialTheme.shapes.small)
+        .clickable(enabled=enabled,role=Role.Button,onClick=action).testTag(tag)
+        .padding(horizontal=if(icon==null)12.dp else 0.dp,vertical=if(icon==null)6.dp else 0.dp),
+        contentAlignment=Alignment.Center){
+        if(icon!=null)Icon(icon,description,Modifier.size(24.dp),tint=color)
+        else Text(label.orEmpty(),style=MaterialTheme.typography.labelLarge,color=color)
+    }
 }

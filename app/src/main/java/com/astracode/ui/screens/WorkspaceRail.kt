@@ -6,6 +6,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,28 +36,50 @@ internal fun entryColor(name: String, directory: Boolean, colors: ColorScheme): 
     }
 }
 
+/** The Files page keeps its compact rail contract. The expanded editor
+ * supplies the actual explorer visibility and its retained tool routes. */
 @Composable
 internal fun WorkspaceRail(editing: Boolean, go: (Destination) -> Unit) {
-    Column(Modifier.width(50.dp).fillMaxHeight().glass(radius=14).verticalScroll(rememberScrollState())
-        .padding(vertical = 6.dp),horizontalAlignment = Alignment.CenterHorizontally) {
-        @Composable fun action(icon: ImageVector, name: String, destination: Destination, selected: Boolean = false) {
-            IconButton({go(destination)},Modifier.size(48.dp).semantics{this.selected=selected}
-                .then(if(selected)Modifier.glass(true,radius=12) else Modifier)) {
+    WorkspaceRail(treeVisible=!editing,expandedTools=editing,go=go)
+}
+
+@Composable
+internal fun WorkspaceRail(treeVisible:Boolean,expandedTools:Boolean,go:(Destination)->Unit){
+    Column(Modifier.width(50.dp).fillMaxHeight().glass(radius=14).padding(vertical=6.dp),
+        horizontalAlignment=Alignment.CenterHorizontally){
+        @Composable fun action(icon:ImageVector,name:String,destination:Destination,active:Boolean=false){
+            IconButton({go(destination)},Modifier.size(48.dp).semantics{
+                selected=active
+                if(destination==Destination.TREE)stateDescription=if(active)"Explorer visible" else "Explorer hidden"
+            }.testTag("workspace-rail-"+destination.name.lowercase())
+                .then(if(active)Modifier.glass(true,radius=12)else Modifier)){
                 Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
-                    if(selected)Box(Modifier.align(Alignment.CenterStart).width(3.dp).height(22.dp)
+                    if(active)Box(Modifier.align(Alignment.CenterStart).width(3.dp).height(22.dp)
                         .clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
                     Icon(icon,name,Modifier.size(21.dp),
-                        tint=if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        tint=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
-        action(Icons.Outlined.Folder,"Project tree",Destination.TREE,!editing)
-        action(Icons.Outlined.Code,"Code search",Destination.SEARCH,editing)
-        action(Icons.Outlined.AccountTree,"Source control",Destination.GIT)
-        action(Icons.Outlined.PlayArrow,"Build and run",Destination.BUILD)
-        action(Icons.Outlined.Terminal,"Workspace terminal",Destination.TERMINAL)
-        if (editing) action(Icons.Outlined.AutoAwesome,"Workspace assistant",Destination.CHAT)
-        Spacer(Modifier.weight(1f))
+        // The selected mark follows the real explorer panel, never a
+        // different destination such as project search. The settings action
+        // remains at the end of the fixed-width rail.
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).testTag("workspace-rail-scroll"),
+            horizontalAlignment=Alignment.CenterHorizontally){
+            action(Icons.Outlined.Folder,"Project tree",Destination.TREE,treeVisible)
+            action(Icons.Outlined.Code,"Code search",Destination.SEARCH)
+            action(Icons.Outlined.AccountTree,"Source control",Destination.GIT)
+            action(Icons.Outlined.PlayArrow,"Build and run",Destination.BUILD)
+            action(Icons.Outlined.Terminal,"Workspace terminal",Destination.TERMINAL)
+            if(expandedTools){
+                HorizontalDivider(Modifier.width(30.dp).padding(vertical=4.dp),color=MaterialTheme.colorScheme.outlineVariant)
+                action(Icons.Outlined.AutoAwesome,"AI Chat",Destination.CHAT)
+                action(Icons.Outlined.Groups,"Agents",Destination.AGENTS)
+                action(Icons.Outlined.Layers,"Skills",Destination.SKILLS)
+                action(Icons.Outlined.Visibility,"Preview",Destination.PREVIEW)
+            }
+        }
+        HorizontalDivider(Modifier.width(30.dp).padding(vertical=3.dp),color=MaterialTheme.colorScheme.outlineVariant)
         action(Icons.Outlined.Settings,"Workspace preferences",Destination.SETTINGS)
     }
 }

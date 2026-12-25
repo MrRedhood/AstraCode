@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.*
@@ -117,16 +118,17 @@ private fun ProjectDropdown(
     var expanded by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    Box(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().glass(radius = 11).heightIn(min = 52.dp)
-            .clickable {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().glass(radius = 11).heightIn(min = 48.dp)
+            .clickable(role = Role.Button) {
                 // A custom stack/name text field may still own the IME.
                 // Release it before opening the real popup, so choices are
                 // not trapped under the keyboard on narrow phone screens.
                 focus.clearFocus(force = true)
                 keyboard?.hide()
                 expanded = true
-            }.testTag(tag).padding(horizontal = 12.dp, vertical = 7.dp),
+            }.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .testTag(tag).padding(horizontal = 11.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -136,11 +138,14 @@ private fun ProjectDropdown(
                 contentDescription = if (expanded) "Close $label choices" else "Open $label choices",
                 modifier = Modifier.size(20.dp))
         }
+        // Keep the popup bounded to the measured form width rather than
+        // an unconstrained longest option at large system text sizes.
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
-            modifier = Modifier.heightIn(max = 320.dp)) {
+            modifier = Modifier.widthIn(min = maxWidth.coerceAtMost(280.dp), max = maxWidth).heightIn(max = 320.dp)) {
             choices.forEach { choice ->
-                DropdownMenuItem(text = { Text(choice.label) }, modifier = Modifier.testTag(tagFor(choice.id)),
-                    trailingIcon = if (choice.id == selected) {
+                val chosen = choice.id == selected
+                DropdownMenuItem(text = { Text(choice.label) }, modifier = Modifier.semantics { this.selected = chosen }.testTag(tagFor(choice.id)),
+                    trailingIcon = if (chosen) {
                         { Icon(Icons.Outlined.CheckCircle, contentDescription = "Selected", modifier = Modifier.size(18.dp)) }
                     } else null,
                     onClick = { expanded = false; select(choice.id) })
@@ -154,8 +159,8 @@ private fun ProjectCustomInput(label: String, value: String, tag: String, change
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     OutlinedTextField(value, { change(it.filterNot(Char::isISOControl).take(80)) },
-        modifier = Modifier.fillMaxWidth().testTag(tag), label = { Text(label) }, singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        modifier = Modifier.fillMaxWidth().testTag(tag), label = { Text("$label (required)") }, singleLine = true,
+        isError = value.isNotEmpty() && value.isBlank(), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = {
             // Finish this custom value before continuing through the other
             // dropdowns. A focused text field otherwise repeatedly requests
@@ -180,6 +185,10 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
     // Opening the options reveals their controls at the beginning of the
     // form, not underneath the fixed Create footer or a long note.
     LaunchedEffect(options) { if (options) formScroll.scrollTo(0) }
+    // The four tabs share one scroll viewport. Do not carry an old template
+    // list's offset into a new scaffold, clone or import form.
+    LaunchedEffect(tab) { formScroll.scrollTo(0) }
+    LaunchedEffect(problem) { if (problem != null) formScroll.scrollTo(0) }
     var readme by remember { mutableStateOf(false) }
     var ignore by remember { mutableStateOf(false) }
     val duplicate = existing.any { it.equals(name.trim(),ignoreCase = true) }
@@ -219,132 +228,190 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
             keyboard?.hide()
         }
         val nameKeyboardActions = KeyboardActions(onDone = { finishInput() })
-        SegmentBar(listOf("Scaffold","Templates","Import","Clone"),tab) { tab = it }
-        Spacer(Modifier.height(6.dp))
-        if (tab == 0) {
-            // Keep the entire disclosure button outside the clipped scrolling
-            // viewport. In a short phone form the final row can otherwise
-            // appear partially visible but be hard to tap above Create.
-            OutlinedButton(
-                onClick = {
-                    finishInput()
-                    options = !options
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .semantics { stateDescription = if (options) "Expanded" else "Collapsed" }
-                    .testTag("project-options"),
-            ) {
-                Icon(Icons.Outlined.Settings, null, Modifier.size(18.dp))
-                Text("Options", Modifier.weight(1f).padding(horizontal = 9.dp),
-                    style = MaterialTheme.typography.titleSmall)
-                Icon(if (options) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+        val density = LocalDensity.current
+        val imeVisible = WindowInsets.ime.getBottom(density) > 0
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            // Large system text and short/IME-sized windows must leave a
+            // usable scrolling form. Keep the create action and Options
+            // pinned; only the secondary chat choice and readiness move into
+            // the form when a large-text footer would consume that space.
+            val inlineFooter = density.fontScale > 1.3f && (maxHeight < 500.dp || maxWidth < 320.dp)
+            val actionTab = tab == 0 || tab == 3
+            val enabled = nameProblem==null && !duplicate && (if (tab == 3) remote != null else setup.valid)
+            val readiness = when {
+                duplicate -> "Choose a different name."
+                nameProblem != null -> nameProblem
+                tab == 3 && remote == null -> "Enter a valid GitHub repository."
+                tab == 0 && !setup.valid -> "Complete every required custom stack choice."
+                else -> null
             }
-            Spacer(Modifier.height(6.dp))
-        }
-        // Measure and clip a fixed viewport independently of the scrolling
-        // content's semantics (which can describe the translated content).
-        Box(Modifier.weight(1f).fillMaxWidth().glass().testTag("project-form-scroll")) {
-            Column(Modifier.fillMaxSize().verticalScroll(formScroll).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (tab == 3) {
-                    PanelLabel(Icons.Outlined.AccountTree,"GitHub repository")
-                    SegmentBar(GitAuth.entries.map { it.label }, auth.ordinal) { auth = GitAuth.entries[it] }
-                    if (auth == GitAuth.PAT) Note("Connect your token in GitHub with repository contents read access.")
-                    if (auth == GitAuth.SSH) Note("Install git and openssh in Terminal. Register ~/.ssh/id_ed25519.pub with GitHub. The matching key must work without a prompt.")
-                    OutlinedTextField(repository,{ repository = it },Modifier.fillMaxWidth().testTag("clone-source"),
-                        singleLine = true,placeholder = { Text("owner/repository") },isError = repository.isNotBlank() && remote == null)
-                    PanelLabel(Icons.Outlined.Folder,"Project Name")
-                    OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("clone-project-name"),
-                        singleLine = true,isError = duplicate||invalidName,placeholder = { Text("my-app") },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = nameKeyboardActions)
-                    if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
-                    else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
-                    Note("Clones Git history into a new private project. Choose a small repository without symlinks or submodules. Review its scripts before building.")
-                } else if (tab == 2) {
-                    PanelLabel(Icons.Outlined.FolderOpen,"Open an existing project")
-                    Note("Choose a project folder with Android’s file picker. Edits stay in that folder.")
-                    OutlinedButton(openFolder) { Text("Choose folder") }
-                } else if (tab == 1) {
-                    stacks.forEach { (starter,stack) ->
-                        Column(Modifier.fillMaxWidth().glass(selected == starter).clickable { choose(ProjectSetup.fromStarter(starter)); tab = 0 }
-                            .padding(12.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PanelLabel(stack.icon,starter.title)
-                            Note(starter.hint.ifEmpty { "Start with an empty folder" })
+            @Composable fun readinessText() {
+                if (readiness != null) Text(readiness, Modifier.fillMaxWidth().testTag("project-create-readiness")
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column(Modifier.fillMaxSize()) {
+                SegmentBar(listOf("Scaffold","Templates","Import","Clone"),tab) { next ->
+                    if (tab != next) { finishInput(); tab = next }
+                }
+                Spacer(Modifier.height(4.dp))
+                if (tab == 0) {
+                    // Keep the entire disclosure button outside the clipped scrolling
+                    // viewport. In a short phone form the final row can otherwise
+                    // appear partially visible but be hard to tap above Create.
+                    OutlinedButton(
+                        onClick = {
+                            finishInput()
+                            options = !options
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .semantics { stateDescription = if (options) "Expanded" else "Collapsed" }
+                            .testTag("project-options"),
+                        shape = MaterialTheme.shapes.medium,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Icon(Icons.Outlined.Settings, null, Modifier.size(18.dp))
+                        Text("Options", Modifier.weight(1f).padding(horizontal = 9.dp),
+                            style = MaterialTheme.typography.titleSmall)
+                        Icon(if (options) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+                // Measure and clip a fixed viewport independently of the scrolling
+                // content's semantics (which can describe the translated content).
+                Box(Modifier.weight(1f).fillMaxWidth().glass().testTag("project-form-scroll")) {
+                    Column(Modifier.fillMaxSize().verticalScroll(formScroll).padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (problem != null) {
+                            Text(problem, Modifier.fillMaxWidth().testTag("project-create-problem")
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        if (inlineFooter && actionTab) readinessText()
+                        if (tab == 3) {
+                            PanelLabel(Icons.Outlined.AccountTree,"GitHub repository")
+                            SegmentBar(GitAuth.entries.map { it.label }, auth.ordinal) {
+                                finishInput(); auth = GitAuth.entries[it]
+                            }
+                            if (auth == GitAuth.PAT) Note("Connect your token in GitHub with repository contents read access.")
+                            if (auth == GitAuth.SSH) Note("Install git and openssh in Terminal. Register ~/.ssh/id_ed25519.pub with GitHub. The matching key must work without a prompt.")
+                            OutlinedTextField(repository,{ repository = it },Modifier.fillMaxWidth().testTag("clone-source"),
+                                singleLine = true,label = { Text("Repository") },placeholder = { Text("owner/repository") },
+                                isError = repository.isNotBlank() && remote == null,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = nameKeyboardActions)
+                            OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("clone-project-name"),
+                                singleLine = true,isError = duplicate||invalidName,label = { Text("Project Name") },
+                                placeholder = { Text("my-app") },leadingIcon = { Icon(Icons.Outlined.Folder,null) },
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = nameKeyboardActions,shape = RoundedCornerShape(11.dp))
+                            if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
+                            else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
+                            Note("Clones Git history into a new private project. Choose a small repository without symlinks or submodules. Review its scripts before building.")
+                        } else if (tab == 2) {
+                            PanelLabel(Icons.Outlined.FolderOpen,"Open an existing project")
+                            Note("Choose a project folder with Android’s file picker. Edits stay in that folder.")
+                            Button({finishInput();openFolder()},modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                Icon(Icons.Outlined.FolderOpen,null,Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Choose folder")
+                            }
+                        } else if (tab == 1) {
+                            stacks.forEach { (starter,stack) ->
+                                Column(Modifier.fillMaxWidth().glass(selected == starter).heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button) { finishInput(); choose(ProjectSetup.fromStarter(starter)); tab = 0 }
+                                    .testTag("project-template-" + starter.name)
+                                    .padding(10.dp),verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    PanelLabel(stack.icon,starter.title)
+                                    Note(starter.hint.ifEmpty { "Start with an empty folder" })
+                                }
+                            }
+                        } else {
+                            if (options) {
+                                ProjectOption("README.md", "project-create-readme", readme) { readme = it }
+                                ProjectOption(".gitignore", "project-create-ignore", ignore) { ignore = it }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                            OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("workspace-create-name"),
+                                label = { Text("Project Name") },placeholder = { Text("my-app") },
+                                leadingIcon = { Icon(Icons.Outlined.Folder,null) },singleLine = true,isError = duplicate||invalidName,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = nameKeyboardActions,shape = RoundedCornerShape(11.dp))
+                            if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
+                            else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
+                            Row(Modifier.fillMaxWidth().glass(radius = 11).heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) { finishInput(); tab = 2 }
+                                .testTag("project-location").padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Outlined.FolderOpen,null,Modifier.size(20.dp),tint = MaterialTheme.colorScheme.secondary)
+                                Column(Modifier.weight(1f)) {
+                                    Text("Location",style = MaterialTheme.typography.labelSmall,color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("AstraCode / Private projects",style = MaterialTheme.typography.bodyMedium)
+                                }
+                                Icon(Icons.Outlined.ChevronRight,"Import existing folder",Modifier.size(19.dp))
+                            }
+                            ProjectDropdown("Framework / Stack", "project-framework", setup.framework,
+                                projectFrameworks.map { ProjectChoice(it.id, it.label) },
+                                tagFor = { id ->
+                                    // Retain stable test selectors for existing bundled starter choices.
+                                    projectFrameworks.first { it.id == id }.starter.takeIf { it != ProjectStarter.EMPTY }
+                                        ?.let { "starter-" + it.name } ?: "framework-option-" + id
+                                }) { choose(setup.chooseFramework(it)) }
+                            if (setup.framework == PROJECT_OTHER) ProjectCustomInput(
+                                "Custom framework", setup.customFramework, "project-custom-framework"
+                            ) { choose(setup.copy(customFramework = it)) }
+                            ProjectDropdown("Programming language", "project-language", setup.language, projectLanguages) {
+                                choose(setup.copy(language = it))
+                            }
+                            if (setup.language == PROJECT_OTHER) ProjectCustomInput(
+                                "Custom language", setup.customLanguage, "project-custom-language"
+                            ) { choose(setup.copy(customLanguage = it)) }
+                            ProjectDropdown("Target device / platform", "project-target", setup.target, projectTargets) {
+                                choose(setup.copy(target = it))
+                            }
+                            if (setup.target == PROJECT_OTHER) ProjectCustomInput(
+                                "Custom target", setup.customTarget, "project-custom-target"
+                            ) { choose(setup.copy(customTarget = it)) }
+                            if (selected.activityTemplate != null || selected == ProjectStarter.APP_FACTORY) {
+                                Note("Product template: " + selected.title)
+                            }
+                            Column(Modifier.fillMaxWidth().testTag("project-setup-summary").padding(horizontal = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Note(setup.hint)
+                                if (setup.hasSelection) Note("Framework selection suggests defaults. Change language and target as needed. Toolchain support depends on the target; selecting a stack does not install tools.")
+                            }
+                            if (options && contents.isNotEmpty()) {
+                                PanelLabel(Icons.Outlined.Description, "Included files")
+                                Note(contents.joinToString("\n"))
+                            }
+                        }
+                        if (inlineFooter && actionTab) {
+                            Column(Modifier.fillMaxWidth().testTag("project-inline-footer")) {
+                                ProjectOption("Continue in AstraCode chat", "create-with-chat", useChat) { useChat = it }
+                            }
                         }
                     }
-                } else {
-                    if (options) {
-                        ProjectOption("README.md", "project-create-readme", readme) { readme = it }
-                        ProjectOption(".gitignore", "project-create-ignore", ignore) { ignore = it }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                if (actionTab) {
+                    if (!inlineFooter) {
+                        // At rest explain disabled Create; during editing the actual
+                        // name/custom fields remain the validation location.
+                        if (!imeVisible) readinessText()
+                        ProjectOption("Continue in AstraCode chat", "create-with-chat", useChat) { useChat = it }
                     }
-                    PanelLabel(Icons.Outlined.Folder,"Project Name")
-                    OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("workspace-create-name"),
-                        placeholder = { Text("my-app") },singleLine = true,isError = duplicate||invalidName,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = nameKeyboardActions,shape = RoundedCornerShape(11.dp))
-                    if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
-                    else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
-                    PanelLabel(Icons.Outlined.FolderOpen,"Location")
-                    Row(Modifier.fillMaxWidth().glass().clickable { tab = 2 }.padding(11.dp),verticalAlignment = Alignment.CenterVertically) {
-                        Text("AstraCode / Private projects",Modifier.weight(1f),style = MaterialTheme.typography.bodyMedium)
-                        Icon(Icons.Outlined.FolderOpen,"Import existing folder",Modifier.size(19.dp))
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    ProjectDropdown("Framework / Stack", "project-framework", setup.framework,
-                        projectFrameworks.map { ProjectChoice(it.id, it.label) },
-                        tagFor = { id ->
-                            // Retain stable test selectors for existing bundled starter choices.
-                            projectFrameworks.first { it.id == id }.starter.takeIf { it != ProjectStarter.EMPTY }
-                                ?.let { "starter-" + it.name } ?: "framework-option-" + id
-                        }) { choose(setup.chooseFramework(it)) }
-                    if (setup.framework == PROJECT_OTHER) ProjectCustomInput(
-                        "Custom framework", setup.customFramework, "project-custom-framework"
-                    ) { choose(setup.copy(customFramework = it)) }
-                    ProjectDropdown("Programming language", "project-language", setup.language, projectLanguages) {
-                        choose(setup.copy(language = it))
-                    }
-                    if (setup.language == PROJECT_OTHER) ProjectCustomInput(
-                        "Custom language", setup.customLanguage, "project-custom-language"
-                    ) { choose(setup.copy(customLanguage = it)) }
-                    ProjectDropdown("Target device / platform", "project-target", setup.target, projectTargets) {
-                        choose(setup.copy(target = it))
-                    }
-                    if (setup.target == PROJECT_OTHER) ProjectCustomInput(
-                        "Custom target", setup.customTarget, "project-custom-target"
-                    ) { choose(setup.copy(customTarget = it)) }
-                    if (selected.activityTemplate != null || selected == ProjectStarter.APP_FACTORY) {
-                        Note("Product template: " + selected.title)
-                    }
-                    Note(setup.hint)
-                    if (setup.hasSelection) Note("Framework selection suggests defaults. Change language and target as needed. Toolchain support depends on the target; selecting a stack does not install tools.")
-                    if (options && contents.isNotEmpty()) {
-                        PanelLabel(Icons.Outlined.Description, "Included files")
-                        Note(contents.joinToString("\n"))
+                    Button(
+                        onClick = {
+                            finishInput()
+                            create(readme, ignore, if (tab == 3 && remote != null) CloneSource(remote, auth) else null, useChat)
+                        },
+                        enabled = enabled, shape=MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth().padding(vertical=4.dp)
+                            .heightIn(min=48.dp).testTag("workspace-create-confirm")
+                    ) {
+                        Icon(if(tab == 3) Icons.Outlined.AccountTree else Icons.Outlined.Add,null,Modifier.size(20.dp))
+                        Spacer(Modifier.width(9.dp))
+                        Text(if (tab == 3) "Clone Project" else "Create Project")
                     }
                 }
-            }
-        }
-        if (problem != null) {
-            Text(problem, Modifier.fillMaxWidth().testTag("project-create-problem").padding(horizontal = 8.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
-        if (tab == 0 || tab == 3) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(useChat, { useChat = it }, Modifier.testTag("create-with-chat"))
-                Text("Continue in AstraCode chat")
-            }
-            val enabled = nameProblem==null && !duplicate && (if (tab == 3) remote != null else setup.valid)
-            Button(
-                onClick = { create(readme, ignore, if (tab == 3 && remote != null) CloneSource(remote, auth) else null, useChat) },
-                enabled = enabled, shape=MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth().padding(vertical=9.dp)
-                    .heightIn(min=48.dp).testTag("workspace-create-confirm")
-            ) {
-                Icon(if(tab == 3) Icons.Outlined.AccountTree else Icons.Outlined.Add,null,Modifier.size(20.dp))
-                Spacer(Modifier.width(9.dp))
-                Text(if (tab == 3) "Clone Project" else "Create Project")
             }
         }
     }

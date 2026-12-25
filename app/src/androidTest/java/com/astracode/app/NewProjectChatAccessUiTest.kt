@@ -3,6 +3,7 @@ package com.astracode.app
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onRoot
@@ -193,13 +194,21 @@ class NewProjectChatAccessUiTest {
             assertFalse(a==b)
             send("Project beta request: inspect, create and read the source.")
             // Moderate remains active in a fresh project, requiring explicit consent per action.
+            fun approveReview(label:String){
+                compose.onNodeWithTag("tool-review-decline").assertIsDisplayed().assertIsEnabled()
+                compose.onNodeWithTag("tool-review-approve").assertIsDisplayed().assertIsEnabled()
+                    .assertTextContains(label).performSemanticsAction(SemanticsActions.OnClick)
+            }
             awaitVisible("Allow once")
-            compose.onNodeWithText("Allow once").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            approveReview("Allow once")
             compose.waitUntil(15_000){runCatching{compose.onNode(hasText("Create file") and hasClickAction()).assertIsDisplayed()}.isSuccess}
-            // The title and confirm label are both Create file; target the enabled button by click action.
-            compose.onNode(hasText("Create file") and hasClickAction()).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            // The exact replacement must remain reviewable before any write.
+            compose.onNodeWithTag("tool-review-body").assertIsDisplayed()
+                .assertTextContains(relative,substring=true).assertTextContains(markerB,substring=true)
+            assertFalse(File(context.filesDir,"named-workspaces/$b/$relative").exists())
+            approveReview("Create file")
             awaitVisible("Allow once")
-            compose.onNodeWithText("Allow once").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            approveReview("Allow once")
             complete(b,"Beta scope verified.")
             assertEquals(AccessLevel.MODERATE,ChatPermissions.read(prefs,b).level)
             val bRoot=File(context.filesDir,"named-workspaces/$b")

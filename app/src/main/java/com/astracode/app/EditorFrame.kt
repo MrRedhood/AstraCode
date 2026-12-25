@@ -78,7 +78,7 @@ internal fun EditorFrame(
         val treeWidth = (maxWidth * (layout.treePercent/100f)).coerceIn(140.dp,availableTree)
         Row(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (wide) WorkspaceRail(true) {
+            if (wide) WorkspaceRail(treeVisible=showTree,expandedTools=true) {
                 if (it == Destination.TREE) showTree = !showTree
                 else if (it == Destination.TERMINAL && room) { expanded = true; panel = 0; go(it) }
                 else go(it)
@@ -118,14 +118,7 @@ internal fun EditorFrame(
                             )
                         }
                     }
-                    if (wide && room) {
-                        Column(Modifier.glass().padding(vertical = 3.dp)) {
-                            IconButton({ go(Destination.CHAT) }) { Icon(Icons.Outlined.AutoAwesome,"AI Chat",tint = MaterialTheme.colorScheme.primary) }
-                            IconButton({ go(Destination.AGENTS) }) { Icon(Icons.Outlined.Groups,"Agents") }
-                            IconButton({ go(Destination.SKILLS) }) { Icon(Icons.Outlined.Layers,"Skills") }
-                            IconButton({ go(Destination.PREVIEW) }) { Icon(Icons.Outlined.Visibility,"Preview") }
-                        }
-                    }
+                    // Expanded editor tools live in the single workspace rail.
                 }
                 if (wide && room) {
                     Column(Modifier.fillMaxWidth().height(if (expanded) dockHeight else 48.dp).glass(radius = 14)) {

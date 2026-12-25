@@ -113,7 +113,9 @@ internal fun AdvancedEditorToolbar(
                     if(accepted)focus()
                     return accepted
                 }
-                Box(Modifier.widthIn(min=110.dp).heightIn(min=48.dp).glass(radius=10)
+                // Size the actual pointer and semantics surface, with a small
+                // pixel-rounding margin over the platform 48dp target.
+                Box(Modifier.sizeIn(minWidth=110.dp,minHeight=52.dp)
                     .testTag("editor-cursor-pad").semantics(mergeDescendants=true){
                         contentDescription="Cursor gesture pad"
                         customActions=listOf(
@@ -142,7 +144,7 @@ internal fun AdvancedEditorToolbar(
                             }
                         }
                     }
-                }.padding(horizontal=8.dp,vertical=5.dp),contentAlignment=Alignment.Center){
+                }.glass(radius=10).padding(horizontal=8.dp,vertical=5.dp),contentAlignment=Alignment.Center){
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
                         Icon(Icons.Outlined.OpenWith,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
                         Text("Cursor",style=MaterialTheme.typography.labelMedium)

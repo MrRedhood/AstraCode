@@ -2,9 +2,19 @@ package com.astracode.app
 
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.astracode.ui.theme.AstraCodeTheme
 import com.astracode.filesystem.FileManagementSystem
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
 import java.nio.file.Files
 
 class ProjectSetupStorageUiTest {
@@ -130,4 +140,140 @@ class ProjectSetupStorageUiTest {
         }finally{parent.deleteRecursively()}
     }
 
+}
+
+
+class ProjectWindowLayoutUiTest {
+    @get:Rule val compose=createComposeRule()
+
+    @Test fun compactProjectFormKeepsValidationTemplatesDropdownsAndExactCreationReachable(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        var name by mutableStateOf("")
+        var setup by mutableStateOf(ProjectSetup())
+        var large by mutableStateOf(false)
+        var shown by mutableStateOf(true)
+        var imports=0
+        var creates=0
+        var submitted:ProjectSetup?=null
+        var submittedName=""
+        var readmeFlag=false
+        var ignoreFlag=false
+        var cloneFlag=false
+        var chatFlag=false
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"project-form-layout").toFile()
+        try {
+            compose.setContent {
+                val actualDensity=LocalDensity.current.density
+                CompositionLocalProvider(LocalDensity provides Density(actualDensity,if(large)2f else 1f)){
+                    AstraCodeTheme {
+                        if(shown)ProjectWindow(name,{name=it},setup,{setup=it},listOf("Reserved"),
+                            openFolder={imports++},close={shown=false},
+                            create={readme,ignore,clone,chat->
+                                creates++;submitted=setup;submittedName=name
+                                readmeFlag=readme;ignoreFlag=ignore;cloneFlag=clone!=null;chatFlag=chat
+                            })
+                    }
+                }
+            }
+            val confirm=compose.onNodeWithTag("workspace-create-confirm").assertIsDisplayed().assertIsNotEnabled()
+            compose.onNodeWithTag("project-create-readiness").assertIsDisplayed()
+                .assertTextContains("Enter a visible project name.")
+            // Location remains only an explicit Import route, not an
+            // implicit change to the scope of a newly created private project.
+            compose.onNodeWithTag("project-location").performScrollTo().assertIsDisplayed()
+                .assertTextContains("AstraCode / Private projects").performClick()
+            compose.onNodeWithTag("workspace-create-confirm").assertDoesNotExist()
+            compose.onNodeWithText("Choose folder",substring=false).assertIsDisplayed().performClick()
+            compose.runOnIdle{assertEquals(1,imports);assertEquals(0,creates)}
+            compose.onNodeWithText("Scaffold",substring=false).assertIsDisplayed().performClick()
+            val input=compose.onNodeWithTag("workspace-create-name").assertIsDisplayed()
+            input.performTextInput("Reserved")
+            input.performImeAction()
+            compose.waitUntil(5_000){runCatching{
+                compose.onNodeWithTag("project-create-readiness").assertIsDisplayed()
+                    .assertTextContains("Choose a different name.")
+            }.isSuccess}
+            confirm.assertIsNotEnabled()
+            input.performScrollTo().performClick().performTextReplacement("Layout project")
+            input.assertIsFocused()
+            input.performImeAction()
+            input.assertIsNotFocused().assertTextContains("Layout project")
+            // The actual compact dropdown remains reachable after editing.
+            val framework=compose.onNodeWithTag("project-framework").performScrollTo().assertIsDisplayed()
+            framework.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onNodeWithTag("framework-option-none").assertIsSelected()
+            compose.onNodeWithTag("starter-WEB").performScrollTo().assertIsDisplayed().performClick()
+            confirm.assertIsEnabled()
+
+            // Re-measure the actual dialog at enlarged system typography.
+            compose.runOnIdle{large=true}
+            compose.waitForIdle()
+            compose.onNodeWithText("Templates",substring=false).performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithTag("project-template-WEB").performScrollTo().assertIsDisplayed().performClick()
+            // Template return starts at the top instead of inheriting
+            // the previous tab's scroll; the project name and real stack survive.
+            compose.waitUntil(5_000){runCatching{input.assertIsDisplayed().assertTextContains("Layout project")}.isSuccess}
+            compose.runOnIdle{assertEquals(ProjectStarter.WEB,setup.starter)}
+            val viewport=compose.onNodeWithTag("project-form-scroll").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val options=compose.onNodeWithTag("project-options").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val footer=confirm.assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("Large-text form retains a usable viewport",viewport.bottom-viewport.top>=48.dp)
+            assertTrue("Options and Create are outside the scrolling viewport",
+                options.bottom<=viewport.top+1.dp&&footer.top+1.dp>=viewport.bottom)
+
+            framework.performScrollTo().assertIsDisplayed().assertTextContains("HTML5 / CSS (static website)").performClick()
+            compose.onNodeWithTag("starter-WEB").performScrollTo().assertIsDisplayed().assertIsSelected()
+            compose.onNodeWithTag("framework-option-other").performScrollTo().assertIsDisplayed().performClick()
+            confirm.assertIsNotEnabled()
+            val readiness=compose.onNodeWithTag("project-create-readiness")
+            compose.waitUntil(5_000){compose.onAllNodesWithTag("project-create-readiness").fetchSemanticsNodes().isNotEmpty()}
+            if(compose.onAllNodesWithTag("project-inline-footer").fetchSemanticsNodes().isNotEmpty())readiness.performScrollTo()
+            readiness.assertIsDisplayed().assertTextContains("Complete every required custom stack choice.")
+            val custom=compose.onNodeWithTag("project-custom-framework").performScrollTo().assertIsDisplayed()
+            custom.performTextInput("Custom stack")
+            custom.performImeAction()
+            custom.assertIsNotFocused().assertTextContains("Custom stack")
+            val language=compose.onNodeWithTag("project-language").performScrollTo().assertIsDisplayed()
+            assertTrue(language.getUnclippedBoundsInRoot().bottom-language.getUnclippedBoundsInRoot().top>=48.dp)
+            language.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onNodeWithTag("project-language-option-python").performScrollTo().assertIsDisplayed().performClick()
+            val target=compose.onNodeWithTag("project-target").performScrollTo().assertIsDisplayed()
+            assertTrue(target.getUnclippedBoundsInRoot().bottom-target.getUnclippedBoundsInRoot().top>=48.dp)
+            target.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onNodeWithTag("project-target-option-embedded").performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithTag("project-options").assertIsDisplayed().performClick()
+            val ignore=compose.onNodeWithTag("project-create-ignore").performScrollTo().assertIsDisplayed()
+            ignore.performClick()
+            assertEquals(ToggleableState.On,ignore.fetchSemanticsNode().config[SemanticsProperties.ToggleableState])
+            val chat=compose.onNodeWithTag("create-with-chat")
+            if(compose.onAllNodesWithTag("project-inline-footer").fetchSemanticsNodes().isNotEmpty())chat.performScrollTo()
+            chat.assertIsDisplayed().assertTextContains("Continue in AstraCode chat").assertHasClickAction().performClick()
+            assertEquals(ToggleableState.On,chat.fetchSemanticsNode().config[SemanticsProperties.ToggleableState])
+            confirm.assertIsDisplayed().assertIsEnabled().performClick()
+            compose.runOnIdle {
+                assertEquals(1,creates);assertEquals("Layout project",submittedName)
+                assertFalse(readmeFlag);assertTrue(ignoreFlag);assertTrue(chatFlag);assertFalse(cloneFlag)
+                assertEquals("Custom stack",submitted?.frameworkLabel)
+                assertEquals("Python",submitted?.languageLabel)
+                assertEquals("Embedded / IoT",submitted?.targetLabel)
+                assertEquals(ProjectStarter.EMPTY,submitted?.starter)
+            }
+            // Verify the selected value is still the actual persisted planning
+            // metadata, and does not create a mismatched runnable starter.
+            FileManagementSystem(root.toPath()).use{storage->
+                requireNotNull(submitted).populate(storage,context.assets,submittedName)
+                val meta=org.json.JSONObject(storage.readText(PROJECT_META_PATH).text)
+                assertEquals("Custom stack",meta.getString("framework"))
+                assertEquals("Python",meta.getString("language"))
+                assertEquals("Embedded / IoT",meta.getString("target"))
+                assertFalse(meta.getBoolean("bundledStarter"))
+                assertTrue(storage.readText("README.md").text.contains("does not yet contain generated framework code"))
+                assertFalse(storage.exists("index.html"))
+            }
+        } finally {
+            compose.runOnIdle{shown=false}
+            compose.waitForIdle()
+            root.deleteRecursively()
+        }
+    }
 }

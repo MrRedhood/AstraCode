@@ -40,10 +40,13 @@ class EditorGesturePadUiTest{
     @Test fun compactLargeTextCommandsAndAccessibleCursorStayWithinPane(){
         var value=TextFieldValue("abc",TextRange(1))
         var found=0
+        var targetPixels=0
         compose.setContent{
             val density=LocalDensity.current.density
             CompositionLocalProvider(LocalDensity provides Density(density,2f)){
                 com.astracode.ui.theme.AstraCodeTheme{
+                    val actualDensity=LocalDensity.current
+                    SideEffect{targetPixels=with(actualDensity){48.dp.roundToPx()}}
                     Box(Modifier.width(240.dp).testTag("compact-editor-toolbar")){
                         var current by remember{mutableStateOf(value)}
                         val session=remember{AdvancedEditorSession()}
@@ -54,12 +57,17 @@ class EditorGesturePadUiTest{
                 }
             }
         }
-        val pane=compose.onNodeWithTag("compact-editor-toolbar").getUnclippedBoundsInRoot()
+        val pane=compose.onNodeWithTag("compact-editor-toolbar").fetchSemanticsNode().boundsInRoot
+        assertTrue(targetPixels>0)
         for(tag in listOf("editor-command-palette","editor-multi-select","editor-cursor-pad")){
             val action=compose.onNodeWithTag(tag).assertIsDisplayed()
-            val b=action.getUnclippedBoundsInRoot()
-            assertTrue("48dp minimum target: "+tag,b.bottom-b.top>=48.dp&&b.right-b.left>=48.dp)
-            assertTrue("No essential control leaves compact pane: "+tag,b.left>=pane.left&&b.right<=pane.right)
+            // Compare actual visible hit-surface pixels with Compose's own
+            // 48dp rounding; subtracting converted Dp edges can lose a
+            // fractional pixel on older Android displays.
+            val bounds=action.fetchSemanticsNode().boundsInRoot
+            assertTrue("48dp minimum target: $tag, expected ${targetPixels}px, got ${bounds.width} x ${bounds.height}",
+                bounds.width>=targetPixels&&bounds.height>=targetPixels)
+            assertTrue("No essential control leaves compact pane: "+tag,bounds.left>=pane.left&&bounds.right<=pane.right)
         }
         val cursor=compose.onNodeWithTag("editor-cursor-pad")
         val actions=cursor.fetchSemanticsNode().config[SemanticsActions.CustomActions]
@@ -85,12 +93,15 @@ class EditorGesturePadUiTest{
         var findCalls=0
         var sourceCalls=0
         var narrow by mutableStateOf(false)
+        var targetPixels=0
         try{
             EditorAppearancePrefs.save(context,prior.copy(symbols=LocalEditorAppearance().symbols))
             compose.setContent{
                 val density=LocalDensity.current.density
                 CompositionLocalProvider(LocalDensity provides Density(density,if(narrow)2f else 1f)){
                     com.astracode.ui.theme.AstraCodeTheme{
+                        val actualDensity=LocalDensity.current
+                        SideEffect{targetPixels=with(actualDensity){48.dp.roundToPx()}}
                         Box(Modifier.width(if(narrow)240.dp else 360.dp).testTag("editor-key-pane")){
                             var current by remember{mutableStateOf(value)}
                             val shelf=remember{ExtensionShelf(context,"editor-key-geometry-fixture")}
@@ -123,15 +134,18 @@ class EditorGesturePadUiTest{
                 assertEquals(1,sourceCalls)
                 narrow=true
             }
-            val pane=compose.onNodeWithTag("editor-key-pane").getUnclippedBoundsInRoot()
+            val pane=compose.onNodeWithTag("editor-key-pane").fetchSemanticsNode().boundsInRoot
+            assertTrue(targetPixels>0)
             for(tag in listOf("insert-snippet","source-tools","editor-find-action")){
-                val action=compose.onNodeWithTag(tag).assertIsDisplayed()
-                val b=action.getUnclippedBoundsInRoot()
-                assertTrue("Wrapped custom action remains entirely inside pane: "+tag,b.left>=pane.left&&b.right<=pane.right)
-                assertTrue(b.bottom-b.top>=48.dp&&b.right-b.left>=48.dp)
+                val action=compose.onNodeWithTag(tag).assertIsDisplayed().assertHasClickAction()
+                val bounds=action.fetchSemanticsNode().boundsInRoot
+                assertTrue("Wrapped custom action remains entirely inside pane: "+tag,bounds.left>=pane.left&&bounds.right<=pane.right)
+                assertTrue("48dp clickable target: $tag, expected ${targetPixels}px, got ${bounds.width} x ${bounds.height}",
+                    bounds.width>=targetPixels&&bounds.height>=targetPixels)
             }
-            source.assertTextContains("Refactor tools").performTouchInput{click(center)}
-            find.performTouchInput{click(center)}
+            // Tap the actual outer target near each edge, not just the glyph.
+            source.assertTextContains("Refactor tools").performTouchInput{click(centerLeft+androidx.compose.ui.geometry.Offset(2f,0f))}
+            find.performTouchInput{click(centerRight-androidx.compose.ui.geometry.Offset(2f,0f))}
             compose.runOnIdle{
                 assertEquals(2,sourceCalls)
                 assertEquals(2,findCalls)

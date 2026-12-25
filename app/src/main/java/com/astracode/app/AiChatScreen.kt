@@ -2229,7 +2229,10 @@ internal fun AiChatScreen(
     if(inboxes.showReviewInbox)ChatReviewInboxDialog(inboxes.reviewInboxState,inboxes.reviewInboxLoading||inboxes.reviewInboxMutating,inboxes.reviewInboxNotice,
         close={inboxes.showReviewInbox=false},refresh={inboxes.reviewInboxRevision++},open=::openInboxReview,acknowledge=::acknowledgeInboxReview)
     if (showDesigner) AstraUiDesigner(designs) { showDesigner = false }
-    gate.pending?.let { androidx.compose.runtime.key(it) { ReviewTool(it) } }
+    gate.pending?.let { review ->
+        LaunchedEffect(review){historyFocus.clearFocus(force=true);historyKeyboard?.hide()}
+        androidx.compose.runtime.key(review){ReviewTool(review)}
+    }
     LaunchedEffect(activeWorkspaceId, currentThread?.id, messages.lastOrNull()?.id) {
         val workspace = activeWorkspaceId
         val thread = currentThread?.id

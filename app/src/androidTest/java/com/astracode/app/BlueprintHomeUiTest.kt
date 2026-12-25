@@ -128,11 +128,18 @@ class BlueprintHomeUiTest {
     @Test fun narrowLargeTextHomeKeepsModesProjectAndOperationRoutesReadableAndSelectable() {
         var action=""
         var prompt by mutableStateOf("")
+        var minWidthPixels=0
+        var minHeightPixels=0
         val project=WorkspaceUi("demo","Narrow project",WorkspaceKind.Managed,"App-managed workspace","",3,true)
         compose.setContent {
             val density=LocalDensity.current.density
             CompositionLocalProvider(LocalDensity provides Density(density,2f)) {
                 AstraCodeTheme {
+                    val actualDensity=LocalDensity.current
+                    SideEffect {
+                        minWidthPixels=with(actualDensity){160.dp.roundToPx()}
+                        minHeightPixels=with(actualDensity){48.dp.roundToPx()}
+                    }
                     Box(Modifier.width(240.dp).fillMaxHeight()) {
                         EditorWelcomeScreen(
                             modifier=Modifier.fillMaxSize(),displayName="",model="Example model",
@@ -168,9 +175,13 @@ class BlueprintHomeUiTest {
             val tag="home-request-mode-"+mode
             val control=compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
             val bounds=control.getUnclippedBoundsInRoot()
-            assertTrue("Large-text mode is full-width and has a reachable touch target: "+mode+
-                " width="+(bounds.right-bounds.left)+" height="+(bounds.bottom-bounds.top),
-                bounds.right-bounds.left>=160.dp && bounds.bottom-bounds.top>=48.dp)
+            // Compare the actual visible hit bounds in pixels. Converting two
+            // edges to Dp before subtracting can turn exactly 48dp into 47.999992dp.
+            val hit=control.fetchSemanticsNode().boundsInRoot
+            assertTrue(minWidthPixels>0 && minHeightPixels>0)
+            assertTrue("Large-text mode is full-width and has a reachable touch target: $mode "+
+                "expected $minWidthPixels x $minHeightPixels px, got ${hit.width} x ${hit.height}",
+                hit.width>=minWidthPixels && hit.height>=minHeightPixels)
             val title=mode.replaceFirstChar { it.uppercaseChar() }
             val label=compose.onNodeWithTag("$tag-label",useUnmergedTree=true).assertIsDisplayed()
             label.assertTextContains(title)
