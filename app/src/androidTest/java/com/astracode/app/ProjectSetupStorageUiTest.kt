@@ -34,15 +34,35 @@ class ProjectSetupStorageUiTest {
                 setup.populate(storage, context.assets)
                 storage.writeText(".gitignore", PROJECT_DEFAULT_IGNORE)
                 assertNotNull(frameworkStarterGuard(storage, DevProfile.FLUTTER))
+                val detected = requireNotNull(selectedFrameworkPlan(storage))
+                assertEquals(DevProfile.FLUTTER, detected.profile)
+                assertEquals("android-tablet", detected.setup.target)
+                assertNotNull(detected.guard)
                 assertNull(frameworkStarterGuard(storage, DevProfile.REACT))
                 assertNull(frameworkStarterGuard(storage, DevProfile.NATIVE))
                 storage.writeText("README.md", setup.planningReadme() + "\nManual note")
                 assertNull(frameworkStarterGuard(storage, DevProfile.FLUTTER))
+                assertNull(requireNotNull(selectedFrameworkPlan(storage)).guard)
                 storage.writeText("README.md", setup.planningReadme())
                 storage.writeText("important.txt", "retain")
                 assertNull(frameworkStarterGuard(storage, DevProfile.FLUTTER))
                 assertEquals("retain", storage.readText("important.txt").text)
+                assertNull(requireNotNull(selectedFrameworkPlan(storage)).guard)
             }
         } finally { root.deleteRecursively() }
     }
+
+    @Test fun unsupportedFlutterTargetRemainsPlanningOnlyWithoutAutomaticInitializer() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "unsupported-framework-plan").toFile()
+        try {
+            FileManagementSystem(root.toPath()).use { storage ->
+                val setup = ProjectSetup().chooseFramework("flutter").copy(target = "ios")
+                setup.populate(storage, context.assets)
+                assertEquals(ProjectStarter.EMPTY, setup.starter)
+                assertNull(selectedFrameworkPlan(storage))
+            }
+        } finally { root.deleteRecursively() }
+    }
+
 }

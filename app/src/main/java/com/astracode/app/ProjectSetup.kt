@@ -235,3 +235,24 @@ internal data class FrameworkStarterGuard(val expected: Map<String,String>) {
         }
     }
 }
+
+/** Discover only the exact planning metadata produced by the creation UI.
+ * A readable plan may be retained after initialization or a manual edit, but
+ * only an unchanged complete plan is eligible for automatic generation.
+ */
+internal data class SelectedFrameworkPlan(
+    val profile: DevProfile, val setup: ProjectSetup, val guard: FrameworkStarterGuard?
+)
+
+internal fun selectedFrameworkPlan(files: FileManagementSystem): SelectedFrameworkPlan? {
+    val raw = runCatching { files.readBytesBounded(PROJECT_META_PATH, 8192) }.getOrNull() ?: return null
+    for ((profile, framework) in listOf(DevProfile.FLUTTER to "flutter", DevProfile.REACT to "react-native")) {
+        for (target in listOf("android-phone", "android-tablet")) {
+            val setup = ProjectSetup().chooseFramework(framework).copy(target = target)
+            if (!raw.contentEquals(setup.metaText().toByteArray(Charsets.UTF_8))) continue
+            val guard = frameworkStarterGuard(files, profile)?.takeIf { it.expected.isNotEmpty() }
+            return SelectedFrameworkPlan(profile, setup, guard)
+        }
+    }
+    return null
+}

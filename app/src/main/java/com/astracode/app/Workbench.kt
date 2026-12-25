@@ -451,7 +451,7 @@ private fun Bench.buildPage(open:(StudioPage)->Unit,focus:WorkbenchFeature?=null
         "Saved ${profile.title} · ${skills.size} matching skills"
     }
     task("Create starter in empty project") {
-        val starterRoot=projectRoot()
+        projectRoot()
         val fs = storage as FileManagementSystem
         check(!dirty()) { "Save open drafts before generating a project" }
         val selectedProfile = profile
@@ -465,18 +465,7 @@ private fun Bench.buildPage(open:(StudioPage)->Unit,focus:WorkbenchFeature?=null
             }
             DevProfile.WEB -> makeFiles(webStarter)
             DevProfile.PYTHON -> makeFiles(backend(""))
-            else -> {
-                val cmd = if (selectedProfile==DevProfile.FLUTTER) "flutter create --project-name astrademo ." else
-                    "npx @react-native-community/cli init AstraDemo --directory . --pm npm"
-                val retained = if (guard.expected.isEmpty()) "" else
-                    "\nThis folder contains only the original generated project plan and optional default ignore file. The generator may update the generated README or ignore file. No other file is approved for overwrite."
-                check(gate.review("Generate from external tooling?",cmd+"\nDownloads and runs packages in this folder."+retained,"Generate"))
-                check(!dirty() && selectedProfile == profile && projectRoot()==starterRoot && withContext(Dispatchers.IO){frameworkStarterGuard(fs,selectedProfile)}==guard) {
-                    "Project or framework changed during approval; review again."
-                }
-                val response = commandOnline(envScript(data)+"test \"\$(pwd -P)\" = "+shellQuote(starterRoot.canonicalPath)+" || exit 29\n"+guard.shellPrelude()+cmd)
-                require(response.ok) { response.text.takeLast(400) }
-            }
+            else -> initializeFrameworkStarter(selectedProfile, data.toMap(), guard)
         }
         "Created ${selectedProfile.title} starter"
     }

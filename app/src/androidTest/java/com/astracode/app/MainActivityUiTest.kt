@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -949,6 +950,73 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("ai-chat-composer").assertIsDisplayed()
     }
 
+
+    @Test
+    fun ordinaryBuildAndToolchainsCanReviewExactFrameworkPlanWithoutAutoExecuting() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val workspacePrefs = context.getSharedPreferences("astracode_workspace", android.content.Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("astracode_ai_preferences", android.content.Context.MODE_PRIVATE)
+        val network = com.astracode.connectors.AstraOfflineNetwork
+        val previousOffline = network.enabled
+        val oldShellDisabled = prefs.getBoolean("chat-shell-disabled", false)
+        var projectToolKey: String? = null
+        try {
+            network.setOffline(context, false)
+            prefs.edit().putBoolean("chat-shell-disabled", false).commit()
+            composeRule.onNodeWithTag("bottom-nav-editor").performClick()
+            composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
+            composeRule.onNodeWithTag("project-framework").performScrollTo().performClick()
+            composeRule.onNodeWithTag("framework-option-flutter").performScrollTo().performClick()
+            composeRule.onNodeWithTag("workspace-create-name").performScrollTo().performTextInput("Flutter review")
+            composeRule.onNodeWithTag("workspace-create-confirm").performClick()
+            composeRule.waitUntil(15_000) {
+                workspacePrefs.getString("active_workspace_id", "").orEmpty().startsWith("managed-") &&
+                    runCatching { composeRule.onNodeWithTag("editor-welcome-screen").assertIsDisplayed() }.isSuccess
+            }
+            val id = requireNotNull(workspacePrefs.getString("active_workspace_id", null))
+            val key = "chat-tools-$id"
+            projectToolKey = key
+            prefs.edit().putStringSet(key, setOf(ChatTool.TERMINAL.name)).commit()
+            val root = File(context.filesDir, "named-workspaces/$id")
+            val original = root.listFiles()!!.associate { it.name to it.readText() }
+            assertEquals(setOf(PROJECT_META_PATH, "README.md"), original.keys)
+            composeRule.onNodeWithTag("open-editor-drawer-button").performClick()
+            composeRule.onNodeWithContentDescription("Build project").performClick()
+            composeRule.waitUntil(15_000) {
+                composeRule.onAllNodesWithTag("core-framework-initialize").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("core-framework-initialize").performScrollTo().assertIsEnabled().performClick()
+            composeRule.waitUntil(15_000) {
+                composeRule.onAllNodesWithText("Generate from external tooling?").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("flutter create --project-name astrademo .", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Decline").performClick()
+            composeRule.waitUntil(15_000) {
+                runCatching {
+                    composeRule.onNodeWithTag("core-framework-result").assertTextContains("Framework initialization declined", substring = true)
+                }.isSuccess
+            }
+            assertEquals(original, root.listFiles()!!.associate { it.name to it.readText() })
+            composeRule.waitUntil(15_000) {
+                runCatching { composeRule.onNodeWithTag("studio-TOOLS").assertIsEnabled() }.isSuccess
+            }
+            // The direct Toolchains route also exposes the selected plan,
+            // but cannot run an external initializer in strict offline mode.
+            network.setOffline(context, true)
+            composeRule.onNodeWithTag("studio-TOOLS").performClick()
+            composeRule.waitUntil(15_000) {
+                composeRule.onAllNodesWithTag("core-framework-initialize").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("core-framework-initialize").performScrollTo().assertIsNotEnabled()
+            composeRule.onNodeWithText("AstraOffline is on.", substring = true).performScrollTo().assertIsDisplayed()
+            assertEquals(original, root.listFiles()!!.associate { it.name to it.readText() })
+        } finally {
+            prefs.edit().putBoolean("chat-shell-disabled", oldShellDisabled).apply {
+                projectToolKey?.let { remove(it) }
+            }.commit()
+            network.setOffline(context, previousOffline)
+        }
+    }
 
     @Test
     fun projectDropdownsPersistCustomStackAndTargetWithoutWrongStarter() {

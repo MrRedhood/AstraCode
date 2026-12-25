@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 @Composable
 internal fun CoreLocalBuildTools(run:DevelopmentRun,owner:CoroutineScope,access:ChatAccess,
     toolchain:Boolean,onRecovery:()->Unit) {
+    CoreFrameworkInitializer(run,owner,access)
     var expanded by remember(run.workspace,toolchain){mutableStateOf(false)}
     val b=remember(run,toolchain){Bench(run,owner)}
     val saved=run.benchSettings.filterKeys{it in pocketToolKeys}

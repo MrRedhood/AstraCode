@@ -16,7 +16,7 @@ class ChatMessageCommitTest {
         val publications=AtomicInteger()
         val request=launch {
             cancel()
-            commitChatMessage(persist={writes.incrementAndGet()},publish={publications.incrementAndGet()})
+            commitChatMessage<Int>(persist={writes.incrementAndGet()},publish={publications.incrementAndGet()})
         }
         request.join()
         assertTrue(request.isCancelled)
@@ -31,7 +31,7 @@ class ChatMessageCommitTest {
         val publications=mutableListOf<Int>()
         val caller=Thread.currentThread()
         val request=launch {
-            commitChatMessage(persist={
+            commitChatMessage<Int>(persist={
                 entered.complete(Unit)
                 unblock.await()
                 writes.incrementAndGet()
