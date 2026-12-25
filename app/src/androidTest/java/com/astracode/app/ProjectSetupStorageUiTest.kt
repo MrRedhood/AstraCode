@@ -160,12 +160,19 @@ class ProjectWindowLayoutUiTest {
         var ignoreFlag=false
         var cloneFlag=false
         var chatFlag=false
+        var targetPixels=0
+        var edgeTolerancePixels=0
         val root=Files.createTempDirectory(context.cacheDir.toPath(),"project-form-layout").toFile()
         try {
             compose.setContent {
                 val actualDensity=LocalDensity.current.density
                 CompositionLocalProvider(LocalDensity provides Density(actualDensity,if(large)2f else 1f)){
                     AstraCodeTheme {
+                        val renderedDensity=LocalDensity.current
+                        SideEffect{
+                            targetPixels=with(renderedDensity){48.dp.roundToPx()}
+                            edgeTolerancePixels=with(renderedDensity){1.dp.roundToPx()}
+                        }
                         if(shown)ProjectWindow(name,{name=it},setup,{setup=it},listOf("Reserved"),
                             openFolder={imports++},close={shown=false},
                             create={readme,ignore,clone,chat->
@@ -208,18 +215,28 @@ class ProjectWindowLayoutUiTest {
             // Re-measure the actual dialog at enlarged system typography.
             compose.runOnIdle{large=true}
             compose.waitForIdle()
-            compose.onNodeWithText("Templates",substring=false).performScrollTo().assertIsDisplayed().performClick()
+            // SegmentBar scrolls only when its measured labels do not fit.
+            // A fully visible tab is a real tappable target; requesting a
+            // Scroll SemanticsAction when there is no scroll ancestor fails.
+            val templates=compose.onNodeWithText("Templates",substring=false)
+            if(runCatching{templates.assertIsDisplayed()}.isFailure)templates.performScrollTo()
+            templates.assertIsDisplayed().assertHasClickAction().assertIsEnabled().performTouchInput{click(center)}
+            templates.assertIsSelected()
             compose.onNodeWithTag("project-template-WEB").performScrollTo().assertIsDisplayed().performClick()
             // Template return starts at the top instead of inheriting
             // the previous tab's scroll; the project name and real stack survive.
             compose.waitUntil(5_000){runCatching{input.assertIsDisplayed().assertTextContains("Layout project")}.isSuccess}
             compose.runOnIdle{assertEquals(ProjectStarter.WEB,setup.starter)}
-            val viewport=compose.onNodeWithTag("project-form-scroll").assertIsDisplayed().getUnclippedBoundsInRoot()
-            val options=compose.onNodeWithTag("project-options").assertIsDisplayed().getUnclippedBoundsInRoot()
-            val footer=confirm.assertIsDisplayed().getUnclippedBoundsInRoot()
-            assertTrue("Large-text form retains a usable viewport",viewport.bottom-viewport.top>=48.dp)
+            // Use the actual visible pixel bounds and the same Compose
+            // density's rounded layout pixels; fractional dp conversions
+            // can make a valid 48dp hit target read slightly below 48dp.
+            val viewport=compose.onNodeWithTag("project-form-scroll").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val options=compose.onNodeWithTag("project-options").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val footer=confirm.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(targetPixels>0)
+            assertTrue("Large-text form retains a usable viewport: ${viewport.height}px / ${targetPixels}px",viewport.height>=targetPixels)
             assertTrue("Options and Create are outside the scrolling viewport",
-                options.bottom<=viewport.top+1.dp&&footer.top+1.dp>=viewport.bottom)
+                options.bottom<=viewport.top+edgeTolerancePixels&&footer.top+edgeTolerancePixels>=viewport.bottom)
 
             framework.performScrollTo().assertIsDisplayed().assertTextContains("HTML5 / CSS (static website)").performClick()
             compose.onNodeWithTag("starter-WEB").performScrollTo().assertIsDisplayed().assertIsSelected()
@@ -234,11 +251,13 @@ class ProjectWindowLayoutUiTest {
             custom.performImeAction()
             custom.assertIsNotFocused().assertTextContains("Custom stack")
             val language=compose.onNodeWithTag("project-language").performScrollTo().assertIsDisplayed()
-            assertTrue(language.getUnclippedBoundsInRoot().bottom-language.getUnclippedBoundsInRoot().top>=48.dp)
+            val languageBounds=language.fetchSemanticsNode().boundsInRoot
+            assertTrue("48dp language target: ${languageBounds.height}px / ${targetPixels}px", languageBounds.height>=targetPixels)
             language.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.onNodeWithTag("project-language-option-python").performScrollTo().assertIsDisplayed().performClick()
             val target=compose.onNodeWithTag("project-target").performScrollTo().assertIsDisplayed()
-            assertTrue(target.getUnclippedBoundsInRoot().bottom-target.getUnclippedBoundsInRoot().top>=48.dp)
+            val targetBounds=target.fetchSemanticsNode().boundsInRoot
+            assertTrue("48dp target dropdown: ${targetBounds.height}px / ${targetPixels}px", targetBounds.height>=targetPixels)
             target.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
             compose.onNodeWithTag("project-target-option-embedded").performScrollTo().assertIsDisplayed().performClick()
             compose.onNodeWithTag("project-options").assertIsDisplayed().performClick()

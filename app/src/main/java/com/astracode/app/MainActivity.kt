@@ -3272,6 +3272,14 @@ private fun FileManagementScreen(
         persistRecentWorkspaceFiles(reconcileRecentWorkspacePaths(listOf(path)+recentEditorPaths){it})
     }
 
+    fun notifyEditorHistoryBudget(buffer:EditorBuffer){
+        when(buffer.consumeHistoryBudgetNotice()){
+            com.astracode.editor.UndoHistoryBudgetNotice.OLDER_EDITS_EVICTED -> notify("Older Undo history was shortened to keep editor memory bounded.")
+            com.astracode.editor.UndoHistoryBudgetNotice.EDIT_TOO_LARGE -> notify("Edit kept. It exceeds the local Undo history limit and cannot be undone.")
+            null -> Unit
+        }
+    }
+
     fun updateCurrentEditorText(pathAtEdit: String, newText: String, secondary: Boolean = false): Boolean {
         if (selectedDocument != null) {
             if (secondary || pathAtEdit != selectedDocument.name || standaloneReadFailed || standaloneDocumentLoading || !selectedDocument.writable) return false
@@ -3312,6 +3320,7 @@ private fun FileManagementScreen(
             if (tab.path == path) tab.copy(text = bufferedText) else tab
         }
         syncLspDocument(path, bufferedText)
+        notifyEditorHistoryBudget(pieceTableBuffer)
         return true
     }
 
@@ -3376,6 +3385,7 @@ private fun FileManagementScreen(
                 if (tab.path == path) tab.copy(text = bufferedText) else tab
             }
             syncLspDocument(path, bufferedText)
+            notifyEditorHistoryBudget(buffer)
         }
     }
 
@@ -3636,6 +3646,7 @@ private fun FileManagementScreen(
                     val buffer = editorBuffers.getOrPut(path) { EditorBuffer(contentToSave) }
                     if (buffer.text() != contentToSave) buffer.applyTextFieldSnapshot(contentToSave)
                     buffer.applyTextFieldSnapshot(result.persistedText)
+                    notifyEditorHistoryBudget(buffer)
                 }
                 editorTabs = editorTabs.map { tab ->
                     if (tab.path != path) {
@@ -5327,15 +5338,18 @@ private fun FileManagementScreen(
             }else notify("Recovery export was not written because another save is running. Your private copy remains.")
         }
     }
-    val homeAttachment = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) scope.launch {
-            try {
-                val selected = withContext(Dispatchers.IO) { uris.map { ChatFile.inspect(context,it) } }
-                chatDrafts.attachments[homeThread] = (chatDrafts.attachments[homeThread].orEmpty() + selected).distinctBy { it.uri }
-                continueInChat("Chat")
-            } catch (e: Exception) { notify("Could not open attachment") }
-        }
-    }
+    val homeAttachment = rememberScopedHomeAttachmentPicker(
+        currentTarget={
+            if(currentSyncStorage===storage&&currentSyncWorkspace==activeWorkspaceId&&
+                aiPreferences.getString("active_ai_thread_"+activeWorkspaceId,null)==homeThread&&
+                activeMainScreen==Screen.Editor&&openedFile==null&&selectedDocument==null&&
+                !showAiChat&&studioPage==null&&homeOverlay==null)
+                HomeAttachmentTarget(activeWorkspaceId,storage,homeThread,chatDrafts)
+            else null
+        },
+        onAttached={continueInChat("Chat")},
+        notice={notify(it)},
+    )
     var markBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     fun canExplorerPlannerMutation():Boolean=
         storage is FileManagementSystem && storage===development.storage && !development.active &&
@@ -5644,7 +5658,7 @@ private fun FileManagementScreen(
                             modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
                             displayName = displayName, model = homeModelLabel, providerLabel=homeRoute.label,
                             prompt = homeText, onPrompt = { homeText = it.take(96_000) },
-                            onAttach = { homeAttachment.launch(arrayOf("*/*")) },
+                            onAttach = homeAttachment,
                             onContinue = ::continueInChat,
                             navigate = ::navigate, projects = drawerWorkspaces,
                             onSelectProject = { item ->

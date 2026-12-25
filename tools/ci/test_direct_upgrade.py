@@ -183,14 +183,19 @@ def visible_nodes():
         adb("shell", "rm", "-f", path, timeout=5)
 
 
-def wait_for(predicate, description, timeout=40):
+def wait_for(predicate, description, timeout=40, *, snapshot=None):
+    """Return a found node/list, or continue only on explicit None."""
+    snapshot = visible_nodes if snapshot is None else snapshot
     end = time.monotonic() + timeout
     last = []
     while time.monotonic() < end:
         try:
-            last = visible_nodes()
+            last = snapshot()
             result = predicate(last)
-            if result:
+            # ElementTree leaf nodes (the usual UIAutomator buttons, text and
+            # EditTexts) have zero children. Their bool value is false even
+            # when the exact enabled control was found on the live screen.
+            if result is not None:
                 return result
         except (ET.ParseError, subprocess.SubprocessError):
             # Window transitions sometimes have no current accessibility root.
@@ -199,8 +204,10 @@ def wait_for(predicate, description, timeout=40):
         time.sleep(0.5)
     # This emulator was empty, and only synthetic fixture text was entered.
     # Restrict diagnostics to a bounded list from the app's visible nodes.
-    observed = [value[:100] for n in last for value in labels(n) if value]
-    raise RuntimeError(f"UI did not expose {description}. Last visible labels: {observed[:24]}")
+    observed = [(value[:100], n.get("class", ""), n.get("enabled"),
+                 n.get("clickable"), n.get("checked"), n.get("bounds"))
+                for n in last for value in labels(n) if value]
+    raise RuntimeError(f"UI did not expose {description}. Last visible nodes (label, class, enabled, clickable, checked, bounds): {observed[:24]}")
 
 
 def choose(nodes, predicate, last=False):
@@ -212,9 +219,43 @@ def choose(nodes, predicate, last=False):
     return max(matches, key=lambda n: node_bounds(n)[1]) if last else matches[0]
 
 
-def find_label(label, contains=False, last=False, enabled=True):
-    return wait_for(lambda nodes: choose(nodes, lambda n: named(n, label, contains)
-                    and (not enabled or n.get("enabled") == "true"), last), label)
+def choose_label(nodes, label, contains=False, last=False, enabled=True, prefer_clickable=False):
+    matches = [n for n in nodes if named(n, label, contains)
+               and (not enabled or n.get("enabled") == "true")]
+    if prefer_clickable:
+        # Compose normally merges the label into its actual click target.
+        # Some rows expose a separate enabled label child instead; its center
+        # still lies inside the clickable row. Prefer the actual target when
+        # available rather than tapping e.g. a duplicate dialog heading.
+        clickable = [n for n in matches if n.get("clickable") == "true"]
+        if clickable:
+            matches = clickable
+    return choose(matches, lambda n: True, last)
+
+
+def find_label(label, contains=False, last=False, enabled=True, prefer_clickable=False):
+    return wait_for(lambda nodes: choose_label(nodes, label, contains, last, enabled,
+                                               prefer_clickable), label)
+
+
+def verify_selector_contract():
+    """Host regression for real XML leaf controls, no device or network."""
+    disabled = ET.fromstring('<node content-desc="Open editor drawer" enabled="false" clickable="true" bounds="[0,0][48,48]"/>')
+    leaf = ET.fromstring('<node content-desc="Open editor drawer" enabled="true" clickable="true" bounds="[0,0][48,48]"/>')
+    heading = ET.fromstring('<node text="Create Project" enabled="true" clickable="false" bounds="[0,0][100,48]"/>')
+    action = ET.fromstring('<node text="Create Project" enabled="true" clickable="true" bounds="[0,400][100,448]"/>')
+    require(len(leaf) == 0, "Selector fixture must represent an XML leaf")
+    require(choose_label([disabled], "Open editor drawer") is None, "Disabled drawer action accepted")
+    found = wait_for(lambda nodes: choose_label(nodes, "Open editor drawer", prefer_clickable=True),
+                     "enabled leaf control", snapshot=lambda: [disabled, leaf])
+    require(found is leaf, "Enabled leaf control was not accepted")
+    require(wait_for(lambda nodes: choose_label(nodes, "Create Project", last=True, prefer_clickable=True),
+                     "actual create action", snapshot=lambda: [heading, action]) is action,
+            "Duplicate heading won over enabled Create action")
+    require(wait_for(lambda nodes: nodes if nodes else None,
+                     "nonempty route list", snapshot=lambda: [leaf]) == [leaf],
+            "Route list selector did not resolve")
+    print("Verified UI selector handles enabled XML leaf nodes and actual action targets.", flush=True)
 
 
 def tap_node(node):
@@ -223,7 +264,7 @@ def tap_node(node):
 
 
 def tap(label, **kwargs):
-    tap_node(find_label(label, **kwargs))
+    tap_node(find_label(label, prefer_clickable=True, **kwargs))
 
 
 def edit_node(marker=None):
@@ -295,6 +336,7 @@ def create_old_project():
     find_label("FILE EDITOR")
     edit_node(FILE_MARKER)
     time.sleep(2)
+    print("Historical managed Web project and clean saved edit established.", flush=True)
 
 
 def open_chat(*, new=False):
@@ -310,7 +352,8 @@ def create_old_draft():
     tap("History")
     find_label("Recover drafts")
     switch = wait_for(lambda nodes: choose(nodes, lambda n:
-                      n.get("class", "").endswith("Switch") and n.get("checkable") == "true"),
+                      n.get("class", "").endswith("Switch") and n.get("checkable") == "true" and
+                      n.get("enabled") == "true"),
                       "encrypted draft recovery switch")
     if switch.get("checked") != "true":
         tap_node(switch)
@@ -322,6 +365,7 @@ def create_old_draft():
     hide_keyboard()
     # No Send is tapped; no provider credentials/account or request is needed.
     time.sleep(2)
+    print("Historical encrypted unsent draft entered without a provider request.", flush=True)
 
 
 def check_persisted(*, new=False):
@@ -356,7 +400,10 @@ def check_retired_routes():
         require(h >= 60, "Drawer scroll surface is too small")
         adb("shell", "input", "swipe", x, top + 4 * h // 5, x, top + h // 5, 420)
         time.sleep(0.45)
-    for title in ("Home", "Chat", "Files", "Build & Run", "Terminal", "Settings", "Help & Docs"):
+    # Project commands is the final route in the scrolling body, proving we
+    # inspected the lower drawer as well as its pinned footer.
+    for title in ("Home", "Chat", "Browser", "Files", "Build & Run", "Terminal",
+                  "Workspaces", "Source control", "Project commands", "Settings", "Help & Docs"):
         require(any(title == value or title in value.splitlines() for value in seen),
                 "Retained drawer destination missing: " + title)
     for title in ("Workstations", "Project planner"):
@@ -367,6 +414,7 @@ def check_retired_routes():
 
 def smoke(new):
     ci_guard()
+    verify_selector_contract()
     require(adb("shell", "getprop", "ro.kernel.qemu").strip() == b"1" and
             adb("shell", "getprop", "ro.build.version.sdk").strip() == b"33",
             "Expected the disposable API 33 Actions emulator")
@@ -402,9 +450,11 @@ def smoke(new):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["fetch"]:
+    if sys.argv[1:] == ["selftest"]:
+        verify_selector_contract()
+    elif sys.argv[1:] == ["fetch"]:
         fetch()
     elif sys.argv[1:] == ["smoke", "owner-dist/AstraCode-direct-release.apk"]:
         smoke(Path(sys.argv[2]))
     else:
-        raise SystemExit("Expected fetch or smoke owner-dist/AstraCode-direct-release.apk")
+        raise SystemExit("Expected selftest, fetch or smoke owner-dist/AstraCode-direct-release.apk")

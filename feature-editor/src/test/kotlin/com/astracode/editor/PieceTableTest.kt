@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.test.assertNull
 import java.nio.charset.StandardCharsets.UTF_8
 
 class PieceTableTest {
@@ -142,4 +143,139 @@ class PieceTableTest {
         assertEquals(1, table.lineOfOffset(table.byteLength))
     }
 
+
+    @Test
+    fun utf8ByteBudgetEvictsOldestUndoAndPreservesBothStacks() {
+        val table = PieceTable("A", historyLimit = 20, historyByteLimit = 7L)
+        table.insert(table.byteLength, "ह")
+        table.insert(table.byteLength, "😀")
+        assertEquals(7L, table.retainedHistoryBytes)
+        assertNull(table.consumeHistoryBudgetNotice())
+        table.insert(table.byteLength, "x")
+        assertEquals("Aह😀x", table.toString())
+        assertEquals(5L, table.retainedHistoryBytes)
+        assertEquals(UndoHistoryBudgetNotice.OLDER_EDITS_EVICTED, table.consumeHistoryBudgetNotice())
+        assertNull(table.consumeHistoryBudgetNotice())
+
+        assertTrue(table.undo())
+        assertEquals("Aह😀", table.toString())
+        assertEquals(5L, table.retainedHistoryBytes) // Undo moved bytes into redo.
+        assertTrue(table.undo())
+        assertEquals("Aह", table.toString())
+        assertFalse(table.undo()) // The oldest Hindi insertion was evicted.
+        assertTrue(table.canRedo)
+        assertEquals(5L, table.retainedHistoryBytes)
+        assertTrue(table.redo())
+        assertTrue(table.redo())
+        assertEquals("Aह😀x", table.toString())
+        assertEquals(5L, table.retainedHistoryBytes)
+
+        table.insert(table.byteLength, "zz")
+        table.insert(table.byteLength, "q")
+        assertEquals(4L, table.retainedHistoryBytes)
+        assertEquals("Aह😀xzzq", table.toString())
+        // Older-history status is nonintrusive: one notice per buffer,
+        // not an alert on each keystroke after the budget is reached.
+        assertNull(table.consumeHistoryBudgetNotice())
+    }
+
+    @Test
+    fun branchingAfterUndoReleasesRedoBytesWithoutLosingValidUndo() {
+        val table = PieceTable("one", historyByteLimit = 7L)
+        table.insert(table.byteLength, "x")
+        table.insert(table.byteLength, "😀")
+        assertTrue(table.undo())
+        assertEquals(5L, table.retainedHistoryBytes)
+        assertTrue(table.canRedo)
+        table.replace(3, 4, "ह")
+        assertFalse(table.canRedo)
+        assertEquals(5L, table.retainedHistoryBytes)
+        assertEquals("oneह", table.toString())
+        assertTrue(table.undo())
+        assertEquals("onex", table.toString())
+        assertTrue(table.undo())
+        assertEquals("one", table.toString())
+        assertTrue(table.redo())
+        assertTrue(table.redo())
+        assertEquals("oneह", table.toString())
+        assertNull(table.consumeHistoryBudgetNotice())
+    }
+
+    @Test
+    fun oversizedEditKeepsItsDocumentAndStartsANewCompatibleHistoryChain() {
+        val table = PieceTable("a", historyByteLimit = 6L)
+        table.insert(1, "b")
+        table.insert(2, "c")
+        assertTrue(table.undo())
+        assertTrue(table.canRedo)
+        table.replace(0, table.byteLength, "😀😀")
+        assertEquals("😀😀", table.toString())
+        assertEquals(8, table.byteLength)
+        assertEquals(0L, table.retainedHistoryBytes)
+        assertFalse(table.canUndo)
+        assertFalse(table.canRedo)
+        assertEquals(UndoHistoryBudgetNotice.EDIT_TOO_LARGE, table.consumeHistoryBudgetNotice())
+        assertNull(table.consumeHistoryBudgetNotice())
+        table.insert(table.byteLength, "x")
+        assertTrue(table.undo())
+        assertEquals("😀😀", table.toString())
+        assertFalse(table.undo())
+        assertTrue(table.redo())
+        assertEquals("😀😀x", table.toString())
+        assertEquals(1L, table.retainedHistoryBytes)
+    }
+
+    @Test
+    fun defaultHistoryByteLimitBoundsRepeatedLargeReplacements() {
+        // Six one-MiB replacements cost twelve MiB of retained undo payload
+        // without the new limit, even though the live source is only one MiB.
+        val size = 1024 * 1024
+        val a = "a".repeat(size)
+        val b = "b".repeat(size)
+        val table = PieceTable(a)
+        repeat(6) { index ->
+            table.replaceDocumentText(if(index % 2 == 0) b else a)
+            assertTrue(table.retainedHistoryBytes <= DEFAULT_UNDO_HISTORY_BYTE_LIMIT)
+            assertEquals(size, table.byteLength)
+        }
+        assertEquals(DEFAULT_UNDO_HISTORY_BYTE_LIMIT, table.retainedHistoryBytes)
+        assertEquals(UndoHistoryBudgetNotice.OLDER_EDITS_EVICTED, table.consumeHistoryBudgetNotice())
+        repeat(4) { index ->
+            assertTrue(table.undo())
+            assertTrue(table.toString() == if(index % 2 == 0) b else a)
+        }
+        assertFalse(table.undo())
+        assertEquals(DEFAULT_UNDO_HISTORY_BYTE_LIMIT, table.retainedHistoryBytes)
+        repeat(4) { index ->
+            assertTrue(table.redo())
+            assertTrue(table.toString() == if(index % 2 == 0) b else a)
+        }
+        assertFalse(table.canRedo)
+        table.compact()
+        assertTrue(table.toString() == a)
+        assertEquals(0L, table.retainedHistoryBytes)
+        assertFalse(table.canUndo)
+        assertFalse(table.canRedo)
+    }
+
+    @Test
+    fun legacyCountLimitAndDisabledHistoryRemainUnchanged() {
+        val table = PieceTable(historyLimit = 2, historyByteLimit = 100L)
+        table.insert(0, "a")
+        table.insert(1, "b")
+        table.insert(2, "c")
+        assertEquals(2L, table.retainedHistoryBytes)
+        assertNull(table.consumeHistoryBudgetNotice())
+        assertTrue(table.undo())
+        assertTrue(table.undo())
+        assertEquals("a", table.toString())
+        assertFalse(table.undo())
+
+        val disabled = PieceTable("A", historyLimit = 0)
+        disabled.insert(1, "ह")
+        assertEquals("Aह", disabled.toString())
+        assertEquals(0L, disabled.retainedHistoryBytes)
+        assertFalse(disabled.canUndo)
+        assertNull(disabled.consumeHistoryBudgetNotice())
+    }
 }

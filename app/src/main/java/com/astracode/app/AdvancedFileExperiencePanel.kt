@@ -20,6 +20,14 @@ import com.astracode.filesystem.FileEntry
 import com.astracode.filesystem.FileEntryType
 import com.astracode.filesystem.WorkspaceStorage
 import kotlinx.coroutines.*
+import java.util.concurrent.atomic.AtomicLong
+
+private data class AdvancedBatchReview(val kind:String,val paths:Set<String>,val input:String,
+    val plan:List<Pair<String,String?>>,val epoch:Long)
+
+private fun advancedPathOverlap(first:String,second:String):Boolean =
+    first.isEmpty()||second.isEmpty()||first.equals(second,ignoreCase=true)||
+        first.startsWith("$second/",ignoreCase=true)||second.startsWith("$first/",ignoreCase=true)
 
 @Composable
 internal fun AdvancedWorkspaceFiles(storage:WorkspaceStorage,initialDirectory:String,associations:WorkspaceFileAssociations,
@@ -27,17 +35,64 @@ internal fun AdvancedWorkspaceFiles(storage:WorkspaceStorage,initialDirectory:St
     onBatch:(Set<String>,String,String)->Unit,onDismiss:()->Unit,pendingRename:List<BatchRenameStep> = emptyList(),onRollback:(()->Unit)?=null){
     var left by remember(storage,initialDirectory){mutableStateOf(initialDirectory)}
     var right by remember(storage,initialDirectory){mutableStateOf("")}
-    var side by remember{mutableStateOf("Left")}
-    var selected by remember(storage){mutableStateOf(emptySet<String>())}
+    var side by remember(storage,initialDirectory){mutableStateOf("Left")}
+    var selected by remember(storage,initialDirectory){mutableStateOf(emptySet<String>())}
     var nested by remember{mutableStateOf(true)}
     var hidden by remember(showDotfiles){mutableStateOf(showDotfiles)}
-    var association by remember{mutableStateOf<FileEntry?>(null)}
-    var review by remember{mutableStateOf<String?>(null)}
+    var association by remember(storage,initialDirectory){mutableStateOf<FileEntry?>(null)}
+    var review by remember(storage,initialDirectory){mutableStateOf<AdvancedBatchReview?>(null)}
     var renamePrefix by remember{mutableStateOf("")}
-    var note by remember{mutableStateOf("")}
+    var note by remember(storage,initialDirectory){mutableStateOf("")}
+    val scope=rememberCoroutineScope()
+    val eventClock=remember(storage,initialDirectory){AtomicLong(0)}
+    var observedEvents by remember(storage,initialDirectory){mutableStateOf(0L)}
+    // A mutation can arrive from IO before the corresponding Compose event is
+    // processed. Reject a stale confirmation immediately using its epoch;
+    // the observer also refreshes both listings and removes affected choices.
+    DisposableEffect(storage,initialDirectory){
+        val subscription=storage.addChangeListener{event->
+            val changed=listOfNotNull(event.path,event.previousPath).filterNot(WorkspaceSafety::isReservedPath)
+            if(changed.isNotEmpty()){
+                eventClock.incrementAndGet()
+                scope.launch{
+                    observedEvents++
+                    val affected=selected.filter{path->changed.any{advancedPathOverlap(it,path)}}.toSet()
+                    val reviewing=review!=null
+                    if(affected.isNotEmpty())selected=selected-affected
+                    if(reviewing)review=null
+                    if(affected.isNotEmpty())note="Selected paths changed. Review the refreshed entries before continuing."
+                    else if(reviewing)note="Workspace changed while reviewing. Open a fresh file review."
+                }
+            }
+        }
+        onDispose{subscription.close()}
+    }
     val destination=if(side=="Left")right else left
     fun batch(kind:String){
-        runCatching{if(kind=="rename")reviewBatchPrefixRename(selected,renamePrefix) else reviewAdvancedBatch(selected,destination,kind)}.onSuccess{review=kind}.onFailure{note=it.message.orEmpty()}
+        val epoch=eventClock.get()
+        if(epoch!=observedEvents){note="Workspace changes are being refreshed. Review again.";return}
+        val paths=selected.toSet()
+        val input=if(kind=="rename")renamePrefix else destination
+        runCatching{
+            val plan:List<Pair<String,String?>> = if(kind=="rename")reviewBatchPrefixRename(paths,input)
+                else reviewAdvancedBatch(paths,input,kind)
+            AdvancedBatchReview(kind,paths,input,plan,epoch)
+        }.onSuccess{review=it;note=""}.onFailure{note=it.message.orEmpty()}
+    }
+    fun selectFrom(label:String,path:String){
+        if(side==label&&path in selected){selected=selected-path;return}
+        if(selected.isNotEmpty()&&side!=label){note="Clear the current selection before choosing another source pane.";return}
+        if(selected.size>=24){note="Select at most 24 exact items";return}
+        side=label
+        selected=selected+path
+        note=""
+    }
+    fun refreshSource(label:String){
+        if(label==side&&selected.isNotEmpty()){
+            selected=emptySet()
+            note="Source refreshed. Select current files again."
+        }
+        review=null
     }
     Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false)){
         Surface(Modifier.fillMaxSize()){
@@ -46,30 +101,35 @@ internal fun AdvancedWorkspaceFiles(storage:WorkspaceStorage,initialDirectory:St
                     Text("Dual-pane file manager",style=MaterialTheme.typography.titleLarge)
                     TextButton(onDismiss){Text("Close")}
                 }
-                Note("Two independent folders. Select paths, choose the other pane as destination, then review exact operations using existing file safety. No automatic extraction or execution.")
+                if(selected.isEmpty())Note("Two independent folders. Select paths, choose the other pane as destination, then review exact operations. No automatic extraction or execution.")
+                else Column(Modifier.fillMaxWidth().testTag("advanced-files-selection")){
+                    Text("${selected.size} selected · from $side",style=MaterialTheme.typography.labelLarge)
+                    Text("Destination /$destination",style=MaterialTheme.typography.bodySmall)
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState())){
-                    FilterChip(side=="Left",{side="Left"},{Text("From left")})
-                    FilterChip(side=="Right",{side="Right"},{Text("From right")})
+                    FilterChip(side=="Left",{side="Left"},{Text("From left")},enabled=selected.isEmpty()||side=="Left",
+                        modifier=Modifier.testTag("advanced-files-source-Left"))
+                    FilterChip(side=="Right",{side="Right"},{Text("From right")},enabled=selected.isEmpty()||side=="Right",
+                        modifier=Modifier.testTag("advanced-files-source-Right"))
                     FilterChip(nested,{nested=!nested},{Text("Visual file nesting")})
                     FilterChip(hidden,{hidden=!hidden},{Text("Hidden files")})
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState())){
-                    TextButton({batch("copy")},enabled=selected.isNotEmpty()){Text("Copy to other pane")}
-                    TextButton({batch("move")},enabled=selected.isNotEmpty()){Text("Move to other pane")}
-                    TextButton({batch("delete")},enabled=selected.isNotEmpty()){Text("Trash selected")}
-                    if(selected.isNotEmpty())TextButton({selected=emptySet()}){Text("Clear "+selected.size)}
+                    TextButton({batch("copy")},enabled=selected.isNotEmpty(),modifier=Modifier.testTag("advanced-files-copy")){Text("Copy to other pane")}
+                    TextButton({batch("move")},enabled=selected.isNotEmpty(),modifier=Modifier.testTag("advanced-files-move")){Text("Move to other pane")}
+                    TextButton({batch("delete")},enabled=selected.isNotEmpty(),modifier=Modifier.testTag("advanced-files-trash")){Text("Trash selected")}
+                    if(selected.isNotEmpty())TextButton({selected=emptySet();note=""},modifier=Modifier.testTag("advanced-files-clear")){Text("Clear "+selected.size)}
                 }
                 if(pendingRename.isNotEmpty()){Note("An interrupted rename is awaiting review.");TextButton({onRollback?.invoke()}){Text("Review rollback")}}
                 OutlinedTextField(renamePrefix,{renamePrefix=it.take(24)},label={Text("Batch rename prefix")},singleLine=true)
                 TextButton({batch("rename")},enabled=selected.isNotEmpty()&&renamePrefix.isNotBlank()&&pendingRename.isEmpty()){Text("Batch rename")}
-                if(note.isNotBlank())Note(note)
+                if(note.isNotBlank())Text(note,Modifier.testTag("advanced-files-notice"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)){
                     @Composable fun pane(label:String,path:String,update:(String)->Unit,mod:Modifier){
-                        AdvancedFilesPane(storage,label,path,selected,{
-                            if(it in selected)selected=selected-it
-                            else if(selected.size<24){selected=selected+it;side=label}
-                            else note="Select at most 24 exact items"
-                        },update,nested,hidden,onOpen={entry->
+                        AdvancedFilesPane(storage,label,path,if(side==label)selected else emptySet(),
+                            {selectFrom(label,it)},update,nested,hidden,
+                            selectionEnabled=selected.isEmpty()||side==label,revision=observedEvents,
+                            onRefresh={refreshSource(label)},onOpen={entry->
                             when(associations.get(entry.name)){
                                 LocalFileAssociation.PROPERTIES->onProperties(entry.path)
                                 LocalFileAssociation.ARCHIVE->onBrowse(entry.path)
@@ -78,11 +138,11 @@ internal fun AdvancedWorkspaceFiles(storage:WorkspaceStorage,initialDirectory:St
                         },onAssociation={association=it},onBrowse=onBrowse,modifier=mod)
                     }
                     if(maxWidth>=600.dp)Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        pane("Left",left,{left=it;side="Left"},Modifier.weight(1f).fillMaxHeight())
-                        pane("Right",right,{right=it;side="Right"},Modifier.weight(1f).fillMaxHeight())
+                        pane("Left",left,{left=it},Modifier.weight(1f).fillMaxHeight())
+                        pane("Right",right,{right=it},Modifier.weight(1f).fillMaxHeight())
                     }else Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        pane("Left",left,{left=it;side="Left"},Modifier.weight(1f).fillMaxWidth())
-                        pane("Right",right,{right=it;side="Right"},Modifier.weight(1f).fillMaxWidth())
+                        pane("Left",left,{left=it},Modifier.weight(1f).fillMaxWidth())
+                        pane("Right",right,{right=it},Modifier.weight(1f).fillMaxWidth())
                     }
                 }
             }
@@ -100,28 +160,36 @@ internal fun AdvancedWorkspaceFiles(storage:WorkspaceStorage,initialDirectory:St
             }
         },confirmButton={TextButton({association=null}){Text("Close")}})
     }
-    review?.let{kind->
-        val plan=runCatching{if(kind=="rename")reviewBatchPrefixRename(selected,renamePrefix) else reviewAdvancedBatch(selected,destination,kind)}.getOrNull()
-        AlertDialog(onDismissRequest={review=null},title={Text("Review "+kind+" of "+selected.size+" items")},text={
+    review?.let{request->
+        AlertDialog(onDismissRequest={review=null},title={Text("Review "+request.kind+" of "+request.paths.size+" items")},text={
             Column(Modifier.heightIn(max=350.dp).verticalScroll(rememberScrollState())){
-                if(plan==null)Note("Selection or destination is invalid.")
-                else plan.forEach{(from,to)->Text(from+" → "+(to?:"Trash"),style=MaterialTheme.typography.bodySmall)}
+                request.plan.forEach{(from,to)->Text(from+" → "+(to?:"Trash"),style=MaterialTheme.typography.bodySmall)}
                 Note("The existing operation confirmation rechecks destination, saves dirty tabs and never overwrites existing entries. Cancel there to leave files unchanged.")
             }
         },confirmButton={TextButton({
-            if(plan!=null){review=null;onBatch(plan.map{it.first}.toSet(),if(kind=="rename")renamePrefix else destination,kind)}
-        },enabled=plan!=null){Text("Continue to file review")}},dismissButton={TextButton({review=null}){Text("Cancel")}})
+            if(eventClock.get()!=request.epoch){
+                review=null
+                note="Workspace changed while reviewing. Open a fresh file review."
+            }else{
+                review=null
+                onBatch(request.paths,request.input,request.kind)
+            }
+        },modifier=Modifier.testTag("advanced-files-review-continue")){Text("Continue to file review")}},
+            dismissButton={TextButton({review=null}){Text("Cancel")}})
     }
+
 }
 @Composable
 private fun AdvancedFilesPane(storage:WorkspaceStorage,label:String,path:String,selected:Set<String>,toggle:(String)->Unit,
-    navigate:(String)->Unit,nested:Boolean,hidden:Boolean,onOpen:(FileEntry)->Unit,onAssociation:(FileEntry)->Unit,
-    onBrowse:(String)->Unit,modifier:Modifier=Modifier){
-    var listing by remember(storage,path,hidden){mutableStateOf(emptyList<FileEntry>())}
-    var message by remember(storage,path){mutableStateOf("Loading")}
+    navigate:(String)->Unit,nested:Boolean,hidden:Boolean,selectionEnabled:Boolean,revision:Long,onRefresh:()->Unit,
+    onOpen:(FileEntry)->Unit,onAssociation:(FileEntry)->Unit,onBrowse:(String)->Unit,modifier:Modifier=Modifier){
+    var refresh by remember(storage,path){mutableIntStateOf(0)}
+    // Drop the old rows at the start of a refresh, not after the read. They
+    // must not remain actionable while the replacement directory is loading.
+    var listing by remember(storage,path,hidden,revision,refresh){mutableStateOf(emptyList<FileEntry>())}
+    var message by remember(storage,path,hidden,revision,refresh){mutableStateOf("Loading")}
     var expanded by remember(storage,path){mutableStateOf(emptySet<String>())}
-    var refresh by remember(path){mutableIntStateOf(0)}
-    LaunchedEffect(storage,path,hidden,refresh){
+    LaunchedEffect(storage,path,hidden,revision,refresh){
         try{
             listing=withContext(Dispatchers.IO){
                 storage.listDirectory(path).filterNot{WorkspaceSafety.isReservedPath(it.path)}
@@ -134,7 +202,7 @@ private fun AdvancedFilesPane(storage:WorkspaceStorage,label:String,path:String,
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Text(label+" · /"+path,Modifier.weight(1f),maxLines=2,style=MaterialTheme.typography.labelLarge)
                 TextButton({navigate(path.substringBeforeLast('/',""))},enabled=path.isNotBlank()){Text("Up")}
-                TextButton({refresh++}){Text("Refresh")}
+                TextButton({onRefresh();refresh++},modifier=Modifier.testTag("advanced-files-refresh-$label")){Text("Refresh")}
             }
             Note(message)
             val groups=remember(listing,nested){if(nested)localFileNests(listing)else listing.map{LocalFileNest(it,emptyList())}}
@@ -146,14 +214,16 @@ private fun AdvancedFilesPane(storage:WorkspaceStorage,label:String,path:String,
                     }
                 }
             }
-            LazyColumn(Modifier.weight(1f)){
+            LazyColumn(Modifier.weight(1f).testTag("advanced-files-list-$label")){
                 items(flat,key={it.first.path}){(entry,count)->
                     Column{
                         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-                            Checkbox(entry.path in selected,{toggle(entry.path)},enabled=entry.type in setOf(FileEntryType.DIRECTORY,FileEntryType.FILE))
+                            Checkbox(entry.path in selected,{toggle(entry.path)},
+                                modifier=Modifier.testTag("advanced-files-select-$label-${entry.path}"),
+                                enabled=selectionEnabled&&entry.type in setOf(FileEntryType.DIRECTORY,FileEntryType.FILE))
                             TextButton({
                                 when(entry.type){FileEntryType.DIRECTORY->navigate(entry.path);FileEntryType.FILE->onOpen(entry);else->Unit}
-                            },modifier=Modifier.weight(1f),enabled=entry.type in setOf(FileEntryType.DIRECTORY,FileEntryType.FILE)){
+                            },modifier=Modifier.weight(1f).testTag("advanced-files-entry-$label-${entry.path}"),enabled=entry.type in setOf(FileEntryType.DIRECTORY,FileEntryType.FILE)){
                                 Text((if(count==-1)"↳ " else "")+(if(entry.type==FileEntryType.DIRECTORY)"📁 " else "")+entry.name,maxLines=2)
                             }
                             if(count>0)TextButton({expanded=if(entry.path in expanded)expanded-entry.path else expanded+entry.path}){Text(if(entry.path in expanded)"− "+count else "+ "+count)}

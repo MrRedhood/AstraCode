@@ -93,10 +93,10 @@ _astra_bootstrap() (
 )
 # Refresh an authenticated index, with an alternate official Termux mirror only
 # for the untouched AstraCode default source. Never override a custom repository or
-# bypass signature validation. Temporary source replacement is atomic; if all
-# attempts fail, restore the original source instead of caching an unsuccessful update.
+# bypass signature validation. Test alternate sources from an inert, private file:
+# interrupted/failed authentication never replaces the configured source.
 _astra_signed_update() (
-    local apt="$PREFIX/bin/apt-get" source="$PREFIX/etc/apt/sources.list" original current mirror temp
+    local apt="$PREFIX/bin/apt-get" source="$PREFIX/etc/apt/sources.list" original original_bytes mirror temp=""
     local -a opts=(-o APT::Update::Error-Mode=any -o Acquire::Retries=2 -o Acquire::https::Timeout=30 -o Acquire::http::Timeout=30)
     rm -f -- "$PREFIX/var/lib/apt/astra-update" || return 1
     if "$apt" "${opts[@]}" "$@"; then
@@ -104,34 +104,44 @@ _astra_signed_update() (
         return $?
     fi
     [[ $# == 1 && $1 == update && -f $source && ! -L $source ]] || return 1
-    original=$(cat "$source") || return 1
+    # Preserve trailing newlines when comparing the active source before publication.
+    original_bytes=$(cat "$source" && printf '.') || return 1
+    original=${original_bytes%.}
+    while [[ $original == *$'\n' ]]; do original=${original%$'\n'}; done
     case "$original" in
         'deb https://packages.termux.dev/apt/termux-main stable main'|'deb https://packages-cf.termux.dev/apt/termux-main stable main'|'deb https://mirror.accum.se/mirror/termux.dev/termux-main stable main'|'deb https://mirror.mwt.me/termux/main stable main') ;;
         *) return 1 ;;
     esac
     # Never replace sources when the user or an additional repository configured
-    # separate source files. This would silently alter an independently managed setup.
-    if compgen -G "$PREFIX/etc/apt/sources.list.d/*.list" >/dev/null ||
-        compgen -G "$PREFIX/etc/apt/sources.list.d/*.sources" >/dev/null; then return 1; fi
-    current=$original
-    replace_source() {
-        [[ ! -L $source && $(cat "$source") == "$current" ]] || return 1
-        temp=$(mktemp "$PREFIX/etc/apt/astra-source.XXXXXXXX") || return 1
-        printf '%s\n' "$1" > "$temp" && chmod 0644 "$temp" && mv -f -- "$temp" "$source" ||
-            { rm -f -- "$temp"; return 1; }
-        current=$1
+    # separate source files, including changes made during an alternate update.
+    untouched_source() {
+        [[ -f $source && ! -L $source && $(cat "$source" && printf '.') == "$original_bytes" ]] &&
+            ! compgen -G "$PREFIX/etc/apt/sources.list.d/*.list" >/dev/null &&
+            ! compgen -G "$PREFIX/etc/apt/sources.list.d/*.sources" >/dev/null
     }
+    trap '[[ -z $temp ]] || rm -f -- "$temp"' EXIT
     for mirror in https://packages.termux.dev/apt/termux-main https://packages-cf.termux.dev/apt/termux-main https://mirror.accum.se/mirror/termux.dev/termux-main https://mirror.mwt.me/termux/main; do
         local next="deb $mirror stable main"
         [[ $next == "$original" ]] && continue
-        replace_source "$next" || return 1
+        untouched_source || return 1
+        # This file lives outside sources.list.d and cannot become an active
+        # repository on its own, even if the downloader is force-killed.
+        temp=$(mktemp "$PREFIX/etc/apt/astra-source.XXXXXXXX") || return 1
+        printf '%s\n' "$next" > "$temp" && chmod 0644 "$temp" || return 1
         printf 'Retrying authenticated Termux repository: %s\n' "$mirror" >&2
-        if "$apt" "${opts[@]}" update; then
+        if "$apt" "${opts[@]}" -o "Dir::Etc::sourcelist=$temp" -o Dir::Etc::sourceparts=- update; then
+            untouched_source || return 1
+            [[ -f $temp && ! -L $temp && $(cat "$temp" && printf '.') == "$next"$'\n.' ]] || return 1
+            # Commit only the exact alternate that just passed authenticated
+            # refresh. Do not turn a changed repository into a successful stamp.
+            mv -fT -- "$temp" "$source" || return 1
+            temp=""
             date +%s > "$PREFIX/var/lib/apt/astra-update"
             return $?
         fi
+        rm -f -- "$temp" || return 1
+        temp=""
     done
-    replace_source "$original" || return 1
     return 1
 )
 _astra_apt() {

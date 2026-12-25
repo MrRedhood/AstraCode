@@ -3,6 +3,11 @@ package com.astracode.editor
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 
+internal const val DEFAULT_UNDO_HISTORY_BYTE_LIMIT = 8L * 1024L * 1024L
+
+/** The accepted document edit remains intact; only recoverable edit history was shortened. */
+enum class UndoHistoryBudgetNotice { OLDER_EDITS_EVICTED, EDIT_TOO_LARGE }
+
 /**
  * Piece Table whose only document coordinate is a UTF-8 byte offset.
  *
@@ -12,6 +17,7 @@ import java.util.ArrayDeque
 class PieceTable(
     initialText: String = "",
     private val historyLimit: Int = 256,
+    private val historyByteLimit: Long = DEFAULT_UNDO_HISTORY_BYTE_LIMIT,
 ) {
     private enum class Source { ORIGINAL, ADD }
 
@@ -21,7 +27,9 @@ class PieceTable(
         val offset: Int,
         val removed: ByteArray,
         val inserted: ByteArray,
-    )
+    ) {
+        val payloadBytes: Long get() = removed.size.toLong() + inserted.size.toLong()
+    }
 
     private class AppendBuffer(initialCapacity: Int = 1024) {
         private var storage = ByteArray(initialCapacity.coerceAtLeast(1))
@@ -69,9 +77,13 @@ class PieceTable(
     private val undoHistory = ArrayDeque<Edit>()
     private val redoHistory = ArrayDeque<Edit>()
     private var documentLength = original.size
+    private var historyPayloadBytes = 0L
+    private var olderEvictionNotified = false
+    private var pendingHistoryBudgetNotice: UndoHistoryBudgetNotice? = null
 
     init {
         require(historyLimit >= 0) { "historyLimit must not be negative" }
+        require(historyByteLimit >= 0L) { "historyByteLimit must not be negative" }
         if (original.isNotEmpty()) pieces += Piece(Source.ORIGINAL, 0, original.size)
     }
 
@@ -81,6 +93,11 @@ class PieceTable(
     val isEmpty: Boolean get() = documentLength == 0
     val canUndo: Boolean get() = undoHistory.isNotEmpty()
     val canRedo: Boolean get() = redoHistory.isNotEmpty()
+    /** Exact retained UTF-8 payload bytes across both history stacks. */
+    val retainedHistoryBytes: Long get() = historyPayloadBytes
+    fun consumeHistoryBudgetNotice(): UndoHistoryBudgetNotice? = pendingHistoryBudgetNotice.also {
+        pendingHistoryBudgetNotice = null
+    }
     val pieceCount: Int get() = pieces.size
 
     /** Returns one raw UTF-8 byte at [byteOffset]. */
@@ -112,11 +129,34 @@ class PieceTable(
         if (removedBytes.contentEquals(replacementBytes)) return decode(removedBytes)
 
         applyEdit(startByteOffset, endByteOffset, replacementBytes)
+        // A new branch invalidates redo. Keep both the existing edit-count
+        // bound and a strict combined byte bound; count alone allowed a few
+        // repeated multi-MiB pastes to exhaust Android heap.
+        discardRedoHistory()
         if (historyLimit > 0) {
-            if (undoHistory.size >= historyLimit) undoHistory.removeFirst()
-            undoHistory.addLast(Edit(startByteOffset, removedBytes, replacementBytes))
+            val edit = Edit(startByteOffset, removedBytes, replacementBytes)
+            if (edit.payloadBytes > historyByteLimit) {
+                // Skipping this edit while keeping older offsets would make
+                // Undo replay against an incompatible document. Preserve the
+                // accepted edit itself and reset that history chain.
+                discardAllHistory()
+                pendingHistoryBudgetNotice = UndoHistoryBudgetNotice.EDIT_TOO_LARGE
+            } else {
+                if (undoHistory.size >= historyLimit) discardOldestUndo()
+                var byteEvicted = false
+                while (undoHistory.isNotEmpty() && historyPayloadBytes > historyByteLimit - edit.payloadBytes) {
+                    discardOldestUndo()
+                    byteEvicted = true
+                }
+                undoHistory.addLast(edit)
+                historyPayloadBytes += edit.payloadBytes
+                if (byteEvicted && !olderEvictionNotified) {
+                    olderEvictionNotified = true
+                    if (pendingHistoryBudgetNotice != UndoHistoryBudgetNotice.EDIT_TOO_LARGE)
+                        pendingHistoryBudgetNotice = UndoHistoryBudgetNotice.OLDER_EDITS_EVICTED
+                }
+            }
         }
-        redoHistory.clear()
         compactIfNeeded()
         return decode(removedBytes)
     }
@@ -227,9 +267,25 @@ class PieceTable(
         if (snapshot.isNotEmpty()) pieces += Piece(Source.ORIGINAL, 0, snapshot.size)
         documentLength = snapshot.size
         if (clearHistory) {
-            undoHistory.clear()
-            redoHistory.clear()
+            discardAllHistory()
+            pendingHistoryBudgetNotice = null
+            olderEvictionNotified = false
         }
+    }
+
+    private fun discardOldestUndo() {
+        historyPayloadBytes -= undoHistory.removeFirst().payloadBytes
+    }
+
+    private fun discardRedoHistory() {
+        redoHistory.forEach { historyPayloadBytes -= it.payloadBytes }
+        redoHistory.clear()
+    }
+
+    private fun discardAllHistory() {
+        undoHistory.clear()
+        redoHistory.clear()
+        historyPayloadBytes = 0L
     }
 
     fun toByteArray(): ByteArray = sliceBytesUnchecked(0, documentLength)

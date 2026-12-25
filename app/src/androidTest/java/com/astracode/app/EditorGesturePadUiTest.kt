@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -77,11 +78,16 @@ class EditorGesturePadUiTest{
             assertEquals("abc",value.text)
         }
         compose.onNodeWithTag("editor-command-palette").performTouchInput{click(center)}
-        compose.onNodeWithTag("editor-command-search").performTextInput("Find and replace")
-        compose.waitUntil(5000){
-            runCatching{compose.onNodeWithText("Find and replace").assertIsDisplayed();true}.getOrDefault(false)
-        }
-        compose.onNodeWithText("Find and replace").performTouchInput{click(center)}
+        val query=compose.onNodeWithTag("editor-command-search").assertIsDisplayed()
+        query.performTextInput("Find and replace")
+        query.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText,AnnotatedString("Find and replace")))
+        // The search's EditableText and result label deliberately have the
+        // same value. Select the actual result row, not an ambiguous text
+        // match that can also resolve to the focused search field.
+        compose.onNodeWithTag("editor-command-result-Save file").assertDoesNotExist()
+        compose.onAllNodesWithTag("editor-command-result-Find and replace").assertCountEquals(1)
+        compose.onNodeWithTag("editor-command-result-Find and replace").assertIsDisplayed().assertIsEnabled()
+            .assertTextContains("Find and replace").performTouchInput{click(center)}
         compose.runOnIdle{assertEquals(1,found)}
         compose.onNodeWithTag("editor-command-palette").assertIsDisplayed()
     }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -13,6 +15,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.astracode.connectors.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The draft retains document references only. No file body is placed into Compose state. */
 internal data class ChatFile(
@@ -54,6 +60,73 @@ internal data class ChatFile(
             require(!isSigningMaterial(label) && !isSigningMaterial(cleanAttachmentLabel(label))) { "Keep signing keys and backups outside chat" }
             val mime = resolver.getType(uri)?.substringBefore(';')?.lowercase() ?: "application/octet-stream"
             return ChatFile(uri,safeLabel,mime,bytes,knownTextExtension=attachmentNameHasTextExtension(label))
+        }
+    }
+}
+
+// Android can return a document result after the Home screen has switched
+// projects, and inspecting an external provider can suspend even after the
+// result arrives. Bind both stages to the original draft slot and storage
+// instance, rather than whichever workspace happens to be rendered.
+internal class HomeAttachmentTarget(
+    val workspaceId:String,
+    val storageIdentity:Any,
+    val threadId:String?,
+    val drafts:ChatDrafts,
+){
+    fun matches(other:HomeAttachmentTarget?):Boolean=other!=null&&
+        workspaceId==other.workspaceId&&storageIdentity===other.storageIdentity&&
+        threadId==other.threadId&&drafts===other.drafts
+}
+
+@Composable
+internal fun rememberScopedHomeAttachmentPicker(
+    currentTarget:()->HomeAttachmentTarget?,
+    onAttached:()->Unit,
+    notice:(String)->Unit,
+    inspect:(suspend (List<Uri>)->List<ChatFile>)?=null,
+):()->Unit{
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val latestTarget by rememberUpdatedState(currentTarget)
+    val latestAttached by rememberUpdatedState(onAttached)
+    val latestNotice by rememberUpdatedState(notice)
+    val latestInspect by rememberUpdatedState(inspect)
+    var pending by remember{mutableStateOf<HomeAttachmentTarget?>(null)}
+    var inspecting by remember{mutableStateOf(false)}
+    fun stale(){latestNotice("Project or conversation changed. Attach again from Home.")}
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
+        if(inspecting)return@rememberLauncherForActivityResult
+        val ticket=pending
+        pending=null
+        if(uris.isEmpty())return@rememberLauncherForActivityResult
+        if(ticket==null||!ticket.matches(latestTarget())){stale();return@rememberLauncherForActivityResult}
+        inspecting=true
+        scope.launch{
+            try{
+                if(!ticket.matches(latestTarget())){stale();return@launch}
+                // Only query metadata using the transient picker result grant.
+                // Do not acquire a persistable grant for an abandoned draft.
+                val selected=latestInspect?.invoke(uris)?:withContext(Dispatchers.IO){uris.map{ChatFile.inspect(context,it)}}
+                if(!ticket.matches(latestTarget())){stale();return@launch}
+                ticket.drafts.attachments[ticket.threadId]=(ticket.drafts.attachments[ticket.threadId].orEmpty()+selected).distinctBy{it.uri}
+                latestAttached()
+            }catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){
+                if(ticket.matches(latestTarget()))latestNotice("Could not open attachment")else stale()
+            }finally{inspecting=false}
+        }
+    }
+    return {
+        // One outstanding request/inspection at a time prevents a late result
+        // from being accidentally attributed to a second picker launch.
+        if(pending==null&&!inspecting){
+            val target=latestTarget()
+            if(target==null)stale()else{
+                pending=target
+                try{picker.launch(arrayOf("*/*"))}
+                catch(_:Exception){pending=null;latestNotice("Could not open attachment picker")}
+            }
         }
     }
 }

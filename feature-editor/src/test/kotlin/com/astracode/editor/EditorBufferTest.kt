@@ -4,6 +4,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 class EditorBufferTest {
     @Test
@@ -88,5 +90,26 @@ class EditorBufferTest {
         assertEquals(4, buffer.textIndexForByteOffset(8))
         assertFailsWith<IllegalArgumentException> { buffer.byteOffsetForTextIndex(3) }
         assertFailsWith<IllegalArgumentException> { buffer.textIndexForByteOffset(6) }
+    }
+
+    @Test
+    fun widgetRangeHistoryBudgetNoticeKeepsAcceptedUtf8EditAndNewUndo() {
+        val buffer = EditorBuffer("A😀B", historyByteLimit = 6L)
+        assertEquals("😀", buffer.replaceTextRange(1, 3, "ह"))
+        assertEquals("AहB", buffer.text())
+        assertEquals(0L, buffer.retainedHistoryBytes)
+        assertFalse(buffer.canUndo)
+        assertEquals(UndoHistoryBudgetNotice.EDIT_TOO_LARGE, buffer.consumeHistoryBudgetNotice())
+        assertNull(buffer.consumeHistoryBudgetNotice())
+
+        assertEquals("ह", buffer.replaceTextRange(1, 2, "é"))
+        assertEquals("AéB", buffer.text())
+        assertEquals(5L, buffer.retainedHistoryBytes)
+        assertTrue(buffer.undo())
+        assertEquals("AहB", buffer.text())
+        assertTrue(buffer.redo())
+        assertEquals("AéB", buffer.text())
+        assertEquals(5L, buffer.retainedHistoryBytes)
+        assertNull(buffer.consumeHistoryBudgetNotice())
     }
 }

@@ -45,6 +45,76 @@ private class HeapReader(input:InputStream,private val cancel:()->Unit){
         return bytes.toString(Charsets.UTF_8)
     }
 }
+
+private const val HEAP_CLASS_LOAD_LIMIT=100000
+
+/**
+ * LOAD_CLASS includes classes without any counted instances or arrays. Large
+ * ART processes can legitimately load more than the 30,000 counted classes
+ * bound. Keep the separate name-ID index compact instead of increasing the
+ * boxed HashMap budget: up to 262,144 primitive slots (4 MiB retained primitive payload, 6 MiB
+ * live briefly during growth). Repeated LOAD_CLASS IDs replace the same entry.
+ * Bounded probes reject pathological input rather than doing unbounded work.
+ */
+internal class HeapClassLoads{
+    private var ids=LongArray(1024)
+    private var names=LongArray(1024)
+    private var size=0
+    private var hasZero=false
+    private var zeroName=0L
+    // Primitive payload only; excludes the small JVM array/object headers.
+    internal val allocatedPayloadBytes:Int get()=(ids.size+names.size)*Long.SIZE_BYTES
+
+    private fun slot(keys:LongArray,id:Long):Int{
+        // Mix all 64 bits, including aligned ART heap addresses and high bits.
+        var mixed=id
+        mixed=(mixed xor (mixed ushr 33)) * -49064778989728563L
+        mixed=(mixed xor (mixed ushr 33)) * -4265267296055464877L
+        mixed=mixed xor (mixed ushr 33)
+        val mask=keys.size-1
+        var at=mixed.toInt() and mask
+        repeat(256){
+            if(keys[at]==0L||keys[at]==id)return at
+            at=(at+1) and mask
+        }
+        error("Heap class load index probe limit exceeded")
+    }
+
+    operator fun set(id:Long,name:Long){
+        // Zero is normally a null HPROF ID. Preserve the existing treatment
+        // even for such input without using zero as an occupied array slot.
+        if(id==0L){
+            if(!hasZero){require(size<HEAP_CLASS_LOAD_LIMIT){"Heap class load limit exceeded"};size++}
+            hasZero=true;zeroName=name
+            return
+        }
+        var at=slot(ids,id)
+        if(ids[at]==id){names[at]=name;return}
+        require(size<HEAP_CLASS_LOAD_LIMIT){"Heap class load limit exceeded"}
+        if(size+1>ids.size/2){
+            check(ids.size<262144){"Heap class load index capacity exceeded"}
+            val nextIds=LongArray(ids.size*2)
+            val nextNames=LongArray(nextIds.size)
+            for(i in ids.indices){
+                val previous=ids[i]
+                if(previous!=0L){
+                    val next=slot(nextIds,previous)
+                    nextIds[next]=previous;nextNames[next]=names[i]
+                }
+            }
+            ids=nextIds;names=nextNames
+            at=slot(ids,id)
+        }
+        ids[at]=id;names[at]=name;size++
+    }
+
+    operator fun get(id:Long):Long?{
+        if(id==0L)return if(hasZero)zeroName else null
+        val at=slot(ids,id)
+        return if(ids[at]==id)names[at] else null
+    }
+}
+
 private fun heapTypeBytes(type:Int,idSize:Int)=when(type){
     2->idSize
     4,8->1
@@ -66,7 +136,7 @@ internal fun droidHeapHistogram(input:InputStream,check:()->Unit={}):DroidHeapHi
     val idSize=r.unsigned().toInt();require(idSize==4||idSize==8)
     r.skip(8)
     val strings=HashMap<Long,String>()
-    val classNames=HashMap<Long,Long>()
+    val classNames=HeapClassLoads()
     val counts=HashMap<Long,DroidHeapCount>()
     val primitive=HashMap<String,DroidHeapCount>()
     var totalObjects=0L;var segments=0
@@ -146,7 +216,6 @@ internal fun droidHeapHistogram(input:InputStream,check:()->Unit={}):DroidHeapHi
             0x02->{
                 require(length==8L+2*idSize)
                 r.skip(4);val id=r.id(idSize);r.skip(4);val name=r.id(idSize)
-                if(id !in classNames)require(classNames.size<30000){"Heap class load limit exceeded"}
                 classNames[id]=name
             }
             0x0c->{require(!single&&!segmented);single=true;readHeap(end)}

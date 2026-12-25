@@ -9,14 +9,17 @@ package com.astracode.editor
 class EditorBuffer(
     initialText: String = "",
     historyLimit: Int = 256,
+    historyByteLimit: Long = DEFAULT_UNDO_HISTORY_BYTE_LIMIT,
 ) {
-    private val table = PieceTable(initialText, historyLimit)
+    private val table = PieceTable(initialText, historyLimit, historyByteLimit)
 
     val length: Int get() = table.byteLength
     val byteLength: Int get() = table.byteLength
     val lineCount: Int get() = table.lineCount()
     val canUndo: Boolean get() = table.canUndo
     val canRedo: Boolean get() = table.canRedo
+    val retainedHistoryBytes: Long get() = table.retainedHistoryBytes
+    fun consumeHistoryBudgetNotice(): UndoHistoryBudgetNotice? = table.consumeHistoryBudgetNotice()
 
     fun text(): String = table.toString()
     fun bytes(): ByteArray = table.toByteArray()

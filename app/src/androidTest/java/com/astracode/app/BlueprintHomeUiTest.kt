@@ -1,5 +1,14 @@
 package com.astracode.app
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
+import androidx.core.content.FileProvider
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +32,7 @@ import androidx.compose.ui.test.assertTextContains
 import com.astracode.app.ui.drawer.WorkspaceKind
 import com.astracode.app.ui.drawer.WorkspaceUi
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -34,6 +44,10 @@ import com.astracode.ui.models.AtelierSearchResult
 import com.astracode.ui.models.AtelierPreview
 import com.astracode.ui.theme.AstraCodeTheme
 import org.junit.Assert.assertEquals
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import org.junit.Rule
 import org.junit.Test
 
@@ -266,6 +280,132 @@ class BlueprintHomeUiTest {
         compose.runOnIdle { assertEquals(hit.path,action) }
         compose.onNodeWithTag("workspace-search-duplicates").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("duplicates",action) }
+    }
+
+    @Test fun homePickerNeverAttachesToAnotherProjectOrConversationAfterResultOrInspection(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val directory=File(context.cacheDir,"preview-apks/home-attachment-"+java.util.UUID.randomUUID()).apply{check(mkdirs())}
+        fun uri(name:String):Uri{
+            val file=File(directory,name).apply{writeText("sentinel "+name)}
+            return FileProvider.getUriForFile(context,context.packageName+".previewfiles",file)
+        }
+        val first=uri("first.txt")
+        val staleResult=uri("late-result.txt")
+        val staleInspection=uri("late-inspection.txt")
+        val last=uri("last.txt")
+        val draftsA=ChatDrafts()
+        val draftsB=ChatDrafts()
+        val storageA=Any()
+        val storageB=Any()
+        val a=HomeAttachmentTarget("a",storageA,null,draftsA)
+        val b=HomeAttachmentTarget("b",storageB,null,draftsB)
+        val anotherConversation=HomeAttachmentTarget("b",storageB,"thread-b",draftsB)
+        var active by mutableStateOf(a)
+        var navigationCount by mutableIntStateOf(0)
+        var inspectionCount by mutableIntStateOf(0)
+        val notices=mutableStateListOf<String>()
+        val releaseInspection=CompletableDeferred<Unit>()
+        val registry=object:ActivityResultRegistry(){
+            var launches=0
+            var outstanding:Int?=null
+            override fun <I,O> onLaunch(requestCode:Int,contract:ActivityResultContract<I,O>,input:I,options:ActivityOptionsCompat?){
+                check(outstanding==null)
+                outstanding=requestCode
+                launches++
+            }
+            fun result(uris:List<Uri>){
+                val code=checkNotNull(outstanding)
+                outstanding=null
+                check(dispatchResult(code,uris))
+            }
+        }
+        val owner=object:ActivityResultRegistryOwner{override val activityResultRegistry:ActivityResultRegistry=registry}
+        try{
+            compose.setContent{
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner){
+                    AstraCodeTheme{
+                        val pick=rememberScopedHomeAttachmentPicker(
+                            currentTarget={active},
+                            onAttached={navigationCount++},
+                            notice={notices.add(it)},
+                            inspect={uris->
+                                inspectionCount++
+                                if(staleInspection in uris)releaseInspection.await()
+                                withContext(Dispatchers.IO){uris.map{ChatFile.inspect(context,it)}}
+                            },
+                        )
+                        EditorWelcomeScreen(
+                            modifier=Modifier.fillMaxSize(),displayName="",model="Example model",
+                            markPosition={},prompt="",onPrompt={},onContinue={},navigate={},projects=emptyList(),
+                            onSelectProject={},onWorkspaces={},onNewProject={},onNewFile={},onOpenExternalFile={},
+                            recent=emptyList(),onResume={},onAttach=pick,
+                        )
+                    }
+                }
+            }
+            val attach=compose.onNodeWithContentDescription("Attach text")
+            fun launchPick(){attach.performScrollTo().assertIsDisplayed().performClick()}
+            launchPick()
+            compose.runOnIdle{registry.result(listOf(first))}
+            compose.waitUntil(10_000){navigationCount==1}
+            compose.runOnIdle{
+                assertEquals(listOf(first),draftsA.attachments[null].orEmpty().map{it.uri})
+                assertEquals(1,inspectionCount)
+            }
+            // A second launch while the first picker is outstanding isn't
+            // allowed to replace the original workspace ticket.
+            launchPick()
+            launchPick()
+            compose.runOnIdle{
+                assertEquals(2,registry.launches)
+                active=b
+            }
+            compose.waitForIdle()
+            compose.runOnIdle{registry.result(listOf(staleResult))}
+            compose.waitUntil(5_000){notices.size==1}
+            compose.runOnIdle{
+                assertEquals(1,inspectionCount)
+                assertEquals(1,navigationCount)
+                assertTrue(draftsB.attachments.isEmpty())
+                assertEquals(listOf(first),draftsA.attachments[null].orEmpty().map{it.uri})
+                assertEquals("Project or conversation changed. Attach again from Home.",notices.single())
+            }
+            // Result accepted initially, then the real content-provider
+            // inspection is suspended while the selected thread changes.
+            launchPick()
+            compose.runOnIdle{registry.result(listOf(staleInspection))}
+            compose.waitUntil(5_000){inspectionCount==2}
+            compose.runOnIdle{
+                active=anotherConversation
+                draftsB.select("thread-b")
+            }
+            compose.waitForIdle()
+            releaseInspection.complete(Unit)
+            compose.waitUntil(10_000){notices.size==2}
+            compose.runOnIdle{
+                assertEquals(1,navigationCount)
+                assertTrue(draftsB.attachments.isEmpty())
+                assertEquals(listOf(first),draftsA.attachments[null].orEmpty().map{it.uri})
+                assertEquals(notices[0],notices[1])
+            }
+            // An ordinary cancellation frees the picker, and a subsequent
+            // valid result attaches to only the newly chosen conversation.
+            launchPick()
+            compose.runOnIdle{registry.result(emptyList())}
+            compose.waitForIdle()
+            launchPick()
+            compose.runOnIdle{registry.result(listOf(last))}
+            compose.waitUntil(10_000){navigationCount==2}
+            compose.runOnIdle{
+                assertEquals(listOf(last),draftsB.attachments["thread-b"].orEmpty().map{it.uri})
+                assertEquals(3,inspectionCount)
+                assertEquals(2,notices.size)
+                assertEquals(listOf(first),draftsA.attachments[null].orEmpty().map{it.uri})
+            }
+        }finally{
+            releaseInspection.complete(Unit)
+            directory.deleteRecursively()
+        }
     }
 
 }

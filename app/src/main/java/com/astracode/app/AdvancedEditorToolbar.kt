@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -162,19 +164,28 @@ internal fun AdvancedEditorToolbar(
     }
     if(session.palette) {
         var query by remember { mutableStateOf("") }
+        val resultsScroll=rememberScrollState()
+        LaunchedEffect(query){resultsScroll.scrollTo(0)}
         AlertDialog(onDismissRequest={session.palette=false},title={Text("Command palette")},
             text={
+                // Resolve focus inside the actual dialog window; the editor
+                // focus owner remains outside it.
+                val paletteFocus=LocalFocusManager.current
+                val paletteKeyboard=LocalSoftwareKeyboardController.current
                 Column {
                     OutlinedTextField(query,{query=it.take(100)},modifier=Modifier.fillMaxWidth().testTag("editor-command-search"),
                         label={Text("Search commands")},singleLine=true)
-                    Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.heightIn(max=300.dp).verticalScroll(resultsScroll).testTag("editor-command-results")) {
                         val matches=commands.filter{it.name.contains(query,true)}
                         if(matches.isEmpty())Note("No matching command")
                         matches.forEach { command->
                             TextButton({
+                                paletteFocus.clearFocus(force=true)
+                                paletteKeyboard?.hide()
                                 session.palette=false
                                 perform(command.perform)
-                            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),enabled=command.enabled){
+                            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)
+                                .testTag("editor-command-result-"+command.name),enabled=command.enabled){
                                 Text(command.name,Modifier.fillMaxWidth())
                             }
                         }

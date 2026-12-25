@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -65,23 +66,28 @@ class CompactNavigationUiTest {
         var commands=0
         var closed=0
         var shown by mutableStateOf(true)
+        var targetPixels=0
         compose.setContent{
             val density=LocalDensity.current.density
             CompositionLocalProvider(LocalDensity provides Density(density,2f)){
                 AstraCodeTheme{
+                    val actualDensity=LocalDensity.current
+                    SideEffect{targetPixels=with(actualDensity){48.dp.roundToPx()}}
                     if(shown)MainMenu("Local profile","A long project workspace title",Screen.Files,{opened+=it},
                         manage={managed++},tools={commands++},close={closed++;shown=false})
                 }
             }
         }
-        val menu=compose.onNodeWithTag("menu-panel").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val menu=compose.onNodeWithTag("menu-panel").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(targetPixels>0)
         val settings=compose.onNodeWithTag("menu-Settings").assertIsDisplayed().assertHasClickAction()
         val help=compose.onNodeWithTag("menu-Help & Docs").assertIsDisplayed().assertHasClickAction()
-        val settingsBounds=settings.getUnclippedBoundsInRoot()
-        val helpBounds=help.getUnclippedBoundsInRoot()
+        val settingsBounds=settings.fetchSemanticsNode().boundsInRoot
+        val helpBounds=help.fetchSemanticsNode().boundsInRoot
         assertTrue(settingsBounds.bottom<=helpBounds.top)
         for(bounds in listOf(settingsBounds,helpBounds)){
-            assertTrue(bounds.bottom-bounds.top>=48.dp&&bounds.right-bounds.left>=48.dp)
+            assertTrue("48dp footer target: expected ${targetPixels}px, got ${bounds.width} x ${bounds.height}",
+                bounds.width>=targetPixels&&bounds.height>=targetPixels)
             assertTrue(bounds.left>=menu.left&&bounds.right<=menu.right)
         }
         val destinations=listOf(
@@ -95,8 +101,9 @@ class CompactNavigationUiTest {
         )
         for((title,route) in destinations){
             val item=compose.onNodeWithTag("menu-"+title).performScrollTo().assertIsDisplayed().assertHasClickAction()
-            val bounds=item.getUnclippedBoundsInRoot()
-            assertTrue("48dp menu action: "+title,bounds.bottom-bounds.top>=48.dp&&bounds.right-bounds.left>=48.dp)
+            val bounds=item.fetchSemanticsNode().boundsInRoot
+            assertTrue("48dp menu action: $title, expected ${targetPixels}px, got ${bounds.width} x ${bounds.height}",
+                bounds.width>=targetPixels&&bounds.height>=targetPixels)
             assertTrue("Menu label stays within its panel: "+title,bounds.left>=menu.left&&bounds.right<=menu.right)
             if(route==Destination.PROJECTS)item.assertIsSelected() else item.assertIsNotSelected()
             item.performTouchInput{click(center)}
@@ -107,8 +114,8 @@ class CompactNavigationUiTest {
         // common preferences or move the footer touch targets.
         settings.assertIsDisplayed()
         help.assertIsDisplayed()
-        assertEquals(settingsBounds,settings.getUnclippedBoundsInRoot())
-        assertEquals(helpBounds,help.getUnclippedBoundsInRoot())
+        assertEquals(settingsBounds,settings.fetchSemanticsNode().boundsInRoot)
+        assertEquals(helpBounds,help.fetchSemanticsNode().boundsInRoot)
         settings.performTouchInput{click(center)}
         help.performTouchInput{click(center)}
         compose.runOnIdle{
