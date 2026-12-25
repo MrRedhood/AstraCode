@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -21,6 +23,25 @@ import org.junit.Rule
 import org.junit.Test
 class EditorGesturePadUiTest{
     @get:Rule val compose=createComposeRule()
+    private fun assertExactCommandQuery(displayed:AnnotatedString,input:AnnotatedString,expected:String){
+        assertEquals("Displayed command query",expected,displayed.text)
+        assertEquals("Raw command query",expected,input.text)
+    }
+
+    @Test fun commandQueryContentIgnoresImeDecorationButRejectsDifferentText(){
+        val expected="Find and replace"
+        val plain=AnnotatedString(expected)
+        val composed=AnnotatedString(expected,spanStyles=listOf(AnnotatedString.Range(
+            SpanStyle(textDecoration=TextDecoration.Underline),0,expected.length)))
+        // This recreates the failing comparison: the text is identical but
+        // the IME underline is a real additional annotation.
+        assertNotEquals(plain,composed)
+        assertExactCommandQuery(composed,plain,expected)
+        val bad=AnnotatedString(expected+"x")
+        assertThrows(AssertionError::class.java){assertExactCommandQuery(bad,plain,expected)}
+        assertThrows(AssertionError::class.java){assertExactCommandQuery(composed,bad,expected)}
+    }
+
     @Test fun configuredSwipeInvokesUndoExactlyOnce(){
         var calls=0
         compose.setContent{
@@ -80,7 +101,13 @@ class EditorGesturePadUiTest{
         compose.onNodeWithTag("editor-command-palette").performTouchInput{click(center)}
         val query=compose.onNodeWithTag("editor-command-search").assertIsDisplayed()
         query.performTextInput("Find and replace")
-        query.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText,AnnotatedString("Find and replace")))
+        // Legacy CoreTextField decorates active IME composition spans in
+        // EditableText. AnnotatedString object equality compares those spans,
+        // although the displayed characters are identical. Verify complete
+        // visible and raw query strings from the same actual semantics node.
+        val querySemantics=query.fetchSemanticsNode().config
+        assertExactCommandQuery(querySemantics[SemanticsProperties.EditableText],
+            querySemantics[SemanticsProperties.InputText],"Find and replace")
         // The search's EditableText and result label deliberately have the
         // same value. Select the actual result row, not an ambiguous text
         // match that can also resolve to the focused search field.
