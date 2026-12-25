@@ -26,11 +26,12 @@ class BlueprintHomeUiTest {
     @get:Rule val compose=createComposeRule()
     @Test fun visibleBlueprintHomeRetainsModelPromptAndProjectControls() {
         var prompt by mutableStateOf("")
+        var model by mutableStateOf("Choose model")
         var action=""
         compose.setContent {
             AstraCodeTheme {
                 EditorWelcomeScreen(
-                    modifier=Modifier.fillMaxSize(),displayName="Developer",model="Example model",
+                    modifier=Modifier.fillMaxSize(),displayName="Developer",model=model,providerLabel="Example API",
                     markPosition={},prompt=prompt,onPrompt={prompt=it},onContinue={action=it},
                     navigate={action=it.name},projects=emptyList(),onSelectProject={},
                     onWorkspaces={},onNewProject={action="new"},onNewFile={},onOpenExternalFile={},
@@ -39,7 +40,10 @@ class BlueprintHomeUiTest {
             }
         }
         compose.onNodeWithText("WORKBENCH · START").assertIsDisplayed()
-        compose.onNodeWithTag("home-model").performScrollTo().performClick()
+        val modelCard=compose.onNodeWithTag("home-model").performScrollTo()
+        modelCard.assertTextContains("AI model · Example API").assertTextContains("Choose model")
+        compose.runOnIdle{model="Example model"}
+        modelCard.assertTextContains("Example model").assertTextContains("AI model · Example API").performClick()
         compose.runOnIdle{assertEquals("MODELS",action)}
         compose.onNodeWithTag("home-prompt").performScrollTo().performTextInput("Build a demo")
         compose.onNodeWithTag("home-continue").performScrollTo().performClick()

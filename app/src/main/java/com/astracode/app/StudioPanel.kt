@@ -307,7 +307,7 @@ internal fun StudioPanel(
                                     })
                                 }
                             }
-                            StudioPage.GIT -> SourceControl(storage, dirty, initialGitDiff,gitMutationGate)
+                            StudioPage.GIT -> SourceControl(storage, dirty, initialGitDiff,gitMutationGate,mutationBusy=gitMutationBusy)
                             else -> Unit
                         }
                     }

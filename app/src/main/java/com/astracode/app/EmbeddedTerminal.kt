@@ -73,6 +73,8 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
         private set
     var ended by mutableStateOf(false)
         private set
+    var activeProfile by mutableStateOf<TerminalShellProfile?>(null)
+        private set
     // UI receipt for delivered PTY output only, independent of key/touch activity.
     var outputStamp by mutableLongStateOf(0L)
         private set
@@ -103,20 +105,17 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
             val cwd = restoredDirectory?.let{runCatching{proStore.directory(it)}.getOrNull()}?:File(directory).canonicalFile
             require(cwd.isDirectory && (cwd == workspace || cwd.path.startsWith(workspace.path + "/")))
             val profile=proStore.profile()
-            val shell=File(runtime.prefix,"bin/"+profile.tool)
-            require(shell.canExecute()){"Selected shell is not installed. Open Terminal Pro to select Bash."}
-            val args=when(profile){
-                TerminalShellProfile.BASH->arrayOf("bash","--noprofile","--rcfile",runtime.init,"-i")
-                TerminalShellProfile.SH->arrayOf("sh","-i")
-                TerminalShellProfile.ZSH->arrayOf("zsh","-f","-i")
-                TerminalShellProfile.FISH->arrayOf("fish","--no-config","-i")
+            val launch=requireNotNull(runtime.interactiveLaunch(profile)){
+                "Selected ${profile.title} shell is unavailable. Install ${profile.tool} in compatible Toolchains or choose Bash in Terminal Pro."
             }
-            val env = (mergeTerminalProjectEnvironment(runtime.environment(workspace),proStore.environment())+mapOf("SHELL" to shell.path)).map { (key,value) -> "$key=$value" }
-            ended = false
-            outputStamp = 0L
-            val next = TerminalSession(shell.path,cwd.path,args,env.toTypedArray(),scrollback.coerceIn(1_000,5_000),this)
+            val env=(mergeTerminalProjectEnvironment(runtime.environment(workspace),proStore.environment())+
+                mapOf("SHELL" to launch.selected.file.absolutePath)).map{(key,value)->"$key=$value"}
+            ended=false
+            outputStamp=0L
+            val next=TerminalSession(launch.program.absolutePath,cwd.path,launch.arguments.toTypedArray(),env.toTypedArray(),scrollback.coerceIn(1_000,5_000),this)
             next.updateSize(80,24,9,18)
-            session = next
+            session=next
+            activeProfile=profile
             lastStartRelative=cwd.relativeTo(workspace).invariantSeparatorsPath
             restoredDirectory=null
             captureRunId=java.util.UUID.randomUUID().toString()
@@ -143,6 +142,7 @@ internal class EmbeddedTerminal(context: Context, root: File,private val additio
         detach()
         session?.takeIf { it.pid > 0 }?.finishIfRunning()
         session = null
+        activeProfile = null
         outputStamp = 0L
         captureRunId=null
     }
@@ -212,6 +212,10 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
             Icon(Icons.Outlined.Terminal,null,tint=MaterialTheme.colorScheme.secondary)
             Column(Modifier.weight(1f)) {
                 if(!compact) Text("Local terminal",style=MaterialTheme.typography.titleMedium)
+                terminal.activeProfile?.let{profile->
+                    Text(profile.title,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary,
+                        modifier=Modifier.testTag("active-terminal-shell-profile"))
+                }
                 Text((if(compact)File(directory).name else directory).ifBlank { "Workspace" },style=MaterialTheme.typography.labelSmall,
                     color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
@@ -219,10 +223,13 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
             Text(state,style=MaterialTheme.typography.labelSmall,
                 color=if(active?.isRunning==true&&!terminal.ended)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        terminal.failure?.let{message->
+            Text(message,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error,
+                modifier=Modifier.fillMaxWidth().glass(radius=12).padding(8.dp).testTag("terminal-start-error"))
+        }
         PtyOutputPulse(terminal)
         if (active == null) {
             Note("A local shell runs inside AstraCode. Open Terminal Pro to select an installed shell.")
-            terminal.failure?.let { Text(it) }
             Button({ terminal.start(directory, options.terminalScrollback) },Modifier.fillMaxWidth().testTag("start-pty")) { Text("Start shell") }
         } else {
             key(active) {
@@ -232,7 +239,7 @@ internal fun TerminalPane(terminal: EmbeddedTerminal, directory: String, modifie
                     update = { terminal.applyTextPreference(it, textPixels) })
             }
             Row(Modifier.fillMaxWidth().glass(radius=16).padding(horizontal=4.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
-                if (terminal.ended) TextButton({ terminal.start(directory) }) { Text("Restart") }
+                if (terminal.ended) TextButton({ terminal.start(directory,options.terminalScrollback) }) { Text("Restart") }
                 else if (options.terminalQuickKeys) {
                     listOf("Ctrl+C" to "\u0003","Tab" to "\t","Esc" to "\u001b","↑" to "\u001b[A",
                         "↓" to "\u001b[B","←" to "\u001b[D","→" to "\u001b[C","Enter" to "\r").forEach { (name, keys) ->

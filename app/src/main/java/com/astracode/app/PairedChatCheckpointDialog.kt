@@ -25,9 +25,10 @@ import java.util.Date
 internal fun PairedChatCheckpointDialog(
     checkpoints: PairedChatCheckpoints, store: AiConversationStore,
     active: AiConversationThread?, activeMessage: Long?,
-    openBranch: (AiConversationThread) -> Unit, close: () -> Unit,
+    openBranch: (AiConversationThread) -> Unit, scopeCurrent:()->Boolean={true},close: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val latestScope by rememberUpdatedState(scopeCurrent)
     var saved by remember(checkpoints) { mutableStateOf<PairedChatCheckpoint?>(null) }
     var preview by remember(checkpoints) { mutableStateOf<PairedChatRestore?>(null) }
     var recoverLater by remember(checkpoints) { mutableStateOf(false) }
@@ -38,25 +39,32 @@ internal fun PairedChatCheckpointDialog(
     var page by remember(checkpoints) { mutableIntStateOf(0) }
     var expandedPath by remember(checkpoints) { mutableStateOf<String?>(null) }
     LaunchedEffect(checkpoints) {
-        try { saved = checkpoints.read(); pending = checkpoints.hasPendingRestore() }
+        try {
+            if(latestScope()){
+                val loaded=checkpoints.read()
+                val interrupted=checkpoints.hasPendingRestore()
+                if(latestScope()){saved=loaded;pending=interrupted}
+            }
+        }
         catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { message = "Could not read the local checkpoint." }
         finally { busy = false }
     }
     fun operate(task: suspend () -> Unit) {
-        if (busy) return
+        if (busy||!latestScope()) return
         busy = true
         message = ""
         scope.launch {
-            try { task() }
+            try { if(latestScope())task() }
             catch (cancel: CancellationException) { throw cancel }
             catch (problem: Exception) {
                 message = cleaned(problem.message ?: "Checkpoint operation failed.").take(240)
-                pending = runCatching { checkpoints.hasPendingRestore() }.getOrDefault(pending)
+                if(latestScope())pending = runCatching { checkpoints.hasPendingRestore() }.getOrDefault(pending)
             }
             finally { busy = false }
         }
     }
+    if(!scopeCurrent())return
     val plan = preview
     val marker = saved
     AlertDialog(onDismissRequest = { if (!busy) close() },title = { Text("Chat and source checkpoint") },text = {

@@ -10,6 +10,8 @@ import com.astracode.app.ExplorerGitBadgeView
 import com.astracode.app.rememberExplorerGitSnapshot
 import com.astracode.app.readExplorerFavorites
 import com.astracode.app.ExplorerGitSnapshot
+import com.astracode.app.ExplorerDirectoryStatus
+import com.astracode.app.BlueprintActivityStrip
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -147,7 +149,13 @@ internal fun FilesScreen(
     navigator: ExplorerNavigatorAccess? = null,
     onNavigateFolder: ((String)->Unit)? = null,
     historyNavigationEnabled: Boolean = true,
+    listingStatus: ExplorerDirectoryStatus = ExplorerDirectoryStatus.READY,
+    listingStillCurrent: ()->Boolean = {true},
+    onRetryListing: ()->Unit = {},
 ) {
+    // Defend the UI too: a pending/failed read must never render the previous
+    // directory's rows as though they belong to the current breadcrumb.
+    val currentItems=if(listingStatus==ExplorerDirectoryStatus.READY)items else emptyList()
     var order by remember(revision.first, defaultOrder) { mutableStateOf(defaultOrder) }
     var orderMenu by remember { mutableStateOf(false) }
     var searching by remember(currentDirectory, rootName) { mutableStateOf(false) }
@@ -168,8 +176,8 @@ internal fun FilesScreen(
     }
     LaunchedEffect(revealTarget){val path=revealTarget?:return@LaunchedEffect;delay(5000);if(revealTarget==path)revealTarget=null}
     val changedOnly=gitChangedOnly&&!selectionMode&&git.branch!=null
-    val visible = remember(items,filter,order,showDotfiles,revealTarget,git,changedOnly) {
-        val shown=items.filter{(showDotfiles||!it.name.startsWith('.')||it.path==revealTarget)&&
+    val visible = remember(currentItems,filter,order,showDotfiles,revealTarget,git,changedOnly) {
+        val shown=currentItems.filter{(showDotfiles||!it.name.startsWith('.')||it.path==revealTarget)&&
             (!changedOnly||git.badge(it.path,it.isDirectory)!=null)}
         folderView(shown,filter,order)
     }
@@ -301,13 +309,17 @@ internal fun FilesScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    visible.size.toString() + if (visible.size == 1) " ITEM" else " ITEMS",
+                    when(listingStatus){
+                        ExplorerDirectoryStatus.LOADING->"LOADING"
+                        ExplorerDirectoryStatus.FAILED->"UNAVAILABLE"
+                        ExplorerDirectoryStatus.READY->visible.size.toString()+if(visible.size==1)" ITEM" else " ITEMS"
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall,
                     letterSpacing = 1.2.sp,
                 )
             }
-            if (!selectionMode && items.isNotEmpty()) {
+            if (!selectionMode && currentItems.isNotEmpty()) {
                 if (open.isNotEmpty()) IconButton({ setExpanded(emptySet()) }) {
                     Icon(Icons.Filled.UnfoldLess, "Collapse all folders")
                 }
@@ -334,7 +346,8 @@ internal fun FilesScreen(
                 }
             }
             TextButton(
-                onClick = { onSelectionModeChanged(!selectionMode) },
+                onClick = { if(selectionMode||listingStillCurrent())onSelectionModeChanged(!selectionMode) },
+                enabled=selectionMode||listingStatus==ExplorerDirectoryStatus.READY,
                 modifier = Modifier.testTag("workspace-toggle-selection"),
             ) { Text(if (selectionMode) "Cancel" else "Select") }
         }
@@ -351,7 +364,7 @@ internal fun FilesScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("folder-filter"),
                 placeholder = { Text("Filter names in this folder") })
         }
-        if (selectionMode) {
+        if (selectionMode&&listingStatus==ExplorerDirectoryStatus.READY) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 shape = MaterialTheme.shapes.medium,
@@ -366,15 +379,15 @@ internal fun FilesScreen(
                             modifier = Modifier.weight(1f).testTag("workspace-selection-count"),
                         )
                         TextButton(
-                            onClick = { onBulkAction("zip") },
+                            onClick = { if(listingStillCurrent())onBulkAction("zip") },
                             enabled = selectedPaths.isNotEmpty(),
                             modifier = Modifier.testTag("workspace-bulk-zip"),
                         ) { Text("Create ZIP") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { onBulkAction("copy") }, enabled = selectedPaths.isNotEmpty(), modifier = Modifier.testTag("workspace-bulk-copy")) { Text("Copy") }
-                        TextButton(onClick = { onBulkAction("move") }, enabled = selectedPaths.isNotEmpty(), modifier = Modifier.testTag("workspace-bulk-move")) { Text("Move") }
-                        TextButton(onClick = { onBulkAction("delete") }, enabled = selectedPaths.isNotEmpty(), modifier = Modifier.testTag("workspace-bulk-delete")) { Text("Move to Trash", color = MaterialTheme.colorScheme.error) }
+                        TextButton(onClick = { if(listingStillCurrent())onBulkAction("copy") }, enabled = selectedPaths.isNotEmpty(), modifier = Modifier.testTag("workspace-bulk-copy")) { Text("Copy") }
+                        TextButton(onClick = { if(listingStillCurrent())onBulkAction("move") }, enabled = selectedPaths.isNotEmpty(), modifier = Modifier.testTag("workspace-bulk-move")) { Text("Move") }
+                        TextButton(onClick = { if(listingStillCurrent())onBulkAction("delete") }, enabled = selectedPaths.isNotEmpty(), modifier = Modifier.testTag("workspace-bulk-delete")) { Text("Move to Trash", color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
@@ -385,14 +398,29 @@ internal fun FilesScreen(
             horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             WorkspaceRail(false,navigate)
             Column(Modifier.fillMaxHeight().weight(1f).glass()) {
-        if (items.isEmpty()) {
+        if(listingStatus==ExplorerDirectoryStatus.LOADING){
+            Box(Modifier.fillMaxWidth().weight(1f).padding(12.dp),contentAlignment=Alignment.Center){
+                BlueprintActivityStrip(true,"Loading folder…",tag="workspace-folder-loading")
+            }
+        }else if(listingStatus==ExplorerDirectoryStatus.FAILED){
+            Box(Modifier.fillMaxWidth().weight(1f).padding(12.dp),contentAlignment=Alignment.Center){
+                Column(Modifier.testTag("workspace-folder-error"),horizontalAlignment=Alignment.CenterHorizontally,
+                    verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Icon(Icons.Outlined.Info,null,tint=MaterialTheme.colorScheme.error,modifier=Modifier.size(30.dp))
+                    Text("Could not load folder",style=MaterialTheme.typography.titleMedium)
+                    Text("Check storage access, then retry.",style=MaterialTheme.typography.bodySmall,
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onRetryListing,Modifier.heightIn(min=48.dp).testTag("workspace-folder-retry")){Text("Retry")}
+                }
+            }
+        }else if (currentItems.isEmpty()) {
             Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(12.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(38.dp))
                     Text("A clean workspace.", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text("Add a file or open a project folder.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     Button(
-                        onClick = onNewFile,
+                        onClick = { if(listingStillCurrent())onNewFile() },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                         modifier = Modifier.testTag("empty-workspace-create-file"),
                     ) {
@@ -434,16 +462,18 @@ internal fun FilesScreen(
                         item = item.copy(childCount = folder?.children?.size?.takeUnless { folder.failed } ?: count ?: item.childCount),
                         branch = branch,
                         tree = tree,
-                        enter = { onOpenEntry(item.path) },
+                        enter = { if(listingStillCurrent())onOpenEntry(item.path) },
                         selected = item.path in selectedPaths,
                         selectionMode = selectionMode,
                         onClick = {
-                            if (selectionMode) onToggleSelection(item.path, item.path !in selectedPaths)
-                            else if (item.isDirectory && tree) toggle() else onOpenEntry(item.path)
+                            if(listingStillCurrent()){
+                                if (selectionMode) onToggleSelection(item.path, item.path !in selectedPaths)
+                                else if (item.isDirectory && tree) toggle() else onOpenEntry(item.path)
+                            }
                         },
-                        onToggleSelection = { checked -> onToggleSelection(item.path, checked) },
-                        onInspect = { onInspectEntry(item.path) },
-                        onLongPress = if (selectionMode) null else { { onLongPressEntry(item.path) } },
+                        onToggleSelection = { checked -> if(listingStillCurrent())onToggleSelection(item.path, checked) },
+                        onInspect = { if(listingStillCurrent())onInspectEntry(item.path) },
+                        onLongPress = if (selectionMode) null else { { if(listingStillCurrent())onLongPressEntry(item.path) } },
                         gitBadge=git.badge(item.path,item.isDirectory),
                         favorite=item.path in favoritePaths,
                         revealed=item.path==revealTarget,

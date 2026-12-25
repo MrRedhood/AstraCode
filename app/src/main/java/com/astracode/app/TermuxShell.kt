@@ -22,7 +22,12 @@ internal class TermuxShell private constructor(val prefix: File, val home: File,
     )
     fun runner(root: File) = TerminalCommandRunner(root, shellOverride = bash, maximumTimeoutMillis = 900_000L, shellEnvironment = environment(root))
     fun catalog() = File(prefix,"catalog").list().orEmpty().sorted()
+    // BundledTools toggles APK symlinks only; don't conflate them with APT packages.
     fun installed(name: String) = File(prefix,"bin/$name").canExecute()
+    private fun directPackageRoot():File?=if(developer)File("/data/data/com.astracode/tx/usr")else null
+    fun availableExecutable(name:String)=resolveTerminalExecutable(prefix,directPackageRoot(),home,name)
+    fun profileExecutable(profile:TerminalShellProfile)=resolveTerminalShell(prefix,directPackageRoot(),home,profile)
+    fun interactiveLaunch(profile:TerminalShellProfile)=terminalShellLaunch(prefix,directPackageRoot(),home,File(init),profile)
 
     companion object {
         private var current: TermuxShell? = null

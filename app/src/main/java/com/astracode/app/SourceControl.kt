@@ -22,31 +22,39 @@ import com.astracode.filesystem.WorkspaceStorage
 import kotlinx.coroutines.*
 
 @Composable
-internal fun SourceControl(storage: WorkspaceStorage, dirty: Boolean,initialGitDiff:AstraLink.GitDiff?=null,mutationGate:GitProMutationGate?=null) {
-    var page by remember { mutableStateOf("Git") }
+internal fun SourceControl(storage: WorkspaceStorage, dirty: Boolean,initialGitDiff:AstraLink.GitDiff?=null,
+    mutationGate:GitProMutationGate?=null, mutationBusy:Boolean=false) {
+    var page by remember(storage) { mutableStateOf("Git") }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("Git", "Git Pro", "GitHub", "SSH").forEach { name ->
-            FilterChip(page == name, { page = name }, { Text(name) })
+            FilterChip(page == name, { page = name }, { Text(name) }, enabled = !mutationBusy)
         }
     }
-    when (page) {
-        "Git" -> if (storage is FileManagementSystem) LocalGit(storage, dirty,initialGitDiff)
-            else Note("Local Git needs a private project folder.")
-        "Git Pro" -> if(storage is FileManagementSystem)GitProPanel(storage.rootDirectory.toFile(),dirty,mutationGate) else Note("Git Pro needs a private project folder.")
-        "GitHub" -> GitHubBrowser()
-        "SSH" -> SshProfiles()
+    key(storage,page) {
+        when (page) {
+            "Git" -> if (storage is FileManagementSystem) LocalGit(storage, dirty,initialGitDiff,mutationGate)
+                else Note("Local Git needs a private project folder.")
+            "Git Pro" -> if(storage is FileManagementSystem)GitProPanel(storage.rootDirectory.toFile(),dirty,mutationGate) else Note("Git Pro needs a private project folder.")
+            "GitHub" -> GitHubBrowser()
+            "SSH" -> SshProfiles()
+        }
     }
 }
 
+private data class LocalGitSnapshot(val summary:GitSummary?,val origin:String?)
+private data class BasicGitMutationResult(val snapshot:LocalGitSnapshot?,val text:String)
+
 @Composable
-private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDiff:AstraLink.GitDiff?=null) {
+private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDiff:AstraLink.GitDiff?=null,
+    mutationGate:GitProMutationGate?=null) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("git_identity", Context.MODE_PRIVATE) }
-    val git = remember(storage) { WorkspaceGit(storage.rootDirectory.toFile()) }
-    val hooks = remember(storage) { GitProHooks(context,storage.rootDirectory.toFile()) }
-    var summary by remember { mutableStateOf<GitSummary?>(null) }
-    var message by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(true) }
+    val root = remember(storage) { storage.rootDirectory.toFile().canonicalFile }
+    val git = remember(storage) { WorkspaceGit(root) }
+    val hooks = remember(storage) { GitProHooks(context,root) }
+    val tasks = rememberGitProTasks(mutationGate)
+    var snapshot by remember(storage) { mutableStateOf<LocalGitSnapshot?>(null) }
+    var message by remember(storage) { mutableStateOf("") }
     var review by remember { mutableStateOf<String?>(null) }
     var showGraph by remember(storage) { mutableStateOf(false) }
     var commit by remember { mutableStateOf(false) }
@@ -54,48 +62,85 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
     var mail by remember { mutableStateOf(prefs.getString("email", "").orEmpty()) }
     var title by remember { mutableStateOf("") }
     var count by remember { mutableIntStateOf(30) }
-    val scope = rememberCoroutineScope()
-    fun refresh(operation: () -> String = { "" }) {
-        busy = true
-        scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    operation() to (if (git.initialized()) git.summary() else null)
-                }
-                summary = result.second
-                message = result.first
-            } catch (cancel: CancellationException) { throw cancel }
-            catch (e: Exception) { message = e.message ?: "Git operation failed" }
-            finally { busy = false }
+    val busy = tasks.job != null
+    val canMutate = !busy && !dirty && tasks.canMutate
+    fun observe(): LocalGitSnapshot = if (git.initialized())
+        LocalGitSnapshot(git.summary(), runCatching { ProjectClone.origin(root) }.getOrNull())
+    else LocalGitSnapshot(null,null)
+    fun refresh() {
+        if (tasks.job != null) return
+        message = ""
+        snapshot = null
+        tasks.run(::observe) { snapshot = it }
+    }
+    fun mutate(operation: () -> String): Boolean {
+        if (dirty) { message = "Save all open drafts before changing Git."; return false }
+        if (tasks.job != null) return false
+        val accepted = tasks.mutate({
+            var text = try { operation() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (interrupted: InterruptedException) { throw interrupted }
+            catch (failure: Exception) { "Git operation stopped: " + cleaned(failure.message ?: "Git operation failed").take(2000) }
+            // A failed operation may already have changed the index or refs.
+            // Never leave a stale actionable summary after an error.
+            val observed = try { observe() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (interrupted: InterruptedException) { throw interrupted }
+            catch (_: Exception) {
+                text = (text + "\nCould not verify Git status. Refresh before changing Git again.").trim()
+                null
+            }
+            BasicGitMutationResult(observed,text)
+        }) {
+            snapshot = it.snapshot
+            message = it.text
         }
+        if (accepted) { snapshot = null; review = null; message = "" }
+        return accepted
+    }
+    fun showDiff(path:String,staged:Boolean) {
+        if (tasks.job != null) return
+        tasks.run({
+            val link=AstraLink.GitDiff(path,staged)
+            require(astraValidLink(link))
+            git.diff(link.path,link.staged)
+        }) { review=it }
     }
     LaunchedEffect(storage) { refresh() }
-    if (dirty) Note("Git uses saved files. Save edits before staging.")
+    if (dirty) Note("Git shows saved files. Save all open drafts before staging, committing or fetching.")
+    if (!tasks.canMutate) Note("Open Git from an active private workspace to change the repository.")
     if (message.isNotBlank()) Note(message)
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    val state = summary
+    GitProTaskStatus(tasks)
+    val state = snapshot?.summary
     var used by remember(storage,initialGitDiff){mutableStateOf(false)}
     LaunchedEffect(state,busy,initialGitDiff){
         val link=initialGitDiff?:return@LaunchedEffect
-        if(!busy&&!used&&state!=null){used=true
-            if(astraValidLink(link)&&link.path in (if(link.staged)state.staged else state.changed))review=withContext(Dispatchers.IO){git.diff(link.path,link.staged)}
+        if(!busy&&!used&&state!=null){
+            used=true
+            if(astraValidLink(link)&&link.path in (if(link.staged)state.staged else state.changed)) showDiff(link.path,link.staged)
             else message="Selected Git change no longer exists"
         }
     }
-    if (!busy && state == null) {
-        Button({ refresh { git.initialize(); "Repository created" } }) { Text("Initialize Git") }
+    if (!busy && snapshot == null && (tasks.status.isNotBlank() || message.isNotBlank())) {
+        OutlinedButton(::refresh) { Text("Retry Git status") }
+    }
+    if (!busy && snapshot != null && state == null) {
+        Button({ mutate { git.initialize(); "Repository created" } }, enabled=canMutate) { Text("Initialize Git") }
     }
     if (state != null) {
-        var fetch by remember { mutableStateOf(false) }
-        TextButton({ fetch = !fetch }, enabled = !busy) { Text("Fetch from GitHub") }
-        if (fetch) {
-            Note("Updates origin branches only. SSH uses the terminal’s id_ed25519 key.")
+        var fetch by remember(storage) { mutableStateOf(false) }
+        val origin = snapshot?.origin
+        val offline = AstraOfflineNetwork.enabled
+        TextButton({ fetch = !fetch }, enabled = canMutate && origin != null && !offline) { Text("Fetch from GitHub") }
+        if (origin == null) Note("No verified GitHub origin configured. Set a GitHub origin in your project terminal before fetching.")
+        else if (offline) Note("AstraOffline is on. Local Git status, history and commits remain available; fetching needs internet.")
+        if (fetch && origin != null) {
+            Note("Fetch only from " + origin + ". Updates origin branches only; working files stay unchanged. SSH uses the terminal’s id_ed25519 key.")
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 GitAuth.entries.forEach { method ->
                     TextButton({
-                        fetch = false
-                        refresh { fetchGitHub(context, storage.rootDirectory.toFile(), method) }
-                    }, enabled = !busy) { Text(method.label) }
+                        if (mutate { fetchGitHub(context, root, method, origin) }) fetch = false
+                    }, enabled = canMutate && !offline) { Text(method.label) }
                 }
             }
         }
@@ -104,7 +149,7 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)){Text(state.branch, style = MaterialTheme.typography.titleMedium);Text("Local branch",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                     IconButton({ refresh() }, enabled = !busy) { Icon(Icons.Filled.Refresh, "Refresh Git") }
-                    Button({ commit = true }, enabled = !busy && state.staged.isNotEmpty() && state.conflicts.isEmpty()) { Text("Commit") }
+                    Button({ commit = true }, enabled = canMutate && state.staged.isNotEmpty() && state.conflicts.isEmpty()) { Text("Commit") }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Surface(shape=androidx.compose.foundation.shape.RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.surfaceVariant){Text(state.staged.size.toString()+" staged",Modifier.padding(8.dp),style=MaterialTheme.typography.labelMedium)}
@@ -119,17 +164,10 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
             val files = if (staged) state.staged else state.changed
             if (files.isNotEmpty()) SectionHeading((if (staged) "Staged" else "Changes") + " · " + files.size)
             files.take(count).forEach { path ->
-                ActionRow(path, "", {
-                    if (!busy) scope.launch {
-                        busy = true
-                        runCatching { withContext(Dispatchers.IO) { AstraLink.GitDiff(path,staged).let{link->require(astraValidLink(link));git.diff(link.path,link.staged)} } }
-                            .onSuccess { review = it }.onFailure { message = it.message.orEmpty() }
-                        busy = false
-                    }
-                }) {
+                ActionRow(path, "", { showDiff(path,staged) }) {
                     IconButton({
-                        refresh { if (staged) git.unstage(path) else git.stage(path); "" }
-                    }, enabled = !busy) {
+                        mutate { if (staged) git.unstage(path) else git.stage(path); "" }
+                    }, enabled = canMutate) {
                         Icon(if (staged) Icons.Filled.Remove else Icons.Filled.Add, if (staged) "Unstage $path" else "Stage $path")
                     }
                 }
@@ -143,24 +181,23 @@ private fun LocalGit(storage: FileManagementSystem, dirty: Boolean,initialGitDif
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Note(state.staged.joinToString("\n").take(2000))
+                    if (tasks.status.isNotBlank()) Note(tasks.status)
                     OutlinedTextField(author, { author = it }, label = { Text("Author") }, singleLine = true)
                     OutlinedTextField(mail, { mail = it }, label = { Text("Email") }, singleLine = true)
                     OutlinedTextField(title, { title = it.take(4000) }, label = { Text("Commit message") })
                 }
             },
             confirmButton = { TextButton({
-                commit = false
                 val values = Triple(author, mail, title)
-                refresh {
+                if (mutate {
                     hooks.beforeCommit(git,state)
                     val id = git.commit(state, values.first, values.second, values.third)
                     // A receipt persistence failure cannot turn a verified commit into a retryable commit failure.
                     val receiptStored=runCatching{hooks.afterCommit(id)}.getOrDefault(false)
                     prefs.edit().putString("name", values.first).putString("email", values.second).apply()
                     "Committed " + id.take(8)+if(receiptStored)"" else " · optional receipt could not be saved"
-                }
-                title = ""
-            }, enabled = title.isNotBlank() && author.isNotBlank() && '@' in mail) { Text("Commit locally") } },
+                }) { commit = false; title = "" }
+            }, enabled = canMutate && title.isNotBlank() && author.isNotBlank() && '@' in mail) { Text("Commit locally") } },
             dismissButton = { TextButton({ commit = false }) { Text("Cancel") } })
     }
     if (showGraph) CommitGraphDialog(git) { showGraph = false }

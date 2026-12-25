@@ -721,6 +721,29 @@ class AiChatScreenUiTest {
         val manual=com.astracode.buildengine.BuildProcessRunner().run(profile)
         assertTrue(manual.failureMessage.orEmpty()+"\n"+manual.output,
             manual.succeeded&&manual.output.contains("Hello from AstraCode"))
+        // APT-installed commands live in the direct prefix/JDK bin, not the APK
+        // catalog. Verify the retained dependency checker and alternate PTY shell
+        // against the actual installed compiler; no additional packages needed.
+        assertEquals(TerminalToolSource.DIRECT,terminalToolSource(runtime,"javac"))
+        assertTrue(terminalToolAvailable(runtime,"make"))
+        val shellDir=java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(),"direct-sh").toFile()
+        val terminal=EmbeddedTerminal(context,shellDir)
+        terminal.proStore.saveProfile(TerminalShellProfile.SH)
+        composeRule.setContent{AstraCodeTheme{TerminalPane(terminal,shellDir.path)}}
+        try{
+            composeRule.onNodeWithTag("start-pty").performClick()
+            composeRule.onNodeWithTag("active-terminal-shell-profile").assertTextContains("POSIX sh")
+            composeRule.runOnIdle{
+                assertTrue(terminal.failure.orEmpty(),(terminal.session?.pid?:0)>0)
+                terminal.session!!.write("test -t 0 && test \"\${SHELL##*/}\" = sh && command -v javac >/dev/null && javac -version >/dev/null 2>&1 && printf ok > native-shell-result\r")
+            }
+            val proof=java.io.File(shellDir,"native-shell-result")
+            composeRule.waitUntil(8000){proof.length()>0}
+            assertEquals("ok",proof.readText())
+        }finally{
+            composeRule.runOnIdle{terminal.close()}
+            shellDir.deleteRecursively()
+        }
     }
 
     @Test
@@ -748,6 +771,7 @@ class AiChatScreenUiTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val folder = java.io.File(context.cacheDir, "pty-test").apply { mkdirs() }
         val terminal = EmbeddedTerminal(context, folder)
+        terminal.proStore.saveProfile(TerminalShellProfile.BASH)
         composeRule.setContent {
             AstraCodeTheme { TerminalPane(terminal, folder.path) }
         }
@@ -759,9 +783,28 @@ class AiChatScreenUiTest {
             composeRule.runOnIdle { terminal.session!!.write("test -t 0 && test -n \"\$BASH_VERSION\" && pkg list-installed | grep -qx bash && echo ok > pty-result\r") }
             composeRule.waitUntil(8000) { java.io.File(folder,"pty-result").length() > 0 }
             assertEquals("ok",java.io.File(folder,"pty-result").readText().trim())
+            composeRule.onNodeWithTag("active-terminal-shell-profile").assertTextContains("Bash")
+            composeRule.runOnIdle{terminal.close()}
+            val runtime=TermuxShell.get(context)
+            val unavailable=listOf(TerminalShellProfile.ZSH,TerminalShellProfile.FISH).firstOrNull{runtime.profileExecutable(it)==null}
+            if(unavailable!=null){
+                composeRule.runOnIdle{terminal.proStore.saveProfile(unavailable)}
+                composeRule.onNodeWithTag("start-pty").performClick()
+                composeRule.onNodeWithTag("terminal-start-error").assertIsDisplayed()
+                composeRule.runOnIdle{assertNull(terminal.session)}
+            }
+            composeRule.runOnIdle{terminal.proStore.saveProfile(TerminalShellProfile.SH)}
+            composeRule.onNodeWithTag("start-pty").performClick()
+            composeRule.onNodeWithTag("active-terminal-shell-profile").assertTextContains("POSIX sh")
+            composeRule.runOnIdle{
+                terminal.session!!.write("test -t 0 && test \"\${SHELL##*/}\" = sh && printf ok > sh-result\r")
+            }
+            composeRule.waitUntil(8000){java.io.File(folder,"sh-result").length()>0}
+            assertEquals("ok",java.io.File(folder,"sh-result").readText())
         } finally {
-            composeRule.runOnIdle { terminal.close() }
+            composeRule.runOnIdle { terminal.close();terminal.proStore.saveProfile(TerminalShellProfile.BASH) }
             java.io.File(folder,"pty-result").delete()
+            java.io.File(folder,"sh-result").delete()
         }
     }
 

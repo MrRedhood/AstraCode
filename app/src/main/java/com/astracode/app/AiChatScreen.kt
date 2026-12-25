@@ -342,9 +342,15 @@ internal fun AiChatScreen(
         if(route==selected&&assistant.modelSafetyDisplayEpoch()==checkedRevision)routeDisplaySafe=valid
     }
     val displayModelLabel=when(routeDisplaySafe){true->route.modelLabel;false->"Review model ID";null->"Checking model…"}
-    val boundAccess = access?.takeIf { it.workspaceId == null || it.workspaceId == activeWorkspaceId }
+    val boundAccess=bindChatProjectAccess(activeWorkspaceId,access)
+    val boundShelf=shelf?.takeIf{it.workspaceId==activeWorkspaceId}
     val latestAccess by rememberUpdatedState(boundAccess)
+    val latestShelf by rememberUpdatedState(boundShelf)
     val latestComparisonWorkspace by rememberUpdatedState(activeWorkspaceId)
+    fun currentProjectUiAccess(expected:ChatAccess?=boundAccess)=
+        currentChatProjectAccess(activeWorkspaceId,latestComparisonWorkspace,expected,latestAccess)
+    fun currentProjectShelf(expected:ExtensionShelf?):Boolean=
+        expected!=null&&latestComparisonWorkspace==activeWorkspaceId&&latestShelf===expected
     val gate = remember(activeWorkspaceId) { ToolGate(InterventionLedger(ProjectRecords(context,activeWorkspaceId),"Chat")) }
     val planKey = "chat-plan-$activeWorkspaceId"
     var plannedReply by remember(planKey) { mutableStateOf(preferences.getLong("$planKey-reply",-1L)) }
@@ -357,7 +363,9 @@ internal fun AiChatScreen(
     var permissions by remember(activeWorkspaceId) {
         mutableStateOf(ChatPermissions.read(preferences, activeWorkspaceId))
     }
-    var commandReport by remember(activeWorkspaceId) { mutableStateOf<ScopedChatCommandReceipt?>(null) }
+    var commandReport by remember(activeWorkspaceId,boundAccess?.workspaceId,boundAccess?.directory) {
+        mutableStateOf<ScopedChatCommandReceipt?>(null)
+    }
     var showTools by remember { mutableStateOf(false) }
     var lookup by remember { mutableStateOf<Boolean?>(null) }
     var seen by remember { mutableStateOf<Long?>(null) }
@@ -388,14 +396,14 @@ internal fun AiChatScreen(
     var roomNeedsReview by remember(activeWorkspaceId) { mutableStateOf(false) }
     val compare = workers.isNotEmpty()
     var showTeam by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<AiConversationMessage?>(null) }
+    var deleting by remember(activeWorkspaceId) { mutableStateOf<AiConversationMessage?>(null) }
     var showAttachmentTray by remember { mutableStateOf(false) }
-    var showSkills by remember(activeWorkspaceId) { mutableStateOf(false) }
-    var explicitlyPickedSkillIds by remember(activeWorkspaceId) { mutableStateOf<Set<String>>(emptySet()) }
-    var showRenameDialog by remember { mutableStateOf(false) }
-    var renameValue by remember { mutableStateOf("") }
-    var renameTarget by remember { mutableStateOf<AiConversationThread?>(null) }
-    var deleteTarget by remember { mutableStateOf<AiConversationThread?>(null) }
+    var showSkills by remember(activeWorkspaceId,boundShelf) { mutableStateOf(false) }
+    var explicitlyPickedSkillIds by remember(activeWorkspaceId,boundShelf) { mutableStateOf<Set<String>>(emptySet()) }
+    var showRenameDialog by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var renameValue by remember(activeWorkspaceId) { mutableStateOf("") }
+    var renameTarget by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
+    var deleteTarget by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
 
     var currentThread by remember(activeWorkspaceId) { mutableStateOf<AiConversationThread?>(null) }
     // Publish the follow preference together with thread selection, rather than resetting it
@@ -431,7 +439,8 @@ internal fun AiChatScreen(
     }
     var showChatActions by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var showPromptRecipes by remember(activeWorkspaceId,currentThread?.id){mutableStateOf(false)}
-    var showProjectExcerpt by remember(activeWorkspaceId,currentThread?.id){mutableStateOf(false)}
+    var showProjectExcerpt by remember(activeWorkspaceId,currentThread?.id,boundAccess?.workspaceId,
+        boundAccess?.directory,boundAccess?.excerptStorage){mutableStateOf(false)}
     val promptRecipeStore=remember(context.applicationContext,activeWorkspaceId){ChatPromptRecipeStore(ProjectRecords(context.applicationContext,activeWorkspaceId))}
     var showContextInspector by remember(activeWorkspaceId, currentThread?.id) { mutableStateOf(false) }
     var contextReceipt by remember(activeWorkspaceId) { mutableStateOf<ChatContextReceipt?>(null) }
@@ -445,7 +454,10 @@ internal fun AiChatScreen(
     var includeDecisions by remember(activeWorkspaceId) { mutableStateOf(preferences.getBoolean(decisionKey, false)) }
     var showArchitectureMemory by remember(activeWorkspaceId) { mutableStateOf(false) }
     var showOlderChatMemory by remember(activeWorkspaceId) { mutableStateOf(false) }
-    var showPairedCheckpoints by remember(activeWorkspaceId) { mutableStateOf(false) }
+    // A project capability replacement closes the old dialog. Never silently
+    // reopen a reviewed excerpt or checkpoint against another project.
+    var showPairedCheckpoints by remember(activeWorkspaceId,boundAccess?.workspaceId,boundAccess?.directory,
+        boundAccess?.pairedCheckpoints) { mutableStateOf(false) }
     val architectureMemory = remember(context,activeWorkspaceId) { ProjectArchitectureMemory(context,activeWorkspaceId) }
     var showProjectDecisions by remember(activeWorkspaceId) { mutableStateOf(false) }
     val correctionMemory = remember(context,activeWorkspaceId) { ProjectCorrectionMemory(context,activeWorkspaceId) }
@@ -535,12 +547,12 @@ internal fun AiChatScreen(
             chatError = "Install a speech recognizer to dictate messages."
         }
     }
-    val slashSuggestions = remember(draft,access?.develop!=null) {
+    val slashSuggestions = remember(draft,boundAccess?.develop!=null) {
         val token = draft.takeIf { it.startsWith("/") && !it.contains('\n') }
             ?.takeIf { value -> value.none { character -> character.isWhitespace() } }
         val query = token?.removePrefix("/") ?: ""
         if (token == null) emptyList() else CHAT_SLASH_COMMANDS
-            .filter { it.name!="/mission"||access?.develop!=null }
+            .filter { it.name!="/mission"||boundAccess?.develop!=null }
             .filter { it.name.removePrefix("/").startsWith(query, ignoreCase = true) }
             .take(6)
     }
@@ -918,7 +930,7 @@ internal fun AiChatScreen(
         if (raw.startsWith("/")) {
             when (commandName) {
                 "/mission", "/auto" -> {
-                    if(access?.develop==null){
+                    if(boundAccess?.develop==null){
                         chatError="Standalone missions were removed. Use this chat to request project work.";return true
                     }
                     if (planning) { chatError = "Leave Plan mode to open autonomous development."; return true }
@@ -932,8 +944,8 @@ internal fun AiChatScreen(
                         }.getOrDefault(false)){
                         chatError="Review the API key binding for this custom endpoint before starting development.";showKeyDialog=true;return true
                     }
-                    val start = access?.develop
-                    if (start == null || attached.isNotEmpty()) chatError = "Open a project and remove attachments to start development."
+                    val missionHost=currentProjectUiAccess()
+                    if (missionHost?.develop == null || attached.isNotEmpty()) chatError = "Open a project and remove attachments to start development."
                     else {
                         val missionWorkspace=activeWorkspaceId;val missionGeneration=threadGeneration;val missionDraft=draft
                         isSending=true;activityStatus="Checking model selection…"
@@ -950,13 +962,17 @@ internal fun AiChatScreen(
                         }
                         if(!persistReviewedChatMissionRoute(preferences,missionThread,missionRoute)){
                             chatError="Review this custom provider and exact model before starting development.";showModelSheet=true
-                        }else { start(raw.substringAfter(' ', "")); updateDraft("") }
+                        }else {
+                            val start=currentProjectUiAccess(missionHost)?.develop
+                            if(start==null)chatError="Project changed. Review before starting development."
+                            else{start(raw.substringAfter(' ', ""));updateDraft("")}
+                        }
                     }
                     return true
                 }
                 "/help" -> {
                     updateDraft("")
-                    val missionCommands=if(access?.develop!=null)", /mission, /auto" else ""
+                    val missionCommands=if(boundAccess?.develop!=null)", /mission, /auto" else ""
                     chatError = "Commands: /help"+missionCommands+", /new, /models, /provider, /history, /settings, /explain, /review, /fix, /tests"
                     return true
                 }
@@ -1116,7 +1132,7 @@ internal fun AiChatScreen(
         val safePrompt = if(literalOnly)raw else AiSecretRedactor.redact(requestPrompt + names).content
         val prepared = mutableListOf<com.astracode.connectors.ChatMedia>()
         val pickedForTurn=explicitlyPickedSkillIds.toSet()
-        val selectedTurnSkills=shelf?.skills.orEmpty().toList()
+        val selectedTurnSkills=boundShelf?.skills.orEmpty().toList()
         val actualId = if (team.isEmpty()) selected.id else "team"
         val actualModel = if (team.isEmpty()) selected.modelLabel else team.joinToString { it.role }.take(200)
         val workspaceId = activeWorkspaceId
@@ -1318,10 +1334,14 @@ internal fun AiChatScreen(
             suspend fun reply(destination: ChatRoute, endpoint: String, task: String, stream: Boolean,
                 comparisonRole: String? = null,requiredTask:String=requiredQuestion): String {
                 val label = destination.label + " · " + destination.modelLabel
-                val tools = toolsForTurn(enabledTools,readOnly,comparison = comparisonRole != null)
+                val startingHost=currentProjectUiAccess()
+                check(boundAccess==null||startingHost!=null){"Project changed. Open the active project and send again."}
+                check(boundShelf==null||currentProjectShelf(boundShelf)){"Project skills changed. Review the active project and send again."}
+                val scopedTools=enabledTools.filterTo(linkedSetOf()){startingHost!=null||it in setOf(ChatTool.WEB,ChatTool.SEARCH)}
+                val tools = toolsForTurn(scopedTools,readOnly,comparison = comparisonRole != null)
                 val startingPermissions=permissions
-                val startingDirectory=latestAccess?.directory
-                val startingAccessId=latestAccess?.workspaceId
+                val startingDirectory=startingHost?.directory
+                val startingAccessId=startingHost?.workspaceId
                 val startingOffline=com.astracode.connectors.AstraOfflineNetwork.enabled
                 fun resultScopeCurrent(tool:ChatTool):Boolean=
                     latestComparisonWorkspace==workspaceId&&currentThread?.id==thread.id&&
@@ -1335,14 +1355,14 @@ internal fun AiChatScreen(
                     (!com.astracode.connectors.AstraOfflineNetwork.enabled||tool !in setOf(ChatTool.SEARCH,ChatTool.WEB,ChatTool.INSTALL,ChatTool.DELEGATE,ChatTool.IMPORT_SKILLS))&&
                     customEndpointStillMatches(destination,endpoint)&&customCredentialStillMatches(destination,endpoint)&&
                     (comparisonRole!=null||!chatRouteEndpointReviewRequired(preferences,thread.id,destination))
-                val host = latestAccess?.let { original ->
+                val host = startingHost?.let { original ->
                     fun current(): ChatAccess {
                         val active = requireNotNull(latestAccess)
                         check(active.workspaceId == original.workspaceId && active.directory == original.directory &&
                             latestComparisonWorkspace == workspaceId) { "Project changed. Start a new request." }
                         return active
                     }
-                    original.copy(recall = cache::recall, mcpRuntime = { current().shelf?.mcp }, checkpoint = { paths, _ ->
+                    original.copy(recall = cache::recall, mcpRuntime = { current().shelf?.takeIf{it.workspaceId==workspaceId}?.mcp }, checkpoint = { paths, _ ->
                         current().checkpoint?.invoke(paths, turnId)
                     },execute = { call ->
                         val active = current()
@@ -1727,6 +1747,9 @@ internal fun AiChatScreen(
                     onDesignShortcut=onDesignShortcut,
                 )
             }
+            if(access!=null&&boundAccess==null)Text("Project access unavailable · open the active project",
+                Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=3.dp).testTag("chat-project-scope-unavailable"),
+                style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             boundAccess?.workspaceLabel?.let { project ->
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=2.dp).testTag("chat-active-project"),
                     verticalAlignment=Alignment.CenterVertically) {
@@ -1764,7 +1787,14 @@ internal fun AiChatScreen(
                         latest = !isSending && message.id == messages.lastOrNull()?.id,
                         finishing = renderedFinishing==message.id,
                         showTokens = ui.chatTokens,
-                        openFile = access?.openFile?.takeUnless { isSending || opening },
+                        openFile = boundAccess?.openFile?.takeUnless { isSending || opening }?.let {
+                            { path->
+                                val open=currentProjectUiAccess()?.openFile
+                                if(!isSending&&!opening&&currentThread?.id==message.threadId&&messages.any{it.id==message.id}&&open!=null)
+                                    open(path)
+                                else chatError="Open the original project and conversation to view this file."
+                            }
+                        },
                         typing = typing.takeIf { it.finalId == message.id },
                         providerName = message.providerId?.let {
                             when (it) {
@@ -1782,9 +1812,10 @@ internal fun AiChatScreen(
                         onReadOffline = { offlineVoice.read(message.displayText()) },
                         onFollowUp = if(!isSending&&!opening&&message.role==AiConversationRole.ASSISTANT) ({pendingFollowUp=message}) else null,
                         onInspectContext = if(contextReceipt?.let { it.workspaceId==activeWorkspaceId&&it.threadId==message.threadId&&it.replyId==message.id }==true) ({showContextInspector=true}) else null,
-                        review = onReviewCommand?.takeIf { !message.inherited && !planning && !isSending && !opening }?.let { open ->
+                        review = onReviewCommand?.takeIf { !message.inherited && !planning && !isSending && !opening &&
+                            (access==null||boundAccess!=null) }?.let { open ->
                             { code ->
-                                val host = latestAccess
+                                val host = currentProjectUiAccess()
                                 val commandWorkspace=activeWorkspaceId
                                 val commandThread=message.threadId
                                 val commandGeneration=threadGeneration
@@ -1792,24 +1823,32 @@ internal fun AiChatScreen(
                                     currentThread?.id==commandThread&&threadGeneration==commandGeneration&&messages.any{it.id==message.id}
                                 when {
                                     isSending||opening||!currentCommandScope()->chatError="Open the original conversation before reviewing this command."
-                                    host == null -> open(message, code)
+                                    host == null && access==null&&latestAccess==null -> open(message, code)
+                                    host == null -> chatError="Project changed. Open the original project before reviewing this command."
                                     ChatTool.TERMINAL !in enabledTools -> chatError = "Enable terminal requests in Tools first."
                                     else -> sendJob = scope.launch(Dispatchers.Main.immediate) {
                                         if(isSending||opening||!currentCommandScope())return@launch
                                         isSending = true
                                         activityStatus = "Review command"
+                                        val reviewedPermissions=permissions
                                         try {
                                             if (permissions.automatic(Grant.COMMAND) || gate.review("Run in terminal",
                                                 "Folder: " + host.directory + "\nCommands may change files or use the network.\n\n" + code,
                                                 "Allow once")) {
-                                                check(currentCommandScope()&&latestAccess?.directory==host.directory&&ChatTool.TERMINAL in enabledTools){
+                                                val current=requireNotNull(currentProjectUiAccess(host)){
+                                                    "Project changed. Review the command again."
+                                                }
+                                                check(currentCommandScope()&&!planning&&ChatTool.TERMINAL in enabledTools&&
+                                                    permissions==reviewedPermissions&&ChatPermissions.read(preferences,commandWorkspace)==reviewedPermissions){
                                                     "Conversation, workspace or terminal permission changed. Review the command again."
                                                 }
                                                 activityStatus = "Running command"
                                                 val changes = mutableListOf<MessageActivity>()
-                                                val output = host.command?.invoke(code) { changes += it }
-                                                    ?: host.execute(ToolCall(ChatTool.TERMINAL, code))
-                                                if(currentCommandScope())commandReport = ScopedChatCommandReceipt(commandWorkspace,commandThread,message.id,output.take(12000))
+                                                val output = current.command?.invoke(code) { changes += it }
+                                                    ?: current.execute(ToolCall(ChatTool.TERMINAL, code))
+                                                if(currentCommandScope()&&currentProjectUiAccess(current)!=null)
+                                                    commandReport=ScopedChatCommandReceipt(commandWorkspace,commandThread,message.id,
+                                                        current.workspaceId,current.directory,output.take(12000))
                                                 val event = MessageActivity(ActivityKind.COMMAND,
                                                     code.substringBefore(' ').substringBefore('\n').take(32),
                                                     succeeded = output.startsWith("Exit 0\n")).safe()
@@ -1912,12 +1951,13 @@ internal fun AiChatScreen(
                 Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickChip("Attach files", Icons.Filled.Description, onClick = ::pickFiles)
-                    if(access?.excerptStorage!=null) QuickChip("Project excerpt",Icons.Filled.Code,modifier=Modifier.testTag("chat-project-excerpt-open")) {
-                        showAttachmentTray=false;showProjectExcerpt=true
+                    if(boundAccess?.excerptStorage!=null) QuickChip("Project excerpt",Icons.Filled.Code,modifier=Modifier.testTag("chat-project-excerpt-open")) {
+                        showAttachmentTray=false
+                        if(currentProjectUiAccess()?.excerptStorage!=null)showProjectExcerpt=true
                     }
-                    if (shelf != null) QuickChip("Skills", Icons.Filled.AutoAwesome) {
+                    if (boundShelf != null) QuickChip("Skills", Icons.Filled.AutoAwesome) {
                         showAttachmentTray = false
-                        showSkills = true
+                        if(currentProjectShelf(boundShelf))showSkills = true
                     }
                     QuickChip("Dictate", Icons.Filled.Mic) {
                         showAttachmentTray = false
@@ -1962,13 +2002,17 @@ internal fun AiChatScreen(
                 }
             }
             ChatComposer(
-                onMission = access?.develop?.takeUnless { planning }?.let { start ->
+                onMission = boundAccess?.develop?.takeUnless { planning }?.let {
                     {
                         if (files.isNotEmpty()) chatError = "Remove attachments before opening a mission."
                         else if(chatRouteEndpointReviewRequired(preferences,currentThread?.id,route)){
                             chatError="Review this custom provider and exact model before opening a mission."
                             showModelSheet=true
-                        }else { route.persist(preferences,currentThread?.id); start(draft) }
+                        }else {
+                            val start=currentProjectUiAccess()?.develop
+                            if(start==null)chatError="Project changed. Open the active project first."
+                            else{route.persist(preferences,currentThread?.id);start(draft)}
+                        }
                     }
                 },
                 planning = planning,
@@ -1980,7 +2024,14 @@ internal fun AiChatScreen(
                 onDocument = ::pickFiles,
                 hasFiles = files.isNotEmpty(),
                 onVoice = ::dictate,
-                onTerminal = access?.openTerminal?.takeUnless { planning },
+                onTerminal = boundAccess?.openTerminal?.takeUnless { planning }?.let {
+                    {
+                        if(!isSending&&!opening&&!planning){
+                            val terminal=currentProjectUiAccess()?.openTerminal
+                            if(terminal!=null)terminal() else chatError="Open the active project before using its terminal."
+                        }
+                    }
+                },
                 onActions = { showTools = true },
                 permissionLabel = permissions.level.label,
                 onPermissions = { showPermissions = true },
@@ -1989,7 +2040,7 @@ internal fun AiChatScreen(
                 onFindMessages = { lookup=false },
                 onPromptRecipes={showPromptRecipes=true},
                 toolsEnabled = enabledTools.isNotEmpty(),
-                onSkills = shelf?.let { { showSkills = true } },
+                onSkills = boundShelf?.let { { if(currentProjectShelf(it))showSkills=true } },
                 onAgents = { showTeam = true },
                 onSend = {
                     showAttachmentTray = false
@@ -2009,9 +2060,11 @@ internal fun AiChatScreen(
         } }
     }
 
-    if(showProjectExcerpt) access?.excerptStorage?.let { sourceStorage ->
-        ChatProjectExcerptDialog(sourceStorage,draft,!isSending&&!opening,close={showProjectExcerpt=false},insert={excerpt->
-            val next=if(!isSending&&!opening&&latestAccess?.excerptStorage===sourceStorage)appendChatRecipe(draft,excerpt)else null
+    if(showProjectExcerpt) boundAccess?.excerptStorage?.let { sourceStorage ->
+        fun excerptScopeCurrent()=currentProjectUiAccess()?.excerptStorage===sourceStorage
+        ChatProjectExcerptDialog(sourceStorage,draft,!isSending&&!opening,close={showProjectExcerpt=false},
+            scopeCurrent=::excerptScopeCurrent,insert={excerpt->
+            val next=if(!isSending&&!opening&&excerptScopeCurrent())appendChatRecipe(draft,excerpt)else null
             if(next==null)false else{updateDraft(next);showProjectExcerpt=false;chatError="Saved source excerpt inserted into draft. Nothing was sent.";true}
         })
     }
@@ -2082,7 +2135,7 @@ internal fun AiChatScreen(
     }
     if (showComparisonReview && visibleComparison != null) {
         val eligible = !isSending && !opening && !planning && ChatTool.TERMINAL in enabledTools &&
-            access?.privateProject == true && access?.privateCommand != null && gate.pending == null
+            boundAccess?.privateProject == true && boundAccess?.privateCommand != null && gate.pending == null
         val pairAction: ((Int,Int,String,String)->Unit)? = if(!eligible) null else { leftIndex,rightIndex,base,test ->
             showComparisonReview=false
             val target=visibleComparison
@@ -2090,7 +2143,7 @@ internal fun AiChatScreen(
                 isSending=true
                 activityStatus="Review isolated comparison tests"
                 try {
-                    val host=requireNotNull(latestAccess)
+                    val host=requireNotNull(currentProjectUiAccess())
                     require(latestComparisonWorkspace==target.workspaceId && currentThread?.id==target.threadId &&
                         host.privateProject && host.privateCommand!=null) { "Open the original private project and comparison." }
                     val left=target.replies[leftIndex]; val right=target.replies[rightIndex]
@@ -2101,7 +2154,7 @@ internal fun AiChatScreen(
                         "No direct patch apply to the source project. Patched code and tests can access the app environment and network, so run only trusted code.\n\n" +
                         left.label+"\n"+a.text+"\n\n"+right.label+"\n"+b.text
                     check(gate.review("Review paired local patch tests?",reviewText,"Run isolated tests"))
-                    val current=requireNotNull(latestAccess)
+                    val current=requireNotNull(currentProjectUiAccess(host))
                     require(latestComparisonWorkspace==target.workspaceId && currentThread?.id==target.threadId &&
                         current.privateProject && current.directory==host.directory && current.privateCommand!=null) {
                         "The project or conversation changed; tests not run."
@@ -2154,7 +2207,10 @@ internal fun AiChatScreen(
                 }
                 TextButton(onClick = { showChatActions = false; showDesigner = true }) { Text("UI Designer") }
                 TextButton(onClick = { showChatActions = false; showWorkspaceTasks = true }) { Text("Project tasks") }
-                if(access?.excerptStorage!=null) TextButton(onClick={showChatActions=false;showProjectExcerpt=true},enabled=!isSending&&!opening,
+                if(boundAccess?.excerptStorage!=null) TextButton(onClick={
+                    showChatActions=false
+                    if(currentProjectUiAccess()?.excerptStorage!=null)showProjectExcerpt=true
+                },enabled=!isSending&&!opening,
                     modifier=Modifier.testTag("chat-project-excerpt-actions")){Text("Project excerpt")}
                 TextButton(onClick={showChatActions=false;showPromptRecipes=true},enabled=!isSending&&!opening,
                     modifier=Modifier.testTag("chat-prompt-recipes-actions")){Text("Prompt recipes")}
@@ -2163,7 +2219,10 @@ internal fun AiChatScreen(
                 TextButton(onClick = { showChatActions = false; showAiRules = true }) { Text("Project AI rules") }
                 TextButton(onClick = { showChatActions = false; showArchitectureMemory = true }) { Text("Project architecture memory") }
                 TextButton(onClick = { showChatActions = false; showOlderChatMemory = true }) { Text("Older chat memory") }
-                if (access?.pairedCheckpoints != null) TextButton(onClick = { showChatActions = false; showPairedCheckpoints = true }) {
+                if (boundAccess?.pairedCheckpoints != null) TextButton(onClick = {
+                    showChatActions=false
+                    if(currentProjectUiAccess()?.pairedCheckpoints!=null)showPairedCheckpoints=true
+                }) {
                     Text("Chat and source checkpoint")
                 }
             }
@@ -2171,12 +2230,13 @@ internal fun AiChatScreen(
         confirmButton = { TextButton(onClick = { showChatActions = false }) { Text("Close") } },
     )
 
-    if (showPairedCheckpoints) access?.pairedCheckpoints?.let { checkpoints ->
+    if (showPairedCheckpoints) boundAccess?.pairedCheckpoints?.let { checkpoints ->
+        fun checkpointScopeCurrent()=currentProjectUiAccess()?.pairedCheckpoints===checkpoints&&!isSending&&!opening
         PairedChatCheckpointDialog(checkpoints,conversationStore,currentThread,
             messages.lastOrNull()?.id, openBranch = { fork ->
                 showPairedCheckpoints = false
-                scope.launch { openThread(fork) }
-            },close = { showPairedCheckpoints = false })
+                if(checkpointScopeCurrent()&&fork.workspaceId==activeWorkspaceId)scope.launch { openThread(fork) }
+            },scopeCurrent=::checkpointScopeCurrent,close = { showPairedCheckpoints = false })
     }
 
     if (showOlderChatMemory) OlderChatMemoryDialog(conversationStore,activeWorkspaceId,currentThread?.id) {
@@ -2311,12 +2371,12 @@ internal fun AiChatScreen(
         }
         showPermissions = false
     }
-    commandReport?.takeIf{it.matches(activeWorkspaceId,currentThread?.id,messages)}?.let { receipt ->
-        fun sameScope()=receipt.matches(latestComparisonWorkspace,currentThread?.id,messages)&&!isSending&&!opening
+    commandReport?.takeIf{it.matches(activeWorkspaceId,currentThread?.id,messages,boundAccess)}?.let { receipt ->
+        fun sameScope()=receipt.matches(latestComparisonWorkspace,currentThread?.id,messages,currentProjectUiAccess())&&!isSending&&!opening
         ChatCommandResultDialog(receipt.output,sameScope(),{commandReport=null},
-            openDiagnostic=access?.takeIf{it.privateProject}?.jump?.takeUnless{isSending||opening}?.let{jump->{path,line->
+            openDiagnostic=boundAccess?.takeIf{it.privateProject}?.jump?.takeUnless{isSending||opening}?.let{{path,line->
                 commandReport=null
-                if(sameScope())jump(path,line)
+                if(sameScope())currentProjectUiAccess()?.takeIf{it.privateProject}?.jump?.invoke(path,line)
             }}){
             if(!sameScope()){commandReport=null;return@ChatCommandResultDialog}
             val next=buildCommandInvestigationDraft(draft,receipt.output)
@@ -2341,18 +2401,24 @@ internal fun AiChatScreen(
             onSelect = ::selectRoute,
             onDismiss = { showKeyDialog = false; showModelSheet = false; showProviders = false }, startProviders = showProviders, workspaceId=activeWorkspaceId)
     }
-    if (showSkills && shelf != null) {
-        val before = remember(shelf) { shelf.skills.map { it.id }.toSet() }
-        ProjectSkillPicker(shelf) {
-            val selected=shelf.skills.map{it.id}.toSet()
-            explicitlyPickedSkillIds=(explicitlyPickedSkillIds+(selected-before)).intersect(selected)
+    if (showSkills && boundShelf != null) {
+        val before = remember(boundShelf) { boundShelf.skills.map { it.id }.toSet() }
+        ProjectSkillPicker(boundShelf,scopeCurrent={currentProjectShelf(boundShelf)}) {
+            if(currentProjectShelf(boundShelf)){
+                val selected=boundShelf.skills.map{it.id}.toSet()
+                explicitlyPickedSkillIds=(explicitlyPickedSkillIds+(selected-before)).intersect(selected)
+            }
             showSkills=false
         }
     }
     if (showTeam) {
         ChatTeamPicker(preferences, route, workers,
             assistant=assistant,
-            manage = onManageAgents?.let { open -> { showTeam = false; open() } },
+            manage = onManageAgents?.takeIf{boundAccess!=null}?.let { open ->
+                { showTeam=false
+                    if(currentProjectUiAccess()!=null)open()
+                }
+            },
             requestSynthesis = offerSynthesis, rememberRoom = rememberRoomTeam,
             onSelect = { selected, review, remember ->
                 workers = selected; offerSynthesis = review; rememberRoomTeam = remember; roomNeedsReview = false
@@ -2411,7 +2477,12 @@ internal fun AiChatScreen(
                 TextButton(onClick = {
                     val target = renameTarget ?: return@TextButton
                     scope.launch {
-                        runCatching { withContext(Dispatchers.IO) { conversationStore.renameThread(target.id, renameValue) } }
+                        runCatching {
+                            check(latestComparisonWorkspace==activeWorkspaceId&&target.workspaceId==activeWorkspaceId){
+                                "Open the original project before renaming this conversation."
+                            }
+                            withContext(Dispatchers.IO) { conversationStore.renameThread(target.id, renameValue) }
+                        }
                             .onSuccess {
                                 if (currentThread?.id == target.id) currentThread = withContext(Dispatchers.IO) { conversationStore.getThread(target.id) }
                                 refreshHistory("")
@@ -2434,7 +2505,10 @@ internal fun AiChatScreen(
                 TextButton(onClick = {
                     scope.launch {
                         runCatching {
-                            access?.pairedCheckpoints?.forgetForThread(target.id)
+                            check(latestComparisonWorkspace==activeWorkspaceId&&target.workspaceId==activeWorkspaceId){
+                                "Open the original project before deleting this conversation."
+                            }
+                            currentProjectUiAccess()?.pairedCheckpoints?.forgetForThread(target.id)
                             withContext(Dispatchers.IO) { roomTeams.remove(target.id); conversationStore.deleteThread(target.id) }
                         }
                             .onSuccess {
@@ -2633,9 +2707,11 @@ internal fun mergeVoiceDraft(existing: String,spoken: String): String? {
 private fun AiConversationMessage.displayText() =
     if (role == AiConversationRole.ASSISTANT) ChatProtocol.visible(content,streaming = false) else content
 
-private data class ScopedChatCommandReceipt(val workspaceId:String,val threadId:String,val messageId:Long,val output:String){
-    fun matches(workspace:String,thread:String?,messages:List<AiConversationMessage>)=
-        workspace==workspaceId&&thread==threadId&&messages.any{it.id==messageId&&it.threadId==threadId}
+private data class ScopedChatCommandReceipt(val workspaceId:String,val threadId:String,val messageId:Long,
+    val accessWorkspaceId:String?,val directory:String,val output:String){
+    fun matches(workspace:String,thread:String?,messages:List<AiConversationMessage>,access:ChatAccess?)=
+        workspace==workspaceId&&thread==threadId&&access!=null&&access.workspaceId==accessWorkspaceId&&access.directory==directory&&
+            messages.any{it.id==messageId&&it.threadId==threadId}
 }
 
 private data class ChatComparisonReceipt(

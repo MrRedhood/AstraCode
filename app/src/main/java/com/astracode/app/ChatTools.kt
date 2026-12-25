@@ -582,6 +582,8 @@ internal suspend fun toolTurn(
             return when {
                 step == maxSteps -> "No action taken. Reached the $maxSteps step limit. Review completed actions before continuing."
                 readOnlyReason != null -> "No action taken. $readOnlyReason"
+                access==null&&tool !in setOf(ChatTool.WEB,ChatTool.SEARCH) ->
+                    "No action taken. Open the active project to use **${tool.label}**, then review Tools and permissions."
                 else -> "No action taken. Enable **${tool.label}** in **Tools** to let the model use it."
             }
         }

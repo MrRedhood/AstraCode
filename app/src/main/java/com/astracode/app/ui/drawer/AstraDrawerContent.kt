@@ -65,7 +65,7 @@ fun AstraDrawerContent(
                 }
             }
             HorizontalDivider(color = colors.outlineVariant)
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("drawer-content-list"), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
                 when (state.selectedSection) {
                     DrawerSection.Files -> {
                         item {

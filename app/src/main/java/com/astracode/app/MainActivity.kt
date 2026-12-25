@@ -1600,9 +1600,12 @@ private fun FileManagementScreen(
     var standaloneExportRequest by remember{mutableStateOf<StandaloneRecoveryExport?>(null)}
     var pendingEditorTabClosePath by remember(storage) { mutableStateOf<String?>(null) }
     var showEditorTabDiscardDialog by remember(storage) { mutableStateOf(false) }
-    var entries by remember(storage) { mutableStateOf<List<FileEntry>>(emptyList()) }
-    var folderCounts by remember(storage) { mutableStateOf<Map<String, Int?>>(emptyMap()) }
     var refreshKey by remember(storage) { mutableStateOf(0) }
+    var directoryListing by remember(storage) { mutableStateOf<ExplorerDirectoryListing?>(null) }
+    val activeDirectoryListing=currentExplorerDirectory(directoryListing,storage,currentDirectory,refreshKey)
+    val directoryStatus=activeDirectoryListing?.status?:ExplorerDirectoryStatus.LOADING
+    val entries=activeDirectoryListing?.entries.orEmpty()
+    val folderCounts=activeDirectoryListing?.folderCounts.orEmpty()
     var newFileName by remember(storage) { mutableStateOf("") }
     var newFolderName by remember(storage) { mutableStateOf("") }
     var showNewFileDialog by remember(storage) { mutableStateOf(false) }
@@ -3199,11 +3202,15 @@ private fun FileManagementScreen(
         }
     }
 
-    fun recordRecentFile(path: String) {
-        if (path.isBlank()) return
-        val updated = (listOf(path) + recentEditorPaths.filterNot { it == path }).take(10)
+    fun persistRecentWorkspaceFiles(updated:List<String>) {
+        if(updated==recentEditorPaths)return
         recentEditorPaths = updated
         editorPreferences.edit().putString("recent_files_" + activeWorkspaceId, JSONArray(updated).toString()).apply()
+    }
+
+    fun recordRecentFile(path: String) {
+        if (path.isBlank()) return
+        persistRecentWorkspaceFiles(reconcileRecentWorkspacePaths(listOf(path)+recentEditorPaths){it})
     }
 
     fun updateCurrentEditorText(pathAtEdit: String, newText: String, secondary: Boolean = false): Boolean {
@@ -3637,43 +3644,43 @@ private fun FileManagementScreen(
         }
     }
 
-    fun rewriteWorkspacePath(path: String, sourcePath: String, destinationPath: String): String = when {
-        path == sourcePath -> destinationPath
-        path.startsWith(sourcePath + "/") -> destinationPath + path.removePrefix(sourcePath)
-        else -> path
-    }
-
     fun updateWorkspacePathReferences(sourcePath: String, destinationPath: String) {
-        smartTabMetadata=smartTabMetadata.rewrite{rewriteWorkspacePath(it,sourcePath,destinationPath)}
+        fun rewrite(path:String)=movedWorkspacePath(path,sourcePath,destinationPath)
+        val previousActive=openedFile
+        val previousCaret=previousActive?.let{editorTabCarets[it]}
+        smartTabMetadata=smartTabMetadata.rewrite(::rewrite)
         editorTabs = editorTabs.map { tab ->
-            val next = rewriteWorkspacePath(tab.path, sourcePath, destinationPath)
+            val next = rewrite(tab.path)
             tab.copy(path = next, imported = tab.imported?.let { it.copy(original = it.original.copy(path = next)) })
         }
-        openedFile = openedFile?.let { rewriteWorkspacePath(it, sourcePath, destinationPath) }
-        currentDirectory = rewriteWorkspacePath(currentDirectory, sourcePath, destinationPath)
-        selectedPaths = selectedPaths.mapTo(linkedSetOf()) {
-            rewriteWorkspacePath(it, sourcePath, destinationPath)
-        }
-        firstDirtyAt = firstDirtyAt.entries.associate {
-            rewriteWorkspacePath(it.key, sourcePath, destinationPath) to it.value
-        }
-        lastEditedAt = lastEditedAt.entries.associate {
-            rewriteWorkspacePath(it.key, sourcePath, destinationPath) to it.value
-        }
-        autosaveRetryAt = autosaveRetryAt.entries.associate {
-            rewriteWorkspacePath(it.key, sourcePath, destinationPath) to it.value
-        }
-        pendingEditorTabClosePath = pendingEditorTabClosePath?.let {
-            rewriteWorkspacePath(it, sourcePath, destinationPath)
-        }
-        val movedBuffers = editorBuffers.mapKeys { rewriteWorkspacePath(it.key, sourcePath, destinationPath) }
+        openedFile = previousActive?.let(::rewrite)
+        val nextActive=openedFile
+        currentDirectory = if(previousActive!=null&&nextActive!=null&&previousActive!=nextActive&&currentDirectory==parentPath(previousActive))
+            parentPath(nextActive) else rewrite(currentDirectory)
+        selectedPaths = selectedPaths.mapTo(linkedSetOf(),::rewrite)
+        expandedFolders=expandedFolders.mapTo(linkedSetOf(),::rewrite)
+        firstDirtyAt = firstDirtyAt.mapKeys{rewrite(it.key)}
+        lastEditedAt = lastEditedAt.mapKeys{rewrite(it.key)}
+        autosaveRetryAt = autosaveRetryAt.mapKeys{rewrite(it.key)}
+        pendingEditorTabClosePath = pendingEditorTabClosePath?.let(::rewrite)
+        val movedBuffers = editorBuffers.mapKeys{rewrite(it.key)}
         editorBuffers.clear()
         editorBuffers.putAll(movedBuffers)
+        val movedCarets=editorTabCarets.mapKeys{rewrite(it.key)}
+        editorTabCarets.clear()
+        editorTabCarets.putAll(movedCarets)
+        persistRecentWorkspaceFiles(reconcileRecentWorkspacePaths(recentEditorPaths,::rewrite))
+        // The active editor panel is keyed by path. Restore the previously
+        // observed caret on the moved file, not just its saved tab metadata.
+        if(selectedDocument==null&&nextActive!=null&&nextActive!=previousActive&&previousCaret!=null&&goToLineRequest==null){
+            editorTabs.firstOrNull{it.path==nextActive&&!it.isLoading}?.let{tab->
+                goToLineRequest=smartTabCaret(nextActive,previousCaret,tab.text)
+            }
+        }
     }
 
     fun removeWorkspacePathReferences(removedPath: String, wasDirectory: Boolean) {
-        fun isRemovedPath(path: String): Boolean =
-            path == removedPath || (wasDirectory && path.startsWith(removedPath + "/"))
+        fun isRemovedPath(path: String): Boolean = retiredWorkspacePath(path,removedPath,wasDirectory)
         val removedTabs = editorTabs.filter { isRemovedPath(it.path) }
         removedTabs.forEach {
             editorBuffers.remove(it.path)
@@ -3686,7 +3693,16 @@ private fun FileManagementScreen(
             showEditorTabDiscardDialog = false
         }
         selectedPaths = selectedPaths.filterNotTo(linkedSetOf(), ::isRemovedPath)
+        expandedFolders=expandedFolders.filterNotTo(linkedSetOf(),::isRemovedPath)
+        editorTabCarets.keys.removeAll(::isRemovedPath)
+        smartTabMetadata=smartTabMetadata.copy(pinned=smartTabMetadata.pinned.filterNotTo(linkedSetOf(),::isRemovedPath),
+            groups=smartTabMetadata.groups.filterKeys{!isRemovedPath(it)})
+        persistRecentWorkspaceFiles(reconcileRecentWorkspacePaths(recentEditorPaths){it.takeUnless(::isRemovedPath)})
+        if(wasDirectory&&isRemovedPath(currentDirectory))currentDirectory=parentPath(removedPath)
     }
+
+    fun hasOpenWorkspaceDestination(path:String,directory:Boolean=false):Boolean =
+        openWorkspacePathCollision(editorTabs.map{it.path},path,directory)
 
     fun moveWorkspaceEntryToDirectory(entry: FileEntry, destinationDirectory: String) {
         val sourcePath = entry.path
@@ -3705,6 +3721,10 @@ private fun FileManagementScreen(
         }
         if (entry.type != FileEntryType.FILE && entry.type != FileEntryType.DIRECTORY) {
             notify("Only regular files and folders can be moved.")
+            return
+        }
+        if(changingWorkspacePath||hasOpenWorkspaceDestination(destinationPath,entry.type==FileEntryType.DIRECTORY)){
+            notify("Finish the current file action or close the editor tab at the destination before moving.")
             return
         }
         val requestedStorage = storage
@@ -3728,8 +3748,12 @@ private fun FileManagementScreen(
                         return@launch
                     }
                 }
-                if (storage !== requestedStorage || activeWorkspaceId != requestedWorkspaceId) {
+                if (currentSyncStorage !== requestedStorage || currentSyncWorkspace != requestedWorkspaceId) {
                     notify("The active workspace changed. Choose the destination again.")
+                    return@launch
+                }
+                if(hasOpenWorkspaceDestination(destinationPath,entry.type==FileEntryType.DIRECTORY)){
+                    notify("Close the editor tab at the destination before moving.")
                     return@launch
                 }
                 val linksSnapshot = syncLinks
@@ -3756,6 +3780,9 @@ private fun FileManagementScreen(
                     } ?: throw java.io.IOException("Changing the path timed out. The original item was kept.")
                 }
                 moved.onSuccess {
+                    if(currentSyncStorage!==requestedStorage||currentSyncWorkspace!=requestedWorkspaceId){
+                        notify("The item was moved in the previous workspace.");return@onSuccess
+                    }
                     updateWorkspacePathReferences(sourcePath, destinationPath)
                     refreshKey++
                     changePathEntry = null
@@ -3934,13 +3961,16 @@ private fun FileManagementScreen(
                         notify("Saved locally, but linked copy sync failed: $warning")
                     }
                 }
-                if (storage !== requestedStorage || activeWorkspaceId != requestedWorkspaceId) {
+                if (currentSyncStorage !== requestedStorage || currentSyncWorkspace != requestedWorkspaceId) {
                     notify("The active workspace changed. Start the file action again.")
                     return@launch
                 }
 
                 when (kind) {
                     "rename"->{
+                        require(reviewBatchPrefixRename(paths.toSet(),input).none{(_,target)->hasOpenWorkspaceDestination(target)}){
+                            "Close the editor tabs at the rename destinations before continuing."
+                        }
                         val outcome=withContext(Dispatchers.IO){applyReviewedBatchRename(requestedStorage,development.records,paths.toSet(),input)}
                         completedMoves+=outcome.moved;completed=outcome.moved.size
                         if(outcome.success){
@@ -4010,6 +4040,10 @@ private fun FileManagementScreen(
                                 destinationPath
                             }
                         }
+                        require(targetPaths.distinct().size==targetPaths.size){"Selected items have the same destination name. Choose smaller separate groups."}
+                        require(paths.zip(targetPaths).none{(source,target)->hasOpenWorkspaceDestination(target,sourceTypes[source]==FileEntryType.DIRECTORY)}){
+                            "Close the editor tabs at the destinations before continuing."
+                        }
                         paths.zip(targetPaths).forEach { (sourcePath, destinationPath) ->
                             withContext(Dispatchers.IO) {
                                 if (kind == "move") {
@@ -4052,7 +4086,7 @@ private fun FileManagementScreen(
                 val partial = if (completed > 0) "$completed item(s) completed. " else ""
                 notify(partial + "Could not complete the action: " + (error.message ?: "unknown error"))
             } finally {
-                if (storage === requestedStorage && activeWorkspaceId == requestedWorkspaceId) {
+                if (currentSyncStorage === requestedStorage && currentSyncWorkspace == requestedWorkspaceId) {
                     completedMoves.forEach { (sourcePath, destinationPath) ->
                         updateWorkspacePathReferences(sourcePath, destinationPath)
                     }
@@ -4325,12 +4359,15 @@ private fun FileManagementScreen(
 
     fun inspectExplorerItem(path: String, useMenu: Boolean) {
         val source = storage
+        val requestedDirectory=currentDirectory
+        val requestedRevision=refreshKey
         val current = entries.firstOrNull { it.path == path }
         scope.launch {
             val selected = current ?: runCatchingCancellable {
                 withContext(Dispatchers.IO) { findWorkspaceEntry(source, path) }
             }.getOrNull()
-            if (source !== storage || activeMainScreen != Screen.Files) return@launch
+            if(source!==currentSyncStorage||requestedDirectory!=currentDirectory||requestedRevision!=refreshKey||
+                activeMainScreen!=Screen.Files)return@launch
             if (selected == null) notify("This item is no longer available.")
             else if (useMenu) contextMenuEntry = selected else inspectorEntry = selected
         }
@@ -4344,7 +4381,7 @@ private fun FileManagementScreen(
             val selected = runCatchingCancellable {
                 withContext(Dispatchers.IO) { findWorkspaceEntry(source,path) }
             }.getOrNull()
-            if (source !== storage || from != activeMainScreen || folder != currentDirectory) return@launch
+            if (source !== currentSyncStorage || from != activeMainScreen || folder != currentDirectory) return@launch
             if (selected == null) {
                 notify("This item is no longer available.")
                 refreshKey++
@@ -4562,42 +4599,49 @@ private fun FileManagementScreen(
         }
     }
 
-    LaunchedEffect(storage, currentDirectory, refreshKey) {
+    val listingRequestDirectory=currentDirectory
+    val listingRequestRevision=refreshKey
+    LaunchedEffect(storage,listingRequestDirectory,listingRequestRevision) {
+        val source=storage
+        val directory=listingRequestDirectory
+        val revision=listingRequestRevision
+        fun current()=source===currentSyncStorage&&directory==currentDirectory&&revision==refreshKey
         try {
             val listedEntries = withContext(Dispatchers.IO) {
-                storage.listDirectory(currentDirectory)
+                source.listDirectory(directory)
                     .filterNot { WorkspaceSafety.isReservedPath(it.path) }
             }
-            entries = listedEntries
-            folderCounts = emptyMap()
+            if(!current())return@LaunchedEffect
+            val listed=ExplorerDirectoryListing(source,directory,revision,listedEntries)
+            directoryListing=listed
 
-            // Count only direct children for each visible folder. Each folder gets its own
-            // count when opened; we do not recursively scan the entire project on redraw.
-            folderCounts = withContext(Dispatchers.IO) {
+            // Publish the folder list as soon as it is verified. Direct child
+            // counts can arrive separately, but only on the same listing token.
+            val counts = withContext(Dispatchers.IO) {
                 listedEntries.asSequence()
                     .filter { it.type == FileEntryType.DIRECTORY }
                     .associate { folder ->
                         val count = try {
-                            storage.listDirectory(folder.path).count { !WorkspaceSafety.isReservedPath(it.path) }
+                            source.listDirectory(folder.path).count { !WorkspaceSafety.isReservedPath(it.path) }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            // Some external providers may expose a folder but not allow it to be listed.
                             null
                         }
                         folder.path to count
                     }
             }
+            if(current())directoryListing=listed.copy(folderCounts=counts)
         } catch (cancelled: CancellationException) {
-            // A folder change or a disposed screen cancels this load by design.
-            // Cancellation is control flow, not a folder-loading failure.
+            // A folder change cancels this read; it is not a failure on a new view.
             throw cancelled
         } catch (error: Exception) {
-            entries = emptyList()
-            folderCounts = emptyMap()
-            snackbarHostState.showSnackbar(
-                "Could not load folder: " + (error.message ?: "unknown error"),
-            )
+            if(current()){
+                directoryListing=ExplorerDirectoryListing(source,directory,revision,failed=true)
+                snackbarHostState.showSnackbar(
+                    "Could not load folder: " + (error.message ?: "unknown error"),
+                )
+            }
         }
     }
 
@@ -4798,8 +4842,7 @@ private fun FileManagementScreen(
         standaloneSaveConflict=false
         standaloneRecoveryPresent=false
         standaloneReadFailed=false
-        entries = emptyList()
-        folderCounts = emptyMap()
+        directoryListing=null
         selectionMode = false
         selectedPaths = emptySet()
         pendingNavigation = null
@@ -4988,7 +5031,7 @@ private fun FileManagementScreen(
     // their own window Back handling; do not consume their events here.
     BackHandler(enabled = showAiChat || (!hasModalUi && canNavigateBack)) {
         when {
-            showAiChat -> if(!aiBusy)showAiChat=false
+            showAiChat -> if(changingWorkspacePath)notify("Wait for the file change to finish.") else if(!aiBusy)showAiChat=false
             inspectorEntry != null -> inspectorEntry = null
             openedFile != null || selectedDocument != null -> {
                 if (selectedDocument != null) {
@@ -5490,7 +5533,7 @@ private fun FileManagementScreen(
                                 showCreateWorkspaceDialog = true
                             },
                             modifier = Modifier.weight(1f).fillMaxWidth().testTag("editor-welcome-screen"),
-                            displayName = displayName, model = if (homeRoute.model.isBlank()) homeRoute.label else homeModelLabel,
+                            displayName = displayName, model = homeModelLabel, providerLabel=homeRoute.label,
                             prompt = homeText, onPrompt = { homeText = it.take(96_000) },
                             onAttach = { homeAttachment.launch(arrayOf("*/*")) },
                             onContinue = ::continueInChat,
@@ -5528,6 +5571,15 @@ private fun FileManagementScreen(
                                 else -> "Private app workspace"
                             },
                             items = entries.map { it.toAtelierFileItem(folderCounts[it.path]) },
+                            listingStatus=directoryStatus,
+                            listingStillCurrent={
+                                currentSyncStorage===storage&&
+                                    activeDirectoryListing?.let{it.status==ExplorerDirectoryStatus.READY&&
+                                        it.matches(storage,currentDirectory,refreshKey)}==true&&
+                                    directoryListing?.let{it.status==ExplorerDirectoryStatus.READY&&
+                                        it.matches(storage,currentDirectory,refreshKey)}==true
+                            },
+                            onRetryListing={refreshKey++},
                             expanded = expandedFolders,
                             setExpanded = { expandedFolders = it },
                             revision = activeWorkspaceId to refreshKey,
@@ -5785,12 +5837,27 @@ private fun FileManagementScreen(
                         val paths = if (call.tool == ChatTool.MOVE) setOf(path, call.replacement) else setOf(path)
                         check(editorTabs.none { it.path in paths && (it.isLoading || it.text != it.savedText) } &&
                             savingEditorPath?.let { it in paths } != true) { "Save the open draft before changing this file." }
-                        val response = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                            changeChatFile(storage,call,preview)
+                        // Reconcile the committed file operation even if the model
+                        // turn was cancelled while the storage adapter was writing.
+                        // Never apply old path references to a different workspace.
+                        check(!changingWorkspacePath&&!bulkActionInProgress&&!buildBusy&&!gitMutationLease){"Workspace is busy"}
+                        if(call.tool==ChatTool.MOVE)check(!hasOpenWorkspaceDestination(call.replacement)){
+                            "Close the editor tab at the destination before moving."
                         }
-                        val removed = call.tool == ChatTool.MOVE || call.tool == ChatTool.DELETE
-                        refreshChatFiles(mapOf(path to if (removed) ActivityKind.DELETED else call.tool.kind))
-                        response
+                        changingWorkspacePath=true
+                        try {
+                            withContext(kotlinx.coroutines.NonCancellable) {
+                                val response = withContext(Dispatchers.IO) { changeChatFile(storage,call,preview) }
+                                if(currentSyncStorage===storage&&currentSyncWorkspace==activeWorkspaceId){
+                                    when(call.tool){
+                                        ChatTool.MOVE->{updateWorkspacePathReferences(path,call.replacement);refreshKey++}
+                                        ChatTool.DELETE->{removeWorkspacePathReferences(path,false);refreshKey++}
+                                        else->refreshChatFiles(mapOf(path to call.tool.kind))
+                                    }
+                                }
+                                response
+                            }
+                        }finally{changingWorkspacePath=false}
                     }
                     else -> error("Unsupported workspace operation")
                 }
@@ -5975,10 +6042,10 @@ private fun FileManagementScreen(
                         returnToChat = true
                         showTerminalPanel = true
                     },
-                    onClose = { if (!aiBusy) showAiChat = false },
+                    onClose = { if(changingWorkspacePath)notify("Wait for the file change to finish.") else if (!aiBusy) showAiChat = false },
                     shelf = shelf,
                     onManageAgents = { showAiChat = false; returnToChat = true; studioPage = StudioPage.AGENTS },
-                    onDesignShortcut={id->if(!aiBusy){
+                    onDesignShortcut={id->if(!aiBusy&&!changingWorkspacePath){
                         when(id){
                             "project_terminal"->if(terminalBusy||terminalSource!=null)notify("Finish the current terminal action first") else {showAiChat=false;returnToChat=true;interactiveTerminal=true;showTerminalPanel=true}
                             "workspace_tree"->{showAiChat=false;showWorkspaceTree=true}
@@ -7077,7 +7144,8 @@ private fun FileManagementScreen(
                 Text("Restores only unchanged verified bytes, never overwrites conflicting files. Linked copies are not restored automatically.")
             }},confirmButton={TextButton({
                 showRenameRecovery=false
-                if(storage is FileManagementSystem&&dirtyWorkspaceBufferCount==0&&!bulkActionInProgress){
+                if(storage is FileManagementSystem&&dirtyWorkspaceBufferCount==0&&!bulkActionInProgress&&
+                    renameRecovery.none{hasOpenWorkspaceDestination(it.from)}){
                     val requested=storage
                     val expected=renameRecovery
                     scope.launch{
@@ -7098,7 +7166,7 @@ private fun FileManagementScreen(
                         }catch(e:CancellationException){throw e}catch(e:Exception){notify(e.message.orEmpty())}
                         finally{bulkActionInProgress=false}
                     }
-                }else notify("Save dirty edits before reviewing recovery")
+                }else notify("Save dirty edits and close editor tabs at the original paths before reviewing recovery")
             }){Text("Restore unchanged originals")}},dismissButton={TextButton({showRenameRecovery=false}){Text("Cancel")}})
         if(showAdvancedFiles) AdvancedWorkspaceFiles(storage,currentDirectory,fileAssociations,uiOptions.explorerDotfiles,
             onOpen={path->showAdvancedFiles=false;openWorkspaceEntry(path)},
@@ -7175,7 +7243,7 @@ private fun FileManagementScreen(
         operationEntry?.let { entry ->
             val kind = operationKind.orEmpty()
             AlertDialog(
-                onDismissRequest = { operationEntry = null; operationKind = null },
+                onDismissRequest = { if(!changingWorkspacePath){operationEntry = null; operationKind = null} },
                 title = {
                     Text(when (kind) {
                         "rename" -> "Rename " + entry.name
@@ -7233,10 +7301,16 @@ private fun FileManagementScreen(
                                 notify("A folder cannot be copied or moved into itself.")
                                 return@TextButton
                             }
+                            if(changingWorkspacePath||hasOpenWorkspaceDestination(destinationPath,entry.type==FileEntryType.DIRECTORY||kind=="extract")){
+                                notify("Finish the current file action or close the editor tabs at the destination first.")
+                                return@TextButton
+                            }
                             val requestedStorage = storage
                             val requestedWorkspaceId = activeWorkspaceId
                             val linksSnapshot = syncLinks
+                            changingWorkspacePath=true
                             scope.launch {
+                                try{
                                 if (kind == "rename" || kind == "move") {
                                     // Save drafts first; otherwise autosave could recreate the old path
                                     // after the rename/move has completed.
@@ -7261,8 +7335,12 @@ private fun FileManagementScreen(
                                         }
                                     }
                                 }
-                                if (storage !== requestedStorage || activeWorkspaceId != requestedWorkspaceId) {
+                                if (currentSyncStorage !== requestedStorage || currentSyncWorkspace != requestedWorkspaceId) {
                                     notify("The active workspace changed. Try the file action again.")
+                                    return@launch
+                                }
+                                if(hasOpenWorkspaceDestination(destinationPath,entry.type==FileEntryType.DIRECTORY||kind=="extract")){
+                                    notify("Close the editor tabs at the destination before continuing.")
                                     return@launch
                                 }
                                 val operation = runCatchingCancellable {
@@ -7277,6 +7355,9 @@ private fun FileManagementScreen(
                                     }
                                 }
                                 operation.onSuccess {
+                                    if(currentSyncStorage!==requestedStorage||currentSyncWorkspace!=requestedWorkspaceId){
+                                        notify("The file action completed in the previous workspace.");return@onSuccess
+                                    }
                                     if (kind == "rename" || kind == "move") {
                                         updateWorkspacePathReferences(entry.path, destinationPath)
                                     }
@@ -7319,13 +7400,15 @@ private fun FileManagementScreen(
                                 }.onFailure { error ->
                                     notify("Could not " + kind + " item: " + (error.message ?: "unknown error"))
                                 }
+                                }finally{changingWorkspacePath=false}
                             }
                         },
+                        enabled = !changingWorkspacePath,
                         modifier = Modifier.testTag("confirm-workspace-operation"),
                     ) { Text(when (kind) { "rename" -> "Rename"; "copy" -> "Copy"; "extract" -> "Extract"; else -> "Move" }) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { operationEntry = null; operationKind = null }) { Text("Cancel") }
+                    TextButton(onClick = { operationEntry = null; operationKind = null },enabled=!changingWorkspacePath) { Text("Cancel") }
                 },
             )
         }

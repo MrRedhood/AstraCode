@@ -187,7 +187,7 @@ internal class GitProUiTasks(private val scope:CoroutineScope,private val curren
     fun <T> mutate(operation:()->T,done:(T)->Unit):Boolean{
         if(job!=null)return false
         val gate=currentGate()
-        if(gate==null){status="Open Git Pro from the active private workspace before changing refs or files.";return false}
+        if(gate==null){status="Open Git from the active private workspace before changing refs or files.";return false}
         if(!runCatching{gate.tryBegin()}.getOrDefault(false)){status="Save open drafts and finish other managed workspace tasks before changing Git.";return false}
         start(operation,done,gate)
         return true
@@ -213,7 +213,7 @@ internal class GitProUiTasks(private val scope:CoroutineScope,private val curren
     fun cancel(){job?.cancel()}
 }
 @Composable
-private fun rememberGitProTasks(gate:GitProMutationGate?):GitProUiTasks{
+internal fun rememberGitProTasks(gate:GitProMutationGate?):GitProUiTasks{
     val scope=rememberCoroutineScope()
     val latest=rememberUpdatedState(gate)
     return remember(scope){GitProUiTasks(scope){latest.value}}

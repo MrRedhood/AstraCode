@@ -6,10 +6,12 @@ import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.CreateBranchCommand.SetupUpstreamMode
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.FileMode
+import org.eclipse.jgit.lib.SubmoduleConfig.FetchRecurseSubmodulesMode
 import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.treewalk.TreeWalk
 
 import org.eclipse.jgit.transport.RefSpec
+import org.eclipse.jgit.transport.TagOpt
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
 
 /** Authentication is supplied only for a fresh repository with a normalized GitHub origin. */
@@ -27,7 +29,21 @@ object ProjectClone {
         AstraOfflineNetwork.beginExternal().use { cloneNew(source, directory, token, ssh) }
     }
 
-    fun origin(directory: File): String = Git.open(directory).use { git ->
+    private fun <T> exactRepository(directory:File, action:(Git)->T):T {
+        val root = directory.canonicalFile
+        val metadata = File(root,".git")
+        require(root.isDirectory && metadata.isDirectory && !Files.isSymbolicLink(metadata.toPath())) {
+            "Choose an initialized private repository"
+        }
+        return Git.open(root).use { git ->
+            require(git.repository.workTree.canonicalFile == root && git.repository.directory.canonicalFile == metadata) {
+                "Repository metadata is outside the selected project"
+            }
+            action(git)
+        }
+    }
+
+    fun origin(directory: File): String = exactRepository(directory) { git ->
         val remote = git.repository.config.getString("remote", "origin", "url").orEmpty()
         require(remote.startsWith("https://github.com/") || remote.startsWith("git@github.com:")) {
             "This project needs a GitHub origin"
@@ -37,11 +53,22 @@ object ProjectClone {
 
     // Only the isolated repository talks to GitHub. Never authenticate using project-controlled config.
     fun updateTracking(directory: File, isolated: File) {
-        Git.open(directory).use { git ->
+        exactRepository(directory) { git ->
             require(origin(directory) == origin(isolated)) { "Origin changed. Try again." }
-            val uri = isolated.toURI().toString()
-            git.fetch().setRemote(uri).setTransportConfigCallback { require(it.uri.scheme == "file") }
-                .setRefSpecs(RefSpec("+refs/remotes/origin/*:refs/remotes/origin/*")).call()
+            val source = isolated.canonicalFile
+            val uri = source.toURI().toString()
+            git.fetch().setRemote(uri).setTransportConfigCallback {
+                // The only allowed transport is that exact isolated local clone.
+                // A project-controlled insteadOf rule cannot redirect it elsewhere.
+                require(it.uri.scheme == "file" && File(it.uri.path).canonicalFile == source) {
+                    "Unexpected tracking transport"
+                }
+            }
+                .setRefSpecs(RefSpec("+refs/remotes/origin/*:refs/remotes/origin/*"))
+                .setRecurseSubmodules(FetchRecurseSubmodulesMode.NO)
+                .setTagOpt(TagOpt.NO_TAGS)
+                .setRemoveDeletedRefs(false)
+                .call()
         }
     }
 
@@ -66,11 +93,17 @@ object ProjectClone {
                     org.eclipse.jgit.lib.ObjectId.fromString(hash.substringBefore('\t'))
             } else {
                 val fetch = git.fetch().setRemote("origin").setTimeout(45)
+                    .setRecurseSubmodules(FetchRecurseSubmodulesMode.NO)
                 val credentials = token?.let { UsernamePasswordCredentialsProvider("x-access-token", it) }
-                if (credentials != null) {
-                    fetch.setTransportConfigCallback { require(it.uri.toString() == source) }
-                    fetch.setCredentialsProvider(credentials)
+                // Public and authenticated clones must both use the exact
+                // reviewed destination; local fixture clones compare real paths.
+                fetch.setTransportConfigCallback { transport ->
+                    val local = source.startsWith("file:")
+                    require(if (local) transport.uri.scheme == "file" &&
+                        File(transport.uri.path).canonicalFile == File(java.net.URI(source)).canonicalFile
+                    else transport.uri.toString() == source) { "Unexpected clone transport" }
                 }
+                if (credentials != null) fetch.setCredentialsProvider(credentials)
                 val refs = try { fetch.call() } finally { credentials?.clear() }
                 val remote = requireNotNull(refs.getAdvertisedRef(Constants.HEAD)) { "The remote has no default branch" }
                 val id = requireNotNull(remote.objectId) { "The remote has no default commit" }

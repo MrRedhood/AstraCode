@@ -15,7 +15,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun ProjectSkillPicker(shelf: ExtensionShelf, close: () -> Unit) {
+internal fun ProjectSkillPicker(shelf: ExtensionShelf, scopeCurrent:()->Boolean={true},close: () -> Unit) {
+    val latestScope by rememberUpdatedState(scopeCurrent)
+    if(!scopeCurrent())return
     val options = shelf.installed.filter { it.skill != null }
     var selected by remember(shelf) { mutableStateOf(shelf.skills.map { it.id }.toSet()) }
     var expanded by remember { mutableStateOf<String?>(null) }
@@ -29,7 +31,7 @@ internal fun ProjectSkillPicker(shelf: ExtensionShelf, close: () -> Unit) {
                     TextButton({ selected = options.map { it.id }.toSet() },Modifier.testTag("select-all-skills")) { Text("Select all") }
                     TextButton({ selected = emptySet() }) { Text("Clear all") }
                 }
-                SkillActions(shelf)
+                SkillActions(shelf,scopeCurrent={latestScope()})
                 var query by remember { mutableStateOf("") }
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Find a skill") })
                 options.filter { it.name.contains(query, true) }.forEach { item ->
@@ -49,11 +51,11 @@ internal fun ProjectSkillPicker(shelf: ExtensionShelf, close: () -> Unit) {
                     }
                     if (expanded == item.id) Note(item.skill.orEmpty())
                 }
-                if (shelf.customized) TextButton({ shelf.setProjectSkills(null); close() }) { Text("Use shared skills") }
+                if (shelf.customized) TextButton({ if(latestScope()){shelf.setProjectSkills(null);close()} }) { Text("Use shared skills") }
             }
         },
         confirmButton = {
-            TextButton({ shelf.setProjectSkills(selected); close() }, Modifier.testTag("save-project-skills")) {
+            TextButton({ if(latestScope()){shelf.setProjectSkills(selected);close()} }, Modifier.testTag("save-project-skills")) {
                 Text("Use for project")
             }
         },
@@ -62,11 +64,13 @@ internal fun ProjectSkillPicker(shelf: ExtensionShelf, close: () -> Unit) {
 }
 
 @Composable
-internal fun SkillActions(shelf: ExtensionShelf) {
+internal fun SkillActions(shelf: ExtensionShelf,scopeCurrent:()->Boolean={true}) {
+    val latestScope by rememberUpdatedState(scopeCurrent)
+    if(!scopeCurrent())return
     var github by remember { mutableStateOf<Boolean?>(null) }
     Row {
-        TextButton({ github = false },Modifier.testTag("new-skill")) { Text("Create skill") }
-        TextButton({ github = true },Modifier.testTag("github-skills")) { Text("From GitHub") }
+        TextButton({ if(latestScope())github = false },Modifier.testTag("new-skill")) { Text("Create skill") }
+        TextButton({ if(latestScope())github = true },Modifier.testTag("github-skills")) { Text("From GitHub") }
     }
     github?.let { remote ->
         var title by remember { mutableStateOf("") }
@@ -93,14 +97,18 @@ internal fun SkillActions(shelf: ExtensionShelf) {
             },confirmButton = {
                 if (done) TextButton(close) { Text("Done") }
                 else TextButton({
-                    busy = true
-                    scope.launch {
-                        try {
-                            message = shelf.addSkills(title,value,remote)
-                            done = true
-                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                        catch (e: Exception) { message = e.message ?: "Unable to save skill" }
-                        finally { busy = false }
+                    if(latestScope()){
+                        busy = true
+                        scope.launch {
+                            try {
+                                if(latestScope()){
+                                    message = shelf.addSkills(title,value,remote)
+                                    done = true
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (e: Exception) { message = e.message ?: "Unable to save skill" }
+                            finally { busy = false }
+                        }
                     }
                 },enabled = !busy && title.isNotBlank() && value.isNotBlank()) { Text(if (remote) "Install" else "Save skill") }
             },dismissButton = { if (!done) TextButton(close,enabled = !busy) { Text("Cancel") } })

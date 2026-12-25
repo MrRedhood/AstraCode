@@ -58,4 +58,50 @@ class WorkspaceGitTest {
             assertTrue(git.summary().staged.isEmpty())
         } finally { root.deleteRecursively() }
     }
+
+    @Test fun trackingRefreshUsesExactIsolatedRepositoryAndNeverMovesWorkingBranch() {
+        val parent = Files.createTempDirectory("astra-tracking").toFile()
+        try {
+            fun make(name:String, text:String):Pair<java.io.File,String> {
+                val root=parent.resolve(name).apply { mkdir() }
+                val git=WorkspaceGit(root);git.initialize()
+                root.resolve("Main.kt").writeText(text)
+                git.stage("Main.kt")
+                val head=git.commit(git.summary(),"Test","test@example.org",name)
+                org.eclipse.jgit.api.Git.open(root).use { jgit ->
+                    jgit.repository.config.setString("remote","origin","url","https://github.com/example/app.git")
+                    jgit.repository.config.save()
+                    val ref=jgit.repository.updateRef("refs/remotes/origin/main")
+                    ref.setNewObjectId(org.eclipse.jgit.lib.ObjectId.fromString(head));ref.forceUpdate()
+                }
+                return root to head
+            }
+            val (project,localHead)=make("project","local")
+            val (isolated,remoteHead)=make("isolated","remote")
+            val (other,otherHead)=make("other","other")
+            // Even if project-controlled Git config attempts to rewrite the
+            // isolated file transport, the verified tracking ref cannot use it.
+            org.eclipse.jgit.api.Git.open(project).use { git ->
+                git.repository.config.setString("url",other.toURI().toString(),"insteadOf",isolated.toURI().toString())
+                git.repository.config.save()
+            }
+            val rewritten=runCatching { ProjectClone.updateTracking(project,isolated) }
+            org.eclipse.jgit.api.Git.open(project).use { git ->
+                val observed=git.repository.resolve("refs/remotes/origin/main")?.name
+                assertNotEquals(otherHead,observed)
+                if(rewritten.isSuccess)assertEquals(remoteHead,observed) else assertEquals(localHead,observed)
+                git.repository.config.unsetSection("url",other.toURI().toString())
+                git.repository.config.save()
+            }
+            // The actual local tracking update must work once the rewrite is gone.
+            ProjectClone.updateTracking(project,isolated)
+            org.eclipse.jgit.api.Git.open(project).use { git ->
+                assertEquals(remoteHead,git.repository.resolve("refs/remotes/origin/main")?.name)
+                assertEquals(localHead,git.repository.resolve("HEAD")?.name)
+            }
+            assertEquals("local",project.resolve("Main.kt").readText())
+            assertTrue(WorkspaceGit(project).summary().changed.isEmpty())
+        } finally { parent.deleteRecursively() }
+    }
+
 }

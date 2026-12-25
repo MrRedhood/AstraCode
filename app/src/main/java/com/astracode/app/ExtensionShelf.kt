@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal class ExtensionShelf(context: Context, workspace: String) {
+    val workspaceId=workspace
     private val root = File(context.filesDir, "extensions")
     private val preferences = context.getSharedPreferences("extension_flags", Context.MODE_PRIVATE)
     var installed by mutableStateOf(DeveloperExtensions.bundled)

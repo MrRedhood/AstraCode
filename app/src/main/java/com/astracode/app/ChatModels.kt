@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -92,6 +93,26 @@ internal fun chatRouteEndpointReviewRequired(prefs:SharedPreferences,threadId:St
 
 private data class ModelEvidenceSelection(val raw:AiModelCapabilities,val base:String,val routeId:String,val catalogFresh:Boolean)
 private data class LegacyKeyReview(val provider:AiProvider,val base:String,val routeId:String)
+
+// Network metadata retrieval and local credential/model checks are different
+// operations. Only the actual catalog request has a transport cancellation action.
+internal enum class ModelPickerOperation(val title:String,val credentialMutation:Boolean=false){
+    CATALOG("Loading provider model catalog…"),
+    CHECK_ROUTE("Checking exact model route on this device…"),
+    SAVE_CONNECTION("Updating saved provider connection…",true),
+    CONFIRM_KEY("Binding saved key to reviewed endpoint…",true),
+}
+
+@Composable
+internal fun ModelPickerActivity(operation:ModelPickerOperation,cancelCatalog:()->Unit){
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)){
+        BlueprintActivityStrip(true,operation.title,tag="model-picker-activity")
+        if(operation==ModelPickerOperation.CATALOG){
+            TextButton(cancelCatalog,Modifier.testTag("model-picker-cancel-catalog")){Text("Cancel catalog request")}
+        }
+    }
+}
+
 @Composable
 internal fun ChatModels(
     current: ChatRoute,
@@ -117,7 +138,8 @@ internal fun ChatModels(
     var query by remember(provider, cli) { mutableStateOf("") }
     var filter by remember(provider,cli){mutableStateOf(ModelEvidenceFilter.ALL)}
     var manual by remember(provider, cli) { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
+    var operation by remember { mutableStateOf<ModelPickerOperation?>(null) }
+    val loading=operation!=null
     var failure by remember(provider,cli){mutableStateOf("")}
     var details by remember(savedRevision){mutableStateOf<ModelEvidenceSelection?>(null)}
     var presets by remember{mutableStateOf(false)}
@@ -155,6 +177,7 @@ internal fun ChatModels(
         expected!=null&&routeEvidenceId(target,shownBase)==expected&&
             routeEvidenceId(target,prefs.getString("base_url_"+target.id,"").orEmpty())==expected
     fun openLegacyReview(){
+        if(operation!=null)return
         val expected=routeEvidenceId(provider,base)
         if(expected!=null&&evidenceStillCurrent(provider,base,expected))legacyReview=LegacyKeyReview(provider,base,expected)
         else failure="Configured endpoint changed. Review the connection again."
@@ -193,11 +216,11 @@ internal fun ChatModels(
         cooldowns=localEvidence.second.first
     }
     fun requestModelCatalog(){
-        if(loading||!routeReady||endpoint==null||AstraOfflineNetwork.enabled||cooldown!=null)return
+        if(operation!=null||!routeReady||endpoint==null||AstraOfflineNetwork.enabled||cooldown!=null)return
         val destination=provider;val destinationBase=base
         val expected=routeEvidenceId(destination,destinationBase)
         if(!evidenceStillCurrent(destination,destinationBase,expected)){failure="Provider route changed. Review it again.";return}
-        loading=true;failure=""
+        operation=ModelPickerOperation.CATALOG;failure=""
         scope.launch{
             try{
                 diagnostic.beginOperation()
@@ -218,11 +241,11 @@ internal fun ChatModels(
                 }
             }catch(cancel:CancellationException){throw cancel}
             catch(e:Exception){failure=providerCatalogError(e)}
-            finally{loading=false;refresh++}
+            finally{operation=null;refresh++}
         }
     }
     fun selectExact(chosen:ChatRoute,expectedEvidenceId:String?=null){
-        if(loading)return
+        if(operation!=null)return
         try{
             if(chosen.cli==null){
                 require(safeProviderModelId(chosen.model)){"Choose a valid model ID."}
@@ -230,7 +253,7 @@ internal fun ChatModels(
                 val chosenBase=prefs.getString("base_url_"+chosen.provider.id,"").orEmpty()
                 val expected=expectedEvidenceId?:routeEvidenceId(chosen.provider,chosenBase)
                 require(evidenceStillCurrent(chosen.provider,chosenBase,expected)){"Provider endpoint or credential changed; review the exact route."}
-                loading=true
+                operation=ModelPickerOperation.CHECK_ROUTE
                 scope.launch{
                     try{
                         val (safeModel,bound)=withContext(Dispatchers.IO){
@@ -247,18 +270,18 @@ internal fun ChatModels(
                         }
                     }catch(cancel:CancellationException){throw cancel}
                     catch(_:Exception){failure="Configured endpoint changed. Review the route again."}
-                    finally{loading=false}
+                    finally{operation=null}
                 }
             }else if(chosen.model.isBlank())onSelect(chosen)
             else{
-                loading=true
+                operation=ModelPickerOperation.CHECK_ROUTE
                 scope.launch{
                     try{
                         val safe=withContext(Dispatchers.IO){diagnostic.providerModelIdIsSafe(chosen.provider,chosen.model,"")}
                         if(safe)onSelect(chosen)else failure="Enter an exact CLI model ID without saved API key data."
                     }catch(cancel:CancellationException){throw cancel}
                     catch(_:Exception){failure="Could not verify the CLI model ID."}
-                    finally{loading=false}
+                    finally{operation=null}
                 }
             }
         }catch(_:Exception){
@@ -278,7 +301,7 @@ internal fun ChatModels(
         selectExact(chosen,expected)
     }
     fun inspectModel(model:String,fromCatalog:Boolean=false){
-        if(!safeProviderModelId(model))return
+        if(operation!=null||!safeProviderModelId(model))return
         val expected=routeEvidenceId(provider,base)
         if(expected==null||!evidenceStillCurrent(provider,base,expected)||fromCatalog&&catalogEvidenceId!=expected){
             failure="Provider endpoint or credential changed. Refresh the model evidence.";return
@@ -293,15 +316,37 @@ internal fun ChatModels(
         val raw=listed?:AiModelCapabilities(provider,model,model)
         details=ModelEvidenceSelection(raw,base,expected,observed?.isFresh()==true&&listed!=null)
     }
-    val keyboard = LocalSoftwareKeyboardController.current
-    Dialog(onDismissRequest = { if (providers) providers = false else onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    fun closePicker(){
+        if(operation?.credentialMutation!=true)onDismiss()
+    }
+    fun cancelConnection(){
+        if(operation!=null)return
+        if(startConnection)onDismiss()
+        else{connecting=false;failure=""}
+    }
+    fun goBack(){
+        if(operation?.credentialMutation==true)return
+        when{
+            providers->providers=false
+            connecting->cancelConnection()
+            else->closePicker()
+        }
+    }
+    Dialog(onDismissRequest = ::goBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        // Get the focus/IME owners from this dialog, not the underlying Activity.
+        val pickerFocus=LocalFocusManager.current
+        val keyboard=LocalSoftwareKeyboardController.current
+        fun releasePickerFocus(){
+            pickerFocus.clearFocus(force=true)
+            keyboard?.hide()
+        }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) { Sky(Modifier.fillMaxWidth().height(128.dp)) }
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (providers) {
-                    ProviderPicker(prefs, provider, local, connected.orEmpty(), onBack = { providers = false },cooldowns=cooldowns,assistant=diagnostic) { chosen, tool ->
-                        keyboard?.hide()
+                    ProviderPicker(prefs, provider, local, connected.orEmpty(), onBack = { releasePickerFocus();providers = false },cooldowns=cooldowns,assistant=diagnostic) { chosen, tool ->
+                        releasePickerFocus()
                         provider = chosen
                         cli = tool
                         providers = false
@@ -315,9 +360,9 @@ internal fun ChatModels(
                         Text(if (connecting) "Provider connection" else "AI model",
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     }
-                    IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close model selector") }
+                    IconButton({releasePickerFocus();closePicker()},enabled=operation?.credentialMutation!=true) { Icon(Icons.Filled.Close, "Close model selector") }
                 }
-                Surface({ keyboard?.hide(); providers = true }, Modifier.fillMaxWidth().glass(radius=18).testTag("ai-provider-$id"),
+                Surface({ if(operation==null){releasePickerFocus();providers = true} }, Modifier.fillMaxWidth().glass(radius=18).testTag("ai-provider-$id"),
                     enabled=!loading,shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -337,11 +382,12 @@ internal fun ChatModels(
                         Icon(Icons.Filled.ExpandMore, "Choose provider")
                     }
                 }
+                operation?.let{ModelPickerActivity(it){if(operation==ModelPickerOperation.CATALOG)diagnostic.cancelActiveRequests()}}
                 if (local != null) {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (!PhoneRuntime.granted(androidx.compose.ui.platform.LocalContext.current)) {
                             Note("This CLI requires an external runtime. Choose an API provider for in-app chat.")
-                            TextButton({ providers = true }) { Text("Choose provider") }
+                            TextButton({ releasePickerFocus();providers = true }) { Text("Choose provider") }
                             return@Column
                         }
                         if (local == LocalAgent.DSH) Note("Uses the model configured in DeepSeek Harness.")
@@ -358,13 +404,13 @@ internal fun ChatModels(
                     key(provider) {
                         var key by remember { mutableStateOf("") }
                         var url by remember { mutableStateOf(base) }
-                        var saving by remember { mutableStateOf(false) }
                         var removeReview by remember{mutableStateOf(false)}
                         fun save(remove: Boolean) {
+                            if(operation!=null)return
                             val target = provider
                             val secret = key.trim()
                             val endpoint = url.trim().trimEnd('/')
-                            saving = true;loading=true
+                            operation=ModelPickerOperation.SAVE_CONNECTION
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) {
@@ -383,7 +429,7 @@ internal fun ChatModels(
                                     connecting = false
                                 }catch(cancel:CancellationException){throw cancel}
                                 catch(e:Exception){failure="Could not update the reviewed connection. Check the HTTPS endpoint and re-enter the API key."}
-                                finally { saving = false;loading=false }
+                                finally { operation=null }
                             }
                         }
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -397,28 +443,28 @@ internal fun ChatModels(
                                     Switch(summaries,{
                                         assistant.enableSummaries(provider,it)
                                         summaries = it
-                                    },Modifier.testTag("chat-summaries"))
+                                    },Modifier.testTag("chat-summaries"),enabled=!loading)
                                 }
                             }
                             if (provider == AiProvider.QWEN) Note("Use your Alibaba Cloud Model Studio workspace HTTPS endpoint ending in /compatible-mode/v1.")
                             if (provider.customEndpoint) OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(),
-                                label = { Text("HTTPS base URL") }, singleLine = true,enabled=!saving)
+                                label = { Text("HTTPS base URL") }, singleLine = true,enabled=!loading)
                             OutlinedTextField(key, { key = it.take(4096) }, Modifier.fillMaxWidth().testTag("connect-key"), singleLine = true,
                                 label = { Text(if (approved) "Replace API key" else provider.keyLabel) },
-                                visualTransformation = PasswordVisualTransformation(),enabled=!saving,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,autoCorrectEnabled=false))
-                            if(legacyEligible)OutlinedButton(::openLegacyReview,enabled=!saving&&!loading,modifier=Modifier.fillMaxWidth()){
+                                visualTransformation = PasswordVisualTransformation(),enabled=!loading,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,autoCorrectEnabled=false))
+                            if(legacyEligible)OutlinedButton(::openLegacyReview,enabled=!loading,modifier=Modifier.fillMaxWidth()){
                                 Text("Review existing saved key endpoint")
                             }
                             if (failure.isNotEmpty()) Text(failure, color = MaterialTheme.colorScheme.error)
                             Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                Button({ save(false) }, enabled = !saving && key.trim().length in 20..4096) { Text("Save") }
-                                TextButton(onDismiss, enabled = !saving) { Text("Cancel") }
-                                if (approved) TextButton({ removeReview=true }, enabled = !saving) { Text("Remove key") }
+                                Button({ save(false) }, enabled = !loading && key.trim().length in 20..4096) { Text("Save") }
+                                TextButton({releasePickerFocus();cancelConnection()},enabled=!loading,modifier=Modifier.testTag("model-picker-cancel-connection")) { Text("Cancel") }
+                                if (approved) TextButton({ removeReview=true }, enabled = !loading) { Text("Remove key") }
                             }
                         }
                         if(removeReview)AlertDialog(onDismissRequest={removeReview=false},title={Text("Remove saved API key?")},
                             text={Note("This removes the local encrypted key and its saved catalog/diagnostic evidence for "+provider.displayName+". It does not revoke the key at the provider. Future requests require re-entering a valid key.")},
-                            confirmButton={TextButton({removeReview=false;save(true)}){Text("Remove local key")}},
+                            confirmButton={TextButton({removeReview=false;save(true)},enabled=!loading){Text("Remove local key")}},
                             dismissButton={TextButton({removeReview=false}){Text("Cancel")}})
                     }
                 } else {
@@ -428,8 +474,8 @@ internal fun ChatModels(
                     if(endpoint!=null)Note("Configured API: "+endpoint)
                     if(provider.customEndpoint)Note("Choosing an exact model here explicitly reviews this custom HTTPS route before sending chat context.")
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ connecting = true }, Modifier.weight(1f),enabled=!loading) { Text(if (approved) "Manage key" else "Connect provider") }
-                        TextButton({ manual = !manual }, Modifier.testTag("ai-manual-model-toggle"),enabled=!loading) { Text("Custom ID") }
+                        TextButton({ if(operation==null){releasePickerFocus();connecting = true} }, Modifier.weight(1f).testTag("model-picker-connection"),enabled=!loading) { Text(if (approved) "Manage key" else "Connect provider") }
+                        TextButton({ if(operation==null)manual = !manual }, Modifier.testTag("ai-manual-model-toggle"),enabled=!loading) { Text("Custom ID") }
                         IconButton(::requestModelCatalog, enabled = routeReady && !loading && !AstraOfflineNetwork.enabled && cooldown==null) { Icon(Icons.Filled.Refresh, "Refresh models") }
                     }
                     if(legacyEligible)OutlinedButton(::openLegacyReview,enabled=!loading,modifier=Modifier.fillMaxWidth().testTag("provider-review-legacy-key")){
@@ -453,6 +499,7 @@ internal fun ChatModels(
                     }
                     if(workspaceId!=null){
                         OutlinedButton({
+                            if(operation!=null)return@OutlinedButton
                             val candidate=visibleCustom.trim().ifBlank{last}
                             presetCandidate=if(diagnostic.providerModelIdIsSafe(provider,candidate,base))displayedRoute(provider,candidate,base)else null
                             presets=true
@@ -478,10 +525,6 @@ internal fun ChatModels(
                             if(filtered.isEmpty()&&!loading)Note("No models match these known-capability filters.")
                         }
                     }else if(approved&&connected!=null)Note("Saved credential is not ready for this exact configured endpoint. Review the connection before requesting metadata.")
-                    if(loading){
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        TextButton({diagnostic.cancelActiveRequests()}){Text("Cancel catalog request")}
-                    }
                     if(failure.isNotBlank())Text(failure,color=MaterialTheme.colorScheme.error)
                     if(current.id!=id)Note("Your next message may share chat context with "+provider.displayName+" after exact route selection.")
                             }
@@ -490,7 +533,7 @@ internal fun ChatModels(
                         val alternatives=AiProvider.entries.filter{it!=provider}.sortedByDescending{it in connected.orEmpty()}
                         item("switch-heading"){SectionHeading("Switch provider")}
                         items(alternatives,key={"alt-"+it.id}){destination->
-                            ActionRow(destination.displayName,if(destination in connected.orEmpty())"Key saved"else"API",{if(!loading)provider=destination})
+                            ActionRow(destination.displayName,if(destination in connected.orEmpty())"Key saved"else"API",{if(operation==null)provider=destination})
                         }
                     }else items(filtered,key={it.modelId}){item->
                         val active=item.provider==current.provider&&item.modelId==current.model&&current.cli==null
@@ -506,6 +549,7 @@ internal fun ChatModels(
                             if(active)Icon(Icons.Filled.Check,"Selected model",tint=MaterialTheme.colorScheme.primary)
                             IconButton({inspectModel(item.modelId,true)},enabled=!loading){Icon(Icons.Filled.Info,"Inspect model evidence")}
                             IconButton({
+                                if(operation!=null)return@IconButton
                                 starred=if(item.modelId in starred)starred-item.modelId else starred+item.modelId
                                 prefs.edit().putStringSet("starred_$id",starred).apply()
                             },enabled=!loading){Icon(if(item.modelId in starred)Icons.Filled.Star else Icons.Filled.StarBorder,"Favorite model")}
@@ -540,7 +584,8 @@ internal fun ChatModels(
         }},confirmButton={TextButton({
             legacyReview=null
             if(!evidenceStillCurrent(review.provider,review.base,review.routeId)){failure="Configured endpoint changed. Review the original key again.";return@TextButton}
-            loading=true
+            if(operation!=null)return@TextButton
+            operation=ModelPickerOperation.CONFIRM_KEY
             scope.launch{
                 try{
                     withContext(Dispatchers.IO){
@@ -550,9 +595,9 @@ internal fun ChatModels(
                     failure="";connecting=false;refresh++
                 }catch(cancel:CancellationException){throw cancel}
                 catch(_:Exception){failure="Saved key could not be bound. Re-enter the key for this exact endpoint."}
-                finally{loading=false}
+                finally{operation=null}
             }
-        },enabled=legacyEligible&&evidenceStillCurrent(review.provider,review.base,review.routeId)){Text("Confirm original endpoint")}},dismissButton={TextButton({legacyReview=null}){Text("Cancel")}})}
+        },enabled=!loading&&legacyEligible&&evidenceStillCurrent(review.provider,review.base,review.routeId)){Text("Confirm original endpoint")}},dismissButton={TextButton({legacyReview=null}){Text("Cancel")}})}
 
 
 }

@@ -141,11 +141,17 @@ internal fun terminalDependencyNames(input:String):List<String>{
         require(it.matches(Regex("[A-Za-z][A-Za-z0-9_.+-]{0,63}"))){"Only simple command names are supported"}}
     }.distinct()
 }
-internal fun terminalToolAvailable(runtime:TermuxShell,name:String):Boolean{
+internal fun terminalToolSource(runtime:TermuxShell,name:String):TerminalToolSource{
     require(name.matches(Regex("[A-Za-z][A-Za-z0-9_.+-]{0,63}")))
-    if(name in setOf("cd","pwd","printf","echo","read","test","export","unset","set","type","command","help","true","false","alias","jobs","wait","kill","umask"))return true
-    return runtime.installed(name)||File("/system/bin",name).canExecute()||File("/system/xbin",name).canExecute()
+    if(name in setOf("cd","pwd","printf","echo","read","test","export","unset","set","type","command","help","true","false","alias","jobs","wait","kill","umask"))
+        return TerminalToolSource.BUILTIN
+    if(name=="pkg")return TerminalToolSource.APP_COMMAND
+    runtime.availableExecutable(name)?.let{return it.source}
+    if(listOf(File("/system/bin",name),File("/system/xbin",name)).any{it.isFile&&it.canExecute()})
+        return TerminalToolSource.SYSTEM
+    return TerminalToolSource.MISSING
 }
+internal fun terminalToolAvailable(runtime:TermuxShell,name:String):Boolean=terminalToolSource(runtime,name).available
 internal enum class TerminalFilter(val label:String) { ALL("All"), ERRORS("Errors"), WARNINGS("Warnings"), MATCH("Matches") }
 internal fun terminalFilteredOutput(output:String,filter:TerminalFilter,query:String):String{
     val clean=safeTerminalDisplay(output.take(20000))

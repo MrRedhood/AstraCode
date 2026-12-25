@@ -1236,6 +1236,9 @@ class MainActivityUiTest {
 
     @Test
     fun emptyWorkspaceExplainsHowToCreateAFile() {
+        composeRule.waitUntil(10_000){
+            runCatching{composeRule.onNodeWithText("A clean workspace.").assertIsDisplayed()}.isSuccess
+        }
         composeRule.onNodeWithText("A clean workspace.").assertIsDisplayed()
         composeRule.onNodeWithText("Create your first file").assertIsDisplayed()
         composeRule.onNodeWithText("0 ITEMS").assertIsDisplayed()

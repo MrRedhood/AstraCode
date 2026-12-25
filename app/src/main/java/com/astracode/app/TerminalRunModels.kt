@@ -94,7 +94,13 @@ internal fun terminalStepNeedsNetwork(step:TerminalRunStep):Boolean{
     val pip=tool.matches(Regex("pip(?:[23](?:[.][0-9]+)?)?"))||
         tool.startsWith("python")&&args.zipWithNext().any{(option,module)->option=="-m"&&module=="pip"}
     val packageTool=tool in terminalPackageTools||pip
-    if(packageTool&&args.any{it in connectedActions||it in packageRegistryActions}){
+    // Newly resolved native commands use the same explicit connection policy.
+    // Include common package-manager aliases and default install actions, not just
+    // the literal "install" verb (npm i, pkg reinstall, yarn with no command).
+    val aptAction=tool in setOf("pkg","apt","apt-get")&&args.any{it in setOf("reinstall","dist-upgrade","full-upgrade","source","build-dep","satisfy")}
+    val npmAlias=tool=="npm"&&"i" in args
+    val yarnDefault=tool=="yarn"&&args.all{it.startsWith('-')}&&args.none{it in setOf("--help","-h","--version","-v")}
+    if(packageTool&&(args.any{it in connectedActions||it in packageRegistryActions}||aptAction||npmAlias||yarnDefault)){
         // npm's --offline and pip's --no-index are not interchangeable.
         // Other managers must use their reviewed connected profile until a
         // corresponding verified local-only operation is implemented.

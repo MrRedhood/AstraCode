@@ -38,12 +38,22 @@ internal fun CloneSource.cloneInto(context: Context, directory: File) {
     }
 }
 
-internal fun fetchGitHub(context: Context, project: File, auth: GitAuth): String {
-    val source = CloneSource(ProjectClone.origin(project), auth)
+internal fun fetchGitHub(context: Context, project: File, auth: GitAuth, expectedOrigin:String): String {
+    val currentOrigin = ProjectClone.origin(project)
+    require(currentOrigin == expectedOrigin) { "GitHub origin changed. Review it before fetching again." }
+    val source = CloneSource(currentOrigin, auth)
     val temp = Files.createTempDirectory(context.cacheDir.toPath(), "fetch-").toFile()
     try {
         source.cloneInto(context, temp)
         ProjectClone.updateTracking(project, temp)
         return "Fetched " + source.url + " · Remote branches updated. Your files are unchanged."
-    } finally { temp.deleteRecursively() }
+    } finally {
+        // The isolated fetch directory is ours. Never follow links when removing it.
+        runCatching {
+            Files.walk(temp.toPath()).use { paths ->
+                paths.sorted(java.util.Comparator.reverseOrder<java.nio.file.Path>())
+                    .forEach { Files.deleteIfExists(it) }
+            }
+        }
+    }
 }

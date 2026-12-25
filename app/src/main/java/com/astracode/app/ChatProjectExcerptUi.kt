@@ -25,7 +25,7 @@ import kotlinx.coroutines.*
 /** Reads only the selected saved source, off the UI thread. Previews never contact a model. */
 @Composable
 internal fun ChatProjectExcerptDialog(storage:FileManagementSystem,currentDraft:String,allowInsert:Boolean,
-    close:()->Unit,insert:(String)->Boolean){
+    close:()->Unit,scopeCurrent:()->Boolean={true},insert:(String)->Boolean){
     val scope=rememberCoroutineScope()
     var folder by remember(storage){mutableStateOf("")}
     var path by remember(storage){mutableStateOf("")}
@@ -41,21 +41,30 @@ internal fun ChatProjectExcerptDialog(storage:FileManagementSystem,currentDraft:
     var refresh by remember(storage){mutableIntStateOf(0)}
     val latestInsert by rememberUpdatedState(insert)
     val latestAllowed by rememberUpdatedState(allowInsert)
+    val latestScope by rememberUpdatedState(scopeCurrent)
     LaunchedEffect(storage,folder,refresh){
         loadingFolder=true;listing=null
-        try{listing=withContext(Dispatchers.IO){browseProjectExcerpts(storage,folder)}}
+        try{
+            if(latestScope()){
+                val loaded=withContext(Dispatchers.IO){browseProjectExcerpts(storage,folder)}
+                if(latestScope())listing=loaded
+            }
+        }
         catch(cancel:CancellationException){throw cancel}
         catch(_:Exception){notice="Could not open this project folder."}
         finally{loadingFolder=false}
     }
     fun openSource(target:String){
-        if(busy)return
+        if(busy||!latestScope())return
         busy=true;source=null;preview=null;notice=""
         scope.launch{
             try{
+                if(!latestScope())return@launch
                 val loaded=withContext(Dispatchers.IO){readProjectExcerpt(storage,target)}
-                source=loaded;path=loaded.path
-                first="1";last=minOf(40,loaded.lines).toString()
+                if(latestScope()){
+                    source=loaded;path=loaded.path
+                    first="1";last=minOf(40,loaded.lines).toString()
+                }
             }catch(cancel:CancellationException){throw cancel}
             catch(error:Exception){
                 notice=if(error is IllegalArgumentException) cleaned(error.message.orEmpty()).take(190).ifBlank{"Could not read source."}
@@ -64,12 +73,14 @@ internal fun ChatProjectExcerptDialog(storage:FileManagementSystem,currentDraft:
         }
     }
     fun insertPreview(item:ProjectExcerptPreview){
-        if(busy||!latestAllowed)return
+        if(busy||!latestAllowed||!latestScope())return
         busy=true;notice=""
         scope.launch{
             try{
+                if(!latestScope())return@launch
                 val valid=withContext(Dispatchers.IO){checkProjectExcerpt(storage,item)}
-                if(!valid){preview=null;source=null;notice="Saved source changed. Open the file again and review a new excerpt."}
+                if(!latestScope()){preview=null;source=null;notice="Project changed. Nothing was inserted."}
+                else if(!valid){preview=null;source=null;notice="Saved source changed. Open the file again and review a new excerpt."}
                 else if(!latestAllowed||!latestInsert(item.insertion))
                     notice="The current draft is not available or is too large. Nothing was inserted."
             }catch(cancel:CancellationException){throw cancel}
@@ -77,6 +88,8 @@ internal fun ChatProjectExcerptDialog(storage:FileManagementSystem,currentDraft:
             finally{busy=false}
         }
     }
+    // A stale caller cannot display already-cached source bytes either.
+    if(!scopeCurrent())return
     StudioWindow("Project excerpt","Offline · saved source · explicit draft insertion",Icons.Outlined.Description,{if(!busy)close()}){
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("chat-project-excerpt"),verticalArrangement=Arrangement.spacedBy(8.dp)){
             if(notice.isNotEmpty()) Text(notice,color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("chat-excerpt-notice"))
@@ -126,7 +139,8 @@ internal fun ChatProjectExcerptDialog(storage:FileManagementSystem,currentDraft:
                         label={Text("Last line")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true,enabled=!busy)
                 }
                 OutlinedButton({
-                    try{preview=previewProjectExcerpt(current,first.toIntOrNull()?:0,last.toIntOrNull()?:0);notice=""}
+                    if(!latestScope()){source=null;preview=null;notice="Project changed."}
+                    else try{preview=previewProjectExcerpt(current,first.toIntOrNull()?:0,last.toIntOrNull()?:0);notice=""}
                     catch(error:IllegalArgumentException){preview=null;notice=error.message.orEmpty().ifBlank{"Invalid line range."}}
                 },enabled=!busy,modifier=Modifier.fillMaxWidth().testTag("chat-excerpt-preview")){Text("Preview exact insertion")}
                 val item=preview

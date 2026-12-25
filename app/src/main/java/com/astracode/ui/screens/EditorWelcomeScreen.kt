@@ -56,6 +56,7 @@ internal fun EditorWelcomeScreen(
     recent: List<String>, onResume: (String) -> Unit, onAttach: () -> Unit,
     buildState: HomeOperationState = HomeOperationState.Idle,
     terminalState: HomeOperationState = HomeOperationState.Idle,
+    providerLabel:String = "",
 ) {
     var mode by remember { mutableStateOf("Build") }
     var popup by remember { mutableStateOf(false) }
@@ -74,7 +75,7 @@ internal fun EditorWelcomeScreen(
             HomeMasthead(displayName, markPosition)
             HomeProjectCard(projects.firstOrNull { it.isActive }, projects.size, recent.size,
                 onSelectProject, onNewProject, onWorkspaces, { navigate(Destination.TREE) })
-            HomeAssistantPicker(model, navigate)
+            HomeAssistantPicker(model,providerLabel,navigate)
             HomeConsole(buildState, terminalState, navigate)
             HomeSection("Development request", "Optional AI", Icons.Outlined.AutoAwesome)
             Column(Modifier.fillMaxWidth().homeFrame().padding(horizontal = 14.dp, vertical = 12.dp)) {
@@ -269,7 +270,7 @@ private fun HomeMetric(value:String, label:String, icon:ImageVector, modifier:Mo
 }
 
 @Composable
-private fun HomeAssistantPicker(model:String,navigate:(Destination)->Unit) {
+private fun HomeAssistantPicker(model:String,providerLabel:String,navigate:(Destination)->Unit) {
     val colors=MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) {
         Row(Modifier.weight(1f).heightIn(min=48.dp).homeFrame(radius=16.dp)
@@ -277,7 +278,8 @@ private fun HomeAssistantPicker(model:String,navigate:(Destination)->Unit) {
             .padding(horizontal=10.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.AutoAwesome,null,Modifier.size(22.dp),tint=colors.primary)
             Column(Modifier.weight(1f)) {
-                Text("AI model",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                Text(if(providerLabel.isBlank())"AI model" else "AI model · "+providerLabel,
+                    style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                 Text(model.ifBlank { "Select a model" },style=MaterialTheme.typography.labelLarge,
                     maxLines=1,overflow=TextOverflow.Ellipsis)
             }

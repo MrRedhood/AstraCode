@@ -143,13 +143,20 @@ private fun TerminalProProfiles(store:TerminalProStore,runtime:TermuxShell?){
     var status by remember{mutableStateOf("")}
     TerminalProCard("Shell profile","Applied to newly started interactive sessions. Existing sessions stay unchanged. Optional shells must be installed."){
         TerminalShellProfile.entries.forEach{profile->
-            val installed=runtime?.installed(profile.tool)==true
+            val executable=runtime?.profileExecutable(profile)
+            val installed=executable!=null
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 RadioButton(selected==profile,{runCatching{store.saveProfile(profile)}.onSuccess{selected=profile;status="Saved for next shell."}.onFailure{status=it.message.orEmpty()}},
                     enabled=installed,modifier=Modifier.testTag("terminal-pro-profile-"+profile.tool))
                 Column(Modifier.weight(1f)){
                     Text(profile.title)
-                    Text(if(installed)"Installed" else if(runtime==null)"Checking runtime" else "Not installed",style=MaterialTheme.typography.labelMedium,
+                    Text(when{
+                        executable!=null&&executable.source==TerminalToolSource.DIRECT->"Installed · native package"
+                        executable!=null->"Installed · APK bundle"
+                        runtime==null->"Checking runtime"
+                        profile in setOf(TerminalShellProfile.ZSH,TerminalShellProfile.FISH)&&!runtime.developer->"Requires Direct Release"
+                        else->"Not installed · use Toolchains"
+                    },style=MaterialTheme.typography.labelMedium,
                         color=if(installed)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -180,24 +187,26 @@ private fun TerminalProCommands(store:TerminalProStore,runtime:TermuxShell?,quic
     var argument by remember{mutableStateOf("")}
     var bookmarks by remember{mutableStateOf(store.bookmarks())}
     var dependencyInput by remember{mutableStateOf(quick.take(2048))}
-    var tools by remember{mutableStateOf(emptyList<Pair<String,Boolean>>())}
+    var tools by remember{mutableStateOf(emptyList<Pair<String,TerminalToolSource>>())}
     var status by remember{mutableStateOf("")}
     var checking by remember{mutableStateOf(false)}
-    TerminalProCard("Command dependency checker","Inspect simple command/pipeline tool names without running the command. Scripts, shell substitutions, and transitive dependencies need manual inspection."){
+    TerminalProCard("Command dependency checker","Inspect tool names used by the reviewed Bash/Quick Run environment. Presence is not a runtime or compatibility test; scripts, substitutions and transitive dependencies need manual inspection."){
         OutlinedTextField(dependencyInput,{dependencyInput=it.take(2048);tools=emptyList()},label={Text("Command or pipeline")},
             modifier=Modifier.fillMaxWidth(),maxLines=3,enabled=!checking)
         Button({
             val active=runtime?:return@Button;val input=dependencyInput
             checking=true;tools=emptyList();status=""
             scope.launch{try{
-                tools=withContext(Dispatchers.IO){terminalDependencyNames(input).map{it to terminalToolAvailable(active,it)}}
+                tools=withContext(Dispatchers.IO){terminalDependencyNames(input).map{it to terminalToolSource(active,it)}}
             }catch(e:CancellationException){throw e}catch(e:Exception){status=e.message.orEmpty()}finally{checking=false}}
         },enabled=runtime!=null&&!checking&&dependencyInput.isNotBlank(),modifier=Modifier.testTag("terminal-pro-check-tools")){Text("Check installed tools")}
         if(checking)LinearProgressIndicator(Modifier.fillMaxWidth())
-        tools.forEach{(tool,present)->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+        tools.forEach{(tool,source)->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
             Text(tool,Modifier.weight(1f),fontFamily=FontFamily.Monospace)
-            Text(if(present)"Available" else "Missing",color=if(present)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            Text(source.label,color=if(source.available)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                style=MaterialTheme.typography.labelMedium)
         }}
+        if(tools.any{!it.second.available})Note("Install missing supported native tools in Toolchains. The standard APK can use its bundled tools and Android commands; new native packages require Direct Release.")
     }
     TerminalProCard("Command bookmarks","Save a command template without credentials. Optional {{arg}} must be a standalone unquoted placeholder. Loading only fills Quick Run; it never executes."){
         OutlinedTextField(name,{name=it.take(40)},label={Text("Bookmark name")},singleLine=true,modifier=Modifier.fillMaxWidth())
