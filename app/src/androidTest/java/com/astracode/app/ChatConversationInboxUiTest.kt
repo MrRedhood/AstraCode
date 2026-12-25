@@ -73,6 +73,68 @@ class ChatConversationInboxUiTest {
         }
     }
 
+
+    @Test fun newChatUsesGlobalSelectionBeforeAndAfterReopeningUnsentDraft(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="chat-new-route-"+UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val recovery=AiRecovery(store)
+        val old=store.createThread(workspace,"Historical route")
+        store.appendMessage(old.id,AiConversationRole.ASSISTANT,"Historical reply")
+        val historical=ChatRoute(AiProvider.GROQ,"historical-model")
+        val default=ChatRoute(AiProvider.OPENAI,"default-model")
+        historical.persist(prefs,old.id)
+        default.persist(prefs,null)
+        prefs.edit().putString("active_ai_thread_"+workspace,old.id).putBoolean("save_drafts_"+workspace,true).commit()
+        val assistant=WorkspaceAiAssistant(context)
+        val calls=java.util.concurrent.atomic.AtomicInteger()
+        val source=object:ChatReplySource{
+            override fun configured(provider:AiProvider)=true
+            override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,
+                media:List<ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                calls.incrementAndGet();error("Opening or drafting a conversation cannot send a provider request")
+            }
+        }
+        var shown by mutableStateOf(true)
+        fun awaitRoute(expected:ChatRoute){
+            compose.waitUntil(10_000){runCatching{
+                compose.onNodeWithTag("chat-active-model").assertTextContains(expected.model)
+                compose.onNodeWithTag("chat-active-provider").assertTextContains(expected.label)
+            }.isSuccess}
+        }
+        try{
+            compose.setContent{AstraCodeTheme{if(shown)AiChatScreen(workspace,assistant=assistant,
+                conversationStore=store,preferences=prefs,replySource=source)}}
+            compose.waitUntil(10_000){compose.onAllNodesWithText("Historical reply").fetchSemanticsNodes().isNotEmpty()}
+            awaitRoute(historical)
+            compose.onNodeWithContentDescription("New chat").assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            awaitRoute(default)
+            assertNull(prefs.getString("active_ai_thread_"+workspace,null))
+            compose.onNodeWithTag("ai-chat-composer").performTextInput("Unsent new route draft")
+            compose.waitUntil(12_000){recovery.draft(workspace,null)=="Unsent new route draft"}
+            compose.runOnIdle{shown=false}
+            compose.waitForIdle()
+            compose.runOnIdle{shown=true}
+            awaitRoute(default)
+            compose.waitUntil(10_000){runCatching{
+                compose.onNodeWithTag("ai-chat-composer").assertTextContains("Unsent new route draft")
+            }.isSuccess}
+            assertEquals(historical,ChatRoute.read(prefs,old.id))
+            assertEquals(default,ChatRoute.read(prefs))
+            assertEquals(listOf(old.id),store.listThreads(workspace).map{it.id})
+            assertEquals("Historical reply",store.loadMessages(old.id).single().content)
+            assertEquals(0,calls.get())
+        }finally{
+            compose.runOnIdle{shown=false}
+            compose.waitForIdle()
+            prefs.edit().putBoolean("save_drafts_"+workspace,false).commit()
+            recovery.clearDrafts(workspace)
+            store.deleteThread(old.id);store.close();prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun retainedDraftInboxResumesEncryptedExactSlotAndDiscardsOnlyThatDraft() {
         val context=ApplicationProvider.getApplicationContext<Context>()
         val workspace="chat-draft-inbox-"+UUID.randomUUID()

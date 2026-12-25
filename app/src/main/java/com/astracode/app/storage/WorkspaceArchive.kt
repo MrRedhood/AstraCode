@@ -195,6 +195,12 @@ internal object WorkspaceArchive {
                     if (!seen.add(relative)) throw IOException("The ZIP contains a duplicate path: $relative")
 
                     if (entry.isDirectory) {
+                        // ZIP names ending in "/" can still carry compressed data.
+                        // closeEntry() would silently drain that data without the
+                        // expanded-byte limit or cancellation checks. Directories
+                        // must have no payload; reject on the very first byte.
+                        checkActive()
+                        if (zip.read() != -1) throw IOException("The ZIP directory contains file data: $relative")
                         stage.ensureDirectory(relative)
                     } else {
                         stage.ensureDirectory(parentPath(relative))

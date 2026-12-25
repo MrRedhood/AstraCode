@@ -245,6 +245,44 @@ class WorkspaceArchiveTest {
         }finally{root.toFile().deleteRecursively()}
     }
 
+    @Test fun directoryPayloadCannotBypassExpandedLimitAndPublishEmptyFolder(){
+        val root=Files.createTempDirectory("archive-directory-payload")
+        try{
+            FileManagementSystem(root).use{storage->
+                // ZipOutputStream permits data in a slash-terminated entry; the
+                // reader reports isDirectory=true even though it has a payload.
+                val archive=zipOf("folder/" to "x".repeat(32768))
+                java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(archive)).use{zip->
+                    assertTrue(zip.nextEntry.isDirectory)
+                    assertEquals('x'.code,zip.read())
+                }
+                try{
+                    WorkspaceArchive.extractZipBytes(storage,archive,"restored",maxExtractedBytes=1)
+                    fail("A data-bearing ZIP directory must not bypass the expanded limit.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("directory contains file data"))
+                }
+                assertFalse(storage.exists("restored"))
+                assertTrue(stagingPaths(storage).isEmpty())
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun normalEmptyDirectoriesStillExtractWithNoExpandedBytes(){
+        val root=Files.createTempDirectory("archive-empty-directory")
+        try{
+            FileManagementSystem(root).use{storage->
+                assertTrue(WorkspaceArchive.extractZipBytes(
+                    storage,zipOf("folder/" to "", "folder/empty/" to ""),
+                    "restored",maxExtractedBytes=0,
+                ).isEmpty())
+                assertEquals(listOf("empty"),storage.listDirectory("restored/folder").map{it.name})
+                assertTrue(storage.listDirectory("restored/folder/empty").isEmpty())
+                assertTrue(stagingPaths(storage).isEmpty())
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
     @Test fun successfulExtractionPublishesVerifiedFinalPathsAndNoStageRemains(){
         val root=Files.createTempDirectory("archive-verified-publish")
         try{

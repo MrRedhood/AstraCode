@@ -704,6 +704,10 @@ internal fun AiChatScreen(
         drafts.select(null)
         explicitlyPickedSkillIds=emptySet()
         currentThread = null
+        // A new conversation uses the last explicitly selected app-wide route,
+        // just like a restored unsent composer. Opening a historical thread
+        // must not silently lend its private route or endpoint review to New.
+        route = ChatRoute.read(preferences)
         followReplies = true
         inboxes.pendingReviewJump = null
         rememberRoomTeam = false

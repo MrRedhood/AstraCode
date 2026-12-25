@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.util.zip.ZipFile
+import java.util.zip.CRC32
 
 internal data class PocketGradleDistribution(val version:String,val home:File,val source:String)
 private val pocketVersionPattern=Regex("[0-9]+(?:\\.[0-9]+){1,2}")
@@ -100,10 +101,11 @@ internal fun extractPocketToolArchive(archive:File,stage:File,expectedSha:String
             if(Thread.currentThread().isInterrupted)throw InterruptedException()
             val entry=declaredEntries.nextElement()
             require(++declaredCount<=20000){"Too many tool archive entries."}
+            require(entry.crc in 0L..0xffffffffL){"Tool archive entry has no valid CRC."}
             if(!entry.isDirectory){
                 require(entry.size in 0..(expandedLimit-declared)){"Archive expanded size exceeds bound."}
                 declared+=entry.size
-            }
+            }else require(entry.size==0L&&entry.crc==0L){"Tool archive directory contains unexpected data."}
         }
         requireLocalToolSpace(stage,declared,"declared archive expansion",usableBytes)
         var nextSpaceCheck=4L*1024*1024
@@ -125,6 +127,7 @@ internal fun extractPocketToolArchive(archive:File,stage:File,expectedSha:String
                 require(!file.exists()&&!Files.isSymbolicLink(file.toPath()))
                 require(entry.size in 0..(expandedLimit-expanded)){"Archive expanded size exceeds bound."}
                 var count=0L
+                val crc=CRC32()
                 zip.getInputStream(entry).use{input->
                     Files.newOutputStream(file.toPath(),StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS).use{out->
                         val buf=ByteArray(64*1024)
@@ -136,11 +139,15 @@ internal fun extractPocketToolArchive(archive:File,stage:File,expectedSha:String
                                 requireLocalToolSpace(stage,declared-expanded-count,"remaining archive expansion",usableBytes)
                                 nextSpaceCheck=expanded+count+4L*1024*1024
                             }
-                            out.write(buf,0,n);count+=n
+                            out.write(buf,0,n);crc.update(buf,0,n);count+=n
                         }
                     }
                 }
                 require(count==entry.size){"Archive member size changed."}
+                // ZipFile streams can return corrupt STORED data with the
+                // expected size and an untouched central directory. The outer
+                // SHA alone does not prove the archive itself is well formed.
+                require(crc.value==entry.crc){"Archive member CRC mismatch."}
                 expanded+=count
                 // Entries are created as regular files, never restored as links. Enable known shell launchers only.
                 if(parts.getOrNull(1)=="bin"||parts.last() in setOf("d8","apksigner","dx"))file.setExecutable(true,true)
