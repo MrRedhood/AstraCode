@@ -1358,25 +1358,204 @@ class MainActivityUiTest {
         get() = InstrumentationRegistry.getArguments().getString("captureWorkspaceScreens") == "true"
 
     /** Only enabled by the explicit screenshot invocation on the empty CI emulator.
-     * All saved images follow actual route/file assertions in the real Activity. */
-    private fun captureWorkspaceScreen(name: String, expectedSize: Pair<Int, Int>? = null) {
+     * Compare the current Activity's committed pixels with the physical screen. A
+     * Compose semantics tree alone can be ahead of the display after wm size or
+     * navigation, producing a correctly sized but stale/partially composed PNG. */
+    private data class RenderedWindow(
+        val pixels: android.graphics.Bitmap,
+        val bounds: android.graphics.Rect,
+        val widthDp: Int,
+    )
+
+    private fun focusedCaptureWindow(name: String): android.view.Window {
+        val activityWindow = composeRule.activity.window
+        var selected: android.view.Window? = null
+        fun dialogWindow(view: android.view.View): android.view.Window? {
+            if (view is androidx.compose.ui.window.DialogWindowProvider) return view.window
+            if (view is android.view.ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    dialogWindow(view.getChildAt(index))?.let { return it }
+                }
+            }
+            return null
+        }
+        // Espresso selects the real focused root. In particular, the project
+        // tree is a full-screen Compose Dialog with its own surface; comparing
+        // against the obscured Activity buffer would reject correct pixels.
+        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.isRoot())
+            .check { view, missing ->
+                if (missing != null) throw missing
+                val root = requireNotNull(view).rootView
+                selected = if (root === activityWindow.decorView) activityWindow else dialogWindow(root)
+            }
+        val window = requireNotNull(selected) { "Focused screenshot root has no application Window" }
+        check((window !== activityWindow) == (name in setOf("project-tree", "build", "preview"))) {
+            "Unexpected focused window for $name"
+        }
+        return window
+    }
+
+    private fun committedWindow(window: android.view.Window): RenderedWindow? {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val decor = window.decorView
+        val frame = java.util.concurrent.CountDownLatch(1)
+        val callback = Runnable { frame.countDown() }
+        instrumentation.runOnMainSync {
+            check(android.os.Build.VERSION.SDK_INT >= 29 && decor.isHardwareAccelerated) {
+                "Screenshot fixture requires a hardware-rendered Android 10+ emulator"
+            }
+            decor.viewTreeObserver.registerFrameCommitCallback(callback)
+            decor.postInvalidateOnAnimation()
+        }
+        if (!frame.await(1, java.util.concurrent.TimeUnit.SECONDS)) {
+            instrumentation.runOnMainSync {
+                if (decor.viewTreeObserver.isAlive) decor.viewTreeObserver.unregisterFrameCommitCallback(callback)
+            }
+            return null
+        }
+        val copied = java.util.concurrent.CountDownLatch(1)
+        var result = android.view.PixelCopy.ERROR_UNKNOWN
+        var pixels: android.graphics.Bitmap? = null
+        val bounds = android.graphics.Rect()
+        var widthDp = 0
+        instrumentation.runOnMainSync {
+            if (decor.width > 0 && decor.height > 0) {
+                val location = IntArray(2)
+                decor.getLocationOnScreen(location)
+                widthDp = decor.resources.configuration.screenWidthDp
+                bounds.set(location[0], location[1], location[0] + decor.width, location[1] + decor.height)
+                val target = android.graphics.Bitmap.createBitmap(
+                    decor.width, decor.height, android.graphics.Bitmap.Config.ARGB_8888
+                )
+                pixels = target
+                android.view.PixelCopy.request(window, target, { code ->
+                    result = code
+                    copied.countDown()
+                }, android.os.Handler(android.os.Looper.getMainLooper()))
+            } else {
+                copied.countDown()
+            }
+        }
+        // If the copy is still in flight, fail instead of recycling a bitmap
+        // that the renderer may still be writing. This fixture is a single run.
+        check(copied.await(1, java.util.concurrent.TimeUnit.SECONDS)) { "Window pixel copy timed out" }
+        val bitmap = pixels ?: return null
+        if (result != android.view.PixelCopy.SUCCESS) {
+            bitmap.recycle()
+            return null
+        }
+        return RenderedWindow(bitmap, bounds, widthDp)
+    }
+
+    private fun matchesCommittedWindow(screen: android.graphics.Bitmap, window: RenderedWindow): Boolean {
+        val pixels = window.pixels
+        val bounds = window.bounds
+        if (bounds.left < 0 || bounds.top < 0 || bounds.right > screen.width ||
+            bounds.bottom > screen.height || pixels.width != bounds.width() || pixels.height != bounds.height() ||
+            bounds.width() * bounds.height() * 10L < screen.width * screen.height * 7L) return false
+        fun near(first: Int, second: Int): Boolean =
+            kotlin.math.abs(android.graphics.Color.red(first) - android.graphics.Color.red(second)) <= 12 &&
+                kotlin.math.abs(android.graphics.Color.green(first) - android.graphics.Color.green(second)) <= 12 &&
+                kotlin.math.abs(android.graphics.Color.blue(first) - android.graphics.Color.blue(second)) <= 12
+        var samples = 0
+        var matches = 0
+        var detailSamples = 0
+        var detailMatches = 0
+        // Ignore system-bar overlays; sample actual application pixels including
+        // distinctive light text/icons so matching dark backgrounds is not enough.
+        for (row in 6..73) {
+            val y = row * pixels.height / 80
+            for (column in 1..47) {
+                val x = column * pixels.width / 48
+                val current = pixels.getPixel(x, y)
+                val same = near(current, screen.getPixel(x + bounds.left, y + bounds.top))
+                samples++
+                if (same) matches++
+                if (maxOf(android.graphics.Color.red(current), android.graphics.Color.green(current),
+                        android.graphics.Color.blue(current)) > 90) {
+                    detailSamples++
+                    if (same) detailMatches++
+                }
+            }
+        }
+        return samples > 0 && detailSamples >= 16 &&
+            matches * 100 >= samples * 95 && detailMatches * 100 >= detailSamples * 88
+    }
+
+    private fun renderedStarterPage(screen: android.graphics.Bitmap, viewport: android.graphics.Rect): Boolean {
+        if (viewport.left < 0 || viewport.top < 0 || viewport.right > screen.width ||
+            viewport.bottom > screen.height || viewport.width() <= 0 || viewport.height() <= 0) return false
+        // The actual local fixture's CSS sets #0d131d behind #e7edf7 heading text.
+        // Require both painted background and light text inside the WebView,
+        // not simply a non-black system bar or the surrounding AstraCode shell.
+        var samples = 0
+        var background = 0
+        var foreground = 0
+        for (y in viewport.top until viewport.bottom step 4) {
+            for (x in viewport.left until viewport.right step 4) {
+                val pixel = screen.getPixel(x, y)
+                val red = android.graphics.Color.red(pixel)
+                val green = android.graphics.Color.green(pixel)
+                val blue = android.graphics.Color.blue(pixel)
+                samples++
+                if (kotlin.math.abs(red - 13) <= 8 && kotlin.math.abs(green - 19) <= 8 &&
+                    kotlin.math.abs(blue - 29) <= 8) background++
+                if (red >= 180 && green >= 190 && blue >= 200) foreground++
+            }
+        }
+        return samples > 0 && background * 2 > samples && foreground >= 24
+    }
+
+    private fun captureWorkspaceScreen(
+        name: String,
+        expectedSize: Pair<Int, Int> = 864 to 1536,
+        webViewport: android.graphics.Rect? = null,
+    ) {
         if (!captureWorkspaceScreens) return
         composeRule.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot()) {
-            "Could not capture the current emulator route: $name"
-        }
+        val targetWindow = focusedCaptureWindow(name)
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+        var previous: RenderedWindow? = null
         try {
-            if (expectedSize != null) check(bitmap.width == expectedSize.first && bitmap.height == expectedSize.second) {
-                "Unexpected screenshot size for $name: ${bitmap.width}x${bitmap.height}"
-            }
-            val directory = requireNotNull(instrumentation.targetContext.getExternalFilesDir(null))
-            File(directory, "$name.png").outputStream().use {
-                check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
-            }
+            do {
+                val window = committedWindow(targetWindow)
+                if (window == null) {
+                    previous?.pixels?.recycle()
+                    previous = null
+                    continue
+                }
+                val bitmap = instrumentation.uiAutomation.takeScreenshot()
+                try {
+                    // Require both physical dimensions and Android's live
+                    // configuration to have switched between phone and expanded.
+                    val correctlySized = (window.widthDp >= 600) == (expectedSize.first >= 1200) &&
+                        (targetWindow !== composeRule.activity.window ||
+                            (window.bounds.left == 0 && window.pixels.width == expectedSize.first))
+                    val matches = bitmap != null && bitmap.width == expectedSize.first &&
+                        bitmap.height == expectedSize.second && correctlySized &&
+                        matchesCommittedWindow(bitmap, window) &&
+                        (webViewport == null || renderedStarterPage(bitmap, webViewport))
+                    val settled = matches && bitmap != null &&
+                        previous?.let { matchesCommittedWindow(bitmap, it) } == true
+                    previous?.pixels?.recycle()
+                    previous = if (matches) window else null
+                    if (settled && bitmap != null) {
+                        val directory = requireNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+                        File(directory, "$name.png").outputStream().use {
+                            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                        }
+                        return
+                    }
+                } finally {
+                    bitmap?.recycle()
+                    if (previous !== window) window.pixels.recycle()
+                }
+            } while (android.os.SystemClock.elapsedRealtime() < deadline)
         } finally {
-            bitmap.recycle()
+            previous?.pixels?.recycle()
         }
+        error("No two consecutive current rendered frames for $name at ${expectedSize.first}x${expectedSize.second}")
     }
 
     private fun captureWideWorkspaceEditor(): Throwable? {
@@ -1533,7 +1712,32 @@ class MainActivityUiTest {
                     }
                 }.isSuccess
             }
-            captureWorkspaceScreen("preview")
+            // WebView progress is network/load state rather than a guarantee that
+            // the next physical frame contains that page. Request Chromium visual
+            // state, then require matching real window/screen pixels in its bounds.
+            val pageReady = java.util.concurrent.CountDownLatch(1)
+            val viewport = android.graphics.Rect()
+            androidx.test.espresso.Espresso.onView(
+                androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom(android.webkit.WebView::class.java)
+            ).check { view, missing ->
+                if (missing != null) throw missing
+                val webView = view as android.webkit.WebView
+                val position = IntArray(2)
+                webView.getLocationOnScreen(position)
+                check(webView.getLocalVisibleRect(viewport)) { "The starter WebView is not visible" }
+                viewport.offset(position[0], position[1])
+                webView.postVisualStateCallback(1L, object : android.webkit.WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        webView.postInvalidateOnAnimation()
+                        pageReady.countDown()
+                    }
+                })
+                webView.postInvalidateOnAnimation()
+            }
+            check(pageReady.await(4, java.util.concurrent.TimeUnit.SECONDS)) {
+                "The real starter WebView did not reach visual state"
+            }
+            captureWorkspaceScreen("preview", webViewport = viewport)
             composeRule.onNodeWithContentDescription("Back to workspace").assertIsDisplayed().performClick()
         }
         wideCaptureFailure?.let { throw IllegalStateException("Wide editor capture failed after restoring portrait", it) }
