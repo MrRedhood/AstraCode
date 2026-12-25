@@ -119,7 +119,7 @@ internal fun EditorWelcomeScreen(
                 if (compact) {
                     HomePromptField(prompt,onPrompt,mode,Modifier.fillMaxWidth(),76.dp)
                 } else {
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
+                    Row(Modifier.fillMaxWidth().testTag("home-primary-action-row"),horizontalArrangement=Arrangement.spacedBy(8.dp),
                         verticalAlignment=Alignment.Top) {
                         HomePromptField(prompt,onPrompt,mode,Modifier.weight(1f),64.dp)
                         HomeContinueButton(showLabel=effectiveWidth>=380.dp) { onContinue(mode) }

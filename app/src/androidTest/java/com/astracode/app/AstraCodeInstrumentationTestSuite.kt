@@ -24,6 +24,7 @@ import org.junit.runners.Suite
     GitProDesktopDeskUiTest::class,
     BasicGitSafetyUiTest::class,
     EditorTabControlUiTest::class,
+    WorkspaceExitDraftUiTest::class,
     EditorFindPanelUiTest::class,
     VirtualizedEditorKeyboardUiTest::class,
     ThreadMemoryStorageTest::class,

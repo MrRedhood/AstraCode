@@ -4605,6 +4605,18 @@ private fun FileManagementScreen(
         workspaceKeyboard?.hide()
     }
 
+    fun hideWorkspaceEditor() {
+        val path = openedFile ?: return
+        // Reopening a tab can schedule a caret jump that requests editor focus.
+        // Once the user leaves that editor, do not carry its pending focus/IME
+        // request onto Files or let it consume the next hardware Back.
+        if (goToLineRequest?.let { it.documentId == null && it.path == path } == true) {
+            goToLineRequest = null
+        }
+        clearMainNavigationFocus()
+        openedFile = null
+    }
+
     fun navigateMainScreen(screen:Screen) {
         if(screen!=activeMainScreen){
             clearMainNavigationFocus()
@@ -5159,7 +5171,7 @@ private fun FileManagementScreen(
                 if (selectedDocument != null) {
                     requestNavigation(onCloseStandaloneDocument)
                 } else {
-                    openedFile = null
+                    hideWorkspaceEditor()
                 }
             }
             activeMainScreen == Screen.Files && selectionMode -> {
@@ -5504,7 +5516,7 @@ private fun FileManagementScreen(
                         if (selectedDocument != null) {
                             requestNavigation(onCloseStandaloneDocument)
                         } else if (openedFile != null) {
-                            openedFile = null
+                            hideWorkspaceEditor()
                         } else if (currentDirectory.isNotEmpty()) {
                             currentDirectory = parentPath(currentDirectory)
                             refreshKey++

@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -119,20 +122,35 @@ class BlueprintHomeUiTest {
             }
         }
         fun assertFirstViewport(){
-            val pane=compose.onNodeWithTag("home-phone-pane").getUnclippedBoundsInRoot()
-            val field=compose.onNodeWithTag("home-prompt").assertIsDisplayed()
-            val action=compose.onNodeWithTag("home-continue").assertIsDisplayed().assertIsEnabled()
-            val fieldBounds=field.getUnclippedBoundsInRoot()
-            val actionBounds=action.getUnclippedBoundsInRoot()
+            // Use Compose's raw unclipped semantics geometry rather than
+            // converting individual pixel edges to dp and comparing them.
+            fun raw(node:SemanticsNode)=Rect(node.positionInRoot,node.size.toSize())
+            fun contains(outer:Rect,inner:Rect)=inner.left>=outer.left && inner.top>=outer.top &&
+                inner.right<=outer.right && inner.bottom<=outer.bottom
+            val pane=raw(compose.onNodeWithTag("home-phone-pane").fetchSemanticsNode())
+            val primaryRow=raw(compose.onNodeWithTag("home-primary-action-row").assertIsDisplayed().fetchSemanticsNode())
+            val field=compose.onNodeWithTag("home-prompt").assertIsDisplayed().fetchSemanticsNode()
+            val action=compose.onNodeWithTag("home-continue").assertIsDisplayed().assertIsEnabled().fetchSemanticsNode()
+            val fieldBounds=raw(field)
+            val actionBounds=raw(action)
+            val geometry="pane=$pane primaryRow=$primaryRow field=$fieldBounds action=$actionBounds visibleField=${field.boundsInRoot} visibleAction=${action.boundsInRoot}"
+            assertTrue("Complete primary row must fit initial pane: $geometry",contains(pane,primaryRow))
             for(bounds in listOf(fieldBounds,actionBounds)){
-                assertTrue("Complete prompt and primary action must fit initial pane: $bounds inside $pane",
-                    bounds.top>=pane.top && bounds.bottom<=pane.bottom && bounds.left>=pane.left && bounds.right<=pane.right)
+                assertTrue("Complete prompt and primary action must fit the visible row: $geometry",
+                    contains(primaryRow,bounds) && contains(pane,bounds))
             }
-            assertTrue("Continue belongs beside the prompt, not beneath the secondary tools",
-                actionBounds.left>=fieldBounds.right && actionBounds.top>=fieldBounds.top &&
-                    actionBounds.top<fieldBounds.bottom)
-            val hit=action.fetchSemanticsNode().boundsInRoot
-            assertTrue(minTargetPixels>0 && hit.width>=minTargetPixels && hit.height>=minTargetPixels)
+            // CoreTextField's merged semantics represent the actual editable
+            // area after the caller's padding. Its top can legitimately be
+            // lower than the top of the aligned sibling button. The necessary
+            // relationship is horizontal separation and positive vertical
+            // overlap, not arbitrary equality/order of their semantics tops.
+            assertTrue("Continue belongs beside the prompt, not beneath the secondary tools: $geometry",
+                actionBounds.left>=fieldBounds.right &&
+                    minOf(actionBounds.bottom,fieldBounds.bottom)>maxOf(actionBounds.top,fieldBounds.top))
+            val hit=action.boundsInRoot
+            assertTrue("Continue's complete 48dp visible target must remain within the initial pane: $geometry minimum=${minTargetPixels}px",
+                minTargetPixels>0 && hit.width>=minTargetPixels && hit.height>=minTargetPixels &&
+                    contains(pane,hit) && hit==actionBounds)
         }
         // Deliberately never call performScrollTo here: both the icon action
         // and the labelled regular-width action must be usable initially.
