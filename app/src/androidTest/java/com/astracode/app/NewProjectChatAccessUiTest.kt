@@ -2,6 +2,11 @@ package com.astracode.app
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -21,6 +26,7 @@ import com.astracode.connectors.WorkspaceAiAssistant
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,6 +54,7 @@ class NewProjectChatAccessUiTest {
         val markerB="source-beta-$suffix"
         val callsA=AtomicInteger()
         val callsB=AtomicInteger()
+        val fixtureFailure=AtomicReference<String?>(null)
         val fixtureAssistant=WorkspaceAiAssistant(context)
         val needsFixtureKey=!fixtureAssistant.hasApiKey(AiProvider.OPENAI)
         val privateRoot=File(context.filesDir,"workspace").apply{mkdirs()}
@@ -56,24 +63,27 @@ class NewProjectChatAccessUiTest {
             override fun configured(provider:AiProvider)=fixtureAssistant.hasApiKey(provider)
             override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,
                 media:List<ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String {
-                check(provider==AiProvider.OPENAI && model=="fixture-model" && !literalOnly)
-                check("outside-project-$suffix" !in prompt && decoy.name !in prompt)
-                check("AstraCode has connected the user's active project" in prompt)
+                fun requireFixture(value:Boolean,detail:String){
+                    if(!value){fixtureFailure.compareAndSet(null,detail);error(detail)}
+                }
+                requireFixture(provider==AiProvider.OPENAI && model=="fixture-model" && !literalOnly,"Unexpected provider or model route")
+                requireFixture("outside-project-$suffix" !in prompt && decoy.name !in prompt,"Private-workspace data escaped the active project")
+                requireFixture("AstraCode has connected the user's active project" in prompt,"Project tool guide missing")
                 val result=when {
                     "Project alpha request" in prompt -> when(callsA.getAndIncrement()){
                         0 -> """ASTRA_TOOL {"name":"LIST","input":"."}"""
-                        1 -> { check("connected project folder is empty" in prompt); """ASTRA_TOOL {"name":"CREATE","input":"$relative","replacement":"$markerA"}""" }
-                        2 -> { check("CREATE completed" in prompt); """ASTRA_TOOL {"name":"LIST","input":"src/"}""" }
-                        3 -> { check("$relative" in prompt); """ASTRA_TOOL {"name":"READ","input":"$relative"}""" }
-                        4 -> { check(markerA in prompt); "Alpha scope verified." }
+                        1 -> { requireFixture("connected project folder is empty" in prompt,"Alpha LIST did not return empty project evidence"); """ASTRA_TOOL {"name":"CREATE","input":"$relative","replacement":"$markerA"}""" }
+                        2 -> { requireFixture("CREATE completed" in prompt,"CREATE tool did not complete"); """ASTRA_TOOL {"name":"LIST","input":"src/"}""" }
+                        3 -> { requireFixture("$relative" in prompt,"LIST did not return the created file path"); """ASTRA_TOOL {"name":"READ","input":"$relative"}""" }
+                        4 -> { requireFixture(markerA in prompt,"READ did not return alpha project bytes"); "Alpha scope verified." }
                         else -> error("Unexpected alpha tool turn")
                     }
                     "Project beta request" in prompt -> when(callsB.getAndIncrement()){
                         0 -> """ASTRA_TOOL {"name":"LIST","input":"."}"""
-                        1 -> { check("connected project folder is empty" in prompt && markerA !in prompt && "$relative" !in prompt)
+                        1 -> { requireFixture("connected project folder is empty" in prompt && markerA !in prompt && "$relative" !in prompt,"Beta LIST result leaked alpha project data or was not empty")
                             """ASTRA_TOOL {"name":"CREATE","input":"$relative","replacement":"$markerB"}""" }
-                        2 -> { check("CREATE completed" in prompt); """ASTRA_TOOL {"name":"READ","input":"$relative"}""" }
-                        3 -> { check(markerB in prompt && markerA !in prompt); "Beta scope verified." }
+                        2 -> { requireFixture("CREATE completed" in prompt,"CREATE tool did not complete"); """ASTRA_TOOL {"name":"READ","input":"$relative"}""" }
+                        3 -> { requireFixture(markerB in prompt && markerA !in prompt,"READ did not return isolated beta project bytes"); "Beta scope verified." }
                         else -> error("Unexpected beta tool turn")
                     }
                     else -> error("Unexpected request")
@@ -104,15 +114,29 @@ class NewProjectChatAccessUiTest {
             return id
         }
         fun send(text:String) {
+            compose.activityRule.scenario.onActivity{assertTrue("Provider fixture was detached",it.chatReplySource===source)}
             compose.onNodeWithTag("ai-chat-composer").performTextInput(text)
-            compose.onNodeWithContentDescription("Send message").performClick()
+            // Invoke the genuine enabled send action through semantics, avoiding
+            // API36 IME/animation clipping of the composer hit target.
+            compose.onNodeWithContentDescription("Send message").assertIsDisplayed().assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
         }
         fun complete(id:String,text:String) {
             val store=AiConversationStore(context)
             try{
-                compose.waitUntil(20_000){store.listThreads(id).firstOrNull()?.let{thread->
-                    store.loadMessages(thread.id).any{it.role==AiConversationRole.ASSISTANT&&it.content==text}
-                }==true}
+                try{
+                    compose.waitUntil(20_000){
+                        fixtureFailure.get()?.let{throw AssertionError(it)}
+                        store.listThreads(id).firstOrNull()?.let{thread->
+                            store.loadMessages(thread.id).any{it.role==AiConversationRole.ASSISTANT&&it.content==text}
+                        }==true
+                    }
+                }catch(failure:Exception){
+                    val view=runCatching{
+                        com.astracode.connectors.AiSecretRedactor.redact(compose.onRoot().printToString()).content.take(6000)
+                    }.getOrDefault("Chat view unavailable")
+                    throw AssertionError("Expected $text; alpha calls=${callsA.get()}, beta calls=${callsB.get()}; fixture=${fixtureFailure.get()}\n$view",failure)
+                }
             }finally{store.close()}
         }
         fun closeChat() {
@@ -148,12 +172,12 @@ class NewProjectChatAccessUiTest {
             send("Project beta request: inspect, create and read the source.")
             // Moderate remains active in a fresh project, requiring explicit consent per action.
             awaitVisible("Allow once")
-            compose.onNodeWithText("Allow once").performClick()
+            compose.onNodeWithText("Allow once").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(15_000){runCatching{compose.onNode(hasText("Create file") and hasClickAction()).assertIsDisplayed()}.isSuccess}
             // The title and confirm label are both Create file; target the enabled button by click action.
-            compose.onNode(hasText("Create file") and hasClickAction()).performClick()
+            compose.onNode(hasText("Create file") and hasClickAction()).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
             awaitVisible("Allow once")
-            compose.onNodeWithText("Allow once").performClick()
+            compose.onNodeWithText("Allow once").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
             complete(b,"Beta scope verified.")
             assertEquals(AccessLevel.MODERATE,ChatPermissions.read(prefs,b).level)
             val bRoot=File(context.filesDir,"named-workspaces/$b")

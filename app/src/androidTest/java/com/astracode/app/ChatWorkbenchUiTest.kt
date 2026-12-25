@@ -188,6 +188,7 @@ class ChatWorkbenchUiTest {
         val store=AiConversationStore(context)
         val assistant=WorkspaceAiAssistant(context)
         prefs.edit().putString("chat_route","openai").putString("model_openai","fixture").commit()
+        val startText=java.util.concurrent.CountDownLatch(1)
         val showCode=java.util.concurrent.CountDownLatch(1)
         val moreCode=java.util.concurrent.CountDownLatch(1)
         val finish=java.util.concurrent.CountDownLatch(1)
@@ -205,6 +206,8 @@ class ChatWorkbenchUiTest {
                 media:List<ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
                 entered.countDown()
                 try{
+                    onEvent(AiStreamEvent.Status("Connecting to fixture"))
+                    check(startText.await(25,java.util.concurrent.TimeUnit.SECONDS))
                     onEvent(AiStreamEvent.TextDelta(first))
                     check(showCode.await(25,java.util.concurrent.TimeUnit.SECONDS))
                     onEvent(AiStreamEvent.TextDelta(opening))
@@ -217,13 +220,34 @@ class ChatWorkbenchUiTest {
             }
         }
         try{
-            compose.setContent{AstraCodeTheme{if(shown)AiChatScreen(workspace,initialPrompt="Show a code example",
-                assistant=assistant,preferences=prefs,conversationStore=store,replySource=transport)}}
+            compose.setContent{AstraCodeTheme{
+                CompositionLocalProvider(LocalAstraMotionAllowed provides true){
+                    if(shown)AiChatScreen(workspace,initialPrompt="Show a code example",
+                        assistant=assistant,preferences=prefs,conversationStore=store,replySource=transport)
+                }
+            }}
             compose.onNodeWithContentDescription("Send message").performClick()
+            val inline=hasTestTag("streaming-status") and hasAnyAncestor(hasTestTag("assistant-reply-card")) and
+                hasAnyAncestor(hasTestTag("chat-message-list"))
+            val animation=hasTestTag("chat-inline-activity-animation") and hasAnyAncestor(inline)
+            compose.waitUntil(10_000){entered.count==0L&&runCatching{
+                compose.onNode(animation,useUnmergedTree=true).assertIsDisplayed()
+            }.isSuccess}
+            compose.onAllNodesWithTag("streaming-status",useUnmergedTree=true).assertCountEquals(1)
+            compose.onNode(animation,useUnmergedTree=true).assert(hasContentDescription("Preparing response"))
+            val activeCardId=compose.onNodeWithTag("assistant-reply-card",useUnmergedTree=true).fetchSemanticsNode().id
+            assertTrue(store.listThreads(workspace).all{thread->
+                store.loadMessages(thread.id).none{it.role==AiConversationRole.ASSISTANT}
+            })
+            startText.countDown()
             val enclosedText=hasText("Genuine streamed text.") and hasAnyAncestor(hasTestTag("assistant-reply-card"))
             compose.waitUntil(10_000){compose.onAllNodes(enclosedText,useUnmergedTree=true).fetchSemanticsNodes().isNotEmpty()}
             compose.onNode(enclosedText,useUnmergedTree=true).assertIsDisplayed()
             compose.onNodeWithText("**Genuine streamed text.**").assertDoesNotExist()
+            compose.onNode(inline,useUnmergedTree=true).assertExists()
+            compose.onAllNodesWithTag("streaming-status",useUnmergedTree=true).assertCountEquals(1)
+            assertEquals(activeCardId,compose.onNodeWithTag("assistant-reply-card",useUnmergedTree=true).fetchSemanticsNode().id)
+            compose.onNode(animation,useUnmergedTree=true).assert(hasContentDescription("Replying…"))
             showCode.countDown()
             val liveCode=hasTestTag("chat-live-code-page") and hasAnyAncestor(hasTestTag("chat-code-card")) and
                 hasAnyAncestor(hasTestTag("assistant-reply-card"))
@@ -253,7 +277,7 @@ class ChatWorkbenchUiTest {
                 store.loadMessages(thread.id).any{it.role==AiConversationRole.ASSISTANT&&it.content==full}
             })
         }finally{
-            showCode.countDown();moreCode.countDown();finish.countDown()
+            startText.countDown();showCode.countDown();moreCode.countDown();finish.countDown()
             val quiet=runCatching{
                 compose.waitUntil(15_000){
                     (entered.count!=0L||exited.count==0L)&&
@@ -266,6 +290,140 @@ class ChatWorkbenchUiTest {
                 store.listThreads(workspace).forEach{store.deleteThread(it.id)}
                 store.close();prefs.edit().clear().commit()
             }
+        }
+    }
+
+    @Test fun cancellingInlineActivityKeepsOnlyObservedToolResults(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="chat-inline-stop-"+UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val assistant=WorkspaceAiAssistant(context)
+        prefs.edit().putString("chat_route","openai").putString("model_openai","fixture").commit()
+        val finishTool=java.util.concurrent.CountDownLatch(1)
+        val unblock=java.util.concurrent.CountDownLatch(1)
+        val entered=java.util.concurrent.CountDownLatch(1)
+        val exited=java.util.concurrent.CountDownLatch(1)
+        var shown by mutableStateOf(true)
+        val source=object:ChatReplySource{
+            override fun configured(provider:AiProvider)=true
+            override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,
+                media:List<ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                entered.countDown()
+                try{
+                    onEvent(AiStreamEvent.ToolStarted("read_workspace_file"))
+                    check(finishTool.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                    onEvent(AiStreamEvent.ToolFinished("read_workspace_file",false,"Main.kt",17))
+                    check(unblock.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                    // A callback after Stop must observe cancellation and cannot persist
+                    // a completed reply even if the underlying transport was still blocked.
+                    onEvent(AiStreamEvent.TextDelta("Not a verified answer."))
+                    return "Not a verified answer."
+                }finally{exited.countDown()}
+            }
+        }
+        try{
+            compose.setContent{AstraCodeTheme{
+                CompositionLocalProvider(LocalAstraMotionAllowed provides true){
+                    if(shown)AiChatScreen(workspace,initialPrompt="Read Main.kt",assistant=assistant,
+                        preferences=prefs,conversationStore=store,replySource=source)
+                }
+            }}
+            compose.onNodeWithContentDescription("Send message").performClick()
+            val inline=hasTestTag("streaming-status") and hasAnyAncestor(hasTestTag("assistant-reply-card")) and
+                hasAnyAncestor(hasTestTag("chat-message-list"))
+            val using=hasText("Using read_workspace_file") and hasAnyAncestor(inline)
+            compose.waitUntil(10_000){compose.onAllNodes(using,useUnmergedTree=true).fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithTag("live-work-timeline").assertDoesNotExist()
+            finishTool.countDown()
+            val timeline=hasTestTag("live-work-timeline") and hasAnyAncestor(hasTestTag("assistant-reply-card"))
+            compose.waitUntil(10_000){compose.onAllNodes(timeline,useUnmergedTree=true).fetchSemanticsNodes().isNotEmpty()}
+            compose.onNode(timeline,useUnmergedTree=true).performClick()
+            compose.onNodeWithTag("chat-tool-action-0").performClick()
+            compose.onNodeWithText("read_workspace_file · Failed").assertExists()
+            compose.onNodeWithText("Duration · 17 ms",substring=true).assertExists()
+            compose.onNodeWithContentDescription("Stop response").performClick()
+            unblock.countDown()
+            compose.waitUntil(15_000){exited.count==0L&&
+                compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()&&
+                compose.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithTag("chat-inline-activity-animation").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Response received").assertDoesNotExist()
+            assertTrue(store.listThreads(workspace).any{thread->store.loadMessages(thread.id).any{message->
+                message.role==AiConversationRole.ASSISTANT&&message.content==INTERRUPTED_USAGE_NOTICE&&
+                    message.activity.any{it.detail=="Main.kt"&&!it.succeeded}
+            }})
+            assertTrue(store.listThreads(workspace).all{thread->store.loadMessages(thread.id).none{
+                it.content=="Not a verified answer."
+            }})
+        }finally{
+            finishTool.countDown();unblock.countDown()
+            val quiet=runCatching{
+                compose.waitUntil(15_000){(entered.count!=0L||exited.count==0L)&&
+                    compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()}
+                compose.waitForIdle()
+            }.isSuccess
+            val disposed=runCatching{compose.runOnIdle{shown=false};compose.waitForIdle()}.isSuccess
+            if(quiet&&disposed){store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+                store.close();prefs.edit().clear().commit()}
+        }
+    }
+
+    @Test fun failedResponseClearsInlineAnimationAndKeepsTheDraft(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="chat-inline-fail-"+UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val assistant=WorkspaceAiAssistant(context)
+        prefs.edit().putString("chat_route","openai").putString("model_openai","fixture").commit()
+        val fail=java.util.concurrent.CountDownLatch(1)
+        val entered=java.util.concurrent.CountDownLatch(1)
+        val exited=java.util.concurrent.CountDownLatch(1)
+        var shown by mutableStateOf(true)
+        val source=object:ChatReplySource{
+            override fun configured(provider:AiProvider)=true
+            override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,
+                media:List<ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                entered.countDown()
+                try{
+                    onEvent(AiStreamEvent.Status("Connecting to fixture"))
+                    check(fail.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                    throw java.io.IOException("Fixture connection failed")
+                }finally{exited.countDown()}
+            }
+        }
+        try{
+            compose.setContent{AstraCodeTheme{
+                // Exercise reduced-motion behavior at the same transcript position.
+                CompositionLocalProvider(LocalAstraMotionAllowed provides false){
+                    if(shown)AiChatScreen(workspace,initialPrompt="Please explain this",assistant=assistant,
+                        preferences=prefs,conversationStore=store,replySource=source)
+                }
+            }}
+            compose.onNodeWithContentDescription("Send message").performClick()
+            val inline=hasTestTag("streaming-status") and hasAnyAncestor(hasTestTag("assistant-reply-card"))
+            compose.waitUntil(10_000){entered.count==0L&&
+                compose.onAllNodes(inline,useUnmergedTree=true).fetchSemanticsNodes().isNotEmpty()}
+            compose.onNode(hasText("Preparing response") and hasAnyAncestor(inline),useUnmergedTree=true).assertExists()
+            compose.onNodeWithTag("chat-inline-activity-animation").assertDoesNotExist()
+            fail.countDown()
+            compose.waitUntil(15_000){exited.count==0L&&
+                compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()&&
+                compose.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithTag("ai-chat-composer").assertTextContains("Please explain this")
+            compose.onNodeWithText("Fixture connection failed").assertExists()
+            compose.onNodeWithTag("chat-inline-activity-animation").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Response received").assertDoesNotExist()
+        }finally{
+            fail.countDown()
+            val quiet=runCatching{
+                compose.waitUntil(15_000){(entered.count!=0L||exited.count==0L)&&
+                    compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()}
+                compose.waitForIdle()
+            }.isSuccess
+            val disposed=runCatching{compose.runOnIdle{shown=false};compose.waitForIdle()}.isSuccess
+            if(quiet&&disposed){store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+                store.close();prefs.edit().clear().commit()}
         }
     }
 }

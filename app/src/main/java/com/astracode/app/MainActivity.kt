@@ -191,7 +191,6 @@ import com.astracode.buildengine.BuildExecutionEvent
 import com.astracode.buildengine.BuildExecutionProfile
 import com.astracode.buildengine.BuildProcessRunner
 import com.astracode.buildengine.BuildRuntimeArchitecture
-import com.astracode.buildengine.BuildRuntimeRegistry
 import com.astracode.buildengine.BuildTaskKind
 import com.astracode.buildengine.BuildCancellationToken
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -2461,6 +2460,10 @@ private fun FileManagementScreen(
         if (buildBusy) return
         // Every new request clears prior result evidence, even if local preflight rejects it.
         buildVerifiedAt=null;buildDiagnostics=emptyList();buildArtifacts=emptyList();buildOutput="";buildDiagnosticTasks=emptyList()
+        if(ToolTransfers.state?.active==true){
+            buildMessage="Finish the active toolchain download or installation before building."
+            return
+        }
         if(development.active||terminalBusy||aiBusy||bulkActionInProgress||
             nativeSaveOrRecoveryBlocksMutation(development.pending,workspaceSaveCount,savingEditorPath,autosaveInProgress,standaloneSaveInProgress)||
             editorTabs.any{it.isLoading||it.text!=it.savedText}||
@@ -2496,43 +2499,33 @@ private fun FileManagementScreen(
             buildMessage = "Enter one to sixteen Gradle task names, separated by spaces. Example: :app:assembleDebug"
             return
         }
-        val dev = TermuxShell.get(context).developer
-        val packageRoot = File("/data/data/com.astracode/tx/usr")
-        val runtimeRoot = File(context.filesDir, "runtimes/jdks")
-        val runtime = BuildRuntimeRegistry(
-            runtimeRoot,
-            BuildRuntimeArchitecture.from(System.getProperty("os.arch")),
-        ).findUsableJdk() ?: if (dev) BuildRuntimeRegistry(File(packageRoot, "lib/jvm")).discoverJdks()
-            .filter { it.isUsable }.maxByOrNull { it.version } else null
+        val terminal=runCatching{TermuxShell.get(context)}.getOrNull()
+        val dev=terminal?.developer==true
+        val packageRoot=if(dev)File("/data/data/com.astracode/tx/usr")else null
+        val tools=runCatching{
+            resolveManualLocalGradleTools(context.filesDir,
+                terminal?.home?:File(context.filesDir,"terminal/home"),packageRoot,
+                development.benchSettings,
+                BuildRuntimeArchitecture.from(System.getProperty("os.arch")),manualLiteralCompileSdk(workspace))
+        }.getOrElse{error->
+            buildMessage=error.message?:"The saved local toolchain is unavailable."
+            return
+        }
+        val runtime=tools.jdk
         if (runtime == null) {
             buildMessage = if (dev) "Install OpenJDK in Toolchains or run pkg install openjdk-17 in Terminal."
                 else "No compatible JDK found. Online installation requires the direct release in the primary Android profile."
             return
         }
 
-        val sdkRoot = File(context.filesDir, "runtimes/android-sdk").let {
-            if (dev && !it.isDirectory) File(packageRoot,"opt/android-sdk") else it
-        }
-        val environment = if (sdkRoot.isDirectory) {
-            mapOf(
-                "ANDROID_HOME" to sdkRoot.absolutePath,
-                "ANDROID_SDK_ROOT" to sdkRoot.absolutePath,
-            )
-        } else {
-            emptyMap()
-        }
         val profile = runCatching {
             BuildExecutionProfile(
                 taskName = "Gradle · " + tasks.joinToString(" "),
                 kind = if (tasks.any { "test" in it.lowercase() }) BuildTaskKind.TEST else BuildTaskKind.BUILD,
                 workspaceRoot = workspace,
                 workingDirectory = workspace,
-                command = listOf(shell.absolutePath, "./gradlew", "--no-daemon", "--stacktrace") + tasks,
-                environment = if (dev && File(packageRoot,"bin/bash").canExecute()) environment + mapOf(
-                    "PREFIX" to packageRoot.path, "PATH" to "${runtime.home}/bin:$packageRoot/bin:/system/bin",
-                    "HOME" to TermuxShell.get(context).home.path, "TMPDIR" to "$packageRoot/tmp",
-                    "LD_LIBRARY_PATH" to "$packageRoot/lib"
-                ) else environment,
+                command = manualGradleCommand(shell,tasks,tools),
+                environment = tools.environment,
                 javaHome = runtime.home,
                 timeoutMillis = 30 * 60 * 1_000L,
                 maximumOutputCharacters = 512 * 1024,
@@ -2703,6 +2696,15 @@ private fun FileManagementScreen(
         refreshChatFiles(changes)
     }
 
+    // Manual Quick Run and model-requested shell commands share the same
+    // native-project save/recovery lease. A reviewed command is not permission
+    // to compete with a dirty tab or an in-flight save.
+    fun nativeProjectCommandBlocked():Boolean = storage is FileManagementSystem &&
+        (nativeSaveOrRecoveryBlocksMutation(development.pending,workspaceSaveCount,savingEditorPath,autosaveInProgress,standaloneSaveInProgress)||
+            editorTabs.any{it.isLoading||it.text!=it.savedText}||
+            (selectedDocument!=null&&standaloneEditorText!=standaloneSavedText)||
+            aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false))
+
     fun executeTerminalCommand() {
         if(terminalBusy||bulkActionInProgress||buildBusy||development.active||aiBusy){if(!terminalBusy)notify("Finish the current managed workspace task first.");return}
         val command = terminalCommand.trim()
@@ -2743,10 +2745,7 @@ private fun FileManagementScreen(
 
         // Quick Run is an arbitrary shell command, not a provably read-only
         // action. A dirty draft must never compete with its disk writes.
-        if(storage is FileManagementSystem && (nativeSaveOrRecoveryBlocksMutation(development.pending,workspaceSaveCount,savingEditorPath,autosaveInProgress,standaloneSaveInProgress)||
-            editorTabs.any{it.isLoading||it.text!=it.savedText}||
-            (selectedDocument!=null&&standaloneEditorText!=standaloneSavedText)||
-            aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false))){
+        if(nativeProjectCommandBlocked()){
             val blocked="Save open drafts, finish recovery and leave Plan mode before running a project command."
             terminalOutput=(terminalOutput+"\n"+blocked+"\n").takeLast(96*1024)
             notify(blocked)
@@ -5653,6 +5652,7 @@ private fun FileManagementScreen(
 
         suspend fun runChatCommand(script: String, record: (MessageActivity) -> Unit, privateOutput: Boolean = false): String = commandQueue.withLock {
             check(!terminalBusy && !aiBusy && !bulkActionInProgress && !buildBusy) { "Workspace is busy" }
+            check(!nativeProjectCommandBlocked()) { "Save open drafts, finish recovery and leave Plan mode before running a project command." }
             val runner = terminalRunner.getOrThrow()
             val directory = File(terminalWorkingDirectory)
             terminalBusy = true
@@ -6065,6 +6065,10 @@ private fun FileManagementScreen(
                                 showEditorDrawer = false
                                 recoveryOnly = true
                                 showWorkspaceSafety = true
+                            }
+                            DrawerAction.OpenSettings -> {
+                                showEditorDrawer = false
+                                navigate(Destination.SETTINGS)
                             }
                             DrawerAction.Build, DrawerAction.Toolchains, DrawerAction.Agents,
                             DrawerAction.Extensions, DrawerAction.Preview -> {

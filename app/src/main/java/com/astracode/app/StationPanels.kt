@@ -36,7 +36,7 @@ internal fun StudioWindow(title: String, subtitle: String, icon: ImageVector, cl
             Sky(Modifier.fillMaxWidth().height(125.dp))
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(close) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
+                    IconButton(close,Modifier.testTag("studio-window-back")) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Back") }
                     Brand(Modifier.weight(1f))
                 }
                 if (WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) {

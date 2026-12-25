@@ -2,12 +2,19 @@
 
 package com.astracode.app
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material.icons.outlined.Send
@@ -480,6 +487,11 @@ internal fun AiChatScreen(
     }
     var chatError by remember { mutableStateOf<String?>(null) }
     var isSending by remember { mutableStateOf(false) }
+    // The response occupies one conversation item from preparation through its
+    // last real delta. Separate local operations never masquerade as AI replies.
+    var activeReply by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var pendingUserText by remember(activeWorkspaceId) { mutableStateOf<String?>(null) }
+    var finishingReplyId by remember(activeWorkspaceId) { mutableStateOf<Long?>(null) }
     val typing = remember(activeWorkspaceId) { ReplyTyping() }
     AnimateReply(typing)
     var streamedText by remember { mutableStateOf("") }
@@ -868,21 +880,23 @@ internal fun AiChatScreen(
     }
 
 
-    val hasLiveTimeline = isSending && liveActions.any { it.kind != ActivityKind.SUMMARY }
-    val hasActivityMetrics = isSending && (activityEvents.isNotEmpty() || usage != null)
     // Freeze the structure for each lazy interval provider; asynchronous restoration must not
     // change the list or conditional item count while a prior measure/scroll is in progress.
     val renderedMessages=messages.toList()
     val renderedWelcome=renderedMessages.isEmpty()&&!isSending&&chatError==null
-    val renderedStream=streamedText.isNotBlank()
-    val renderedTimeline=hasLiveTimeline
-    val renderedMetrics=hasActivityMetrics
+    val renderedPendingUser=pendingUserText
+    val renderedReply=isSending&&activeReply
+    val renderedFinishing=finishingReplyId.takeIf { isSending }
+    val renderedLocalStatus=isSending&&!renderedReply&&renderedFinishing==null
+    val renderedLiveActionCount=if(renderedReply)liveActions.size else 0
+    val renderedHasMetrics=renderedReply&&usage!=null
     // A stable trailing anchor lands at the bottom of a long reply, not the top of its lazy item.
     // Manual reading/selection must not be interrupted by new chunks.
-    val renderedCount=renderedMessages.size+(if(renderedWelcome)1 else 0)+(if(renderedStream)1 else 0)+
-        (if(renderedTimeline)2 else 0)+(if(renderedMetrics)1 else 0)+1
+    val renderedCount=renderedMessages.size+(if(renderedWelcome)1 else 0)+(if(renderedPendingUser!=null)1 else 0)+
+        (if(renderedReply)1 else 0)+(if(renderedLocalStatus)1 else 0)+1
     LaunchedEffect(renderedMessages.size, streamedText.length / 128, typing.shown / 128, typing.finalParsed,
-        renderedStream, renderedTimeline, renderedMetrics, followReplies,inboxes.pendingReviewJump) {
+        renderedPendingUser!=null, renderedReply, renderedLocalStatus, renderedFinishing,renderedLiveActionCount,renderedHasMetrics,
+        followReplies,inboxes.pendingReviewJump) {
         if(followReplies&&inboxes.pendingReviewJump==null&&renderedCount>1&&!renderedWelcome)listState.requestScrollToItem(renderedCount-1)
     }
     LaunchedEffect(inboxes.pendingReviewJump,currentThread?.id,renderedMessages.size,opening){
@@ -1106,6 +1120,14 @@ internal fun AiChatScreen(
         queuedVoice = null
         offlineVoice.stop()
         isSending = true
+        activeReply = true
+        finishingReplyId = null
+        // Show the pending user turn before the reply appears. Do not duplicate a
+        // retry which already has the identical user message in the conversation.
+        val retainedUser=messages.lastOrNull {
+            !(it.role==AiConversationRole.ASSISTANT&&it.content==INTERRUPTED_USAGE_NOTICE&&it.activity.isEmpty())
+        }?.takeIf{it.threadId==currentThread?.id&&it.role==AiConversationRole.USER&&it.content==safePrompt}
+        pendingUserText=safePrompt.takeIf{retainedUser==null}
         chatError = null
         typing.reset(); streamedText = ""
         activityStatus = "Preparing request…"
@@ -1255,6 +1277,7 @@ internal fun AiChatScreen(
                 )
             }
             if (retry == null) messages = messages + userMessage
+            pendingUserText=null
 
             recordingThread = thread.id
             return PreparedChatTurn(thread,cache,contextLayers,continuation,contextReferences,providerCacheEnabled,question,requiredQuestion,historyContext)
@@ -1376,13 +1399,15 @@ internal fun AiChatScreen(
                             }, onEvent = { event ->
                                 trace.acceptAndRecord(event)?.let(::recordLive)
                                 when (event) {
-                                    is AiStreamEvent.TextDelta -> Unit
+                                    is AiStreamEvent.TextDelta -> {
+                                        if(event.text.isNotEmpty())activityStatus="Replying…"
+                                    }
                                     is AiStreamEvent.Status -> activityStatus = if(event.message.startsWith("Connecting to ",ignoreCase=true))"Preparing response…" else event.message
                                     is AiStreamEvent.ToolStarted -> {
                                         activityStatus = "Using " + AiSecretRedactor.redact(event.name).content.take(60)
                                         activityEvents = (activityEvents + activityStatus).takeLast(8)
                                     }
-                                    is AiStreamEvent.ToolFinished -> activityStatus = "Reading result"
+                                    is AiStreamEvent.ToolFinished -> activityStatus = if(event.succeeded)"Reading result" else "Tool returned an error"
                                     is AiStreamEvent.Usage -> usage = usage?.plus(event.usage) ?: event.usage
                                 }
                             })
@@ -1506,6 +1531,14 @@ internal fun AiChatScreen(
                 plannedReply = assistantMessage.id
                 preferences.edit().putLong("$planKey-reply",plannedReply).apply()
             }
+            // Retire the active item in the same main-thread state update as the
+            // durable response is published, before any asynchronous history work.
+            typing.raw = assistantMessage.content
+            typing.finalId = assistantMessage.id
+            streamedText = ""
+            activityStatus = "Response complete"
+            finishingReplyId=assistantMessage.id
+            activeReply=false
             messages = messages + assistantMessage
             if (shouldReadVoiceConversation(voiceConversation,voiceForeground,voiceConversationThread,thread.id,voiceDictating)) queuedVoice = assistantMessage
             contextReceipt = ChatContextReceipt(workspaceId, thread.id, assistantMessage.id, contextLayers,
@@ -1518,10 +1551,6 @@ internal fun AiChatScreen(
                 comparisonReceipt = ChatComparisonReceipt(workspaceId, thread.id, assistantMessage.id, excerpts)
             }
             if(!literalOnly)explicitlyPickedSkillIds=explicitlyPickedSkillIds-pickedForTurn
-            typing.raw = assistantMessage.content
-            typing.finalId = assistantMessage.id
-            streamedText = ""
-            activityStatus = "Response complete"
             currentThread = withContext(Dispatchers.IO) { conversationStore.getThread(thread.id) } ?: thread
             refreshHistory()
         }
@@ -1561,6 +1590,9 @@ internal fun AiChatScreen(
                 }
             }
             liveActions.clear()
+            pendingUserText=null
+            activeReply=false
+            finishingReplyId=null
             isSending = false
             if (prepared.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                 assistant.releaseMedia(prepared)
@@ -1684,6 +1716,7 @@ internal fun AiChatScreen(
                     ChatMessageItem(
                         message = message,
                         latest = !isSending && message.id == messages.lastOrNull()?.id,
+                        finishing = renderedFinishing==message.id,
                         showTokens = ui.chatTokens,
                         openFile = access?.openFile?.takeUnless { isSending || opening },
                         typing = typing.takeIf { it.finalId == message.id },
@@ -1776,62 +1809,32 @@ internal fun AiChatScreen(
                         },
                     )
                 }
-                if (renderedStream) {
-                    item(key = "streaming-response") {
-                        AssistantReplyCard {
-                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                AssistantReplyIdentity(displayModelLabel)
-                            }
-                            TypedBody(typing)
-                        }
+                if(renderedPendingUser!=null) item(key="pending-user-message"){
+                    PendingChatUserBubble(renderedPendingUser)
+                }
+                if(renderedReply) item(key="streaming-response"){
+                    val rawPreview=streamedText.take(1300)
+                    val protocolDraft=ChatProtocol.hasRequest(rawPreview)
+                    LiveAssistantReplyCard(
+                        modelLabel=if(compare)"Team • ${workers.size} agents" else displayModelLabel,
+                        typing=typing,streamStarted=streamedText.isNotBlank(),
+                        protocolDraft=protocolDraft,
+                        codeDraft=typing.blocks.lastOrNull()?.language!=null||
+                            (protocolDraft&&listOf("CREATE","WRITE","REPLACE").any{it in rawPreview}),
+                        status=activityStatus,waitingForPermission=gate.pending!=null,
+                        allowMotion=allowDecorativeMotion,actions=liveActions.toList(),
+                        eventLabels=activityEvents,usage=usage,agentProgress=agentProgress,
+                    )
+                }
+                if(renderedLocalStatus) item(key="local-chat-operation"){
+                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp).chatPane(14).padding(10.dp)){
+                        InlineReplyStatus(if(gate.pending!=null)"Waiting for permission" else activityStatus.ifBlank{"Working locally…"},running=gate.pending==null,
+                            allowMotion=allowDecorativeMotion)
                     }
-                }
-                if (renderedTimeline) {
-                    val actions = liveActions.toList().filterNot { it.kind == ActivityKind.SUMMARY }
-                    item(key = "live-tool-timeline") { ChatTrace(actions, live = true) }
-                    item(key = "live-files") { ChatTrace(actions, files = true) }
-                }
-                if (renderedMetrics) {
-                    item(key = "activity-metrics") { ActivityTray("", activityEvents, usage) }
                 }
                 item(key="chat-list-end"){Spacer(Modifier.height(1.dp))}
             }
             if(inboxes.pendingReviewJump==null&&(isSending||!followReplies)&&renderedCount>1&&!renderedWelcome)ChatFollowControl(followReplies){followReplies=!followReplies}
-
-            if (isSending) {
-                val streaming = streamedText.isNotBlank()
-                val drafting = streaming && ChatProtocol.hasRequest(streamedText.take(1300))
-                val code = streaming && (typing.blocks.lastOrNull()?.language != null ||
-                    drafting && listOf("CREATE","WRITE","REPLACE").any { it in streamedText.take(1300) })
-                val status = when {
-                    gate.pending != null -> "Waiting for permission"
-                    code -> "Drafting code…"
-                    drafting -> "Preparing tool call…"
-                    streaming -> "Replying…"
-                    else -> activityStatus.ifBlank { "Thinking…" }
-                }
-                val preparingOnly=!streaming && !compare && gate.pending==null &&
-                    status in setOf("Preparing request…","Preparing response…","Thinking…")
-                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).chatPane(14).padding(horizontal=12.dp,vertical=7.dp).testTag("streaming-status"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if(preparingOnly && allowDecorativeMotion){
-                        Box(Modifier.weight(1f),contentAlignment=Alignment.CenterStart){
-                            CircularProgressIndicator(Modifier.size(18.dp).semantics{contentDescription="Preparing response"},strokeWidth=2.dp)
-                        }
-                    }else{
-                        if (allowDecorativeMotion && gate.pending == null) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Text(if(preparingOnly)"Preparing response" else status,style=MaterialTheme.typography.labelMedium,modifier=Modifier.weight(1f))
-                        if(!preparingOnly)Text(if (compare) "Team" else displayModelLabel,style=MaterialTheme.typography.labelSmall,
-                            maxLines=1,overflow=TextOverflow.Ellipsis)
-                    }
-                }
-                if (agentProgress.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),
-                        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        agentProgress.forEach { progress -> Text(progress.wireLine(), style=MaterialTheme.typography.bodySmall) }
-                    }
-                }
-            }
 
             if (voiceConversation) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),verticalAlignment = Alignment.CenterVertically) {
                 Text("Voice conversation · dictate, review and send",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
@@ -2635,9 +2638,96 @@ private fun androidx.compose.foundation.layout.RowScope.AssistantReplyIdentity(l
     }
 }
 
+/** An optimistic user echo only while the validated turn is being prepared locally. */
+@Composable
+private fun PendingChatUserBubble(text:String){
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.Top){
+        Box(Modifier.weight(1f,false).padding(start=46.dp,end=6.dp)){
+            Text(text,color=MaterialTheme.colorScheme.onSurface,fontSize=15.sp,lineHeight=21.sp,
+                modifier=Modifier.chatPane(20,true).padding(horizontal=12.dp,vertical=8.dp)
+                    .testTag("chat-pending-user-message"))
+        }
+    }
+}
+
+/** Active reply has one card and one status row, in the actual scrolling transcript.
+ * The same real tool records used by completed messages are available here, collapsed
+ * until expanded. Partial tool calls never get invented result rows.
+ */
+@Composable
+private fun LiveAssistantReplyCard(
+    modelLabel:String,typing:ReplyTyping,streamStarted:Boolean,protocolDraft:Boolean,codeDraft:Boolean,
+    status:String,waitingForPermission:Boolean,allowMotion:Boolean,actions:List<MessageActivity>,
+    eventLabels:List<String>,usage:AiTokenUsage?,agentProgress:List<ComparisonAgentProgress>,
+){
+    val preparation=status.isBlank()||status in setOf("Preparing request…","Preparing response…","Thinking…")
+    // Non-text provider or tool events have priority until actual new text resumes.
+    val label=when{
+        waitingForPermission->"Waiting for permission"
+        !preparation&&status!="Replying…"->status
+        streamStarted&&codeDraft->"Drafting code…"
+        streamStarted&&protocolDraft->"Preparing tool call…"
+        streamStarted->"Replying…"
+        else->"Preparing response"
+    }
+    val terminal=label in setOf("Request failed","Request cancelled","Stopped","Response complete")||
+        label.startsWith("Reply detached.")
+    AssistantReplyCard{
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            AssistantReplyIdentity(modelLabel)
+        }
+        InlineReplyStatus(label,running=!waitingForPermission&&!terminal,allowMotion=allowMotion,
+            visualOnly=preparation&&!streamStarted&&!waitingForPermission)
+        val records=remember(actions){actions.filterNot{it.kind==ActivityKind.SUMMARY}}
+        ChatTrace(records,live=true)
+        if(streamStarted)TypedBody(typing)
+        ChatTrace(records,files=true)
+        if(agentProgress.isNotEmpty())Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
+            agentProgress.forEach{progress->Text(progress.wireLine(),style=MaterialTheme.typography.labelSmall,
+                color=MaterialTheme.colorScheme.onSurfaceVariant)}
+        }
+        // Avoid repeating the same tool labels in a separate strip. Retain actual
+        // usage and any pending transport events until a recorded action exists.
+        val labels=if(records.isEmpty()&&agentProgress.isEmpty())eventLabels else emptyList()
+        if(labels.isNotEmpty()||usage!=null)ActivityTray("",labels,usage)
+    }
+}
+
+/** The animation reads its phase in draw, not in the chat layout's recomposition.
+ * With reduced motion the same operation is represented by a stable readable label.
+ */
+@Composable
+private fun InlineReplyStatus(label:String,running:Boolean,allowMotion:Boolean,visualOnly:Boolean=false){
+    Row(Modifier.fillMaxWidth().testTag("streaming-status"),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+        if(running&&allowMotion) ReplyActivityDots(label)
+        if(!visualOnly||!allowMotion||!running)Text(label,modifier=Modifier.weight(1f),
+            style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines=2,overflow=TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ReplyActivityDots(label:String){
+    val phase=rememberInfiniteTransition(label="reply-activity").animateFloat(
+        initialValue=0f,targetValue=1f,
+        animationSpec=infiniteRepeatable(tween(900,easing=LinearEasing)),label="reply-dot-phase")
+    val color=MaterialTheme.colorScheme.primary
+    Canvas(Modifier.size(width=30.dp,height=18.dp).semantics{contentDescription=label}
+        .testTag("chat-inline-activity-animation")){
+        val progress=phase.value
+        for(index in 0..2){
+            val wave=((kotlin.math.cos((progress-index/3f)*2.0*Math.PI)+1.0)/2.0).toFloat()
+            drawCircle(color=color.copy(alpha=0.3f+0.7f*wave),radius=2.6.dp.toPx(),
+                center=Offset(size.width/2f+(index-1)*9.dp.toPx(),size.height/2f))
+        }
+    }
+}
+
 @Composable
 private fun ChatMessageItem(
     latest: Boolean,
+    finishing:Boolean,
     message: AiConversationMessage,
     openFile: ((String) -> Unit)?,
     typing: ReplyTyping?,
@@ -2701,6 +2791,7 @@ private fun ChatMessageItem(
             if (typing != null) TypedBody(typing,review)
             else MessageBody(remember(message.content) { message.displayText() },review)
             ChatTrace(message.activity, files = true, openFile = openFile)
+            if(finishing) InlineReplyStatus("Updating conversation…",running=false,allowMotion=false)
             val input = message.inputTokens?.toString() ?: message.estimatedInputTokens?.let { "~$it" } ?: "—"
             val output = message.outputTokens?.toString() ?: "—"
             if(message.inherited) Text("From parent conversation",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)

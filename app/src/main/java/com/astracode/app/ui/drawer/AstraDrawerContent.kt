@@ -145,6 +145,7 @@ fun AstraDrawerContent(
                         }
                     }
                     DrawerSection.Prefs -> item {
+                        Link(Icons.Filled.Settings, "All settings") { run(DrawerAction.OpenSettings) }
                         SectionHeading("Editor")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Text size", Modifier.weight(1f))

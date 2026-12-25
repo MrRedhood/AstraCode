@@ -14,17 +14,17 @@ private data class Topic(val title: String, val action: DrawerAction, val button
 
 private val topics = listOf(
     Topic("Start a project", DrawerAction.CreateWorkspace, "New project",
-        "Choose Android for a Kotlin app, Web for a static site, C++ for CMake or Node.js for npm. The files go in a new private folder. Choose Empty for your own layout."),
+        "Open New project and choose Framework, Language and Target device from the dropdowns. Compatible built-in combinations generate an offline starter in a new private folder. Other choices, including custom entries, create a documented blank project; add your own source and compatible toolchain. Choosing a target does not guarantee that this phone can build for it."),
     Topic("Build an APK", DrawerAction.Toolchains, "Toolchains",
-        "Connect Termux and enable external commands as shown in Toolchains. Install the Python bridge, JDK 17, Android tools and a compatible Android SDK with platform 36. Save your edits and choose Build → Debug APK. Export the result before clearing the cache."),
+        "Open Build → Toolchains. Install a compatible JDK, Android SDK/build tools and the project's dependencies. AstraCode Direct includes more runtime packages; Standard may need downloads. External Termux is optional for supported in-app builds. Save your edits, then choose Debug APK or Release APK; release uses your project's signing configuration. Offline builds need cached dependencies and compatible tools: use Offline builds and tests. Export the result before clearing the cache."),
     Topic("Switch models", DrawerAction.Chat, "Chat",
         "Tap the model above a chat or type /models. Search for a provider, CLI command or recent model. Connect a key for API access and choose a model or enter its ID. Switching keeps the draft and shares recent messages with the new provider when you send. To keep unsent text after restarting the app, enable Recover drafts in History. Turn it off to clear saved drafts for this project."),
     Topic("Use Antigravity", DrawerAction.Agents, "Agents & accounts",
         "Connect Termux first. For Debian, install Linux in Toolchains and enable Debian in Agents. Install Debian, then Antigravity. Complete Google sign-in in the CLI. Switch account signs out the current account before a new login. In chat, pick Antigravity under Models."),
     Topic("Coordinate agents", DrawerAction.Agents, "Agents & accounts",
-        "Team in chat compares independent replies. To edit files, add API workers and choose Plan a workspace change. The planner schedules tasks by dependency. Pause stops new tasks from starting. Enable Save progress in Team before starting. Return to Task and select Resume for unfinished work or Review to reopen a finished proposal. Keep the same team, settings and files. Inspect the combined changes before applying them."),
+        "Team in chat compares independent replies. Configure API workers in Settings → Agents. Use the chat Plan mode to review proposed project changes before applying them; ordinary chat file and terminal actions follow the current project permissions. Review the files and command results in chat."),
     Topic("Add extensions", DrawerAction.Extensions, "Extensions & skills",
-        "Import a snippets file or a snippet VSIX for the editor. Inspect a SKILL.md before enabling it. Chat → Attach → Skills lets you select up to three instructions for just this project. For executable extensions, install code-server and copy the project to Termux. To bring an edit back, open the saved original in AstraCode, choose Review edits and inspect the change. Only existing UTF-8 text files up to 32 KiB with unchanged originals are eligible. Normal autosave applies."),
+        "Import snippets or a snippet VSIX under Settings → Plugins. Review a SKILL.md before enabling it. Chat → Attach → Skills lets you select individual instructions or Select all for this project; relevant instructions are prioritized and large selections are listed for the Read skill tool. Executable extension hosting needs a compatible external code-server environment. Review any returned edits before applying them in the editor."),
     Topic("Preview a site", DrawerAction.Preview, "Preview",
         "Open an HTML file relative to your project. Save edits to refresh the preview. Scripts are optional. The preview loads local assets and blocks network requests."),
     Topic("Recover a file", DrawerAction.Recovery, "File recovery",
@@ -43,7 +43,7 @@ internal fun WorkspaceGuide(onDismiss: () -> Unit, open: (DrawerAction) -> Unit)
                 val article = selected
                 if (article == null) {
                     Note("What’s new")
-                    Text("Project starters, phone builds, chat teams and shared skills.", style = MaterialTheme.typography.bodyMedium)
+                    Text("Create projects, edit files, use AI chat, run terminal commands and build on supported devices.", style = MaterialTheme.typography.bodyMedium)
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     topics.forEach { topic ->
                         TextButton({ selected = topic }, Modifier.fillMaxWidth()) {

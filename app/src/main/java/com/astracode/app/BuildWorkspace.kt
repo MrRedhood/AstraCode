@@ -19,8 +19,8 @@ du -sh "${'$'}GRADLE_USER_HOME" 2>/dev/null || true
 df -h "${'$'}HOME" """.trim(),
     "Use installed JDK 17 offline" to selectInstalledJdkScript(17),
     "Use installed JDK 21 offline" to selectInstalledJdkScript(21),
-    "Select JDK 17" to """pkg install -y openjdk-17 && echo 17 > "${'$'}HOME/.astra-jdk" && _astra_project_env && javac -version""",
-    "Select JDK 21" to """pkg install -y openjdk-21 && echo 21 > "${'$'}HOME/.astra-jdk" && _astra_project_env && javac -version""",
+    "Select JDK 17" to ("pkg install -y openjdk-17 && (\n"+selectInstalledJdkScript(17)+"\n)"),
+    "Select JDK 21" to ("pkg install -y openjdk-21 && (\n"+selectInstalledJdkScript(21)+"\n)"),
     "Gradle" to "pkg install -y gradle && gradle --version",
     "Android SDK 36" to "pkg install -y openjdk-17 curl unzip coreutils aapt2 apksigner && astra_sdk",
     "Flutter SDK" to "pkg install -y flutter && flutter doctor -v",
@@ -66,9 +66,12 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
         if (inventory.isNotBlank()) Note(inventory)
         Note("Offline JDK selection changes the shared local runtime preference, not project source. Install actions may need internet.")
         Note("The commands below are compatibility setup scripts and may include installations. For resumable managed package downloads, use Install packages in Toolchains. For pinned SDK archive downloads, use Local compiler & SDK manager.")
+        if(AstraOfflineNetwork.enabled)Note("AstraOffline is on. Installed runtime probes and JDK selections work; reconnect explicitly for downloads or wrapper setup.")
         environments.keys.forEach { name ->
+            val localOnly=name=="Check environment"||name.startsWith("Use installed JDK")
             TextButton({confirm=name},enabled=idle&&(name=="Check environment"||run.latest?.invoke()?.developer==true)&&
-                (environments[name]?.startsWith("pkg install")!=true||ToolTransfers.state?.active!=true)){
+                (localOnly||!AstraOfflineNetwork.enabled)&&
+                (environments[name]?.startsWith("pkg install")!=true||ToolTransfers.canStart())){
                 ToolIcon(name);Spacer(Modifier.width(10.dp));Text(name)
             }
         }
@@ -109,6 +112,13 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
             },confirmButton = {
                 TextButton({
                     confirm = null
+                    val localOnly=choice=="Check environment"||choice.startsWith("Use installed JDK")
+                    val packageSetup=script?.startsWith("pkg install")==true
+                    if(tools&&script!=null&&(run.active||(!localOnly&&AstraOfflineNetwork.enabled)||
+                            (choice!="Check environment"&&run.latest?.invoke()?.developer!=true)||(packageSetup&&!ToolTransfers.canStart()))){
+                        run.status="Setup not started. Check AstraOffline, runtime capability and active tool downloads, then review again."
+                        return@TextButton
+                    }
                     if(tools&&script!=null){activeSetup=choice;setupStarted=android.os.SystemClock.elapsedRealtime()}
                     run.launch(owner,choice) {
                         if (script != null) {

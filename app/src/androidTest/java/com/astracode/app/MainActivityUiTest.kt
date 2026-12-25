@@ -1111,7 +1111,43 @@ class MainActivityUiTest {
     }
 
     @Test
+    fun editorDrawerOpensFullSettingsAndReturnsToUnsavedEditor(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=context.getSharedPreferences("astracode_ai_preferences",android.content.Context.MODE_PRIVATE)
+        val oldAuto=prefs.getBoolean("editor_auto_save",true)
+        val fixture=File(context.filesDir,"workspace/SettingsDraft.txt")
+        fixture.parentFile!!.mkdirs();fixture.writeText("original")
+        prefs.edit().putBoolean("editor_auto_save",false).commit()
+        try{
+            recreateToFiles()
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag("entry-SettingsDraft.txt").assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithTag("entry-SettingsDraft.txt").performClick()
+            composeRule.waitUntil(10_000){runCatching{assertEquals("original",currentEditableEditorText())}.isSuccess}
+            composeRule.onNodeWithTag("file-editor-input").performTextReplacement("unsaved settings draft")
+            composeRule.onNodeWithTag("open-editor-drawer-button").performClick()
+            composeRule.onNodeWithTag("drawer-Settings").performClick()
+            composeRule.onNodeWithText("All settings").performScrollTo().performClick()
+            composeRule.onNodeWithTag("settings-auto-save").assertExists()
+            composeRule.onNodeWithTag("settings-category-1").assertExists()
+            composeRule.onNodeWithTag("studio-window-back").performClick()
+            composeRule.waitUntil(5_000){runCatching{assertEquals("unsaved settings draft",currentEditableEditorText())}.isSuccess}
+            assertEquals("original",fixture.readText())
+            composeRule.onNodeWithTag("save-file-button").performClick()
+            composeRule.waitUntil(10_000){fixture.readText()=="unsaved settings draft"}
+        }finally{prefs.edit().putBoolean("editor_auto_save",oldAuto).commit()}
+    }
+
+    @Test
     fun mobileBackReturnsToPreviousBottomNavigationScreen() {
+        // Use a real saved entry, not the position-sensitive empty state, to prove
+        // the same Files view returns after Back and its data has finished loading.
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture=File(context.filesDir,"workspace/BackNavigation.txt")
+        fixture.parentFile!!.mkdirs();fixture.writeText("Back navigation fixture")
+        recreateToFiles()
+        composeRule.waitUntil(5_000){
+            runCatching{composeRule.onNodeWithTag("entry-BackNavigation.txt").assertIsDisplayed()}.isSuccess
+        }
         composeRule.onNodeWithTag("bottom-nav-search").performClick()
         composeRule.onNodeWithText("Search & inspect").assertIsDisplayed()
 
@@ -1119,7 +1155,14 @@ class MainActivityUiTest {
             activity.onBackPressedDispatcher.onBackPressed()
         }
 
-        composeRule.onNodeWithText("A clean workspace.").assertIsDisplayed()
+        composeRule.waitUntil(5_000){
+            runCatching{
+                assertTrue(composeRule.onNodeWithTag("bottom-nav-files")
+                    .fetchSemanticsNode().config[SemanticsProperties.Selected])
+                composeRule.onNodeWithTag("entry-BackNavigation.txt").assertIsDisplayed()
+            }.isSuccess
+        }
+        composeRule.onAllNodesWithText("Search & inspect").assertCountEquals(0)
         composeRule.activityRule.scenario.onActivity { activity ->
             assertEquals(false, activity.isFinishing)
         }

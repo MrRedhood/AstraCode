@@ -50,10 +50,14 @@ internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: 
         }
         ChatTool.WRITE -> {
             require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }
-            val old = storage.readTextFresh(path).text
-            check(!AiSecretRedactor.redact(old).wasRedacted) { "File contains protected credentials" }
-            val saved = storage.writeText(path, call.replacement)
-            if (preview != null) emitMutationPreview(path,old,saved.persistedText,false,preview)
+            val old = storage.readTextFresh(path)
+            check(!AiSecretRedactor.redact(old.text).wasRedacted) { "File contains protected credentials" }
+            // Do not overwrite a competing edit between fresh inspection and publication.
+            // For adapters without an exact saved-byte receipt, fail closed rather than
+            // treating decoded text/size/timestamp as an equivalent byte baseline.
+            val expected = checkNotNull(old.sourceSha256) { "Could not verify saved file bytes. Read the file again before editing." }
+            val saved = storage.writeTextIfUnchanged(path,call.replacement,expected)
+            if (preview != null) emitMutationPreview(path,old.text,saved.persistedText,false,preview)
             "Updated $path"
         }
         ChatTool.MOVE -> {

@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import com.astracode.ui.screens.Destination
 import com.astracode.ui.theme.*
@@ -73,7 +74,12 @@ internal fun AstraCodeBottomNav(
                 Spacer(Modifier.height(3.dp))
                 Icon(glyph,null,Modifier.size(21.dp).testTag("bottom-nav-icon-"+experience.navigationIcons.name+"-"+tag),
                     tint=if(active)scheme.primary else scheme.onSurfaceVariant)
-                Text(title,maxLines = 1,fontSize = 11.sp, lineHeight = 15.sp,color=if(active)scheme.primary else scheme.onSurfaceVariant)
+                // Let longer labels wrap naturally when a narrow phone or Android's
+                // larger text setting reduces the available width. The tab and bar
+                // grow to fit the text instead of clipping it or shrinking type.
+                Text(title,Modifier.fillMaxWidth(),fontSize=11.sp,lineHeight=15.sp,
+                    textAlign=TextAlign.Center,softWrap=true,
+                    color=if(active)scheme.primary else scheme.onSurfaceVariant)
             }
         }
     }

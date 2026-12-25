@@ -704,6 +704,23 @@ class AiChatScreenUiTest {
             phases.containsAll(listOf(ToolTransferPhase.DOWNLOADING,ToolTransferPhase.INSTALLING,ToolTransferPhase.COMPLETE)))
         val run = runner.execute("make --version && javac Hello.java && java -cp . Hello",timeoutMillis=90000)
         assertTrue(run.standardError + run.standardOutput, run.succeeded && run.standardOutput.contains("Hello from AstraCode"))
+        // The ordinary Build & Run profile must resolve and execute the same installed
+        // compiler. Use an isolated local wrapper fixture to exercise its actual process
+        // environment and argv without pretending this Java program is an Android APK.
+        val packageRoot=java.io.File("/data/data/com.astracode/tx/usr")
+        val selectedHome=java.io.File(packageRoot,"lib/jvm/java-17-openjdk")
+        val tools=resolveManualLocalGradleTools(context.filesDir,runtime.home,packageRoot,
+            mapOf("jdk" to selectedHome.absolutePath),
+            com.astracode.buildengine.BuildRuntimeArchitecture.from(System.getProperty("os.arch")))
+        val chosen=requireNotNull(tools.jdk)
+        assertEquals(selectedHome.canonicalFile,chosen.home)
+        java.io.File(dir,"gradlew").writeText("set -e\njavac Hello.java\njava -cp . Hello\n")
+        val command=manualGradleCommand(java.io.File("/system/bin/sh"),listOf("assembleDebug"),tools)
+        val profile=com.astracode.buildengine.BuildExecutionProfile("Installed JDK fixture",
+            com.astracode.buildengine.BuildTaskKind.BUILD,dir,dir,command,tools.environment,chosen.home,timeoutMillis=90000)
+        val manual=com.astracode.buildengine.BuildProcessRunner().run(profile)
+        assertTrue(manual.failureMessage.orEmpty()+"\n"+manual.output,
+            manual.succeeded&&manual.output.contains("Hello from AstraCode"))
     }
 
     @Test

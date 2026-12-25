@@ -170,7 +170,7 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
         val visibleActions = actions.withIndex().filter { !attentionOnly || !it.value.succeeded || it.value.policyDecision != null }
         if (!live) changeEvidence(actions)?.let { evidence ->
             Note("Change evidence · ${evidence.description}")
-            Note("No structured build or test result is attached to these edits. Use Develop to verify them.")
+            Note("No structured build or test result is attached to these edits. Run a build or tests to verify them.")
         }
         visibleActions.take(limit).forEachIndexed { position, indexed ->
             val index = indexed.index
