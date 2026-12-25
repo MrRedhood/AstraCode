@@ -333,7 +333,8 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
     command: String, edit: (String) -> Unit, output: String, clear: () -> Unit,
     busy: Boolean, reviewing: Boolean, run: () -> Unit, buildLog: String, close: () -> Unit, terminal: EmbeddedTerminal, interactive: Boolean,
     design: ScreenDesign = ScreenDesign(DesignScreen.Terminal), options: AstraWorkspaceOptions = AstraWorkspaceOptions(),
-    blocks:TerminalRecordBook?=null,openTerminalLink:((String,Int)->Unit)?=null,openTerminalLocal:((String)->Unit)?=null,ptyRecords:ProjectRecords?=null,initialPro:Boolean=false,cancelQuick:(()->Unit)?=null,taskGate:TerminalProjectTaskGate?=null) {
+    blocks:TerminalRecordBook?=null,openTerminalLink:((String,Int)->Unit)?=null,openTerminalLocal:((String)->Unit)?=null,ptyRecords:ProjectRecords?=null,initialPro:Boolean=false,cancelQuick:(()->Unit)?=null,
+    quickStopping:Boolean=false,quickFinishing:Boolean=false,taskGate:TerminalProjectTaskGate?=null) {
     val shortcutContext=LocalContext.current
     var page by remember { mutableIntStateOf(if (interactive) 3 else 0) }
     var history by remember { mutableStateOf(emptyList<String>()) }
@@ -369,17 +370,24 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
         Column(Modifier.fillMaxWidth().weight(1f).padding(vertical = (design.spacing.gap + 2).dp).glass()) {
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(if (reviewing && page==0) "Review · " else if (busy && page==0) "Running · " else "●  ",
+                Text(when{
+                    quickStopping&&page==0->"Stopping · "
+                    quickFinishing&&page==0->"Refreshing · "
+                    reviewing&&page==0->"Review · "
+                    busy&&page==0->"Running · "
+                    else->"●  "
+                },
                     color = if (busy || reviewing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,style=MaterialTheme.typography.labelSmall)
                 Text(if (privateWorkspace) workspace else "Private terminal",Modifier.weight(1f),fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
-                if(busy&&cancelQuick!=null)TextButton(cancelQuick,modifier=Modifier.testTag("terminal-cancel-quick")){Text("Cancel")}
+                if(busy&&(cancelQuick!=null||quickStopping))TextButton({cancelQuick?.invoke()},enabled=cancelQuick!=null&&!quickStopping,
+                    modifier=Modifier.testTag("terminal-cancel-quick")){Text(if(quickStopping)"Stopping…" else "Cancel")}
                 IconButton({ help = !help }) { Icon(Icons.Outlined.Info,"Shell details") }
                 if (page == 0) IconButton(clear,enabled = !busy) { Icon(Icons.Outlined.DeleteOutline,"Clear") }
             }
             Text(directory,Modifier.padding(horizontal = 12.dp,vertical = 6.dp),color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,overflow = TextOverflow.Ellipsis,style = MaterialTheme.typography.labelSmall)
-            if (help) Text("Termux Bash · $shell\nEach command runs with app permissions in a new shell. Only cd persists in Quick Run. The Termux tab keeps an interactive session open.",
+            if (help) Text("Termux Bash · $shell\nEach command runs with app permissions in a new shell. Only a literal standalone cd persists in Quick Run; compound commands run normally in one shell. Quote folder names with spaces. The Termux tab keeps an interactive session open.",
                 Modifier.padding(10.dp),style = MaterialTheme.typography.bodySmall)
             if (!privateWorkspace) Text("Linked folders use a separate private shell directory.",Modifier.padding(8.dp),
                 color = MaterialTheme.colorScheme.secondary,style = MaterialTheme.typography.bodySmall)
@@ -399,7 +407,11 @@ internal fun TerminalWindow(workspace: String, directory: String, shell: String,
                 2 -> ConsoleText(buildLog.ifBlank { "No build output yet" },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
                 else -> {
                     ConsoleText(output.ifEmpty { "$ " },Modifier.fillMaxWidth().weight(1f).padding(10.dp))
-                    BlueprintActivityStrip(busy && page==0,"Running command…",tag="quick-run-activity")
+                    BlueprintActivityStrip(busy&&page==0,when{
+                        quickStopping->"Stop requested · waiting for cleanup…"
+                        quickFinishing->"Refreshing project files…"
+                        else->"Running command…"
+                    },tag="quick-run-activity")
                     TerminalCompletionRow(terminal,directory,command,edit,busy || reviewing,taskGate=taskGate)
                     if (!typing || !reviewing) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {

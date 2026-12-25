@@ -366,12 +366,12 @@ class MainActivity : ComponentActivity() {
         val initialStorage: WorkspaceStorage = when {
             requestedActiveId == PRIVATE_WORKSPACE_ID -> createPrivateWorkspace()
             requestedManagedWorkspace != null -> runCatching {
-                createManagedWorkspace(requestedManagedWorkspace)
+                openManagedWorkspace(requestedManagedWorkspace)
             }.onSuccess {
                 resolvedActiveId = requestedActiveId
             }.onFailure { error ->
                 restoreNotice = "Could not restore workspace " + requestedManagedWorkspace.name + ": " +
-                    (error.message ?: "storage error")
+                    (error.message ?: "storage error") + ". Opened Private workspace; the saved bookmark is retained."
             }.getOrNull() ?: createPrivateWorkspace()
             savedUris.any { it.toString() == requestedActiveId } -> runCatching {
                 SafWorkspaceStorage(applicationContext, Uri.parse(requestedActiveId))
@@ -486,7 +486,7 @@ class MainActivity : ComponentActivity() {
 
             fun activateManagedWorkspace(bookmark: ManagedWorkspaceBookmark) {
                 if (activeWorkspaceId == bookmark.id) return
-                runCatching { createManagedWorkspace(bookmark) }
+                runCatching { openManagedWorkspace(bookmark) }
                     .onSuccess { nextStorage ->
                         val previous = storage
                         storage = nextStorage
@@ -523,15 +523,14 @@ class MainActivity : ComponentActivity() {
                     id = "managed-" + UUID.randomUUID().toString(),
                     name = name,
                 )
-                val target = filesDir.toPath().resolve("named-workspaces").resolve(bookmark.id)
                 var ownsTarget = false
                 var allocated: FileManagementSystem? = null
                 return runCatching {
                     val prepared = withContext(Dispatchers.IO) {
-                        java.nio.file.Files.createDirectories(target.parent)
+                        val target = newManagedWorkspacePath(filesDir.toPath(),bookmark.id)
                         java.nio.file.Files.createDirectory(target)
                         ownsTarget = true
-                        createManagedWorkspace(bookmark).also { next ->
+                        openManagedWorkspace(bookmark).also { next ->
                             allocated = next
                             if (remote != null) {
                                 val control=requireNotNull(cloneControl)
@@ -568,13 +567,7 @@ class MainActivity : ComponentActivity() {
                     // cancelled, and also covers failure before storage was opened.
                     withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                         runCatching { allocated?.close() }
-                        if (ownsTarget) runCatching {
-                            // Do not follow a directory symlink left by an aborted clone.
-                            java.nio.file.Files.walk(target).use { paths ->
-                                paths.sorted(java.util.Comparator.reverseOrder<java.nio.file.Path>())
-                                    .forEach { java.nio.file.Files.deleteIfExists(it) }
-                            }
-                        }
+                        if (ownsTarget) runCatching { deleteManagedWorkspaceTree(filesDir.toPath(),bookmark.id) }
                     }
                     if (failure is kotlinx.coroutines.CancellationException) throw failure
                 }.fold(
@@ -606,11 +599,10 @@ class MainActivity : ComponentActivity() {
                     managedWorkspaceFolders.map{it.name}+savedWorkspaceFolders.map{it.name}
                 require(visibleNames.none{it.equals(name,ignoreCase=true)}){"Alternative workspace name already exists."}
                 val bookmark=ManagedWorkspaceBookmark("managed-"+UUID.randomUUID().toString(),name)
-                val target=filesDir.toPath().resolve("named-workspaces").resolve(bookmark.id).toFile()
+                val target=withContext(Dispatchers.IO){newManagedWorkspacePath(filesDir.toPath(),bookmark.id).toFile()}
                 var published=false
                 try {
                     val receipt=withContext(Dispatchers.IO){
-                        java.nio.file.Files.createDirectories(target.parentFile!!.toPath())
                         restoreTimeMachineAlternative(this@MainActivity,request,bookmark.id,target)
                     }
                     // Publish only after source, history and configuration all restored.
@@ -623,7 +615,8 @@ class MainActivity : ComponentActivity() {
                     return receipt+" Open '"+name+"' from Files when ready."
                 }finally{
                     if(!published)withContext(kotlinx.coroutines.NonCancellable+Dispatchers.IO){
-                        if(target.exists())discardTimeMachineAlternative(this@MainActivity,bookmark.id,target)
+                        if(runCatching { managedWorkspacePath(filesDir.toPath(),bookmark.id)==target.toPath() }.getOrDefault(false))
+                            discardTimeMachineAlternative(this@MainActivity,bookmark.id,target)
                     }
                 }
             }
@@ -635,7 +628,7 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                 // this callback. Never close a different active workspace.
                 return protectedLeaseMutex.withLock {
                     val parent=withContext(Dispatchers.IO){
-                        File(filesDir,"named-workspaces").canonicalFile.apply{require(mkdirs()||isDirectory)}
+                        managedWorkspaceParent(filesDir.toPath(),create=true).toFile()
                     }
                     val records=ProjectRecords(this@MainActivity,request.origin)
                     fun publish(bookmark:ManagedWorkspaceBookmark){
@@ -797,10 +790,8 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                 }
                 when (entry.kind) {
                     WorkspaceTreeWorkspaceKind.PRIVATE -> {
-                        val appFiles = filesDir.canonicalFile
-                        val privateDirectory = File(filesDir, "workspace").canonicalFile
-                        if (privateDirectory.parentFile != appFiles || privateDirectory.name != "workspace") {
-                            workspaceNotice = "Refused to clear a workspace outside AstraCode's private workspace folder."
+                        val privateDirectory = runCatching { privateWorkspacePath(filesDir.toPath()).toFile() }.getOrElse {
+                            workspaceNotice = "Refused to clear an unsafe Private workspace path. No files removed."
                             return
                         }
                         val wasActive = activeWorkspaceId == PRIVATE_WORKSPACE_ID
@@ -808,7 +799,7 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                             storage.close()
                             activeStorage = null
                         }
-                        if (privateDirectory.exists() && !privateDirectory.deleteRecursively()) {
+                        if (runCatching { deletePrivateWorkspaceTree(filesDir.toPath()) }.isFailure) {
                             if (wasActive) {
                                 runCatching { createPrivateWorkspace() }.onSuccess { fallback ->
                                     storage = fallback
@@ -845,27 +836,29 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
                     }
                     WorkspaceTreeWorkspaceKind.MANAGED -> {
                         val bookmark = managedWorkspaceFolders.firstOrNull { it.id == entry.id } ?: return
+                        // Refuse a redirected/non-directory path before closing
+                        // the current editor or touching a different project.
+                        if(runCatching { managedWorkspacePath(filesDir.toPath(),bookmark.id,requireExisting=false) }.isFailure){
+                            workspaceNotice = "Refused to delete workspace " + bookmark.name + ": its private path is unsafe or inaccessible. Bookmark retained."
+                            return
+                        }
                         val previous = if (activeWorkspaceId == bookmark.id) storage else null
                         if (previous != null) {
                             val nextStorage = createPrivateWorkspace()
                             storage = nextStorage
                             activeStorage = nextStorage
                             activeWorkspaceId = PRIVATE_WORKSPACE_ID
+                            if(activeDocument!=null)closeActiveDocument()
                             preferences.edit().putString(ACTIVE_WORKSPACE_KEY, PRIVATE_WORKSPACE_ID).apply()
                             previous.close()
                         }
-                        val parent = File(filesDir, "named-workspaces").canonicalFile
-                        val directory = File(parent, bookmark.id).canonicalFile
-                        if (!isValidManagedWorkspaceId(bookmark.id) || directory.parentFile != parent) {
-                            workspaceNotice = "Refused to delete a workspace outside AstraCode's workspace folder."
-                            return
-                        }
-                        if (directory.exists() && !directory.deleteRecursively()) {
-                            workspaceNotice = "Could not fully delete workspace " + bookmark.name
+                        val removed = runCatching { deleteManagedWorkspaceTree(filesDir.toPath(),bookmark.id) }.getOrElse {
+                            workspaceNotice = "Could not fully delete workspace " + bookmark.name + ". Bookmark retained."
                             return
                         }
                         persistManagedWorkspaceFolders(managedWorkspaceFolders.filterNot { it.id == bookmark.id })
-                        workspaceNotice = "Deleted workspace " + bookmark.name
+                        workspaceNotice = if(removed) "Deleted workspace " + bookmark.name
+                            else "Removed unavailable bookmark " + bookmark.name + ". No project files were deleted."
                     }
                 }
             }
@@ -1094,10 +1087,8 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
         )
     }
 
-    private fun createManagedWorkspace(bookmark: ManagedWorkspaceBookmark): FileManagementSystem {
-        require(isValidManagedWorkspaceId(bookmark.id)) { "Invalid managed workspace ID" }
-        return FileManagementSystem(filesDir.toPath().resolve("named-workspaces").resolve(bookmark.id))
-    }
+    private fun openManagedWorkspace(bookmark: ManagedWorkspaceBookmark): FileManagementSystem =
+        openExistingManagedWorkspace(filesDir.toPath(),bookmark.id)
 
     private fun releasePersistedTreePermission(uri: Uri) {
         val grant = contentResolver.persistedUriPermissions.firstOrNull { it.uri == uri } ?: return
@@ -1118,10 +1109,6 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
         super.onDestroy()
     }
 }
-
-private fun isValidManagedWorkspaceId(id: String): Boolean =
-    Regex("managed-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-        .matches(id)
 
 private fun decodeManagedWorkspaceBookmarks(raw: String?): List<ManagedWorkspaceBookmark> {
     if (raw.isNullOrBlank()) return emptyList()
@@ -1598,6 +1585,11 @@ private fun FileManagementScreen(
     val terminalBlocks = remember(storage) { TerminalRecordBook() }
     var terminalBusy by remember(storage) { mutableStateOf(false) }
     var terminalQuickJob by remember(storage){mutableStateOf<kotlinx.coroutines.Job?>(null)}
+    var terminalQuickStopping by remember(storage){mutableStateOf(false)}
+    var terminalQuickCanCancel by remember(storage){mutableStateOf(false)}
+    val latestQuickStorage by rememberUpdatedState(storage)
+    val quickRunOwner=remember{java.util.concurrent.atomic.AtomicReference<Any?>(null)}
+    DisposableEffect(storage){onDispose{terminalQuickJob?.cancel()}}
     var terminalTaskLease by remember(storage){mutableStateOf(false)}
     var gitMutationLease by remember(storage){mutableStateOf(false)}
     var firstDirtyAt by remember(storage) { mutableStateOf(emptyMap<String, Long>()) }
@@ -2792,38 +2784,22 @@ private fun FileManagementScreen(
 
     fun executeTerminalCommand() {
         if(terminalBusy||bulkActionInProgress||buildBusy||development.active||aiBusy){if(!terminalBusy)notify("Finish the current managed workspace task first.");return}
-        val command = terminalCommand.trim()
-        if (command.isBlank()) {
-            terminalOutput = (terminalOutput + "\nEnter a command first.\n").takeLast(96 * 1024)
+        val command=terminalCommand.trim()
+        if(command.isBlank()){
+            terminalOutput=(terminalOutput+"\nEnter a command first.\n").takeLast(QUICK_CONSOLE_LIMIT)
             return
         }
-        // A one-shot shell is used for each command. Handle cd in the app so that
-        // the selected working directory remains stable between commands.
-        val cdMatch = Regex("^cd(?:\\s+(.+))?$").matchEntire(command)
-        if (cdMatch != null) {
-            terminalSource = null
-            val rawTarget = cdMatch.groupValues.getOrNull(1).orEmpty().trim()
-                .removeSurrounding("\"")
-                .removeSurrounding("'")
-            val requestedTarget = when {
-                rawTarget.isBlank() || rawTarget == "~" -> terminalWorkspaceRoot
-                rawTarget.startsWith("/") -> File(rawTarget)
-                else -> File(File(terminalWorkingDirectory), rawTarget)
-            }
-            val target = runCatching { requestedTarget.canonicalFile }.getOrNull()
-            val rootPath = terminalWorkspaceRoot.absolutePath
-            val targetPath = target?.absolutePath.orEmpty()
-            if (
-                target == null ||
-                (targetPath != rootPath && !targetPath.startsWith(rootPath + File.separator)) ||
-                !target.isDirectory
-            ) {
-                terminalOutput = (terminalOutput + "\ncd: directory is outside the terminal workspace or does not exist.\n")
-                    .takeLast(96 * 1024)
-            } else {
-                terminalWorkingDirectory = targetPath
-                terminalOutput = (terminalOutput + "\n$ cd " +
-                    (if (rawTarget.isBlank()) "~" else rawTarget) + "\n").takeLast(96 * 1024)
+        // Only literal standalone cd is persistent. Compound commands, options
+        // and substitutions belong to the same reviewed one-shot shell as usual.
+        val cd=parsePersistentQuickCd(command)
+        if(cd!=null){
+            terminalSource=null
+            val target=resolvePersistentQuickCd(terminalWorkspaceRoot,File(terminalWorkingDirectory),cd)
+            if(target==null)terminalOutput=(terminalOutput+"\n$ "+command+"\ncd: directory is outside the terminal workspace or does not exist.\n")
+                .takeLast(QUICK_CONSOLE_LIMIT)
+            else{
+                terminalWorkingDirectory=target.absolutePath
+                terminalOutput=(terminalOutput+"\n$ "+command+"\n").takeLast(QUICK_CONSOLE_LIMIT)
             }
             return
         }
@@ -2832,79 +2808,105 @@ private fun FileManagementScreen(
         // action. A dirty draft must never compete with its disk writes.
         if(nativeProjectCommandBlocked()){
             val blocked="Save open drafts, finish recovery and leave Plan mode before running a project command."
-            terminalOutput=(terminalOutput+"\n"+blocked+"\n").takeLast(96*1024)
+            terminalOutput=(terminalOutput+"\n"+blocked+"\n").takeLast(QUICK_CONSOLE_LIMIT)
             notify(blocked)
             return
         }
-        val runner = terminalRunner.getOrElse { error ->
-            terminalOutput = (terminalOutput + "\nTerminal unavailable: " +
-                (error.message ?: "no supported shell was found") + "\n").takeLast(96 * 1024)
+        terminalRunner.getOrElse{error->
+            terminalOutput=(terminalOutput+"\nTerminal unavailable: "+(error.message?:"no supported shell was found")+"\n").takeLast(QUICK_CONSOLE_LIMIT)
             return
         }
 
-        val source = terminalSource
-        terminalSource = null
-        val requestedStorage = storage
-        val workingDirectory = File(terminalWorkingDirectory)
+        val source=terminalSource
+        terminalSource=null
+        val requestedStorage=storage
+        val workingDirectory=File(terminalWorkingDirectory)
         val recordThisTerminalBlock=terminalBlocks.recording
         val ledger=development.operationLedger
-        terminalBusy = true
-        terminalQuickJob=scope.launch {
+        val owner=Any()
+        quickRunOwner.set(owner)
+        fun currentQuick()=latestQuickStorage===requestedStorage&&quickRunOwner.get()===owner
+        var consoleTrimmed=false
+        fun appendOutput(text:String){
+            if(!currentQuick()||text.isEmpty())return
+            if(terminalOutput.length+text.length>QUICK_CONSOLE_LIMIT)consoleTrimmed=true
+            terminalOutput=(terminalOutput+text).takeLast(QUICK_CONSOLE_LIMIT)
+        }
+        fun outputLine(text:String){
+            if(currentQuick())appendOutput((if(terminalOutput.isEmpty()||terminalOutput.endsWith('\n'))"" else "\n")+text+"\n")
+        }
+        val live=QuickRunOutputBuffer()
+        terminalBusy=true
+        terminalQuickStopping=false
+        terminalQuickCanCancel=true
+        outputLine("$ "+command)
+        terminalQuickJob=scope.launch{
             val receipt=ledger.begin(AstraSystem.CORE,"TASK","Manual one-shot shell command")
             var phase=AstraOperationPhase.INTERRUPTED
+            val pump=launch{
+                while(true){delay(100);appendOutput(live.drain())}
+            }
+            fun finishOutput(result:com.astracode.terminal.TerminalCommandResult?=null){
+                pump.cancel()
+                val remaining=live.finish()
+                appendOutput(remaining.text)
+                // All normal captured characters arrive through the callback.
+                // A synthesized capture error or undelivered suffix is retained
+                // from the result only if that stream has not already delivered it.
+                result?.let{actual->
+                    if(remaining.stdoutChars<=actual.standardOutput.length.toLong())
+                        appendOutput(actual.standardOutput.drop(remaining.stdoutChars.toInt()))
+                    if(remaining.stderrChars<=actual.standardError.length.toLong())
+                        appendOutput(actual.standardError.drop(remaining.stderrChars.toInt()))
+                }
+                if(remaining.trimmed||consoleTrimmed)outputLine("[console keeps the latest retained text; earlier display text omitted]")
+            }
             try{
-            val result = runCatchingCancellable {
-                kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-                    embeddedTerminal.projectCommandRunner().execute(command, workingDirectory, timeoutMillis = 900_000L).also { result ->
-                        if (source != null) runCatching {
-                            val label = command.takeWhile { !it.isWhitespace() }.takeIf { it in setOf(
-                                "ls", "pwd", "cat", "gradle", "./gradlew", "git", "node", "npm", "flutter",
-                                "echo", "find", "grep", "java", "cmake", "kotlinc", "python", "python3",
-                            ) } ?: "Shell"
-                            val outcome = if (result.timedOut) "timed out" else "exit " + result.exitCode
-                            aiConversationStore.addActivity(source.threadId, source.id, listOf(
-                                MessageActivity(ActivityKind.COMMAND, "$label · $outcome",
-                                    result.durationMillis, !result.timedOut && result.exitCode == 0)))
+                val result=runCatchingCancellable{
+                    kotlinx.coroutines.runInterruptible(Dispatchers.IO){
+                        embeddedTerminal.projectCommandRunner().executeStreaming(command,workingDirectory,timeoutMillis=900_000L,
+                            onOutputChunk=live::append).also{actual->
+                            if(source!=null)runCatching{
+                                val label=command.takeWhile{!it.isWhitespace()}.takeIf{it in setOf(
+                                    "ls","pwd","cat","gradle","./gradlew","git","node","npm","flutter",
+                                    "echo","find","grep","java","cmake","kotlinc","python","python3",
+                                )}?:"Shell"
+                                val outcome=if(actual.timedOut)"timed out" else "exit "+actual.exitCode
+                                aiConversationStore.addActivity(source.threadId,source.id,listOf(
+                                    MessageActivity(ActivityKind.COMMAND,"$label · $outcome",
+                                        actual.durationMillis,!actual.timedOut&&actual.exitCode==0)))
+                            }
                         }
                     }
                 }
-            }
-            phase=result.fold(onSuccess={if(!it.timedOut&&it.exitCode==0)AstraOperationPhase.COMPLETED else AstraOperationPhase.FAILED},onFailure={AstraOperationPhase.FAILED})
-            if (storage === requestedStorage) {
-                runCatching { result.getOrNull()?.let { terminalBlocks.add(localCommandBlock(it,recordThisTerminalBlock,terminalWorkspaceRoot)) } }
-                val output = result.fold(
-                    onSuccess = { commandResult ->
-                        buildString {
-                            append("$ ").append(command).append('\n')
-                            if (commandResult.standardOutput.isNotEmpty()) {
-                                append(commandResult.standardOutput)
-                                if (!commandResult.standardOutput.endsWith('\n')) append('\n')
-                            }
-                            if (commandResult.standardError.isNotEmpty()) {
-                                append(commandResult.standardError)
-                                if (!commandResult.standardError.endsWith('\n')) append('\n')
-                            }
-                            if (commandResult.outputTruncated) append("[output limit reached]\n")
-                            if (commandResult.timedOut) append("[command timed out and was stopped]\n")
-                            else append("[exit ").append(commandResult.exitCode).append(" · ")
-                                .append(commandResult.durationMillis).append(" ms]\n")
-                        }
-                    },
-                    onFailure = { error ->
-                        "$ " + command + "\nTerminal error: " +
-                            (error.message ?: "command could not be executed") + "\n"
-                    },
-                )
-                terminalOutput = (terminalOutput + output).takeLast(96 * 1024)
-            }
-            } catch(cancelled:CancellationException){
-                if(storage===requestedStorage)terminalOutput=(terminalOutput+"\n[command cancelled]\n").takeLast(96*1024)
+                if(currentQuick())terminalQuickCanCancel=false
+                phase=result.fold(onSuccess={if(it.succeeded)AstraOperationPhase.COMPLETED else AstraOperationPhase.FAILED},
+                    onFailure={AstraOperationPhase.FAILED})
+                finishOutput(result.getOrNull())
+                if(currentQuick()){
+                    runCatching{result.getOrNull()?.let{terminalBlocks.add(localCommandBlock(it,recordThisTerminalBlock,terminalWorkspaceRoot))}}
+                    result.fold(onSuccess={actual->
+                        if(actual.outputTruncated)outputLine("[output limit reached or capture incomplete]")
+                        if(actual.timedOut)outputLine("[command timed out and was stopped]")
+                        else outputLine("[exit "+actual.exitCode+" · "+actual.durationMillis+" ms]")
+                    },onFailure={error->
+                        outputLine("Terminal error: "+(error.message?:"command could not be executed"))
+                    })
+                }
+            }catch(cancelled:CancellationException){
+                phase=AstraOperationPhase.INTERRUPTED
+                if(currentQuick()){terminalQuickCanCancel=false;terminalQuickStopping=true}
+                finishOutput()
+                outputLine("[command cancelled; partial output retained]")
                 throw cancelled
-            } finally {
+            }finally{
+                pump.cancel();live.finish()
                 try{ledger.finish(receipt,phase)}
                 finally{
-                    if(storage===requestedStorage)try{withContext(kotlinx.coroutines.NonCancellable){refreshNativeCleanTabs()}}
-                    finally{terminalBusy=false;terminalQuickJob=null}
+                    try{
+                        if(currentQuick())try{withContext(kotlinx.coroutines.NonCancellable){refreshNativeCleanTabs()}}
+                        finally{terminalBusy=false;terminalQuickStopping=false;terminalQuickCanCancel=false;terminalQuickJob=null}
+                    }finally{quickRunOwner.compareAndSet(owner,null)}
                 }
             }
         }
@@ -6154,7 +6156,11 @@ private fun FileManagementScreen(
         if(showExperienceHub){
             val activeRows=buildList {
                 if(buildBusy)add(GlobalLocalActivity("Local build",buildDisplay?.stage?.label?:"Running",AstraLink.BuildOutput))
-                if(terminalBusy)add(GlobalLocalActivity("Quick Run terminal","Running",AstraLink.Terminal))
+                if(terminalBusy)add(GlobalLocalActivity("Quick Run terminal",when{
+                    terminalQuickStopping->"Stopping"
+                    terminalQuickJob!=null&&!terminalQuickCanCancel->"Refreshing files"
+                    else->"Running"
+                },AstraLink.Terminal))
                 embeddedTerminal.workspaceSessions.sessions.filter{it.terminal.session?.isRunning==true&&!it.terminal.ended}.forEach{add(GlobalLocalActivity(it.label,"PTY running",AstraLink.Terminal))}
                 if(development.active||development.pending||development.gate.pending!=null)add(GlobalLocalActivity("Development",development.status.take(120),AstraLink.Development))
                 if(aiBusy)add(GlobalLocalActivity("AI workspace operation","Running",AstraLink.AgentTimeline(liveWorkspaceId(activeWorkspaceId))))
@@ -7829,7 +7835,11 @@ private fun FileManagementScreen(
                 terminalOutput, { terminalOutput = "";terminalBlocks.clear() }, terminalBusy, terminalSource != null,
                 ::executeTerminalCommand, buildOutput, ::closeTerminal, embeddedTerminal, interactiveTerminal,
                 design = designStore[DesignScreen.Terminal], options = uiOptions,
-                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}},ptyRecords=if(storage is FileManagementSystem)development.records else null,initialPro=terminalProRequested,cancelQuick=terminalQuickJob?.takeIf{it.isActive}?.let{job->{job.cancel()}},
+                blocks=terminalBlocks,openTerminalLink={path,line->if(!terminalBusy && astraValidLink(AstraLink.Source(path,line))){closeTerminal();openAstraLink(AstraLink.Source(path,line))}},openTerminalLocal={url->if(!terminalBusy&&astraValidLink(AstraLink.LocalUrl(url))){closeTerminal();returnToChat=false;openAstraLink(AstraLink.LocalUrl(url))}},ptyRecords=if(storage is FileManagementSystem)development.records else null,initialPro=terminalProRequested,cancelQuick=terminalQuickJob?.takeIf{it.isActive&&terminalQuickCanCancel&&!terminalQuickStopping}?.let{job->{
+                    if(terminalQuickCanCancel&&!terminalQuickStopping){
+                        terminalQuickCanCancel=false;terminalQuickStopping=true;job.cancel()
+                    }
+                }},quickStopping=terminalQuickStopping,quickFinishing=terminalQuickJob!=null&&!terminalQuickCanCancel&&!terminalQuickStopping,
                 taskGate=TerminalProjectTaskGate(tryBegin={
                     val allowed=canExplorerPlannerMutation()&&!terminalTaskLease&&!bulkActionInProgress&&
                         !gitMutationLease&&!autosaveInProgress&&editorTabs.none{it.isLoading}
@@ -9783,21 +9793,11 @@ private fun EditorPanel(
             ) {
                 tabs.forEach { tab ->
                     val tabPath = tab.path
-                    val tagSuffix = tabPath.replace("/", "__")
                     key(tabPath) {
-                        Row(Modifier.glass(path == tabPath,radius = 10), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = { onSelectTab(tabPath) },
-                                modifier = Modifier.testTag("editor-tab-$tagSuffix"),
-                            ) {
-                                val dirtyMarker = if (tab.text != tab.savedText) " •" else ""
-                                Text((smartTabActions?.metadata?.label(tabPath)?:"")+fileName(tabPath)+dirtyMarker, maxLines=1,overflow=TextOverflow.Ellipsis)
-                            }
-                            TextButton(
-                                onClick = { onCloseTab(tabPath) },
-                                modifier = Modifier.width(44.dp).testTag("editor-tab-close-$tagSuffix"),
-                            ) { Text("×") }
-                        }
+                        EditorTabControl(tabPath,
+                            (smartTabActions?.metadata?.label(tabPath)?:"")+fileName(tabPath),
+                            active=path==tabPath,dirty=tab.text!=tab.savedText,
+                            onSelect={onSelectTab(tabPath)},onClose={onCloseTab(tabPath)})
                     }
                 }
             }

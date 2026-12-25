@@ -188,7 +188,9 @@ private fun mirrorNode(
                 throw IOException("The destination has a different item type and was kept: $targetPath")
             }
             if (targetEntry?.type != FileEntryType.DIRECTORY) {
-                targetStorage.createDirectory(targetPath)
+                val created=targetStorage.createDirectory(targetPath)
+                if(created.path!=targetPath||created.type!=FileEntryType.DIRECTORY)
+                    throw IOException("The provider did not create the exact destination folder: $targetPath")
             }
 
             // Internal recovery data is not workspace content. Do not copy it or
@@ -229,7 +231,8 @@ private fun mirrorNode(
                 throw IOException("The destination has a different item type and was kept: $targetPath")
             }
             val bytes = sourceStorage.readBytes(sourceEntry.path)
-            targetStorage.writeBytes(targetPath, bytes)
+            if(overwriteExisting)targetStorage.writeBytes(targetPath, bytes)
+            else WorkspaceSafety.publishNewVerifiedFile(targetStorage,targetPath,bytes)
         }
         FileEntryType.SYMBOLIC_LINK, FileEntryType.OTHER ->
             throw IOException("This item type cannot be synced safely: " + sourceEntry.path)
@@ -253,6 +256,23 @@ private fun checkPrunable(storage: WorkspaceStorage, entry: FileEntry, depth: In
         throw IOException("The destination has private recovery data and was kept: " + entry.path)
     if (entry.type == FileEntryType.DIRECTORY)
         storage.listDirectory(entry.path).forEach { child -> checkPrunable(storage,child,depth+1) }
+}
+
+/** The URI here is the provider's post-rename result identity, not the
+ * pre-rename document ID (providers may change it). A display-name match alone
+ * cannot prove publication when a provider exposes duplicate names. */
+internal data class ProviderRenameIdentity(val name:String?,val uri:String,val type:FileEntryType)
+
+internal fun requireProviderRenameIdentity(
+    targetName:String,
+    movedUri:String,
+    sourceType:FileEntryType,
+    candidates:List<ProviderRenameIdentity>,
+){
+    val actual=candidates.singleOrNull()
+    if(actual==null||movedUri.isBlank()||(sourceType!=FileEntryType.FILE&&sourceType!=FileEntryType.DIRECTORY)||
+        actual.name!=targetName||actual.uri!=movedUri||actual.type!=sourceType)
+        throw IOException("The provider did not confirm the exact renamed document '$targetName'. Inspect the original and destination before retrying.")
 }
 
 /** Confirm a same-provider move can remove every source item without losing uncopied data. */

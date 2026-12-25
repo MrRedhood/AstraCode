@@ -103,4 +103,76 @@ class ChatProtocolTest {
             assertFalse(result.contains("ASTRA_TOOL"))
         }
     }
+
+    @Test fun sourceExamplesRemainVisibleFromFirstStreamChunkWithoutExecutionOrCorrection() = runBlocking {
+        val examples = listOf(
+            "```kotlin\nval sample = \"ASTRA_TOOL {literal}\"\n```",
+            "```javascript\n// ASTRA_TOOL {literal}\n```",
+            "~~~bash\nprintf 'ASTRA_TOOL {literal}'\n~~~",
+            "````kotlin\r\n```\r\nval demo = \"ASTRA_TOOL {literal}\"\r\n````",
+            "   ```Kotlin\n\t// ASTRA_TOOL {literal}\n   ````"
+        )
+        for (source in examples) {
+            assertNull(source, ToolCall.parse(source))
+            assertFalse(source, ChatProtocol.hasRequest(source))
+            assertEquals(source, ChatProtocol.visible(source,false))
+            assertEquals(source, ChatProtocol.referenceText(source))
+            assertTrue(previewMarkdown(source).contains("ASTRA_TOOL {literal}"))
+            for (i in 1..source.length) {
+                val chunk = source.take(i)
+                assertEquals("Chunk $i of $source",chunk,ChatProtocol.visible(chunk,true))
+            }
+            var requests = 0
+            val host = ChatAccess(null,"root",{ error("Source was executed") },{})
+            val result = toolTurn("Show a code example",setOf(ChatTool.CREATE),"test",host,
+                {_,_,_ -> error("Unexpected approval")},{fail("Unexpected action")},
+                permissions = ChatPermissions(AccessLevel.FULL)) {
+                requests++
+                source
+            }
+            assertEquals(1,requests)
+            assertEquals(source,result)
+        }
+    }
+
+    @Test fun namedSourceNeverExemptsStandaloneOrLaterActualDirective() = runBlocking {
+        val source = "````kotlin\nval template = \"ASTRA_TOOL {literal}\"\n```\n// ASTRA_TOOL {second}\n````"
+        assertEquals(source,ChatProtocol.visible(source,false))
+        val later = "$source\n\n$create"
+        assertNull(ToolCall.parse(later))
+        assertTrue(ChatProtocol.hasRequest(later))
+        assertEquals(source,ChatProtocol.visible(later,true))
+        assertFalse(ChatProtocol.visible(later,false).contains("replacement"))
+        for (i in 1..create.length) {
+            val chunk = "$source\n\n" + create.take(i)
+            assertFalse(ChatProtocol.visible(chunk,true).contains("replacement"))
+        }
+        for (uncertain in listOf(
+            "```kotlin\n  $list\n```",
+            "```\n// $list\n```",
+            "```json\n// $list\n```",
+            "```text\n// $list\n```",
+            "```protocol\n// $list\n```",
+            "```kotlin\n```\n// $list",
+            "~~~\n// $list\n~~~",
+            "```kotlin\n````\n// $list",
+            "```kotlin\n// ordinary\n``` text\n  $list"
+        )) {
+            assertNull(uncertain,ToolCall.parse(uncertain))
+            assertTrue(uncertain,ChatProtocol.hasRequest(uncertain))
+            assertFalse(uncertain,ChatProtocol.visible(uncertain,true).contains("ASTRA_TOOL"))
+        }
+        var requests = 0
+        val host = ChatAccess(null,"root",{error("Mixed response executed")},{})
+        val answer = toolTurn("Create a file",setOf(ChatTool.CREATE),"test",host,
+            {_,_,_ -> error("Mixed response asked approval")},{fail()},
+            permissions = ChatPermissions(AccessLevel.FULL)) {
+            if (++requests == 1) later else {
+                assertTrue(it.contains("No action executed"))
+                "Please send the call separately."
+            }
+        }
+        assertEquals(2,requests)
+        assertEquals("Please send the call separately.",answer)
+    }
 }

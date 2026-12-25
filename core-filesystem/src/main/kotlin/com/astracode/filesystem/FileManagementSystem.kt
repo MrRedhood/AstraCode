@@ -29,6 +29,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class FileManagementSystem(
     rootDirectory: Path,
     private val options: FileSystemOptions = FileSystemOptions(),
+    createRoot: Boolean = true,
 ) : WorkspaceStorage {
     private val root: Path
     private val textCache = LruBufferCache<String, CachedText>(
@@ -43,11 +44,13 @@ class FileManagementSystem(
     @Volatile private var closed = false
 
     init {
-        Files.createDirectories(rootDirectory.toAbsolutePath().normalize())
         val normalized = rootDirectory.toAbsolutePath().normalize()
+        if(createRoot)Files.createDirectories(normalized)
         if (Files.isSymbolicLink(normalized)) {
             throw SecurityException("Workspace root must not be a symbolic link")
         }
+        if(!Files.isDirectory(normalized,LinkOption.NOFOLLOW_LINKS))
+            throw IOException("Workspace root does not exist or is not a directory")
         root = normalized.toRealPath()
     }
 

@@ -523,11 +523,26 @@ class SafWorkspaceStorage internal constructor(
 
             val canonicalTargetPath = targetParts.joinToString("/")
             if (sourceParent.uri == targetParent.uri) {
+                val sourceType=describe(source,sourceName).type
+                if(sourceType!=FileEntryType.FILE&&sourceType!=FileEntryType.DIRECTORY)
+                    throw IOException("Only regular files and folders can be renamed safely.")
                 if (!source.renameTo(targetName)) {
                     throw IOException("The storage provider does not support renaming '$sourceName'.")
                 }
-                val renamed = targetParent.findFile(targetName)
-                    ?: throw IOException("The renamed document could not be found.")
+                // TreeDocumentFile updates its URI from renameDocument's
+                // result. An old or duplicate document at the desired display
+                // name is not proof that this exact source was moved.
+                val renamed=try{
+                    val candidates=targetParent.listFiles().filter{it.name==targetName}
+                    requireProviderRenameIdentity(targetName,source.uri.toString(),sourceType,candidates.map{document->
+                        ProviderRenameIdentity(document.name,document.uri.toString(),describe(document,canonicalTargetPath).type)
+                    })
+                    candidates.single()
+                }catch(error:Exception){
+                    publish(FileChangeEvent(FileChangeType.MODIFIED,sourceName))
+                    publish(FileChangeEvent(FileChangeType.MODIFIED,canonicalTargetPath))
+                    throw error
+                }
                 publish(FileChangeEvent(FileChangeType.MOVED, canonicalTargetPath, sourceName))
                 return@providerAccess describe(renamed, canonicalTargetPath)
             }

@@ -1,6 +1,10 @@
 package com.astracode.app.storage
 
 import com.astracode.filesystem.FileManagementSystem
+import com.astracode.filesystem.FileEntry
+import com.astracode.filesystem.WorkspaceStorage
+import com.astracode.filesystem.WorkspaceStorageType
+import java.io.IOException
 import java.nio.file.Files
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -10,6 +14,210 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class WorkspaceSafetyTest {
+    @Test fun noReplaceVerifiedCopyNeverOverwritesAFileThatAppearsWhileStaging(){
+        val root=Files.createTempDirectory("safety-no-replace-stage")
+        try{
+            FileManagementSystem(root).use{real->
+                real.writeText("source.txt","source bytes")
+                var injected=false
+                val wrapped=object:WorkspaceStorage by real{
+                    override fun writeBytes(relativePath:String,bytes:ByteArray){
+                        real.writeBytes(relativePath,bytes)
+                        if(!injected&&(relativePath.startsWith(".astracode-new-")||relativePath.startsWith(".astracode-tmp-"))){
+                            injected=true
+                            real.writeText("target.txt","outside writer's bytes")
+                        }
+                    }
+                }
+                try{
+                    WorkspaceSafety.copyVerified(wrapped,"source.txt","target.txt",replaceExisting=false)
+                    fail("A no-replace copy must not displace the competing target.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("Destination appeared during write"))
+                }
+                assertTrue(injected)
+                assertEquals("source bytes",real.readTextFresh("source.txt").text)
+                assertEquals("outside writer's bytes",real.readTextFresh("target.txt").text)
+                assertTrue(real.listDirectory().none{it.name.startsWith(".astracode-new-")})
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun verifiedNewWriteUsesNoReplaceMoveEvenIfTargetAppearsAtTheCommitGate(){
+        val root=Files.createTempDirectory("safety-no-replace-move")
+        try{
+            FileManagementSystem(root).use{real->
+                var injected=false
+                val wrapped=object:WorkspaceStorage by real{
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry{
+                        if(targetPath=="target.txt"){
+                            assertFalse("Publication must use no-replace",replaceExisting)
+                            injected=true
+                            real.writeText(targetPath,"late outside data")
+                        }
+                        return real.move(sourcePath,targetPath,replaceExisting)
+                    }
+                }
+                try{
+                    WorkspaceSafety.writeVerified(wrapped,"target.txt","new bytes".toByteArray(),replaceExisting=false)
+                    fail("A no-replace move must refuse the competing target.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("already exists"))
+                }
+                assertTrue(injected)
+                assertEquals("late outside data",real.readTextFresh("target.txt").text)
+                assertTrue(real.listDirectory().none{it.name.startsWith(".astracode-new-")})
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun explicitRegularFileOverwriteRefusesAnOutsideDirectoryReplacementDuringStaging(){
+        val root=Files.createTempDirectory("safety-replace-directory")
+        try{
+            FileManagementSystem(root).use{real->
+                real.writeText("target.txt","old")
+                var injected=false
+                val wrapped=object:WorkspaceStorage by real{
+                    override fun writeBytes(relativePath:String,bytes:ByteArray){
+                        real.writeBytes(relativePath,bytes)
+                        if(!injected&&relativePath.startsWith(".astracode-tmp-")){
+                            injected=true
+                            real.delete("target.txt",recursive=false)
+                            real.createDirectory("target.txt")
+                            real.writeText("target.txt/keep.txt","outside directory bytes")
+                        }
+                    }
+                }
+                try{
+                    WorkspaceSafety.writeVerified(wrapped,"target.txt","new".toByteArray(),replaceExisting=true)
+                    fail("Replacing a regular file must not consume a competing directory.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("Destination changed during write"))
+                }
+                assertTrue(injected)
+                assertEquals("outside directory bytes",real.readTextFresh("target.txt/keep.txt").text)
+                assertTrue(real.listDirectory().none{it.name.startsWith(".astracode-backup-")})
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun directoryThatAppearsAtTheBackupMoveIsRestoredWithoutRecursiveDeletion(){
+        val root=Files.createTempDirectory("safety-replace-directory-commit")
+        try{
+            FileManagementSystem(root).use{real->
+                real.writeText("target.txt","old")
+                var injected=false
+                val wrapped=object:WorkspaceStorage by real{
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry{
+                        if(!injected&&sourcePath=="target.txt"&&targetPath.startsWith(".astracode-backup-")){
+                            injected=true
+                            real.delete(sourcePath,recursive=false)
+                            real.createDirectory(sourcePath)
+                            real.writeText("$sourcePath/keep.txt","late directory bytes")
+                        }
+                        return real.move(sourcePath,targetPath,replaceExisting)
+                    }
+                }
+                try{
+                    WorkspaceSafety.writeVerified(wrapped,"target.txt","new".toByteArray(),replaceExisting=true)
+                    fail("A directory cannot be treated as a verified regular-file backup.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("Destination changed while making the verified backup"))
+                }
+                assertTrue(injected)
+                assertEquals("late directory bytes",real.readTextFresh("target.txt/keep.txt").text)
+                assertTrue(real.listDirectory().none{it.name.startsWith(".astracode-backup-")})
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun explicitOverwriteKeepsAnOutsideSameMetadataFileEdit(){
+        val root=Files.createTempDirectory("safety-replace-stale")
+        try{
+            FileManagementSystem(root).use{real->
+                real.writeText("target.txt","old")
+                var injected=false
+                val wrapped=object:WorkspaceStorage by real{
+                    override fun writeBytes(relativePath:String,bytes:ByteArray){
+                        real.writeBytes(relativePath,bytes)
+                        if(!injected&&relativePath.startsWith(".astracode-tmp-")){
+                            injected=true
+                            val path=root.resolve("target.txt")
+                            val time=Files.getLastModifiedTime(path)
+                            Files.write(path,"new".toByteArray())
+                            Files.setLastModifiedTime(path,time)
+                        }
+                    }
+                }
+                try{
+                    WorkspaceSafety.writeVerified(wrapped,"target.txt","replacement".toByteArray(),replaceExisting=true)
+                    fail("An outside byte change invalidates the reviewed regular file.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("Destination changed during write"))
+                }
+                assertTrue(injected)
+                assertEquals("new",real.readTextFresh("target.txt").text)
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun uncertainProviderReplacementPreservesTheVerifiedBackupAndVisibleBytes(){
+        val root=Files.createTempDirectory("safety-provider-backup")
+        try{
+            FileManagementSystem(root).use{real->
+                real.writeText("target.txt","previous bytes")
+                val wrapped=object:WorkspaceStorage by real{
+                    override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry{
+                        val moved=real.move(sourcePath,targetPath,replaceExisting)
+                        if(sourcePath.startsWith(".astracode-tmp-")&&targetPath=="target.txt"){
+                            real.writeText(targetPath,"provider changed visible data")
+                            throw IOException("Provider reported failure after moving")
+                        }
+                        return moved
+                    }
+                }
+                try{
+                    WorkspaceSafety.writeVerified(wrapped,"target.txt","replacement".toByteArray(),replaceExisting=true)
+                    fail("An uncertain provider result cannot be reported as successful.")
+                }catch(expected:IOException){
+                    assertTrue(expected.message.orEmpty().contains("preserved in hidden backup"))
+                    assertTrue(expected.message.orEmpty().contains("visible destination was not removed"))
+                }
+                assertEquals("provider changed visible data",real.readTextFresh("target.txt").text)
+                val backup=real.listDirectory().single{it.name.startsWith(".astracode-backup-")}
+                assertEquals("previous bytes",real.readTextFresh(backup.path).text)
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
+    @Test fun verifiedProviderReplacementPreservesPreviousBytesAndRecordsRecoveryLocation(){
+        val root=Files.createTempDirectory("safety-provider-success-backup")
+        try{
+            FileManagementSystem(root).use{real->
+                real.writeText("target.txt","previous bytes")
+                var attemptedBackupDelete=false
+                val wrapped=object:WorkspaceStorage by real{
+                    override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+                    override fun delete(relativePath:String,recursive:Boolean){
+                        if(relativePath.startsWith(".astracode-backup-"))attemptedBackupDelete=true
+                        real.delete(relativePath,recursive)
+                    }
+                }
+                WorkspaceSafety.writeVerified(wrapped,"target.txt","replacement".toByteArray(),replaceExisting=true)
+                assertFalse("A provider's backup cannot be safely deleted by path",attemptedBackupDelete)
+                assertEquals("replacement",real.readTextFresh("target.txt").text)
+                val backup=real.listDirectory().single{it.name.startsWith(".astracode-backup-")}
+                assertEquals("previous bytes",real.readTextFresh(backup.path).text)
+                val journal=real.listDirectory(WorkspaceSafety.OPERATIONS_DIRECTORY+"/journal")
+                    .map{real.readTextFresh(it.path).text}
+                    .single{it.contains("operation=write-backup-retained\n")}
+                val encodedBackup=java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(backup.path.toByteArray(Charsets.UTF_8))
+                assertTrue(journal.contains(encodedBackup))
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
     @Test fun trashRestoreUsesCollisionSafePaths() {
         val root = Files.createTempDirectory("safety-trash").toFile()
         try {

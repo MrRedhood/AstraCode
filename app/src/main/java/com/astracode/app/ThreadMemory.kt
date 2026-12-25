@@ -17,7 +17,9 @@ internal class ThreadMemory(private val thread: String) {
         val old = entries.associateBy { it.id }
         entries = messages.takeLast(200)
             .filter { it.threadId == thread && it.id != retry }.map { row ->
-                val clean = AiSecretRedactor.redact(row.content).content
+                val reference = if (row.role == AiConversationRole.ASSISTANT)
+                    ChatProtocol.referenceText(row.content) else row.content
+                val clean = AiSecretRedactor.redact(reference).content
                 old[row.id]?.takeIf { it.role == row.role && it.text == clean }
                     ?: Entry(row.id, row.role, clean, terms(clean.take(12000), 256))
             }

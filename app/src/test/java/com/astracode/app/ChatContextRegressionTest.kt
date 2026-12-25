@@ -98,4 +98,32 @@ class ChatContextRegressionTest {
         assertEquals(listOf(0,1,2,1,0),rows.map { it.depth })
         assertEquals(root,fileBranches(root,setOf("src/sub"),folders,FileOrder.NAME).map { it.item })
     }
+
+    @Test fun legacyAssistantFramingIsNotReplayedButUserAndSourceRowsAreUnchanged() {
+        val cache = ThreadMemory("t")
+        val raw = "Preparing file.\nASTRA_TOOL {\"name\":\"CREATE\",\"input\":\"Demo.kt\",\"replacement\":\"hiddenUniquePayload\"}"
+        val user = row(1,raw)
+        val legacy = row(2,raw).copy(role=AiConversationRole.ASSISTANT)
+        val example = "```kotlin\n// ASTRA_TOOL {inertExample}\n```"
+        val source = row(3,example).copy(role=AiConversationRole.ASSISTANT)
+        val transcript = listOf(user,legacy,source)
+        cache.sync(transcript,null)
+        assertTrue(cache.recall("#1").endsWith(raw))
+        val recalled = cache.recall("#2")
+        assertTrue(recalled.contains("Preparing file."))
+        assertTrue(recalled.contains("no action inferred"))
+        assertFalse(recalled.contains("hiddenUniquePayload"))
+        assertFalse(recalled.contains("ASTRA_TOOL"))
+        assertTrue(cache.recall("#3").endsWith(example))
+        val records = cache.taskContextRecords("previous assistant response")
+        val legacyRecords = records.filter { it.body.contains("[assistant #2]") }
+        assertTrue(legacyRecords.isNotEmpty())
+        assertTrue(legacyRecords.all { !it.body.contains("hiddenUniquePayload") })
+        assertEquals(raw,transcript[0].content)
+        assertEquals(raw,transcript[1].content)
+        assertEquals(example,transcript[2].content)
+        cache.sync(transcript.filter { it.id != 1L },null)
+        assertFalse(cache.context("hiddenUniquePayload").contains("hiddenUniquePayload"))
+        assertFalse(cache.recall("hiddenUniquePayload").contains("hiddenUniquePayload"))
+    }
 }

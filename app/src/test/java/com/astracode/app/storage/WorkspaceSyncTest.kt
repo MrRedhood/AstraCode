@@ -1,6 +1,9 @@
 package com.astracode.app.storage
 
 import com.astracode.filesystem.FileManagementSystem
+import com.astracode.filesystem.FileEntry
+import com.astracode.filesystem.FileEntryType
+import com.astracode.filesystem.WorkspaceStorageType
 import com.astracode.filesystem.WorkspaceStorage
 import java.io.IOException
 import org.junit.Assert.assertArrayEquals
@@ -46,6 +49,107 @@ class WorkspaceSyncTest {
         val changed=reviewManualWorkspaceSync("private",true,null,second,setOf(first,second),"project/src/Main.kt",links,true)
         assertEquals("other-project/src/Main.kt",changed.externalPath)
         assertFalse(fromPrivate==changed)
+    }
+
+    @Test fun noReplaceFolderCopyKeepsATargetCreatedDuringSourceRead(){
+        FileManagementSystem(temporaryFolder.newFolder("source-race").toPath()).use{actualSource->
+            FileManagementSystem(temporaryFolder.newFolder("target-race").toPath()).use{target->
+                actualSource.writeText("project/Note.txt","source snapshot")
+                var injected=false
+                val source=object:WorkspaceStorage by actualSource{
+                    override fun readBytes(relativePath:String):ByteArray{
+                        val bytes=actualSource.readBytes(relativePath)
+                        if(!injected&&relativePath=="project/Note.txt"){
+                            injected=true
+                            target.writeText("mirror/Note.txt","outside destination bytes")
+                        }
+                        return bytes
+                    }
+                }
+                val failure=runCatching{syncWorkspaceEntry(source,"project",target,"mirror",overwriteExisting=false)}.exceptionOrNull()
+                assertTrue(failure is IOException)
+                assertTrue(injected)
+                assertEquals("source snapshot",actualSource.readTextFresh("project/Note.txt").text)
+                assertEquals("outside destination bytes",target.readTextFresh("mirror/Note.txt").text)
+            }
+        }
+    }
+
+    @Test fun noReplaceCopyRefusesACompetingTargetAtMovePublication(){
+        FileManagementSystem(temporaryFolder.newFolder("source-commit-race").toPath()).use{source->
+            FileManagementSystem(temporaryFolder.newFolder("target-commit-race").toPath()).use{actualTarget->
+                source.writeText("source.txt","source snapshot")
+                var injected=false
+                val target=object:WorkspaceStorage by actualTarget{
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry{
+                        if(targetPath=="target.txt"){
+                            assertFalse(replaceExisting)
+                            injected=true
+                            actualTarget.writeText(targetPath,"outside publication bytes")
+                        }
+                        return actualTarget.move(sourcePath,targetPath,replaceExisting)
+                    }
+                }
+                val failure=runCatching{syncWorkspaceEntry(source,"source.txt",target,"target.txt",overwriteExisting=false)}.exceptionOrNull()
+                assertTrue(failure is IOException)
+                assertTrue(injected)
+                assertEquals("source snapshot",source.readTextFresh("source.txt").text)
+                assertEquals("outside publication bytes",actualTarget.readTextFresh("target.txt").text)
+                assertTrue(actualTarget.listDirectory().none{it.name.startsWith(".astracode-new-")})
+            }
+        }
+    }
+
+    @Test fun providerRenameMustResolveThePostRenameIdentityWithoutAmbiguity(){
+        val moved="content://documents/tree/project/document/new-id"
+        val old="content://documents/tree/project/document/old-id"
+        val actual=ProviderRenameIdentity("target.txt",moved,FileEntryType.FILE)
+        requireProviderRenameIdentity("target.txt",moved,FileEntryType.FILE,listOf(actual))
+        for(candidates in listOf(
+            emptyList(),
+            listOf(actual.copy(uri=old)),
+            listOf(actual,actual.copy(uri=old)),
+            listOf(actual.copy(name="target (1).txt")),
+            listOf(actual.copy(type=FileEntryType.DIRECTORY)),
+        )){
+            assertTrue(runCatching{requireProviderRenameIdentity("target.txt",moved,FileEntryType.FILE,candidates)}.exceptionOrNull() is IOException)
+        }
+        assertTrue(runCatching{requireProviderRenameIdentity("target.txt",old,FileEntryType.FILE,listOf(actual))}.isFailure)
+    }
+
+    @Test fun uncertainProviderCopyPreservesTheDestinationInsteadOfClaimingOrRevertingIt(){
+        FileManagementSystem(temporaryFolder.newFolder("source-provider-copy").toPath()).use{source->
+            FileManagementSystem(temporaryFolder.newFolder("target-provider-copy").toPath()).use{actualTarget->
+                source.writeText("source.txt","source snapshot")
+                val target=object:WorkspaceStorage by actualTarget{
+                    override val storageType:WorkspaceStorageType get()=WorkspaceStorageType.DOCUMENT_TREE
+                    override fun move(sourcePath:String,targetPath:String,replaceExisting:Boolean):FileEntry{
+                        val moved=actualTarget.move(sourcePath,targetPath,replaceExisting)
+                        if(targetPath=="target.txt")throw IOException("Provider failed after publication")
+                        return moved
+                    }
+                }
+                val failure=runCatching{syncWorkspaceEntry(source,"source.txt",target,"target.txt",overwriteExisting=false)}.exceptionOrNull()
+                assertTrue(failure is IOException)
+                assertTrue(failure?.message.orEmpty().contains("destination was not removed"))
+                assertEquals("source snapshot",source.readTextFresh("source.txt").text)
+                assertEquals("source snapshot",actualTarget.readTextFresh("target.txt").text)
+            }
+        }
+    }
+
+    @Test fun verifiedNoReplaceTreeCopyPreservesBinaryBytesAndRemovesParts(){
+        FileManagementSystem(temporaryFolder.newFolder("source-verified-copy").toPath()).use{source->
+            FileManagementSystem(temporaryFolder.newFolder("target-verified-copy").toPath()).use{target->
+                val binary=byteArrayOf(0,1,-1,-128,42)
+                source.writeBytes("project/nested/data.bin",binary)
+                source.writeText("project/README.txt","source")
+                syncWorkspaceEntry(source,"project",target,"mirror",overwriteExisting=false)
+                assertArrayEquals(binary,target.readBytes("mirror/nested/data.bin"))
+                assertEquals("source",target.readTextFresh("mirror/README.txt").text)
+                assertTrue(target.scanTree().none{it.name.startsWith(".astracode-new-")})
+            }
+        }
     }
 
     @Test fun copyFailureDoesNotPruneExistingDestinationChildren() {

@@ -49,10 +49,13 @@ class TerminalCommandRunnerTest {
                 maxOutputCharacters = 20,
                 shellOverride = "/bin/sh",
             )
-            val result = runner.execute(
-                "printf 'abcdefghijklmnopqrstuvwxyz'; printf 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' >&2",
-            )
-            assertEquals(20, result.standardOutput.length + result.standardError.length)
+            val stdout=StringBuffer()
+            val stderr=StringBuffer()
+            val result=runner.executeStreaming("printf 'abcdefghijklmnopqrstuvwxyz'; printf 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' >&2",
+                onOutputChunk={stream,text->if(stream==TerminalOutputStream.STDOUT)stdout.append(text)else stderr.append(text)})
+            assertEquals(20,result.standardOutput.length+result.standardError.length)
+            assertEquals(result.standardOutput,stdout.toString())
+            assertEquals(result.standardError,stderr.toString())
             assertTrue(result.outputTruncated)
         } finally {
             root.deleteRecursively()
@@ -205,6 +208,67 @@ class TerminalCommandRunnerTest {
             assertEquals(listOf("init"),File(root,"init-count").readLines())
             assertTrue(!File(root,"fake-pid").exists())
         }finally{root.deleteRecursively()}
+    }
+
+    @Test fun liveChunksFromBothStreamsArriveBeforeExitAndMatchRetainedText(){
+        val root=Files.createTempDirectory("astra-terminal-live").toFile()
+        val stdout=StringBuffer();val stderr=StringBuffer()
+        val first=java.util.concurrent.CountDownLatch(2)
+        val seenOut=AtomicBoolean(false);val seenErr=AtomicBoolean(false)
+        val result=AtomicReference<TerminalCommandResult?>()
+        val failure=AtomicReference<Throwable?>()
+        val worker=Thread{
+            try{
+                result.set(TerminalCommandRunner(root,shellOverride="/bin/sh").executeStreaming(
+                    "printf 'stdout-first'; printf 'stderr-first' >&2; sleep 2; printf '/stdout-last'; printf '/stderr-last' >&2",
+                    onOutputChunk={stream,text->
+                        if(stream==TerminalOutputStream.STDOUT){stdout.append(text);if(stdout.toString().contains("stdout-first")&&seenOut.compareAndSet(false,true))first.countDown()}
+                        else{stderr.append(text);if(stderr.toString().contains("stderr-first")&&seenErr.compareAndSet(false,true))first.countDown()}
+                    }))
+            }catch(error:Throwable){failure.set(error)}
+        }
+        try{
+            worker.start()
+            assertTrue(first.await(3,java.util.concurrent.TimeUnit.SECONDS),"Both actual streams must arrive while the process runs")
+            assertTrue(worker.isAlive)
+            assertTrue(!stdout.toString().contains("stdout-last"))
+            assertTrue(!stderr.toString().contains("stderr-last"))
+            worker.join(5000)
+            assertTrue(!worker.isAlive)
+            failure.get()?.let{throw AssertionError("Live shell failed",it)}
+            val receipt=requireNotNull(result.get())
+            assertTrue(receipt.succeeded)
+            assertEquals("stdout-first/stdout-last",stdout.toString())
+            assertEquals("stderr-first/stderr-last",stderr.toString())
+            assertEquals(receipt.standardOutput,stdout.toString())
+            assertEquals(receipt.standardError,stderr.toString())
+        }finally{if(worker.isAlive){worker.interrupt();worker.join(5000)};root.deleteRecursively()}
+    }
+
+    @Test fun interruptedProcessKeepsOnlyActuallyDeliveredPartialChunks(){
+        val root=Files.createTempDirectory("astra-terminal-live-cancel").toFile()
+        val stdout=StringBuffer();val stderr=StringBuffer()
+        val first=java.util.concurrent.CountDownLatch(2)
+        val seenOut=AtomicBoolean(false);val seenErr=AtomicBoolean(false)
+        val failure=AtomicReference<Throwable?>()
+        val worker=Thread{
+            try{TerminalCommandRunner(root,shellOverride="/bin/sh").executeStreaming(
+                "printf before-out; printf before-err >&2; sleep 8; printf after-out; printf after-err >&2",
+                onOutputChunk={stream,text->
+                    if(stream==TerminalOutputStream.STDOUT){stdout.append(text);if(stdout.toString().contains("before-out")&&seenOut.compareAndSet(false,true))first.countDown()}
+                    else{stderr.append(text);if(stderr.toString().contains("before-err")&&seenErr.compareAndSet(false,true))first.countDown()}
+                })}
+            catch(error:Throwable){failure.set(error)}
+        }
+        try{
+            worker.start()
+            assertTrue(first.await(3,java.util.concurrent.TimeUnit.SECONDS))
+            worker.interrupt();worker.join(5000)
+            assertTrue(!worker.isAlive)
+            assertTrue(failure.get() is InterruptedException)
+            assertEquals("before-out",stdout.toString())
+            assertEquals("before-err",stderr.toString())
+        }finally{if(worker.isAlive){worker.interrupt();worker.join(5000)};root.deleteRecursively()}
     }
 
 }

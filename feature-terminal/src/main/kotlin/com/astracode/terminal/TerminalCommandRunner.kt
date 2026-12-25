@@ -18,6 +18,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
+enum class TerminalOutputStream { STDOUT, STDERR }
+
 data class TerminalCommandResult(
     val command: String,
     val workingDirectory: String,
@@ -91,12 +93,28 @@ class TerminalCommandRunner(
 
     @Throws(Exception::class)
     fun execute(
-        command: String,
-        workingDirectory: File = workspaceRoot,
-        timeoutMillis: Long = 60_000L,
+        command:String,
+        workingDirectory:File=workspaceRoot,
+        timeoutMillis:Long=60_000L,
         // Opt-in, bounded stdout lines for structured machine status. Called on the capture thread.
-        onOutputLine: ((String) -> Unit)? = null,
-    ): TerminalCommandResult {
+        onOutputLine:((String)->Unit)?=null,
+    ):TerminalCommandResult=executeObserved(command,workingDirectory,timeoutMillis,null,onOutputLine)
+
+    /** Same owned command execution, with bounded stdout/stderr text delivered
+     * on the reader threads as received. The accepted characters are also the
+     * retained result; no synthetic percentage or duplicate final output.
+     */
+    @Throws(Exception::class)
+    fun executeStreaming(
+        command:String,
+        workingDirectory:File=workspaceRoot,
+        timeoutMillis:Long=60_000L,
+        onOutputChunk:(TerminalOutputStream,String)->Unit,
+        onOutputLine:((String)->Unit)?=null,
+    ):TerminalCommandResult=executeObserved(command,workingDirectory,timeoutMillis,onOutputChunk,onOutputLine)
+
+    private fun executeObserved(command:String,workingDirectory:File,timeoutMillis:Long,
+        onOutputChunk:((TerminalOutputStream,String)->Unit)?,onOutputLine:((String)->Unit)?):TerminalCommandResult{
         require(command.isNotBlank()) { "Enter a command first" }
         require(command.length <= 8_192) { "The command is too long" }
         require(timeoutMillis in 100L..maximumTimeoutMillis) { "The command timeout is outside the allowed range" }
@@ -137,8 +155,12 @@ class TerminalCommandRunner(
             Thread(runnable, "astracode-terminal-output").apply { isDaemon = true }
         }
         val outputBudget = OutputBudget(maxOutputCharacters)
-        val stdoutFuture = readers.submit(Callable { capture(process.inputStream, outputBudget, onOutputLine) })
-        val stderrFuture = readers.submit(Callable { capture(process.errorStream, outputBudget) })
+        val stdoutFuture = readers.submit(Callable {
+            capture(process.inputStream,outputBudget,onOutputLine,onOutputChunk?.let{observe->{text:String->observe(TerminalOutputStream.STDOUT,text)}})
+        })
+        val stderrFuture = readers.submit(Callable {
+            capture(process.errorStream,outputBudget,onChunk=onOutputChunk?.let{observe->{text:String->observe(TerminalOutputStream.STDERR,text)}})
+        })
 
         var timedOut=false
         var exitCode:Int?=null
@@ -251,7 +273,8 @@ class TerminalCommandRunner(
         return path == root || path.startsWith(root + File.separator)
     }
 
-    private fun capture(input: InputStream, budget: OutputBudget, onLine: ((String) -> Unit)? = null): CapturedOutput {
+    private fun capture(input: InputStream, budget: OutputBudget, onLine: ((String) -> Unit)? = null,
+        onChunk:((String)->Unit)?=null): CapturedOutput {
         // Keep streaming independent of the retained-output cap. Never buffer a huge line.
         val line = StringBuilder(256)
         var oversized = false
@@ -279,7 +302,10 @@ class TerminalCommandRunner(
                     }
                 }
                 val accepted = budget.take(count)
-                if (accepted > 0) output.append(buffer, 0, accepted)
+                if (accepted > 0) {
+                    output.append(buffer,0,accepted)
+                    if(onChunk!=null)runCatching{onChunk(String(buffer,0,accepted))}
+                }
                 if (accepted < count) truncated = true
             }
         }

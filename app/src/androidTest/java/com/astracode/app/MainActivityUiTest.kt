@@ -431,6 +431,61 @@ class MainActivityUiTest {
     }
 
     @Test
+    fun editorTabAccessibleCloseKeepsUnsavedDraftUntilReviewed(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=context.getSharedPreferences("astracode_ai_preferences",android.content.Context.MODE_PRIVATE)
+        val oldAuto=prefs.getBoolean("editor_auto_save",true)
+        val first=File(context.filesDir,"workspace/AccessibleDraft.txt")
+        val second=File(context.filesDir,"workspace/KeepAccessible.txt")
+        first.parentFile!!.mkdirs();first.writeText("original");second.writeText("second file")
+        prefs.edit().putBoolean("editor_auto_save",false).commit()
+        try{
+            recreateToFiles()
+            fun open(name:String,expected:String){
+                composeRule.waitUntil(10_000){
+                    runCatching{composeRule.onNodeWithTag("entry-"+name).assertIsDisplayed()}.isSuccess
+                }
+                composeRule.onNodeWithTag("entry-"+name).performClick()
+                composeRule.waitUntil(10_000){runCatching{assertEquals(expected,currentEditableEditorText())}.isSuccess}
+            }
+            open(first.name,"original")
+            composeRule.onNodeWithTag("editor-back").performClick()
+            open(second.name,"second file")
+            composeRule.onNodeWithTag("editor-tabs").performScrollToNode(hasTestTag("editor-tab-"+first.name))
+            val tab=composeRule.onNodeWithTag("editor-tab-"+first.name)
+            tab.performClick()
+            composeRule.waitUntil(5_000){runCatching{assertEquals("original",currentEditableEditorText())}.isSuccess}
+            val draft="unsaved reviewed draft"
+            composeRule.onNodeWithTag("file-editor-input").performTextReplacement(draft)
+            composeRule.waitUntil(5_000){
+                runCatching{
+                    assertTrue(tab.fetchSemanticsNode().config[SemanticsProperties.Selected])
+                    assertEquals("Unsaved changes",tab.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+                }.isSuccess
+            }
+            assertEquals("original",first.readText())
+            composeRule.onNodeWithContentDescription("Close "+first.name).assertIsDisplayed().performClick()
+            composeRule.onNodeWithTag("editor-tab-discard-confirm").assertIsDisplayed()
+            composeRule.onNodeWithTag("editor-tab-discard-cancel").performClick()
+            composeRule.waitUntil(5_000){runCatching{assertEquals(draft,currentEditableEditorText())}.isSuccess}
+            assertEquals("original",first.readText())
+            assertEquals("Unsaved changes",tab.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+
+            // Explicitly save the kept draft before requesting a clean close.
+            composeRule.onNodeWithTag("save-file-button").performClick()
+            composeRule.waitUntil(10_000){
+                first.readText()==draft&&runCatching{composeRule.onNodeWithTag("save-file-button").assertIsNotEnabled()}.isSuccess
+            }
+            composeRule.onNodeWithContentDescription("Close "+first.name).performClick()
+            composeRule.waitUntil(10_000){
+                composeRule.onAllNodesWithTag("editor-tab-close-"+first.name).fetchSemanticsNodes().isEmpty()
+            }
+            assertEquals(draft,first.readText())
+            composeRule.waitUntil(5_000){runCatching{assertEquals("second file",currentEditableEditorText())}.isSuccess}
+        }finally{prefs.edit().putBoolean("editor_auto_save",oldAuto).commit()}
+    }
+
+    @Test
     fun editorTabsCanCloseAndFilesCanReopenFromWorkspace() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val workspace = context.filesDir.toPath().resolve("workspace")
@@ -774,6 +829,59 @@ class MainActivityUiTest {
             composeRule.waitUntil(10_000){composeRule.onAllNodesWithText("$ cd .",substring=true).fetchSemanticsNodes().isNotEmpty()}
             assertEquals("original",file.readText())
         }finally{prefs.edit().putBoolean("editor_auto_save",oldAuto).commit()}
+    }
+
+
+    @Test
+    fun quickRunStreamsActualOutputBeforeCancelAndKeepsCompoundCdOneShot(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(context.filesDir,"workspace").canonicalFile
+        val child=File(root,"quick-live-folder").apply{mkdirs()}
+        val fixture=File(root,"QuickLive.kt").apply{writeText("val fixture = 1")}
+        val prefs=context.getSharedPreferences("astracode_ai_preferences",android.content.Context.MODE_PRIVATE)
+        val oldPlan=prefs.getBoolean("chat-plan-private",false)
+        prefs.edit().putBoolean("chat-plan-private",false).commit()
+        fun console()=composeRule.onNodeWithTag("terminal-output").fetchSemanticsNode()
+            .config[SemanticsProperties.Text].joinToString("\n"){it.text}
+        fun run(command:String){
+            composeRule.onNodeWithTag("terminal-command-input").performTextReplacement(command)
+            composeRule.onNodeWithTag("terminal-run-command").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        }
+        fun completed(text:String){
+            composeRule.waitUntil(15_000){
+                runCatching{console().contains(text)&&composeRule.onNodeWithTag("terminal-run-command").assertIsEnabled().let{true}}.getOrDefault(false)
+            }
+        }
+        try{
+            recreateToFiles()
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag("entry-QuickLive.kt").assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithTag("entry-QuickLive.kt").performClick()
+            composeRule.waitUntil(10_000){runCatching{assertEquals(fixture.readText(),currentEditableEditorText())}.isSuccess}
+            composeRule.onNodeWithTag("open-editor-drawer-button").performClick()
+            composeRule.onNodeWithContentDescription("Open terminal").performClick()
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithText("Quick Run").assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithText("Quick Run").performClick()
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag("terminal-command-input").assertIsDisplayed()}.isSuccess}
+            run("cd quick-live-folder && pwd")
+            completed(child.canonicalPath)
+            run("printf 'CWD:%s\\n' \"\$PWD\"")
+            completed("CWD:"+root.canonicalPath+"\n")
+            // Markers are not present in the echoed command: only actual process
+            // output can satisfy this wait before the delayed final marker.
+            run("printf 'LIVE_%s\\n' FIRST; printf 'ERR_%s\\n' FIRST >&2; sleep 10; printf 'LIVE_%s\\n' LAST")
+            composeRule.waitUntil(8_000){runCatching{console().contains("LIVE_FIRST")&&console().contains("ERR_FIRST")}.getOrDefault(false)}
+            composeRule.onNodeWithTag("terminal-run-command").assertIsNotEnabled()
+            assertTrue(!console().contains("LIVE_LAST"))
+            composeRule.onNodeWithTag("terminal-cancel-quick").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            completed("[command cancelled; partial output retained]")
+            assertTrue(console().contains("LIVE_FIRST")&&console().contains("ERR_FIRST"))
+            assertTrue(!console().contains("LIVE_LAST"))
+            run("printf 'END_%s\\n' ONCE; printf 'ERR_%s\\n' DONE >&2")
+            completed("ERR_DONE")
+            val final=console()
+            assertEquals(1,Regex("END_ONCE").findAll(final).count())
+            assertEquals(1,Regex("ERR_DONE").findAll(final).count())
+        }finally{prefs.edit().putBoolean("chat-plan-private",oldPlan).commit()}
     }
 
 
@@ -2145,6 +2253,107 @@ class MainActivityUiTest {
     }
 
 
+
+    @Test
+    fun missingManagedProjectStaysUnavailableAndOnlyConfirmedBookmarkIsRemoved() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=context.getSharedPreferences("astracode_workspace",android.content.Context.MODE_PRIVATE)
+        val id="managed-"+java.util.UUID.randomUUID().toString()
+        val absent=File(context.filesDir,"named-workspaces/$id")
+        val privateFile=File(context.filesDir,"workspace/Keep.kt")
+        privateFile.parentFile?.mkdirs()
+        privateFile.writeText("class Keep")
+        assertTrue(!absent.exists())
+        prefs.edit()
+            .putString("named_workspaces",org.json.JSONArray().put(
+                org.json.JSONObject().put("id",id).put("name","Unavailable project")).toString())
+            .putString("active_workspace_id",id).commit()
+        composeRule.activityRule.scenario.recreate()
+        composeRule.waitUntil(10_000) {
+            prefs.getString("active_workspace_id","")=="private" &&
+                runCatching{composeRule.onNodeWithTag("open-workspace-tree-button").assertIsDisplayed()}.isSuccess
+        }
+        assertTrue(!absent.exists())
+        assertEquals("class Keep",privateFile.readText())
+        assertEquals(id,org.json.JSONArray(prefs.getString("named_workspaces","[]")).getJSONObject(0).getString("id"))
+
+        val tag="workspace-tree-workspace-$id"
+        composeRule.onNodeWithTag("open-workspace-tree-button").assertIsDisplayed().performClick()
+        composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag(tag).assertIsDisplayed()}.isSuccess}
+        composeRule.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("Could not open workspace Unavailable project",substring=true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("private",prefs.getString("active_workspace_id",""))
+        assertTrue(!absent.exists())
+        assertEquals("class Keep",privateFile.readText())
+
+        // The unavailable bookmark remains visible and can be explicitly
+        // removed, without creating an empty substitute or deleting anything.
+        composeRule.onNodeWithTag("open-workspace-tree-button").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag(tag).assertIsDisplayed()}.isSuccess}
+        composeRule.onNodeWithTag(tag).performTouchInput{longClick()}
+        composeRule.onNodeWithTag("workspace-tree-workspace-delete").performClick()
+        composeRule.onNodeWithTag("workspace-tree-workspace-delete-confirm").performClick()
+        composeRule.waitUntil(10_000){
+            org.json.JSONArray(prefs.getString("named_workspaces","[]")).length()==0
+        }
+        assertEquals("private",prefs.getString("active_workspace_id",""))
+        assertTrue(!absent.exists())
+        assertEquals("class Keep",privateFile.readText())
+    }
+
+    @Test
+    fun redirectedManagedBookmarkCannotOpenOrDeleteSiblingProject() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=context.getSharedPreferences("astracode_workspace",android.content.Context.MODE_PRIVATE)
+        val actualId="managed-"+java.util.UUID.randomUUID().toString()
+        val aliasId="managed-"+java.util.UUID.randomUUID().toString()
+        val parent=File(context.filesDir,"named-workspaces").also{it.mkdirs()}
+        val original=File(parent,actualId).also{it.mkdir()}
+        val alias=File(parent,aliasId)
+        val source=File(original,"Original.kt").also{it.writeText("original bytes")}
+        try {
+            Files.createSymbolicLink(alias.toPath(),original.toPath())
+            val saved=org.json.JSONArray()
+                .put(org.json.JSONObject().put("id",actualId).put("name","Original project"))
+                .put(org.json.JSONObject().put("id",aliasId).put("name","Redirected project"))
+            prefs.edit().putString("named_workspaces",saved.toString()).putString("active_workspace_id","private").commit()
+            composeRule.activityRule.scenario.recreate()
+            composeRule.waitUntil(10_000) {
+                runCatching{composeRule.onNodeWithTag("open-workspace-tree-button").assertIsDisplayed()}.isSuccess
+            }
+            val tag="workspace-tree-workspace-$aliasId"
+            composeRule.onNodeWithTag("open-workspace-tree-button").performClick()
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag(tag).assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.waitUntil(10_000){
+                composeRule.onAllNodesWithText("Could not open workspace Redirected project",substring=true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals("private",prefs.getString("active_workspace_id",""))
+            assertEquals("original bytes",source.readText())
+            composeRule.onNodeWithTag("open-workspace-tree-button").assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.waitUntil(10_000){runCatching{composeRule.onNodeWithTag(tag).assertIsDisplayed()}.isSuccess}
+            composeRule.onNodeWithTag(tag).performTouchInput{longClick()}
+            composeRule.onNodeWithTag("workspace-tree-workspace-delete").performClick()
+            composeRule.onNodeWithTag("workspace-tree-workspace-delete-confirm").performClick()
+            composeRule.waitUntil(10_000){
+                composeRule.onAllNodesWithText("Refused to delete workspace Redirected project",substring=true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(Files.isSymbolicLink(alias.toPath()))
+            assertEquals("original bytes",source.readText())
+            assertEquals(2,org.json.JSONArray(prefs.getString("named_workspaces","[]")).length())
+            assertEquals("private",prefs.getString("active_workspace_id",""))
+        } finally {
+            Files.deleteIfExists(alias.toPath())
+            original.deleteRecursively()
+        }
+    }
 
     @Test
     fun hamburgerTreeCreatesRenamesAndDeletesNamedWorkspaces() {

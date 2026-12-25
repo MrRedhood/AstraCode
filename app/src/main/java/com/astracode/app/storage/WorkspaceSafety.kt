@@ -2,6 +2,8 @@ package com.astracode.app.storage
 
 import com.astracode.filesystem.FileEntry
 import com.astracode.filesystem.FileEntryType
+import com.astracode.filesystem.FileManagementSystem
+import com.astracode.filesystem.WorkspaceStorageType
 import com.astracode.filesystem.WorkspaceStorage
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -198,6 +200,129 @@ internal object WorkspaceSafety {
         writeVerifiedLocked(storage, path, bytes, cancelled, replaceExisting)
     }
 
+    /** Publish a new regular file without replacing a destination created by
+     * another writer. No path lock is acquired here: callers such as a provider
+     * move may already own overlapping WorkspaceSafety locks. The adapter's
+     * no-replace move is the publication gate; it is not an OS-level sandbox. */
+    internal fun publishNewVerifiedFile(
+        storage:WorkspaceStorage,
+        path:String,
+        bytes:ByteArray,
+        cancelled:()->Boolean={false},
+    ){
+        val normalized=validatePath(path)
+        if(cancelled())throw CancellationException("Write cancelled before starting.")
+        val parentPath=parent(normalized)
+        if(parentPath.isNotEmpty())ensureDirectory(storage,parentPath)
+        if(storage.exists(normalized))throw IOException("Destination already exists: $normalized")
+        val temporary=join(parentPath,".astracode-new-${UUID.randomUUID()}")
+        if(storage.exists(temporary))throw IOException("Temporary publication name already exists.")
+        var written=false
+        var publicationAttempted=false
+        var publicationReturned=false
+        try{
+            storage.writeBytes(temporary,bytes)
+            written=true
+            if(!matchesPublicationBytes(storage,temporary,bytes,cancelled))
+                throw IOException("Temporary file failed integrity verification.")
+            if(cancelled())throw CancellationException("Write cancelled before publication.")
+            // A destination that appeared during staging is not authorized by
+            // replaceExisting=false. Never move it to backup or delete it.
+            if(storage.exists(normalized))throw IOException("Destination appeared during write: $normalized. The existing item was kept.")
+            publicationAttempted=true
+            val moved=storage.move(temporary,normalized,replaceExisting=false)
+            publicationReturned=true
+            if(moved.path!=normalized||moved.type!=FileEntryType.FILE||storage.exists(temporary)||
+                !matchesPublicationBytes(storage,normalized,bytes))
+                throw IOException("The provider did not confirm the exact new file.")
+        }catch(error:Exception){
+            val presentBeforeCleanup=runCatching{storage.exists(temporary)}.getOrNull()
+            val uncertain=publicationAttempted&&(publicationReturned||presentBeforeCleanup!=true||
+                storage.storageType==WorkspaceStorageType.DOCUMENT_TREE)
+            val retained=cleanupVerifiedPublicationPart(storage,temporary,bytes,written)
+            val note=buildList {
+                if(retained)add("Temporary data was preserved at $temporary.")
+                if(uncertain)add("Publication could not be verified. The destination was not removed; inspect it before retrying.")
+                if((retained||publicationAttempted)&&storage.storageType==WorkspaceStorageType.DOCUMENT_TREE)
+                    add("If the provider cannot publish without replacement, copy to a private project instead.")
+            }.joinToString(" ")
+            if(note.isEmpty())throw error
+            if(error is CancellationException){error.addSuppressed(IOException(note));throw error}
+            val message=(error.message?:"File publication failed.")+" "+note
+            if(error is SecurityException)throw SecurityException(message,error)
+            throw IOException(message,error)
+        }
+    }
+
+    /** Inspect an internal generated part or a validated public path without
+     * passing a reserved internal name through user-path validation. */
+    private fun exactPublicationEntry(storage:WorkspaceStorage,path:String):FileEntry?{
+        val name=path.substringAfterLast('/')
+        val matching=storage.listDirectory(parent(path)).filter{it.name==name}
+        if(matching.size>1)throw IOException("Ambiguous file publication path: $path")
+        return matching.singleOrNull()?.also{
+            if(it.path!=path)throw IOException("Provider returned a different file publication path.")
+        }
+    }
+
+    private fun matchesPublicationBytes(storage:WorkspaceStorage,path:String,expected:ByteArray,cancelled:()->Boolean={false}):Boolean{
+        if(cancelled())throw CancellationException("Write cancelled before publication.")
+        if(exactPublicationEntry(storage,path)?.type!=FileEntryType.FILE)return false
+        val actual=if(storage is FileManagementSystem)storage.readBytesBounded(path,expected.size.toLong()){
+            if(cancelled())throw CancellationException("Write cancelled before publication.")
+        }else storage.readBytes(path) // Concrete SAF reads independently cap actual stream bytes.
+        return actual.contentEquals(expected)
+    }
+
+    private fun cleanupVerifiedPublicationPart(storage:WorkspaceStorage,path:String,expected:ByteArray,written:Boolean):Boolean{
+        if(!runCatching{storage.exists(path)}.getOrDefault(true))return false
+        // Document providers lack conditional deletion; retain uncertain bytes
+        // instead of deleting a file that may have been replaced after review.
+        if(storage.storageType==WorkspaceStorageType.DOCUMENT_TREE||!written)return true
+        runCatching{
+            if(matchesPublicationBytes(storage,path,expected))storage.delete(path,recursive=false)
+        }
+        return runCatching{storage.exists(path)}.getOrDefault(true)
+    }
+
+    private data class PublicationReceipt(val size:Int,val digest:String)
+
+    private fun publicationReceipt(storage:WorkspaceStorage,path:String):PublicationReceipt{
+        if(exactPublicationEntry(storage,path)?.type!=FileEntryType.FILE)
+            throw IOException("Destination is not a regular file and was kept: $path")
+        val bytes=storage.readBytes(path)
+        return PublicationReceipt(bytes.size,sha256(bytes))
+    }
+
+    private fun matchesReceipt(storage:WorkspaceStorage,path:String,expected:PublicationReceipt):Boolean{
+        if(exactPublicationEntry(storage,path)?.type!=FileEntryType.FILE)return false
+        val bytes=if(storage is FileManagementSystem)storage.readBytesBounded(path,expected.size.toLong())
+            else storage.readBytes(path)
+        return bytes.size==expected.size&&sha256(bytes)==expected.digest
+    }
+
+    /** A failed or uncertain replacement must never delete a visible item
+     * in order to restore its backup. Restore only if it can move without
+     * replacement; otherwise keep the backup for manual recovery. */
+    private fun recoverPublicationBackup(storage:WorkspaceStorage,original:String,backup:String,error:Exception):Exception{
+        try{
+            if(!storage.exists(original)&&storage.exists(backup)){
+                val old=exactPublicationEntry(storage,backup)
+                if(old!=null&&(old.type==FileEntryType.FILE||old.type==FileEntryType.DIRECTORY)){
+                    val restored=storage.move(backup,original,replaceExisting=false)
+                    if(restored.path==original&&restored.type==old.type&&!storage.exists(backup))return error
+                }
+            }
+        }catch(restore:Exception){error.addSuppressed(restore)}
+        val retained=runCatching{storage.exists(backup)}.getOrDefault(true)
+        val originalPresent=runCatching{storage.exists(original)}.getOrDefault(false)
+        if(!retained&&originalPresent)return error
+        val detail=if(retained)"Previous data was preserved in hidden backup $backup. The visible destination was not removed."
+            else "The provider did not confirm the original or hidden backup location. Inspect the destination before retrying."
+        if(error is CancellationException){error.addSuppressed(IOException(detail));return error}
+        return IOException((error.message?:"Write failed.")+" "+detail,error)
+    }
+
     /** Caller must already hold a lock covering [path]. */
     private fun writeVerifiedLocked(
         storage: WorkspaceStorage,
@@ -207,39 +332,60 @@ internal object WorkspaceSafety {
         replaceExisting: Boolean,
     ) {
         val normalized = validatePath(path)
+        if(!replaceExisting||!storage.exists(normalized)){
+            // Permission to replace a reviewed regular file is not permission
+            // to overwrite a different item that appears after absence was observed.
+            try{
+                publishNewVerifiedFile(storage,normalized,bytes,cancelled)
+                recordOperation(storage,"write-verified",listOf(normalized),"success")
+            }catch(error:Exception){
+                recordOperation(storage,"write-verified",listOf(normalized),if(error is CancellationException)"cancelled" else "failure")
+                throw error
+            }
+            return
+        }
         if (cancelled()) throw CancellationException("Write cancelled before starting.")
         val parentPath = parent(normalized)
-        if (parentPath.isNotEmpty()) ensureDirectory(storage, parentPath)
+        val original=publicationReceipt(storage,normalized)
         val temporary = join(parentPath, ".astracode-tmp-${UUID.randomUUID()}")
         val backup = join(parentPath, ".astracode-backup-${UUID.randomUUID()}")
+        var temporaryWritten=false
         try {
-            if (storage.exists(normalized) && !replaceExisting) throw IOException("Destination already exists: $normalized")
+            if(storage.exists(temporary)||storage.exists(backup))throw IOException("Temporary publication name already exists.")
             storage.writeBytes(temporary, bytes)
-            if (cancelled()) throw CancellationException("Write cancelled before publication.")
-            if (!storage.readBytes(temporary).contentEquals(bytes)) throw IOException("Temporary file failed integrity verification.")
-            if (storage.exists(normalized)) {
-                storage.move(normalized, backup, replaceExisting = false)
-                try {
-                    storage.move(temporary, normalized, replaceExisting = false)
-                } catch (error: Exception) {
-                    try {
-                        if (!storage.exists(normalized) && storage.exists(backup)) storage.move(backup, normalized, replaceExisting = false)
-                    } catch (restore: Exception) {
-                        error.addSuppressed(restore)
-                        throw IOException("Write failed; the previous file remains in hidden backup $backup.", error)
-                    }
-                    throw error
-                }
-                // A backup cleanup error must not invalidate the verified replacement.
-                runCatching { if (storage.exists(backup)) storage.delete(backup, recursive = true) }
-            } else {
-                if (storage.exists(normalized)) throw IOException("Destination appeared during write.")
-                storage.move(temporary, normalized, replaceExisting = false)
+            temporaryWritten=true
+            if(!matchesPublicationBytes(storage,temporary,bytes,cancelled))throw IOException("Temporary file failed integrity verification.")
+            if(cancelled())throw CancellationException("Write cancelled before publication.")
+            if(!matchesReceipt(storage,normalized,original))
+                throw IOException("Destination changed during write; the existing item was kept: $normalized")
+            val previous=try{storage.move(normalized,backup,replaceExisting=false)}
+                catch(error:Exception){throw recoverPublicationBackup(storage,normalized,backup,error)}
+            try{
+                if(previous.path!=backup||previous.type!=FileEntryType.FILE||!matchesReceipt(storage,backup,original))
+                    throw IOException("Destination changed while making the verified backup.")
+                val published=storage.move(temporary,normalized,replaceExisting=false)
+                if(published.path!=normalized||published.type!=FileEntryType.FILE||storage.exists(temporary)||
+                    !matchesPublicationBytes(storage,normalized,bytes))
+                    throw IOException("The replacement file could not be verified.")
+            }catch(error:Exception){throw recoverPublicationBackup(storage,normalized,backup,error)}
+            // SAF path lookup + deletion is not a conditional delete by
+            // receipt. Even after a confirmed publication, keep provider
+            // backups for recovery rather than risk deleting another file.
+            if(storage.storageType!=WorkspaceStorageType.DOCUMENT_TREE){
+                runCatching{if(storage.exists(backup)&&matchesReceipt(storage,backup,original))storage.delete(backup,recursive=false)}
+            }
+            if(runCatching{storage.exists(backup)}.getOrDefault(true)){
+                recordOperation(storage,"write-backup-retained",listOf(normalized,backup),"success")
             }
             recordOperation(storage, "write-verified", listOf(normalized), "success")
         } catch (error: Exception) {
-            runCatching { if (storage.exists(temporary)) storage.delete(temporary, recursive = true) }
+            val retained=cleanupVerifiedPublicationPart(storage,temporary,bytes,temporaryWritten)
             recordOperation(storage, "write-verified", listOf(normalized), if (error is CancellationException) "cancelled" else "failure")
+            if(retained){
+                val note="Temporary data was preserved at $temporary."
+                if(error is CancellationException){error.addSuppressed(IOException(note));throw error}
+                throw IOException((error.message?:"Verified write failed.")+" "+note,error)
+            }
             throw error
         }
     }
@@ -257,27 +403,7 @@ internal object WorkspaceSafety {
             val expected = sha256(bytes)
             progress(0L, bytes.size.toLong())
             if (cancelled()) throw CancellationException("Copy cancelled before publication.")
-            if (replaceExisting && storage.exists(destination)) {
-                val parentPath = parent(destination)
-                val temp = join(parentPath, ".astracode-copy-${UUID.randomUUID()}")
-                val backup = join(parentPath, ".astracode-backup-${UUID.randomUUID()}")
-                storage.writeBytes(temp, bytes)
-                if (sha256(storage.readBytes(temp)) != expected) { runCatching { storage.delete(temp) }; throw IOException("SHA-256 verification failed; destination was not changed.") }
-                try {
-                    storage.move(destination, backup, false)
-                    try { storage.move(temp, destination, false) }
-                    catch (error: Exception) {
-                        runCatching { storage.move(backup, destination, false) }.onFailure(error::addSuppressed)
-                        throw error
-                    }
-                    runCatching { storage.delete(backup) }
-                } catch (error: Exception) {
-                    runCatching { if (storage.exists(temp)) storage.delete(temp) }
-                    throw error
-                }
-            } else {
-                writeVerifiedLocked(storage, destination, bytes, cancelled, replaceExisting)
-            }
+            writeVerifiedLocked(storage, destination, bytes, cancelled, replaceExisting)
             if (sha256(storage.readBytes(destination)) != expected) throw IOException("SHA-256 verification failed after copy.")
             progress(bytes.size.toLong(), bytes.size.toLong())
             recordOperation(storage, "copy-verified", listOf(source, destination), "success")
