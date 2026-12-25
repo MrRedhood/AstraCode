@@ -1292,8 +1292,11 @@ class MainActivityUiTest {
         composeRule.onNodeWithTag("home-new-project").performScrollTo().performClick()
         composeRule.onNodeWithTag("project-framework").performScrollTo().performClick()
         composeRule.onNodeWithTag("starter-WEB").performScrollTo().performClick()
-        composeRule.onNodeWithTag("workspace-create-name").performTextInput("Site")
-        composeRule.onNodeWithTag("workspace-create-confirm").performClick()
+        val nameField=composeRule.onNodeWithTag("workspace-create-name")
+        nameField.performTextInput("x".repeat(81))
+        composeRule.onNodeWithTag("workspace-create-confirm").assertIsNotEnabled()
+        nameField.performTextReplacement("Site")
+        composeRule.onNodeWithTag("workspace-create-confirm").assertIsEnabled().performClick()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("astracode_workspace", android.content.Context.MODE_PRIVATE)
         composeRule.waitUntil(10_000) {
@@ -1305,6 +1308,8 @@ class MainActivityUiTest {
         assertTrue("Expected starter page", File(project, "index.html").isFile)
         val setup = org.json.JSONObject(File(project, "astracode-project.json").readText())
         assertEquals("WEB", setup.getString("starter"))
+        assertEquals("Site", setup.getString("initialProjectName"))
+        assertTrue(File(project,"index.html").readText().contains("<title>Site</title>"))
         assertEquals("HTML / CSS", setup.getString("language"))
         assertEquals("Web browser", setup.getString("target"))
         composeRule.onNodeWithTag("home-active-workspace").performScrollTo().assertIsDisplayed()

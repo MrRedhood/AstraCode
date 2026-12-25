@@ -18,7 +18,8 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
     PYTHON("Flask API", "Python · Flask API, SQLite and runnable tests. Install requirements with a compatible pip environment before testing.");
 
     /** Called only for an unpublished, newly allocated private workspace. */
-    fun populate(files: FileManagementSystem, assets: AssetManager) {
+    fun populate(files: FileManagementSystem, assets: AssetManager,displayName:String?=null) {
+        val projectName=displayName?.let { require(projectNameProblem(it)==null);it.trim() }
         if (this == EMPTY) return
         require(files.listDirectory().isEmpty()) { "Choose a new workspace for this project" }
         if (this == PYTHON) {
@@ -32,13 +33,16 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
             files.writeText("build-products.sh",factoryBuildScript)
             return
         }
-        populateAt(files,assets,"")
+        populateAt(files,assets,"",workspaceName=projectName)
     }
 
-    internal fun populateAt(files: FileManagementSystem, assets: AssetManager, prefix:String,displayTitle:String=title) {
+    internal fun populateAt(files: FileManagementSystem, assets: AssetManager, prefix:String,displayTitle:String=title,
+        workspaceName:String?=null) {
         require(this != APP_FACTORY && this != EMPTY && this != PYTHON)
         require(prefix.isEmpty()||prefix.matches(Regex("products/[a-z][a-z0-9_-]{0,31}/")))
         require(displayTitle.length in 1..80&&displayTitle.first().isLetterOrDigit()&&displayTitle.none(Char::isISOControl))
+        val projectName=workspaceName?.let{require(projectNameProblem(it)==null);it.trim()}
+        val machineName=projectName?.let(::projectMachineSlug)
         val androidBased = this == ANDROID || activityTemplate != null
         val base = if (androidBased) "android" else name.lowercase()
         val data = assets.open("starters/$base.json").bufferedReader().use { JSONObject(it.readText()) }
@@ -46,14 +50,31 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
         for (path in data.keys()) {
             val original = data.getString(path)
             val text = when {
+                androidBased && path == "settings.gradle.kts" && machineName!=null ->
+                    replaceStarterMarker(original,"rootProject.name = \"FirstApp\"","rootProject.name = \"$machineName\"")
                 androidBased && path == "app/build.gradle.kts" -> {
                     val suffix = java.util.UUID.randomUUID().toString().take(8)
                     original.replace("applicationId = \"dev.astra.starter\"", "applicationId = \"dev.astra.starter.p$suffix\"")+(if(activityTemplate!=null)"\n\ndependencies { testImplementation(\"junit:junit:4.13.2\") }\n" else "")
+                }
+                androidBased && path == "app/src/main/AndroidManifest.xml" && projectName!=null -> {
+                    val named=replaceStarterMarker(original,"android:label=\"First app\"",
+                        "android:label=\"@string/$PROJECT_LABEL_RESOURCE_NAME\"")
+                    if(activityTemplate!=null)named.replace(".MainActivity",".$activityTemplate") else named
                 }
                 activityTemplate != null && path == "app/src/main/AndroidManifest.xml" -> original
                     .replace("First app",displayTitle.replace("&","&amp;").replace("\"","&quot;").replace("<","&lt;").replace(">","&gt;")).replace(".MainActivity",".$activityTemplate")
                 activityTemplate != null && path.endsWith("/MainActivity.kt") ->
                     assets.open("starter-products/$activityTemplate.kt").bufferedReader().use { it.readText() }
+                this == WEB && path == "index.html" && projectName!=null -> {
+                    val escaped=escapeProjectMarkup(projectName)
+                    replaceStarterMarker(replaceStarterMarker(original,"<title>First page</title>","<title>$escaped</title>"),
+                        "<p>01 / First page</p>","<p>01 / $escaped</p>")
+                }
+                this == NODE && projectName!=null && path in setOf("package.json","package-lock.json") ->
+                    namedNodeStarterMetadata(original,projectName,path=="package-lock.json")
+                this == CPP && path=="CMakeLists.txt"&&machineName!=null ->
+                    replaceStarterMarker(original,"project(Hello LANGUAGES CXX)",
+                        "project(astra_"+machineName.replace('-','_')+" LANGUAGES CXX)")
                 else -> original
             }
             val destination = if (activityTemplate != null && path.endsWith("/MainActivity.kt"))
@@ -66,11 +87,22 @@ internal enum class ProjectStarter(val title: String, val hint: String, val acti
             require(!files.exists(testPath));files.writeText(testPath,test)
         }
         if (androidBased) {
+            if(projectName!=null){
+                val resource=prefix+PROJECT_LABEL_RESOURCE_PATH
+                require(!files.exists(resource))
+                files.writeText(resource,androidProjectLabelXml(projectName))
+            }
             for (path in listOf("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties")) {
                 require(!files.exists(prefix+path));assets.open("starter-wrapper/$path").use { files.writeBytes(prefix+path, it.readBytes()) }
             }
         }
     }
+}
+
+private fun replaceStarterMarker(original:String,marker:String,replacement:String):String {
+    val position=original.indexOf(marker)
+    require(position>=0 && original.indexOf(marker,position+marker.length)<0){"Bundled starter template changed"}
+    return original.replaceRange(position,position+marker.length,replacement)
 }
 
 internal val pythonBackendStarterPaths = listOf("server.py", "test_server.py", "requirements.txt", "deploy.yaml", "README.md")

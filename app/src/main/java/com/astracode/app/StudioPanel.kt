@@ -614,10 +614,11 @@ private fun DeveloperPackages(shell:TermuxShell,allowInstall:Boolean){
     LaunchedEffect(context){ToolTransfers.initialize(context)}
     SectionHeading("Install packages")
     val offline=AstraOfflineNetwork.enabled
-    val ready=allowInstall&&shell.developer&&!offline&&ToolTransfers.canStart()
-    if(offline)Note("AstraOffline is on. Disable it explicitly in Settings before downloading new packages; installed tools remain available.")
+    val ready=allowInstall&&shell.developer&&!offline&&ToolTransfers.canStartApt()
+    if(ToolTransfers.state?.recoveryRequired==true)Note("Review the previous native installation using Inspect package state below before another APT install.")
+    else if(offline)Note("AstraOffline is on. Disable it explicitly in Settings before downloading new packages; installed tools remain available.")
     else if(!allowInstall)Note("Finish the running project task before installing new tools.")
-    else if(!ToolTransfers.canStart())Note("Finish, resume or cancel the existing transfer first.")
+    else if(!ToolTransfers.canStartApt())Note("Finish, resume or cancel the existing transfer first.")
     if(notice.isNotBlank())Note(notice)
     ManagedToolTransferPanel()
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -653,7 +654,7 @@ private fun DeveloperPackages(shell:TermuxShell,allowInstall:Boolean){
             confirmButton={TextButton({
                 confirm=null
                 notice=if(allowInstall&&shell.developer&&ToolTransfers.start(context,spec))""
-                    else "Installation not started. Check AstraOffline and finish or cancel any earlier operation, then review again."
+                    else "Installation not started. Check AstraOffline, earlier transfers and package-state inspection, then review again."
             }){Text("Install")}},
             dismissButton={TextButton({confirm=null}){Text("Cancel")}})
     }

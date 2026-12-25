@@ -12,6 +12,18 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
 private const val toolDownloadLimit=384L*1024*1024
+// Keep space for recovery metadata and unrelated app writes. This is a download
+// margin on the actual cache volume, not a promise of enough extraction space.
+internal const val toolArchiveSpaceReserve=8L*1024*1024
+private const val toolArchiveSpaceInterval=1024L*1024
+internal class ToolArchiveSpaceException(val availableBytes:Long,val requiredBytes:Long):
+    IOException("Insufficient cache storage: need ${requiredBytes/1024} KiB free including the 8 MiB safety margin; measured ${availableBytes/1024} KiB available. Free space and resume. SDK extraction requires additional space.")
+private fun checkToolArchiveSpace(parent:File,remaining:Long,usableBytes:(File)->Long){
+    require(remaining in 0..toolDownloadLimit)
+    val available=usableBytes(parent).coerceAtLeast(0)
+    val required=remaining+toolArchiveSpaceReserve
+    if(available<required)throw ToolArchiveSpaceException(available,required)
+}
 private fun noFollowFile(file:File){
     require(file.absoluteFile==file.canonicalFile&&!Files.isSymbolicLink(file.toPath())&&
         (!file.exists()||file.isFile)){"Tool cache path redirects."}
@@ -57,7 +69,7 @@ internal fun parseToolContentRange(raw:String?):ToolContentRange?{
 internal fun downloadPinnedToolArchive(
     target:File,expectedSha:String,url:URL,
     open:(URL)->HttpURLConnection,close:(HttpURLConnection)->Unit,
-    observe:(ToolTransferProgress)->Unit
+    observe:(ToolTransferProgress)->Unit,usableBytes:(File)->Long={it.usableSpace}
 ):File{
     require(expectedSha.matches(Regex("[a-f0-9]{64}")))
     val parent=requireNotNull(target.parentFile)
@@ -134,6 +146,10 @@ internal fun downloadPinnedToolArchive(
                     val total=if(resume)range!!.total else responseLength
                     val start=if(resume)offset else 0L
                     if(!resume){check(!part.exists()||part.delete()){"Could not restart partial archive."}}
+                    // For a resumed response require only bytes not yet present.
+                    // Unknown-size responses still need a margin plus one buffer.
+                    // Don't touch a valid resumable partial/validator on low space.
+                    checkToolArchiveSpace(parent,total?.minus(start)?:64L*1024,usableBytes)
                     if(responseTag!=null){
                         // No external path or URL is stored; the sidecar is tied to the fixed target filename.
                         noFollowFile(validator)
@@ -143,6 +159,7 @@ internal fun downloadPinnedToolArchive(
                     val opts=if(resume)arrayOf<java.nio.file.OpenOption>(StandardOpenOption.WRITE,StandardOpenOption.APPEND,LinkOption.NOFOLLOW_LINKS)
                         else arrayOf<java.nio.file.OpenOption>(StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS)
                     var received=start
+                    var nextSpaceCheck=start+toolArchiveSpaceInterval
                     fun report(){observe(ToolTransferProgress(total?.takeIf{it>0}?.let{received.toDouble()*100.0/it},received,total))}
                     report()
                     connection.inputStream.use{input->
@@ -155,6 +172,10 @@ internal fun downloadPinnedToolArchive(
                                 if(n==0)continue
                                 require(n.toLong()<=toolDownloadLimit-received&&(total==null||n.toLong()<=total-received)){
                                     "SDK response exceeded its declared or allowed length."
+                                }
+                                if(total==null||received>=nextSpaceCheck){
+                                    checkToolArchiveSpace(parent,total?.minus(received)?:n.toLong(),usableBytes)
+                                    nextSpaceCheck=received+toolArchiveSpaceInterval
                                 }
                                 output.write(bytes,0,n)
                                 received+=n

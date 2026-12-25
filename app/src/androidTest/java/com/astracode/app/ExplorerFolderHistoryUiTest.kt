@@ -212,7 +212,7 @@ class ExplorerFolderHistoryUiTest {
                 AtelierFileItem(entry.path,entry.name,if(entry.type==FileEntryType.DIRECTORY)"Folder"else"File",
                     entry.type==FileEntryType.DIRECTORY,entry.sizeBytes,"fixture")
             }
-            compose.setContent{AstraCodeTheme{if(shown){
+            compose.setContent{AstraCodeTheme{CompositionLocalProvider(LocalAstraMotionAllowed provides false){if(shown){
                 val storage=if(active==0)first else second
                 val workspace=if(active==0)a else b
                 val records=if(active==0)firstRecords else secondRecords
@@ -226,7 +226,7 @@ class ExplorerFolderHistoryUiTest {
                     onToggleSelection={_,_->},onBulkAction={},onOpenEntry={},onInspectEntry={},onLongPressEntry={},
                     onGoUp={},navigator=access,onNavigateFolder={path->navigations.incrementAndGet();directory=path},
                     historyNavigationEnabled=true)
-            }}}
+            }}}}
             compose.waitUntil(15_000){compose.onAllNodes(hasTestTag("explorer-history-back") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
             pauseRead.set(true)
             compose.onNodeWithTag("explorer-history-back").assertIsDisplayed().assertIsEnabled().performClick()
@@ -234,6 +234,8 @@ class ExplorerFolderHistoryUiTest {
             // blocking latch await here can starve its test scheduler before launch.
             compose.waitUntil(5_000){entered.count==0L}
             assertEquals(0,navigations.get())
+            compose.onNodeWithTag("explorer-history-activity").assertIsDisplayed()
+            compose.onNodeWithTag("explorer-history-activity-motion").assertDoesNotExist()
             compose.runOnIdle{active=1}
             compose.waitUntil(15_000){
                 compose.onAllNodesWithText("Second · 2 saved",substring=true).fetchSemanticsNodes().isNotEmpty()&&

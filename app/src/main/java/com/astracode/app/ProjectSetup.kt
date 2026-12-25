@@ -137,21 +137,29 @@ internal data class ProjectSetup(
     }
 
     /** Called for a fresh, unpublished private workspace only. */
-    fun populate(files: FileManagementSystem, assets: AssetManager) {
+    fun populate(files: FileManagementSystem, assets: AssetManager,displayName:String?=null) {
         require(valid) { "Complete all project choices" }
+        val projectName=displayName?.let{require(projectNameProblem(it)==null);it.trim()}
         require(files.listDirectory().isEmpty()) { "Choose a new workspace for this project" }
-        starter.populate(files, assets)
+        starter.populate(files, assets,projectName)
         if (!hasSelection) return
         // Record actual selections for the developer and AI, including the difference between
         // a locally bundled source starter and an uninitialized framework/target.
-        files.writeText(PROJECT_META_PATH, metaText())
+        files.writeText(PROJECT_META_PATH, metaText(projectName))
         if (starter == ProjectStarter.EMPTY) files.writeText("README.md", planningReadme())
     }
 
-    internal fun metaText() = JSONObject().put("framework", frameworkLabel).put("language", languageLabel)
+    internal fun metaText(initialProjectName:String?=null) = JSONObject().put("framework", frameworkLabel).put("language", languageLabel)
         .put("target", targetLabel).put("starter", starter.name)
         .put("bundledStarter", starter != ProjectStarter.EMPTY)
-        .put("schema", 1).toString(2) + "\n"
+        .put("schema", 1).apply{
+            // Preserve byte-exact generated planning metadata so an existing
+            // reviewed external framework initializer remains valid.
+            if(starter!=ProjectStarter.EMPTY&&initialProjectName!=null){
+                require(projectNameProblem(initialProjectName)==null)
+                put("initialProjectName",initialProjectName.trim())
+            }
+        }.toString(2) + "\n"
 
     internal fun planningReadme(): String {
         require(valid && hasSelection && starter == ProjectStarter.EMPTY)

@@ -161,18 +161,19 @@ private fun Bench.advancedPackagesPanel(){
     if(!direct)Note("Online native packages need the owner-signed AstraCode Direct Release APK in the primary Android profile. Standard/preview installations can still use bundled commands and compatible cached archives.")
     else if(!installToolEnabled)Note("The project Install packages tool is disabled. Enable it in Chat tools, or use the explicitly reviewed manual install in the Toolchains screen.")
     else if(offline)Note("AstraOffline blocks new acquisition. Reconnect explicitly in Settings before installing.")
-    else if(!ToolTransfers.canStart())Note("Finish, resume or cancel the current transfer first.")
+    else if(ToolTransfers.state?.recoveryRequired==true)Note("Inspect the previous native package state below before another APT installation.")
+    else if(!ToolTransfers.canStartApt())Note("Finish, resume or cancel the current transfer first.")
     if(installNotice.isNotBlank())Note(installNotice)
     ManagedToolTransferPanel()
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         ToolIcon(packageName)
         OutlinedTextField(packageName,{packageName=it.trim().take(66)},Modifier.weight(1f),label={Text("APT package name")},enabled=idle,singleLine=true)
-        Button({pendingSpec=ToolTransferSpec.apt(listOf(packageName))},enabled=idle&&allowed&&ToolTransfers.canStart()&&ToolTransferSpec.validPackage(packageName)){Text("Install")}
+        Button({pendingSpec=ToolTransferSpec.apt(listOf(packageName))},enabled=idle&&allowed&&ToolTransfers.canStartApt()&&ToolTransferSpec.validPackage(packageName)){Text("Install")}
     }
     PhoneRuntime.packages.filter{it.packages!="tur-repo"}.forEach{group->
         Row(Modifier.fillMaxWidth().glass(radius=8).padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             ToolIcon(group.label);Column(Modifier.weight(1f)){Text(group.label);Note(group.packages)}
-            IconButton({pendingSpec=ToolTransferSpec.apt(group.packages.split(' '))},enabled=idle&&allowed&&ToolTransfers.canStart()){Icon(Icons.Outlined.Download,"Download "+group.label)}
+            IconButton({pendingSpec=ToolTransferSpec.apt(group.packages.split(' '))},enabled=idle&&allowed&&ToolTransfers.canStartApt()){Icon(Icons.Outlined.Download,"Download "+group.label)}
         }
     }
     pendingSpec?.let{spec->AlertDialog(onDismissRequest={pendingSpec=null},title={Text("Install "+spec.label+"?")},

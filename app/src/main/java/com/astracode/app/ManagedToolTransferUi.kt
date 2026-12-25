@@ -89,7 +89,7 @@ private fun ToolTransferMeter(progress:ToolTransferProgress?,active:Boolean,modi
 
 @Composable
 internal fun ToolTransferCard(state:ToolTransferState,progress:ToolTransferProgress?,elapsed:Long,
-    onPause:()->Unit,onResume:()->Unit,onCancel:()->Unit){
+    onPause:()->Unit,onResume:()->Unit,onCancel:()->Unit,onInspect:(()->Unit)?=null){
     Column(Modifier.fillMaxWidth().glass(radius=10).padding(12.dp).testTag("managed-tool-transfer"),
         verticalArrangement=Arrangement.spacedBy(8.dp)){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -101,7 +101,7 @@ internal fun ToolTransferCard(state:ToolTransferState,progress:ToolTransferProgr
             Text("Elapsed "+elapsedLabel(elapsed),Modifier.testTag("tool-transfer-elapsed"),style=MaterialTheme.typography.labelLarge)
         }
         if(state.active)ToolTransferMeter(progress,state.active)
-        if(state.active){
+        if(state.active&&state.phase!=ToolTransferPhase.INSPECTING){
             val amount=progress?.percent
             Text(if(amount!=null)String.format(Locale.ROOT,"%.1f%% %s",amount,
                 if(state.phase==ToolTransferPhase.INSTALLING)"installed (APT stage)" else "download progress")
@@ -117,11 +117,19 @@ internal fun ToolTransferCard(state:ToolTransferState,progress:ToolTransferProgr
                 OutlinedButton(onPause,Modifier.testTag("pause-tool-transfer")){Icon(Icons.Outlined.Pause,null,Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Pause")}
                 TextButton(onCancel,Modifier.testTag("cancel-tool-transfer")){Text("Cancel")}
             }
-            ToolTransferPhase.PAUSED,ToolTransferPhase.FAILED->if(state.resumeAllowed)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                Button(onResume,Modifier.testTag("resume-tool-transfer")){Icon(Icons.Outlined.PlayArrow,null,Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Resume")}
-                TextButton(onCancel,Modifier.testTag("cancel-tool-transfer")){Text("Cancel")}
+            ToolTransferPhase.PAUSED,ToolTransferPhase.FAILED->{
+                if(state.resumeAllowed)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Button(onResume,Modifier.testTag("resume-tool-transfer")){Icon(Icons.Outlined.PlayArrow,null,Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Resume")}
+                    TextButton(onCancel,Modifier.testTag("cancel-tool-transfer")){Text("Cancel")}
+                }else if(state.phase==ToolTransferPhase.FAILED&&state.spec.sdk==null&&onInspect!=null){
+                    if(state.recoveryRequired)Note("Inspect the previous native package state before starting another APT installation.")
+                    OutlinedButton(onInspect,Modifier.testTag("inspect-tool-installation")){
+                        Icon(Icons.Outlined.Info,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Inspect package state")
+                    }
+                }
             }
             ToolTransferPhase.INSTALLING->Note("Pause and cancel are unavailable during the package-manager transaction.")
+            ToolTransferPhase.INSPECTING->Note("Local metadata inspection only. No package downloads or repairs.")
             else->Unit
         }
     }
@@ -132,9 +140,9 @@ internal fun ManagedToolTransferPanel(){
     val context=LocalContext.current
     LaunchedEffect(context){ToolTransfers.initialize(context)}
     val current=ToolTransfers.state?:return
-    var snapshot by remember(current.spec.id,current.phase){mutableStateOf(ToolTransfers.progress.get())}
-    var elapsed by remember(current.spec.id,current.phase){mutableLongStateOf(current.elapsedNow)}
-    LaunchedEffect(current.spec.id,current.phase){
+    var snapshot by remember(current.operationId,current.phase){mutableStateOf(ToolTransfers.progress.get())}
+    var elapsed by remember(current.operationId,current.phase){mutableLongStateOf(current.elapsedNow)}
+    LaunchedEffect(current.operationId,current.phase){
         var tick=0
         while(current.active){
             snapshot=ToolTransfers.progress.get()
@@ -143,11 +151,16 @@ internal fun ManagedToolTransferPanel(){
             delay(250)
         }
     }
-    var resumeNotice by remember(current.spec.id,current.phase){mutableStateOf("")}
+    var resumeNotice by remember(current.operationId,current.phase){mutableStateOf("")}
     if(resumeNotice.isNotBlank())Note(resumeNotice)
-    ToolTransferCard(current,snapshot,elapsed,ToolTransfers::pause,{
-        resumeNotice=if(ToolTransfers.resume(context))"" else "Resume unavailable. Disable AstraOffline explicitly and wait for the previous operation to finish."
-    },ToolTransfers::cancel)
+    // Each visible button is bound to its actual transfer generation; a late tap
+    // on an old card cannot pause/cancel/resume a newly accepted operation.
+    val expected=current.operationId
+    ToolTransferCard(current,snapshot,elapsed,{ToolTransfers.pause(expected)},{
+        resumeNotice=if(ToolTransfers.resume(context,expected))"" else "Resume unavailable. Check AstraOffline and the current transfer."
+    },{ToolTransfers.cancel(expected)},{
+        resumeNotice=if(ToolTransfers.inspectInstallation(context,expected))"" else "Inspection unavailable for the current transfer."
+    })
 }
 
 /** External terminal/service progress cannot be observed. Show elapsed and honest indeterminate activity. */

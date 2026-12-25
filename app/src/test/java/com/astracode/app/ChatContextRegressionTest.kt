@@ -126,4 +126,18 @@ class ChatContextRegressionTest {
         assertFalse(cache.context("hiddenUniquePayload").contains("hiddenUniquePayload"))
         assertFalse(cache.recall("hiddenUniquePayload").contains("hiddenUniquePayload"))
     }
+
+    @Test fun referenceCompactionAndCursorNeverSplitSurrogates(){
+        val source="a".repeat(3499)+"🙂"+"z".repeat(2001)+"🙂"+"q".repeat(999)
+        val reference=TurnReference(source,{error("unexpected")})
+        val compact=reference.compact()
+        assertTrue(compact.startsWith("a".repeat(3499)+"\n"))
+        assertTrue(compact.contains("RECALL #request@3499"))
+        assertTrue(compact.endsWith("🙂"+"q".repeat(999)))
+        val page=reference.read("#request@3500") // inside the first emoji
+        assertTrue(page.startsWith("🙂"))
+        assertFalse(page.substringBefore("\nNext ").last().isHighSurrogate())
+        assertEquals("x".repeat(3800)+"\nNext #request@3800",
+            TurnReference("x".repeat(8000),{error("unexpected")}).read("#request@0"))
+    }
 }

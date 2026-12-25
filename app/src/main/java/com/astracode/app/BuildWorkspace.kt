@@ -67,11 +67,12 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
         Note("Offline JDK selection changes the shared local runtime preference, not project source. Install actions may need internet.")
         Note("The commands below are compatibility setup scripts and may include installations. For resumable managed package downloads, use Install packages in Toolchains. For pinned SDK archive downloads, use Local compiler & SDK manager.")
         if(AstraOfflineNetwork.enabled)Note("AstraOffline is on. Installed runtime probes and JDK selections work; reconnect explicitly for downloads or wrapper setup.")
+        if(ToolTransfers.state?.recoveryRequired==true)Note("Inspect the interrupted native installation in Toolchains before starting another package setup.")
         environments.keys.forEach { name ->
             val localOnly=name=="Check environment"||name.startsWith("Use installed JDK")
             TextButton({confirm=name},enabled=idle&&(name=="Check environment"||run.latest?.invoke()?.developer==true)&&
                 (localOnly||!AstraOfflineNetwork.enabled)&&
-                (environments[name]?.startsWith("pkg install")!=true||ToolTransfers.canStart())){
+                (environments[name]?.startsWith("pkg install")!=true||ToolTransfers.canStartApt())){
                 ToolIcon(name);Spacer(Modifier.width(10.dp));Text(name)
             }
         }
@@ -115,7 +116,7 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
                     val localOnly=choice=="Check environment"||choice.startsWith("Use installed JDK")
                     val packageSetup=script?.startsWith("pkg install")==true
                     if(tools&&script!=null&&(run.active||(!localOnly&&AstraOfflineNetwork.enabled)||
-                            (choice!="Check environment"&&run.latest?.invoke()?.developer!=true)||(packageSetup&&!ToolTransfers.canStart()))){
+                            (choice!="Check environment"&&run.latest?.invoke()?.developer!=true)||(packageSetup&&!ToolTransfers.canStartApt()))){
                         run.status="Setup not started. Check AstraOffline, runtime capability and active tool downloads, then review again."
                         return@TextButton
                     }

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.*
 import com.astracode.ui.theme.*
@@ -31,6 +32,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -90,9 +92,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.astracode.ui.models.AtelierFileItem
 
@@ -433,61 +437,67 @@ internal fun FilesScreen(
         } else if (visible.isEmpty()) {
             TextButton(onClick = { filter = "";gitChangedOnly=false }, modifier = Modifier.fillMaxWidth()) { Text(if(changedOnly)"No present changed paths · Clear filter"else"No matches · Clear filter") }
         } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().testTag("workspace-file-list"),
-                state=fileListState,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp,vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                items(rows, key = { it.item.path }) { branch ->
-                    val item = branch.item
-                    val folder = folders[item.path]
-                    var count by remember(revision,item.path) { mutableStateOf<Int?>(null) }
-                    if (branch.depth>0 && item.isDirectory && count==null && folder==null) {
-                        LaunchedEffect(revision,item.path) {
-                            count = try { withContext(Dispatchers.IO) { loadBranch(item.path).size } }
-                            catch(e:CancellationException) { throw e }
-                            catch(_:Exception) { null }
-                        }
-                    }
-                    val tree = !selectionMode && filter.isBlank()
-                    val toggle = {
-                        if (branch.open) setExpanded(expanded - item.path)
-                        else {
-                            folders = folders - item.path
-                            setExpanded(expanded + item.path)
-                        }
-                    }
-                    AtelierFileRow(
-                        item = item.copy(childCount = folder?.children?.size?.takeUnless { folder.failed } ?: count ?: item.childCount),
-                        branch = branch,
-                        tree = tree,
-                        enter = { if(listingStillCurrent())onOpenEntry(item.path) },
-                        selected = item.path in selectedPaths,
-                        selectionMode = selectionMode,
-                        onClick = {
-                            if(listingStillCurrent()){
-                                if (selectionMode) onToggleSelection(item.path, item.path !in selectedPaths)
-                                else if (item.isDirectory && tree) toggle() else onOpenEntry(item.path)
+            // Measure the list pane, not the device width (the workspace rail and
+            // outer margins consume space). Use this same width for all rows.
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val rowWidth=(maxWidth-8.dp).coerceAtLeast(0.dp)
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().testTag("workspace-file-list"),
+                    state=fileListState,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp,vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    items(rows, key = { it.item.path }) { branch ->
+                        val item = branch.item
+                        val folder = folders[item.path]
+                        var count by remember(revision,item.path) { mutableStateOf<Int?>(null) }
+                        if (branch.depth>0 && item.isDirectory && count==null && folder==null) {
+                            LaunchedEffect(revision,item.path) {
+                                count = try { withContext(Dispatchers.IO) { loadBranch(item.path).size } }
+                                catch(e:CancellationException) { throw e }
+                                catch(_:Exception) { null }
                             }
-                        },
-                        onToggleSelection = { checked -> if(listingStillCurrent())onToggleSelection(item.path, checked) },
-                        onInspect = { if(listingStillCurrent())onInspectEntry(item.path) },
-                        onLongPress = if (selectionMode) null else { { if(listingStillCurrent())onLongPressEntry(item.path) } },
-                        gitBadge=git.badge(item.path,item.isDirectory),
-                        favorite=item.path in favoritePaths,
-                        revealed=item.path==revealTarget,
-                    )
-                    if (branch.open && branchFolders[item.path]?.children.isNullOrEmpty()) {
-                        val note = when {
-                            folder == null -> "Loading…"
-                            folder.failed -> "Unable to read · Retry"
-                            changedOnly -> "No present changed paths. See Navigator for missing Git files."
-                            else -> "Empty folder"
                         }
-                        Text(note,Modifier.padding(start=(36+branch.depth.coerceAtMost(6)*10).dp)
-                            .clickable(enabled=folder?.failed==true) { folders = folders - item.path }
-                            .padding(10.dp),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                        val tree = !selectionMode && filter.isBlank()
+                        val toggle = {
+                            if (branch.open) setExpanded(expanded - item.path)
+                            else {
+                                folders = folders - item.path
+                                setExpanded(expanded + item.path)
+                            }
+                        }
+                        AtelierFileRow(
+                            item = item.copy(childCount = folder?.children?.size?.takeUnless { folder.failed } ?: count ?: item.childCount),
+                            branch = branch,
+                            availableWidth = rowWidth,
+                            tree = tree,
+                            enter = { if(listingStillCurrent())onOpenEntry(item.path) },
+                            selected = item.path in selectedPaths,
+                            selectionMode = selectionMode,
+                            onClick = {
+                                if(listingStillCurrent()){
+                                    if (selectionMode) onToggleSelection(item.path, item.path !in selectedPaths)
+                                    else if (item.isDirectory && tree) toggle() else onOpenEntry(item.path)
+                                }
+                            },
+                            onToggleSelection = { checked -> if(listingStillCurrent())onToggleSelection(item.path, checked) },
+                            onInspect = { if(listingStillCurrent())onInspectEntry(item.path) },
+                            onLongPress = if (selectionMode) null else { { if(listingStillCurrent())onLongPressEntry(item.path) } },
+                            gitBadge=git.badge(item.path,item.isDirectory),
+                            favorite=item.path in favoritePaths,
+                            revealed=item.path==revealTarget,
+                        )
+                        if (branch.open && branchFolders[item.path]?.children.isNullOrEmpty()) {
+                            val note = when {
+                                folder == null -> "Loading…"
+                                folder.failed -> "Unable to read · Retry"
+                                changedOnly -> "No present changed paths. See Navigator for missing Git files."
+                                else -> "Empty folder"
+                            }
+                            Text(note,Modifier.padding(start=(30+branch.depth.coerceAtMost(6)*explorerIndentStep(rowWidth,LocalDensity.current.fontScale)).dp)
+                                .clickable(enabled=folder?.failed==true) { folders = folders - item.path }
+                                .padding(10.dp),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
@@ -505,11 +515,14 @@ internal fun FilesScreen(
     )
 }
 
+private fun explorerIndentStep(width:Dp,fontScale:Float)=when{width<220.dp->4;width<360.dp||fontScale>1.3f->6;else->10}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AtelierFileRow(
+internal fun AtelierFileRow(
     item: AtelierFileItem,
     branch: Branch,
+    availableWidth: Dp,
     tree: Boolean,
     enter: () -> Unit,
     selected: Boolean,
@@ -532,7 +545,17 @@ private fun AtelierFileRow(
             onLongClick = { longPress.value?.invoke() },
         )
     }
+    val isSelected=selected
     val depth = branch.depth.coerceAtMost(6)
+    val fontScale=LocalDensity.current.fontScale
+    val indentStep=explorerIndentStep(availableWidth,fontScale)
+    // Reserve a useful filename column after the actual indentation, icon,
+    // chevron/checkbox and actions. Deep rows on narrow panes and large text
+    // receive a second action line rather than losing the filename.
+    val leading=6+indentStep*depth+2+34+9+(if(tree)22 else if(selectionMode)52 else 0)
+    val actionSpace=(if(tree&&item.isDirectory)52 else 0)+(if(selectionMode&&selected)20 else 52)
+    val badgeSpace=(if(favorite)20 else 0)+(gitBadge?.let{14+it.compact.length*8*fontScale}?:0f)
+    val stacked=availableWidth<(leading+actionSpace+badgeSpace+96*fontScale.coerceAtLeast(1f)).dp
     val treeGuide = MaterialTheme.colorScheme.outlineVariant
     Surface(
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else if(revealed)MaterialTheme.colorScheme.secondaryContainer else if (branch.open) MaterialTheme.colorScheme.secondaryContainer.copy(alpha=.48f) else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -542,90 +565,118 @@ private fun AtelierFileRow(
                 if (selectionMode) Modifier
                 else gestures,
             )
-            .then(if(revealed)Modifier.semantics{stateDescription="Revealed path"}else Modifier)
+            .semantics {
+                if(selectionMode) this.selected=isSelected
+                val states=buildList{
+                    if(tree&&item.isDirectory)add(if(branch.open)"Expanded" else "Collapsed")
+                    if(revealed)add("Revealed path")
+                }
+                if(states.isNotEmpty())stateDescription=states.joinToString(" · ")
+            }
             .testTag("entry-${item.name}"),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min=48.dp).drawBehind {
-                repeat(depth) {
-                    val x = (10+10*it).dp.toPx()
-                    drawLine(treeGuide.copy(alpha=.8f),Offset(x,0f),Offset(x,size.height),1.dp.toPx())
-                }
-            }.padding(start=(6+10*depth).dp, end=2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (tree) {
-                if (item.isDirectory) Icon(if (branch.open) Icons.Filled.ExpandMore else Icons.Filled.ChevronRight,
-                    null,Modifier.size(18.dp).semantics { stateDescription = if (branch.open) "Expanded" else "Collapsed" },tint=MaterialTheme.colorScheme.primary)
-                else Spacer(Modifier.width(18.dp))
+        Column(Modifier.fillMaxWidth().drawBehind {
+            repeat(depth) {
+                val x = (6+indentStep*it).dp.toPx()
+                drawLine(treeGuide.copy(alpha=.8f),Offset(x,0f),Offset(x,size.height),1.dp.toPx())
             }
-            if (selectionMode) {
-                Checkbox(
-                    checked = selected,
-                    onCheckedChange = onToggleSelection,
-                    modifier = Modifier.testTag("workspace-select-${item.name}"),
-                )
-            }
+        }.padding(start=(6+indentStep*depth).dp,end=2.dp)) {
             Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .then(if (selectionMode) Modifier.clickable(onClick = onClick) else Modifier),
+                modifier = Modifier.fillMaxWidth().heightIn(min=48.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Box(
-                    modifier = Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(
-                        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ),
-                    contentAlignment = Alignment.Center,
+                if (tree) {
+                    if (item.isDirectory) Icon(if (branch.open) Icons.Filled.ExpandMore else Icons.Filled.ChevronRight,
+                        null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
+                    else Spacer(Modifier.width(18.dp))
+                }
+                if (selectionMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = onToggleSelection,
+                        modifier = Modifier.testTag("workspace-select-${item.name}"),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (selectionMode) Modifier.clickable(onClick = onClick) else Modifier),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    val icon = when {
-                        branch.open -> Icons.Outlined.FolderOpen
-                        item.isDirectory -> Icons.Filled.Folder
-                        item.kind.equals("archive", ignoreCase = true) || item.name.endsWith(".zip", true) -> Icons.Outlined.Archive
-                        item.kind in setOf("KT", "KTS", "JAVA", "PY", "SH", "C", "CPP", "H", "RS", "DART", "TS", "TSX", "JS", "JSX", "HTML", "CSS", "XML", "JSON") -> Icons.Outlined.Code
-                        item.kind in setOf("JPG", "JPEG", "PNG", "WEBP", "SVG", "GIF") -> Icons.Outlined.Image
-                        else -> Icons.Outlined.Description
+                    Box(
+                        modifier = Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(
+                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val icon = when {
+                            branch.open -> Icons.Outlined.FolderOpen
+                            item.isDirectory -> Icons.Filled.Folder
+                            item.kind.equals("archive", ignoreCase = true) || item.name.endsWith(".zip", true) -> Icons.Outlined.Archive
+                            item.kind in setOf("KT", "KTS", "JAVA", "PY", "SH", "C", "CPP", "H", "RS", "DART", "TS", "TSX", "JS", "JSX", "HTML", "CSS", "XML", "JSON") -> Icons.Outlined.Code
+                            item.kind in setOf("JPG", "JPEG", "PNG", "WEBP", "SVG", "GIF") -> Icons.Outlined.Image
+                            else -> Icons.Outlined.Description
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = item.kind,
+                            tint = if (com.astracode.app.LocalAstraExperience.current.customColors) MaterialTheme.colorScheme.secondary else entryColor(item.name,item.isDirectory),
+                            modifier = Modifier.size(20.dp).testTag("entry-icon-${item.name}"),
+                        )
                     }
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = item.kind,
-                        tint = if (com.astracode.app.LocalAstraExperience.current.customColors) MaterialTheme.colorScheme.secondary else entryColor(item.name,item.isDirectory),
-                        modifier = Modifier.size(20.dp).testTag("entry-icon-${item.name}"),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                        Text(item.name,Modifier.weight(1f),color=MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        if(favorite)Icon(Icons.Outlined.Star,"Pinned favorite",Modifier.size(16.dp).testTag("explorer-favorite-"+item.path),tint=MaterialTheme.colorScheme.secondary)
-                        ExplorerGitBadgeView(gitBadge,item.path)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                            Text(item.name,Modifier.weight(1f).testTag("entry-name-${item.path}"),color=MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.Medium,maxLines=if(stacked)2 else 1,overflow=TextOverflow.Ellipsis)
+                            if(!stacked){
+                                if(favorite)Icon(Icons.Outlined.Star,"Pinned favorite",Modifier.size(16.dp).testTag("explorer-favorite-"+item.path),tint=MaterialTheme.colorScheme.secondary)
+                                ExplorerGitBadgeView(gitBadge,item.path)
+                            }
+                        }
+                        Text(
+                            buildString {
+                                if (item.name.startsWith(".") && item.isDirectory) append("Hidden folder · ")
+                                else if (item.name.startsWith(".") && !item.isDirectory) append("Hidden file · ")
+                                if (item.childCount != null && item.isDirectory) append(item.childCount).append(" items")
+                                else if (item.isDirectory) append("Folder") else append(formatSize(item.sizeBytes))
+                                if (item.modifiedLabel.isNotBlank()) append(" · ").append(item.modifiedLabel)
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if(stacked&&(favorite||gitBadge!=null))Row(Modifier.fillMaxWidth(),
+                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                            if(favorite)Icon(Icons.Outlined.Star,"Pinned favorite",Modifier.size(16.dp).testTag("explorer-favorite-"+item.path),tint=MaterialTheme.colorScheme.secondary)
+                            ExplorerGitBadgeView(gitBadge,item.path)
+                        }
                     }
-                    Text(
-                        buildString {
-                            if (item.name.startsWith(".") && item.isDirectory) append("Hidden folder · ")
-                            else if (item.name.startsWith(".") && !item.isDirectory) append("Hidden file · ")
-                            if (item.childCount != null && item.isDirectory) append(item.childCount).append(" items")
-                            else if (item.isDirectory) append("Folder") else append(formatSize(item.sizeBytes))
-                            if (item.modifiedLabel.isNotBlank()) append(" · ").append(item.modifiedLabel)
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (tree && item.isDirectory) {
-                    IconButton(enter,Modifier.size(48.dp)) { Icon(Icons.Outlined.FolderOpen,"Enter ${item.name}",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary) }
-                }
-                if (selectionMode && selected) {
-                    Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                } else {
-                    IconButton(onClick = onInspect, modifier = Modifier.size(48.dp).testTag("workspace-inspect-${item.path}")) {
-                        Icon(Icons.Outlined.MoreHoriz, contentDescription = "Inspect ${item.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
+                    if(!stacked) AtelierEntryActions(item,tree,selected,selectionMode,enter,onInspect)
                 }
             }
+            if(stacked)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,
+                verticalAlignment=Alignment.CenterVertically){
+                AtelierEntryActions(item,tree,selected,selectionMode,enter,onInspect)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AtelierEntryActions(item:AtelierFileItem,tree:Boolean,selected:Boolean,selectionMode:Boolean,
+    enter:()->Unit,onInspect:()->Unit){
+    if (tree && item.isDirectory) {
+        IconButton(enter,Modifier.size(48.dp).testTag("workspace-enter-${item.path}")) {
+            Icon(Icons.Outlined.FolderOpen,"Enter ${item.name}",Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
+        }
+    }
+    if (selectionMode && selected) {
+        Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+    } else {
+        IconButton(onClick = onInspect, modifier = Modifier.size(48.dp).testTag("workspace-inspect-${item.path}")) {
+            Icon(Icons.Outlined.MoreHoriz, contentDescription = "Inspect ${item.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }
     }
 }

@@ -1,6 +1,34 @@
 package com.astracode.app
 
 import com.astracode.connectors.*
+import org.json.JSONObject
+
+
+// The ledger's bounded index has at most 12 short receipts. Leave room for
+// all of them, the latest-result envelope and JSON escaping. Character
+// offsets are retained for compatibility with the displayed RECALL pointers.
+internal const val REFERENCE_PAGE_WIRE_BYTES=4*1024
+private const val REFERENCE_PAGE_MAX_CHARS=3800
+
+private fun exactReferencePage(text:String,requested:Int,prefix:String,nextKey:String):String {
+    val start=if(requested>0&&text[requested].isLowSurrogate()&&text[requested-1].isHighSurrogate())requested-1 else requested
+    fun boundary(index:Int)=if(index<text.length&&index>start&&text[index-1].isHighSurrogate()&&text[index].isLowSurrogate())index-1 else index
+    var end=boundary(minOf(text.length,start+REFERENCE_PAGE_MAX_CHARS))
+    while(true){
+        val page=prefix+text.substring(start,end)+if(end<text.length)"\nNext $nextKey@$end" else ""
+        // The actual tool path redacts again before JSON-quoting its output.
+        // Measure the same representation, not merely UTF-16 length.
+        val wire=contextUtf8(JSONObject.quote(AiSecretRedactor.redact(page).content))
+        if(wire<=REFERENCE_PAGE_WIRE_BYTES)return page
+        // Shrink proportionally, then verify again (escaping and redaction
+        // costs are not uniform). Never split a surrogate pair or skip bytes.
+        val shorter=((end-start).toLong()*REFERENCE_PAGE_WIRE_BYTES/wire).toInt()
+            .coerceAtMost(end-start-1).coerceAtLeast(2)
+        val next=boundary(start+shorter)
+        check(next in (start+1) until end){"Reference page cannot fit the wire budget."}
+        end=next
+    }
+}
 
 /** Index only the active local transcript. Never index tool output, images or file attachments. */
 internal class ThreadMemory(private val thread: String) {
@@ -58,11 +86,7 @@ internal class ThreadMemory(private val thread: String) {
                 ?: return "Message unavailable in this chat."
             val requested=address.groupValues[2].toIntOrNull() ?: 0
             if (requested>=entry.text.length) return "End of message."
-            val start=if(requested>0&&entry.text[requested].isLowSurrogate()&&entry.text[requested-1].isHighSurrogate())requested-1 else requested
-            var end=(start+3800).coerceAtMost(entry.text.length)
-            if (end<entry.text.length && entry.text[end-1].isHighSurrogate()) end--
-            val next=if(end<entry.text.length) "\nNext #${entry.id}@$end" else ""
-            return line(entry,entry.text.substring(start,end))+next
+            return exactReferencePage(entry.text,requested,"[${entry.role.wireValue} #${entry.id}] ","#${entry.id}")
         }
         if (query.trim()=="#list") return entries.asReversed().joinToString(" ") {
             "#${it.id}"+if (it.role==AiConversationRole.USER) "(user)" else ""
@@ -203,18 +227,17 @@ internal class TurnReference(private val request:String, private val history:(St
             return required+"\n[… optional current reference shortened. RECALL #request@0 for the exact original reference or #request@"+attachmentAt+
                 " for attachments. Original "+request.length+" characters; preserve the typed requirement above. …]"
         }
-        return request.take(3500)+"\n[… current reference shortened. RECALL #request@3500 for more, up to "+
-            request.length+" characters …]\n"+request.takeLast(1000)
+        val head=if(request[3499].isHighSurrogate()&&request[3500].isLowSurrogate())3499 else 3500
+        val tailAt=request.length-1000
+        val tail=if(request[tailAt-1].isHighSurrogate()&&request[tailAt].isLowSurrogate())tailAt-1 else tailAt
+        return request.substring(0,head)+"\n[… current reference shortened. RECALL #request@$head for more, up to "+
+            request.length+" characters …]\n"+request.substring(tail)
     }
 
     fun read(key:String):String {
         val requested=Regex("""#request@(\d{1,8})""").matchEntire(key.trim())?.groupValues?.get(1)?.toInt()
             ?: return history(key)
         if (requested>=request.length) return "End of request."
-        val start=if(requested>0&&request[requested].isLowSurrogate()&&request[requested-1].isHighSurrogate())requested-1 else requested
-        var end=(start+3800).coerceAtMost(request.length)
-        if(end<request.length&&request[end-1].isHighSurrogate())end--
-        val slice=request.substring(start,end)
-        return slice+if (end<request.length) "\nNext #request@$end" else ""
+        return exactReferencePage(request,requested,"","#request")
     }
 }

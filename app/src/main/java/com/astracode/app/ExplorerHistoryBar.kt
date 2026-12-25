@@ -163,7 +163,7 @@ internal fun ExplorerHistoryBar(access:ExplorerNavigatorAccess,currentDirectory:
                 Icon(Icons.Outlined.History,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("History")
             }
         }
-        if(busy||pending!=null)LinearProgressIndicator(Modifier.fillMaxWidth())
+        BlueprintActivityStrip(busy||pending!=null,if(pending!=null)"Waiting for folder navigation…" else "Updating folder history…",tag="explorer-history-activity")
         if(!enabled)Text("Finish selection or save the active draft before history navigation.",style=MaterialTheme.typography.labelSmall,maxLines=2)
         if(error.isNotBlank())Text(error,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
         if(status.isNotBlank()&&!showing)Text(status,style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -180,7 +180,7 @@ internal fun ExplorerHistoryBar(access:ExplorerNavigatorAccess,currentDirectory:
                         FilterChip(timeline,{timeline=true},{Text("Timeline")},modifier=Modifier.testTag("explorer-history-timeline"))
                     }
                     if(status.isNotBlank())Note(status)
-                    if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                    BlueprintActivityStrip(busy,"Updating folder history…",tag="explorer-history-dialog-activity")
                     val rows=if(timeline)history.entries else history.recent
                     Note(if(timeline)"Jump to a saved timeline position. New navigation from an earlier position replaces its forward branch."
                         else "Most recently visited eligible folders, saved privately for this workspace.")

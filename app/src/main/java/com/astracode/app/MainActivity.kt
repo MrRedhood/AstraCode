@@ -505,11 +505,11 @@ class MainActivity : ComponentActivity() {
 
             suspend fun createManagedWorkspaceFromName(rawName: String, starter: ProjectSetup, readme: Boolean, ignore: Boolean,
                 remote: CloneSource?, cloneControl:CloneRunControl?): Boolean {
-                val name = rawName.trim()
-                if (name.isBlank()) {
-                    workspaceNotice = "Enter a workspace name."
+                projectNameProblem(rawName)?.let{
+                    workspaceNotice="Could not create workspace: "+it
                     return false
                 }
+                val name = rawName.trim()
                 val visibleNames = buildList {
                     add(workspaceNameOverrides[PRIVATE_WORKSPACE_ID] ?: "Private workspace")
                     addAll(managedWorkspaceFolders.map { it.name })
@@ -547,7 +547,7 @@ class MainActivity : ComponentActivity() {
                                 check(reviewImport(scan)) { "Import cancelled" }
                                 return@also
                             }
-                            starter.populate(next, assets)
+                            starter.populate(next, assets,name)
                             if (readme && !next.exists("README.md")) {
                                 next.writeText("README.md", "# $name\n\n" + starter.hint + "\n")
                             }
@@ -691,11 +691,11 @@ suspend fun protectedLeaseAction(request:ProtectedLeaseRequest):ProtectedLeaseRe
 
 
             fun renameWorkspaceEntry(entry: WorkspaceTreeWorkspace, rawName: String): Boolean {
-                val name = rawName.trim()
-                if (name.isBlank()) {
-                    workspaceNotice = "Enter a workspace name."
+                projectNameProblem(rawName)?.let{
+                    workspaceNotice="Could not rename workspace: "+it
                     return false
                 }
+                val name = rawName.trim()
                 val currentNames = buildList {
                     add(WorkspaceTreeWorkspace(
                         id = PRIVATE_WORKSPACE_ID,
@@ -6733,17 +6733,23 @@ private fun FileManagementScreen(
         }
 
         renameWorkspaceEntry?.let { entry ->
+            val nameProblem=projectNameProblem(renameWorkspaceName)
             AlertDialog(
                 onDismissRequest = { renameWorkspaceEntry = null },
                 title = { Text("Rename workspace") },
                 text = {
-                    OutlinedTextField(
-                        value = renameWorkspaceName,
-                        onValueChange = { renameWorkspaceName = it },
-                        label = { Text("Workspace name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("workspace-rename-name"),
-                    )
+                    Column {
+                        OutlinedTextField(
+                            value = renameWorkspaceName,
+                            onValueChange = { renameWorkspaceName = it },
+                            label = { Text("Workspace name") },
+                            singleLine = true,
+                            isError = renameWorkspaceName.isNotEmpty() && nameProblem!=null,
+                            modifier = Modifier.fillMaxWidth().testTag("workspace-rename-name"),
+                        )
+                        if(renameWorkspaceName.isNotEmpty()&&nameProblem!=null)
+                            Text(nameProblem,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                    }
                 },
                 confirmButton = {
                     TextButton(
@@ -6754,6 +6760,7 @@ private fun FileManagementScreen(
                             }
                         },
                         modifier = Modifier.testTag("workspace-rename-confirm"),
+                        enabled = nameProblem==null,
                     ) { Text("Rename") }
                 },
                 dismissButton = {

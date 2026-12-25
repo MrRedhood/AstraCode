@@ -42,4 +42,27 @@ class ManagedToolTransferUiTest{
         compose.onNodeWithTag("tool-transfer-percentage").assertTextContains("20.0%",substring=true)
         compose.runOnIdle{assertEquals(1,paused);assertEquals(1,resumed);assertEquals(1,cancelled)}
     }
+
+    @Test fun failedNativeInstallOffersLocalInspectionInsteadOfFakeResume(){
+        val spec=ToolTransferSpec.apt(listOf("git"))
+        val current=mutableStateOf(ToolTransferState(spec,ToolTransferPhase.FAILED,45000,
+            message="Package state needs inspection.",recoveryRequired=true))
+        var inspected=0
+        compose.setContent{
+            AstraCodeTheme{
+                ToolTransferCard(current.value,null,45000,{},{},{},{
+                    inspected++
+                    current.value=current.value.copy(phase=ToolTransferPhase.INSPECTING)
+                })
+            }
+        }
+        compose.onNodeWithTag("resume-tool-transfer").assertDoesNotExist()
+        compose.onNodeWithTag("cancel-tool-transfer").assertDoesNotExist()
+        compose.onNodeWithTag("inspect-tool-installation").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Inspecting package database").assertExists()
+        compose.onNodeWithTag("tool-transfer-percentage").assertDoesNotExist()
+        compose.onNodeWithTag("inspect-tool-installation").assertDoesNotExist()
+        compose.runOnIdle{assertEquals(1,inspected)}
+    }
+
 }

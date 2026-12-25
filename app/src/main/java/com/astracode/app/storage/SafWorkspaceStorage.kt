@@ -3,6 +3,8 @@ package com.astracode.app.storage
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
 import com.astracode.app.normalizeNewTextFileName
@@ -315,20 +317,68 @@ class SafWorkspaceStorage internal constructor(
             ?: fileExtensionForMimeType(mimeType)?.let { ".$it" }
             ?: ".tmp"
         val temporaryName = ".astracode-tmp-${UUID.randomUUID()}$temporarySuffix"
-        val temporary = parent.createFile(mimeType, temporaryName)
-            ?: throw IOException("The storage provider could not create a temporary write file.")
-        try {
-            writeDocumentBytes(temporary.uri, bytes)
-            verifyDocumentBytes(temporary.uri, bytes)
-            if (!temporary.renameTo(name)) {
-                throw IOException("This storage provider cannot safely publish a new file by rename. No file was published.")
+        return publishNewProviderDocument(
+            requestedName=name,
+            temporaryName=temporaryName,
+            extension=fileExtensionForMimeType(mimeType),
+            matchingChildren={names->matchingProviderChildren(parent,names)},
+            createTemporary={parent.createFile(mimeType,temporaryName)
+                ?: throw IOException("The storage provider could not create a temporary write file.")},
+            identity={it.uri.toString()},
+            writeAndVerify={uri->Uri.parse(uri).let{documentUri->
+                writeDocumentBytes(documentUri,bytes)
+                verifyDocumentBytes(documentUri,bytes)
+            }},
+            renameTemporary={it.renameTo(name)},
+            verify={uri->verifyDocumentBytes(Uri.parse(uri),bytes)},
+        )
+    }
+
+    /**
+     * DocumentFile.listFiles swallows provider query exceptions. For the
+     * absence/identity checks preceding a new write, an unavailable listing
+     * must be an error, not evidence that a destination is free.
+     */
+    private fun matchingProviderChildren(parent:DocumentFile,names:Set<String>):List<ProviderRenameIdentity>{
+        val parentUri=parent.uri
+        if(parentUri.scheme==ContentResolver.SCHEME_FILE){
+            // Local RawDocumentFile fixtures; the normal selected tree uses a content URI.
+            return parent.listFiles().filter{it.name in names}.map{
+                ProviderRenameIdentity(it.name,it.uri.toString(),describe(it,it.name.orEmpty()).type)
             }
-            val published = findDocument(parent, name, mimeType)
-                ?: throw IOException("The saved document could not be found after publication. The provider may have changed its display name.")
-            verifyDocumentBytes(published.uri, bytes)
-            return published.name ?: name
-        } finally {
-            runCatching { findDocument(parent, temporaryName, mimeType)?.delete() }
+        }
+        val childrenUri=DocumentsContract.buildChildDocumentsUriUsingTree(
+            parentUri,DocumentsContract.getDocumentId(parentUri),
+        )
+        val projection=arrayOf(Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_FLAGS)
+        val cursor=resolver.query(childrenUri,projection,null,null,null)
+            ?: throw IOException("The provider could not list the destination folder.")
+        return cursor.use{
+            if(it.extras.getBoolean(DocumentsContract.EXTRA_LOADING,false))
+                throw IOException("The provider is still loading the folder; retry when the listing is complete.")
+            val idColumn=it.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
+            val nameColumn=it.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
+            val mimeColumn=it.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
+            val flagsColumn=it.getColumnIndexOrThrow(Document.COLUMN_FLAGS)
+            val matches=mutableListOf<ProviderRenameIdentity>()
+            var visited=0
+            while(it.moveToNext()){
+                if(++visited>100_000)throw IOException("The provider folder exceeds the safe publication item limit.")
+                val displayName=it.getString(nameColumn)?:throw IOException("The provider returned an unnamed document.")
+                if(displayName !in names)continue
+                val id=it.getString(idColumn)?.takeIf{value->value.isNotBlank()}
+                    ?:throw IOException("The provider returned a document without an identity.")
+                val mime=it.getString(mimeColumn)?:throw IOException("The provider returned an unknown document type.")
+                if(it.isNull(flagsColumn))throw IOException("The provider did not report document capabilities.")
+                val type=when{
+                    mime==Document.MIME_TYPE_DIR->FileEntryType.DIRECTORY
+                    (it.getLong(flagsColumn) and Document.FLAG_VIRTUAL_DOCUMENT.toLong())!=0L->FileEntryType.OTHER
+                    else->FileEntryType.FILE
+                }
+                val uri=DocumentsContract.buildDocumentUriUsingTree(parentUri,id)
+                matches+=ProviderRenameIdentity(displayName,uri.toString(),type)
+            }
+            matches
         }
     }
 
@@ -434,16 +484,6 @@ class SafWorkspaceStorage internal constructor(
             }
         }
         return output.toByteArray()
-    }
-
-    private fun findDocument(parent: DocumentFile, name: String, mimeType: String): DocumentFile? {
-        parent.findFile(name)?.let { return it }
-        val extension = fileExtensionForMimeType(mimeType) ?: return null
-
-        // Some providers append the MIME-derived extension even when the requested
-        // display name already has that extension (for example, note.txt.txt).
-        val candidate = "$name.$extension"
-        return parent.findFile(candidate)
     }
 
     private fun fileExtensionSuffix(name: String): String? {

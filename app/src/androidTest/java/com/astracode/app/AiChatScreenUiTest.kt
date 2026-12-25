@@ -700,6 +700,11 @@ class AiChatScreenUiTest {
         val spec=ToolTransferSpec.apt(listOf("openjdk-17","make"))
         instrumentation.runOnMainSync {
             assertTrue("Managed tool transfer did not start",ToolTransfers.start(context,spec))
+            val owner=requireNotNull(ToolTransfers.state).operationId
+            ToolTransfers.pause("stale-transferred-card")
+            ToolTransfers.cancel("stale-transferred-card")
+            assertEquals(owner,ToolTransfers.state?.operationId)
+            assertTrue(ToolTransfers.state?.active==true)
         }
         val deadline=android.os.SystemClock.elapsedRealtime()+25*60_000L
         var finished:ToolTransferState?=null
@@ -716,6 +721,14 @@ class AiChatScreenUiTest {
         assertEquals("Managed install: "+finished?.message,ToolTransferPhase.COMPLETE,finished?.phase)
         assertTrue("No observed acquisition/install receipts: "+phases,
             phases.containsAll(listOf(ToolTransferPhase.DOWNLOADING,ToolTransferPhase.INSTALLING,ToolTransferPhase.COMPLETE)))
+        // Read the actual installed dpkg database without network or package
+        // scripts, independently of the installer's success receipt.
+        val localInspection=runner.execute(aptToolInspectionScript(spec.packages),timeoutMillis=30_000)
+        val packageState=requireNotNull(parseAptInstallationInspection(spec.packages,localInspection)){
+            localInspection.standardError+localInspection.standardOutput
+        }
+        assertFalse(packageState.pending)
+        assertEquals(spec.packages.toSet(),packageState.installed)
         val run = runner.execute("make --version && javac Hello.java && java -cp . Hello",timeoutMillis=90000)
         assertTrue(run.standardError + run.standardOutput, run.succeeded && run.standardOutput.contains("Hello from AstraCode"))
         // The ordinary Build & Run profile must resolve and execute the same installed

@@ -26,6 +26,7 @@ import org.junit.runners.Suite
     ThreadMemoryStorageTest::class,
     CloneProgressDialogUiTest::class,
     ExplorerDirectoryStatusUiTest::class,
+    ExplorerRowUiTest::class,
     WorkspacePathReferencesUiTest::class,
     ModelPickerNavigationUiTest::class,
     CompactNavigationUiTest::class,

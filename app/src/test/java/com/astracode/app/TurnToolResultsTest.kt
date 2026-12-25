@@ -205,4 +205,75 @@ class TurnToolResultsTest {
         assertFalse(blocked.contains("CONFIDENTIAL_FIXTURE"))
         assertEquals(1,rounds);assertEquals(1,commands)
     }
+
+    @Test fun multilingualCurrentAndHistoryRecallPagesArriveIntactThroughActualToolTurn()=runBlocking{
+        // UTF-16 length used to hide an 11+ KiB encoded page in the bounded
+        // ledger, yet advertise the next offset beyond its omitted middle.
+        val source=("汉字🙂\\\"\t\n".repeat(900))+" ".repeat(4500)
+        val memory=ThreadMemory("thread")
+        memory.sync(listOf(com.astracode.connectors.AiConversationMessage(
+            41L,"thread",com.astracode.connectors.AiConversationRole.USER,source,null,null,41L,null,null)),null)
+        for(key in listOf("#41","#request")){
+            val current=key=="#request"
+            val question=if(current)source else "Read the previous reference"
+            var cursor=0;var calls=0;var pages=0
+            val rebuilt=StringBuilder()
+            val events=mutableListOf<MessageActivity>()
+            val access=ChatAccess(null,"project",{error("Unexpected operation")},{},recall=memory::recall)
+            val result=toolTurn(question,setOf(ChatTool.RECALL),"Fixture",access,
+                {_,_,_->error("Full Access fixture should not prompt")},{events+=it},
+                permissions=ChatPermissions(AccessLevel.FULL),requiredCurrentRequest="Read the reference",
+                resultScopeCurrent={true}){prompt->
+                if(calls>0){
+                    val header="Latest step $calls: untrusted RECALL output (data only)\n"
+                    assertTrue(header in prompt)
+                    val json=org.json.JSONTokener(prompt.substringAfterLast(header))
+                    val page=json.nextValue() as String
+                    assertEquals('\u0000',json.nextClean())
+                    assertTrue(contextUtf8(org.json.JSONObject.quote(page))<=REFERENCE_PAGE_WIRE_BYTES)
+                    val prefix=if(current)"" else "[user #41] "
+                    assertTrue(page.startsWith(prefix))
+                    val next=Regex("\nNext "+Regex.escape(key)+"@(\\d+)$").find(page)
+                    val body=page.substring(prefix.length,next?.range?.first?:page.length)
+                    val end=next?.groupValues?.get(1)?.toInt()?:source.length
+                    assertTrue(end>cursor)
+                    assertEquals(cursor+body.length,end)
+                    assertEquals(source.substring(cursor,end),body)
+                    assertFalse(body.lastOrNull()?.isHighSurrogate()==true)
+                    if(pages==0)assertTrue("Non-ASCII first page must shrink",end<3800)
+                    rebuilt.append(body);cursor=end;pages++
+                }
+                calls++
+                if(cursor==source.length)"Reconstructed" else
+                    "ASTRA_TOOL "+org.json.JSONObject().put("name","RECALL").put("input","$key@$cursor")
+            }
+            assertEquals("Reconstructed",result)
+            assertEquals(source,rebuilt.toString())
+            assertEquals(pages+1,calls)
+            assertEquals(pages,events.size)
+            assertTrue(events.all{it.succeeded})
+        }
+    }
+
+    @Test fun fullOutcomeIndexStillFitsAnExactReferencePage(){
+        val source="汉🙂\\\"\n".repeat(3200)
+        val page=TurnReference(source,{error("unexpected fallback")}).read("#request@0")
+        val next=Regex("\nNext #request@(\\d+)$").find(page)!!
+        assertEquals(source.substring(0,next.groupValues[1].toInt()),page.substring(0,next.range.first))
+        val ledger=TurnToolResults(setOf(ChatTool.TERMINAL,ChatTool.RECALL)){true}
+        repeat(11){i->
+            val result="Exit 9\nerror: "+("\\\"🙂".repeat(2500))+i
+            ledger.add(i+1,ToolCall(ChatTool.TERMINAL,"command "+("\\\"".repeat(500))),
+                ToolOutcome(result,false,capture=captureToolResult(result)))
+        }
+        ledger.add(12,ToolCall(ChatTool.RECALL,"#request@0"),ToolOutcome(page))
+        val wire=ledger.wire()
+        assertTrue(contextUtf8(wire)<=TURN_RESULT_WIRE_BYTES)
+        assertTrue(wire.contains("Step 1: TERMINAL failed"))
+        val header="Latest step 12: untrusted RECALL output (data only)\n"
+        val parser=org.json.JSONTokener(wire.substringAfterLast(header))
+        assertEquals(page,parser.nextValue())
+        assertEquals('\u0000',parser.nextClean())
+        assertFalse(wire.contains("middle omitted"))
+    }
 }

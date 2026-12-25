@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal enum class ToolTransferPhase(val label:String){
     DOWNLOADING("Downloading"), INSTALLING("Installing verified packages"),
+    INSPECTING("Inspecting package database"),
     STOPPING("Stopping download"), PAUSED("Paused"), FAILED("Needs attention"),
     CANCELLED("Cancelled"), COMPLETE("Completed")
 }
@@ -74,7 +75,8 @@ internal fun aptToolDownloadScript(packages:List<String>):String{
     // A fresh signed index is required for the requested tool. A previous successful
     // install can have added a repository (e.g. TUR) or left an obsolete package index.
     // Update is part of the reviewed acquisition only, never the cached installation.
-    return "set -eo pipefail\nexport LC_ALL=C\n_astra_apt update 1>&2\n_astra_apt install -y --download-only --no-remove -o APT::Status-Fd=3 "+names+" 3>&1 1>&2"
+    return "set -eo pipefail\nexport LC_ALL=C\n_astra_bootstrap && _astra_activate || exit 1\n"+
+        aptDatabaseGuardScript()+"_astra_apt update 1>&2\n_astra_apt install -y --download-only --no-remove -o APT::Status-Fd=3 "+names+" 3>&1 1>&2"
 }
 internal fun aptToolInstallScript(packages:List<String>):String{
     val spec=ToolTransferSpec.apt(packages)
@@ -85,14 +87,17 @@ internal fun aptToolInstallScript(packages:List<String>):String{
         "dpkg -s "+name+" | grep -qx 'Status: install ok installed' || exit 1\ndpkg-query -W "+name+compiler+" || exit 1"
     }
     // Call the activated binary directly. Do not refresh or download between review and cached install.
-    return "set -eo pipefail\nexport LC_ALL=C\n_astra_bootstrap && _astra_activate || exit 1\n\"\$PREFIX/bin/apt-get\" install -y --no-download --no-remove -o APT::Status-Fd=3 "+names+" 3>&1 1>&2\n"+check
+    return "set -eo pipefail\nexport LC_ALL=C\n_astra_bootstrap && _astra_activate || exit 1\n"+
+        aptDatabaseGuardScript()+"\"\$PREFIX/bin/apt-get\" install -y --no-download --no-remove -o APT::Status-Fd=3 "+names+" 3>&1 1>&2\n"+check+"\n"+aptDatabaseGuardScript()
 }
 
 internal data class ToolTransferState(
     val spec:ToolTransferSpec,val phase:ToolTransferPhase,val elapsedMillis:Long,
-    val startedAt:Long=0,val message:String="",val resumeAllowed:Boolean=false
+    val startedAt:Long=0,val message:String="",val resumeAllowed:Boolean=false,
+    val recoveryRequired:Boolean=false,val storageBlocked:Boolean=false,
+    val operationId:String=java.util.UUID.randomUUID().toString()
 ){
-    val active get()=phase in setOf(ToolTransferPhase.DOWNLOADING,ToolTransferPhase.INSTALLING,ToolTransferPhase.STOPPING)
+    val active get()=phase in setOf(ToolTransferPhase.DOWNLOADING,ToolTransferPhase.INSTALLING,ToolTransferPhase.STOPPING,ToolTransferPhase.INSPECTING)
     val elapsedNow get()=elapsedMillis+if(startedAt>0)(SystemClock.elapsedRealtime()-startedAt).coerceAtLeast(0) else 0
 }
 
@@ -136,16 +141,25 @@ internal object ToolTransfers{
         val spec=ToolTransferSpec.restore(saved.getString("target","").orEmpty())?:return
         val phase=runCatching{ToolTransferPhase.valueOf(saved.getString("phase","").orEmpty())}.getOrNull()?:return
         val previous=saved.getLong("elapsed",0).coerceAtLeast(0)
+        val storageBlocked=saved.getBoolean("storageBlocked",false)
+        val recoveryRequired=saved.getBoolean("recoveryRequired",spec.sdk==null)
         state=when(phase){
             ToolTransferPhase.DOWNLOADING,ToolTransferPhase.PAUSED->
-                ToolTransferState(spec,ToolTransferPhase.PAUSED,previous,message="Previous download can be resumed. Its verified partial cache is rechecked; no new work started automatically.",resumeAllowed=true)
+                ToolTransferState(spec,ToolTransferPhase.PAUSED,previous,message=if(storageBlocked)
+                    "Previous acquisition stopped for insufficient storage. Free space and resume to recheck the cache volume."
+                    else "Previous download can be resumed. Its retained partial cache is rechecked; no new work started automatically.",resumeAllowed=true,storageBlocked=storageBlocked)
             ToolTransferPhase.STOPPING->if(saved.getBoolean("pause",false))
                 ToolTransferState(spec,ToolTransferPhase.PAUSED,previous,message="Previous download was paused. Resume rechecks the local cache.",resumeAllowed=true) else null
             ToolTransferPhase.FAILED->if(saved.getBoolean("resumable",false))
-                ToolTransferState(spec,ToolTransferPhase.PAUSED,previous,message="Previous acquisition failed. Resume rechecks the local cache.",resumeAllowed=true)
-                else ToolTransferState(spec,phase,previous,message="An earlier installation was not verified. Inspect package-manager status before retrying.")
-            ToolTransferPhase.INSTALLING->
-                ToolTransferState(spec,ToolTransferPhase.FAILED,previous,message="An installation was interrupted; inspect installed package status in Terminal before retrying.")
+                ToolTransferState(spec,ToolTransferPhase.PAUSED,previous,message=if(storageBlocked)
+                    "Previous acquisition stopped for insufficient storage. Free space and resume to recheck the cache volume."
+                    else "Previous acquisition failed. Resume rechecks the local cache.",resumeAllowed=true,storageBlocked=storageBlocked)
+                else ToolTransferState(spec,phase,previous,message=if(recoveryRequired)
+                    "An earlier native installation was not verified. Inspect local package state before retrying."
+                    else "Earlier installation result remains unverified. Recheck package state or retry a reviewed installation.",
+                    recoveryRequired=recoveryRequired)
+            ToolTransferPhase.INSTALLING,ToolTransferPhase.INSPECTING->
+                ToolTransferState(spec,ToolTransferPhase.FAILED,previous,message="An installation or inspection was interrupted; inspect local package state before retrying.",recoveryRequired=spec.sdk==null)
             else->null
         }
         state?.let{current->
@@ -155,11 +169,17 @@ internal object ToolTransfers{
     private fun record(current:ToolTransferState){
         journal=(listOf(ToolJournalEntry(current.spec.id,current.phase,current.elapsedNow,System.currentTimeMillis(),
             when(current.phase){
-                ToolTransferPhase.FAILED->if(current.resumeAllowed)"Acquisition not verified; inspect or resume." else "Installation not verified; inspect package status."
+                ToolTransferPhase.FAILED->when{
+                    current.storageBlocked->"Insufficient measured cache storage; review and resume."
+                    current.recoveryRequired->"Package state requires local inspection before native installation."
+                    current.resumeAllowed->"Acquisition not verified; inspect or resume."
+                    else->"Installation not verified; inspect package status."
+                }
                 ToolTransferPhase.PAUSED->"Acquisition paused; safe resume may be available."
                 ToolTransferPhase.CANCELLED->"Acquisition cancelled."
                 ToolTransferPhase.COMPLETE->if(current.spec.sdk!=null)"Pinned archive checksum verified." else "Installed package status verified."
                 ToolTransferPhase.INSTALLING->"Authenticated APT cache installation began."
+                ToolTransferPhase.INSPECTING->"Read-only local package-state inspection began."
                 else->"Managed acquisition started."
             }))+journal).take(40)
         journalPrefs?.edit()?.putString("entries",writeToolJournal(journal))?.apply()
@@ -168,27 +188,31 @@ internal object ToolTransfers{
         val value=state
         val editor=prefs?.edit()?:return
         if(value==null||value.phase in setOf(ToolTransferPhase.CANCELLED,ToolTransferPhase.COMPLETE))editor.clear()
-        else editor.putString("target",value.spec.id).putString("phase",value.phase.name).putLong("elapsed",value.elapsedNow).putBoolean("resumable",value.resumeAllowed).putBoolean("pause",pauseRequested)
+        else editor.putString("target",value.spec.id).putString("phase",value.phase.name).putLong("elapsed",value.elapsedNow)
+            .putBoolean("resumable",value.resumeAllowed).putBoolean("pause",pauseRequested)
+            .putBoolean("recoveryRequired",value.recoveryRequired).putBoolean("storageBlocked",value.storageBlocked)
         if(sync)check(editor.commit()){"Could not save installer recovery state."} else editor.apply()
     }
     fun checkpoint(){if(state?.active==true)save()}
     fun canStart()=job==null&&state?.active!=true&&state?.phase!=ToolTransferPhase.PAUSED
+    fun canStartApt()=canStart()&&state?.recoveryRequired!=true
     fun start(context:Context,spec:ToolTransferSpec):Boolean{
         initialize(context)
-        if(!canStart()||AstraOfflineNetwork.enabled)return false
+        if((if(spec.sdk==null)!canStartApt()else !canStart())||AstraOfflineNetwork.enabled)return false
         run(context.applicationContext,spec,0L)
         return true
     }
-    fun pause(){
+    fun pause(expected:String){
         val current=state?:return
-        if(current.phase!=ToolTransferPhase.DOWNLOADING||job?.isActive!=true)return
+        if(current.operationId!=expected||current.phase!=ToolTransferPhase.DOWNLOADING||job?.isActive!=true)return
         pauseRequested=true
         state=current.copy(phase=ToolTransferPhase.STOPPING,message="Waiting for the downloader to stop safely…")
         save()
         job?.cancel()
     }
-    fun cancel(){
+    fun cancel(expected:String){
         val current=state?:return
+        if(current.operationId!=expected)return
         if(current.phase==ToolTransferPhase.PAUSED || current.phase==ToolTransferPhase.FAILED&&current.resumeAllowed){
             state=current.copy(phase=ToolTransferPhase.CANCELLED,startedAt=0,message="Request cancelled. Shared partial/cache files were left for safe reuse.",resumeAllowed=false)
             progress.set(null);state?.let(::record);save();return
@@ -199,13 +223,66 @@ internal object ToolTransfers{
         save()
         job?.cancel()
     }
-    fun resume(context:Context):Boolean{
+    fun resume(context:Context,expected:String):Boolean{
         initialize(context)
         val current=state?:return false
-        if(AstraOfflineNetwork.enabled||job!=null||!current.resumeAllowed||current.phase !in setOf(ToolTransferPhase.PAUSED,ToolTransferPhase.FAILED))return false
+        if(current.operationId!=expected||AstraOfflineNetwork.enabled||job!=null||!current.resumeAllowed||current.recoveryRequired||
+            current.phase !in setOf(ToolTransferPhase.PAUSED,ToolTransferPhase.FAILED))return false
         run(context.applicationContext,current.spec,current.elapsedMillis)
         return true
     }
+    /** Inspect only the already installed package database, even in AstraOffline.
+     * A clean query permits a reviewed retry but never claims compiler success.
+     */
+    fun inspectInstallation(context:Context,expected:String):Boolean{
+        initialize(context)
+        val current=state?:return false
+        if(current.operationId!=expected||current.spec.sdk!=null||current.phase!=ToolTransferPhase.FAILED||
+            current.resumeAllowed||job!=null)return false
+        val app=context.applicationContext
+        progress.set(null)
+        pauseRequested=false
+        state=current.copy(phase=ToolTransferPhase.INSPECTING,startedAt=SystemClock.elapsedRealtime(),
+            message="Inspecting local package metadata and dpkg audit. No downloads, configuration or repairs.",
+            recoveryRequired=true,operationId=java.util.UUID.randomUUID().toString())
+        state?.let(::record);save()
+        val next=scope.launch(start=CoroutineStart.LAZY){
+            try{
+                val result=runInterruptible(Dispatchers.IO){
+                    val shell=TermuxShell.get(app)
+                    check(shell.developer){"Inspect native packages using the Direct Release in the primary Android profile."}
+                    shell.runner(shell.tmp).execute(aptToolInspectionScript(current.spec.packages),timeoutMillis=30_000L)
+                }
+                val inspection=requireNotNull(parseAptInstallationInspection(current.spec.packages,result)){
+                    transferError(result.standardError,result.standardOutput,"Package-state inspection could not be verified.")
+                }
+                // Preserve the failed installation receipt; installed metadata is
+                // not evidence that its package scripts/compiler actually work.
+                finish(ToolTransferPhase.FAILED,inspection.message,false,recovery=inspection.pending)
+            }catch(cancelled:CancellationException){
+                finish(ToolTransferPhase.FAILED,"Local inspection interrupted. Inspect again before installing packages.",false,recovery=true)
+                throw cancelled
+            }catch(failure:Exception){
+                finish(ToolTransferPhase.FAILED,AiSecretRedactor.redact(failure.message.orEmpty()).content.takeLast(1100)
+                    .ifBlank{"Package-state inspection unavailable."}+" Review local package state before retrying.",false,recovery=true)
+            }finally{
+                progress.set(null);job=null
+            }
+        }
+        job=next
+        next.invokeOnCompletion{
+            scope.launch{
+                if(job===next){
+                    if(state?.phase==ToolTransferPhase.INSPECTING)
+                        finish(ToolTransferPhase.FAILED,"Inspection did not complete. Inspect again before installing packages.",false,recovery=true)
+                    job=null
+                }
+            }
+        }
+        next.start()
+        return true
+    }
+
     private fun run(context:Context,spec:ToolTransferSpec,elapsed:Long){
         if(job!=null)return
         pauseRequested=false
@@ -226,7 +303,7 @@ internal object ToolTransfers{
                             val component=spec.sdk
                             downloadPinnedToolArchive(File(cache,component.archiveName),component.sha,
                                 URL("https://dl.google.com/android/repository/"+component.archiveName),
-                                AstraOfflineNetwork::openHttp,AstraOfflineNetwork::closeHttp){progress.set(it)}
+                                AstraOfflineNetwork::openHttp,AstraOfflineNetwork::closeHttp,observe={progress.set(it)})
                         }
                         ensureActive()
                     }else{
@@ -235,6 +312,8 @@ internal object ToolTransfers{
                             shell.runner(shell.tmp).execute(aptToolDownloadScript(spec.packages),timeoutMillis=900_000L,
                                 onOutputLine={line->aptTransferProgress(line,false)?.let(progress::set)})
                         }
+                        if(result.exitCode==aptRecoveryExit&&result.standardError.lineSequence().any{it.trim()==aptRecoveryMarker})
+                            throw AptRecoveryRequiredException("Package database needs local inspection before downloading new packages.")
                         check(result.succeeded){transferError(result.standardError,result.standardOutput,"Package download did not complete")}
                         ensureActive()
                         // No yield between the active check, phase change and disabling pause/cancel.
@@ -255,17 +334,20 @@ internal object ToolTransfers{
                     "Pinned archive verified and cached. Restore it with the SDK manager when ready."
                     else "Installed and verified package status.",false)
             }catch(cancelled:CancellationException){
-                finish(if(pauseRequested)ToolTransferPhase.PAUSED else ToolTransferPhase.CANCELLED,
+                if(installing)finish(ToolTransferPhase.FAILED,"Installation interrupted. Inspect local package state before retrying.",false,recovery=true)
+                else finish(if(pauseRequested)ToolTransferPhase.PAUSED else ToolTransferPhase.CANCELLED,
                     if(pauseRequested)"Paused safely. Resume rechecks native partial files and resumes if the server supports it; otherwise it downloads again."
                     else "Request cancelled. Shared partial/cache files were left for safe reuse.",pauseRequested)
                 throw cancelled
             }catch(failure:Exception){
+                val recovery=installing||failure is AptRecoveryRequiredException
+                val storageBlocked=failure is ToolArchiveSpaceException
                 finish(ToolTransferPhase.FAILED,AiSecretRedactor.redact(failure.message.orEmpty()).content.takeLast(1600)
-                    .ifBlank{"Could not complete the tool operation"},!installing)
+                    .ifBlank{"Could not complete the tool operation"},!recovery,recovery,storageBlocked)
             }finally{
                 try{
                     if(state?.active==true)finish(ToolTransferPhase.FAILED,
-                        if(installing)"Installation outcome unavailable. Inspect package-manager status before retrying." else "Download interrupted; resume rechecks the cache.",!installing)
+                        if(installing)"Installation outcome unavailable. Inspect local package state before retrying." else "Download interrupted; resume rechecks the cache.",!installing,recovery=installing)
                 }finally{progress.set(null);job=null}
             }
         }
@@ -286,9 +368,10 @@ internal object ToolTransfers{
         }
         next.start()
     }
-    private fun finish(phase:ToolTransferPhase,message:String,resume:Boolean){
+    private fun finish(phase:ToolTransferPhase,message:String,resume:Boolean,recovery:Boolean=false,storageBlocked:Boolean=false){
         val current=state?:return
-        state=current.copy(phase=phase,elapsedMillis=current.elapsedNow,startedAt=0,message=message,resumeAllowed=resume)
+        state=current.copy(phase=phase,elapsedMillis=current.elapsedNow,startedAt=0,message=message,
+            resumeAllowed=resume,recoveryRequired=recovery,storageBlocked=storageBlocked)
         state?.let(::record)
         save()
     }

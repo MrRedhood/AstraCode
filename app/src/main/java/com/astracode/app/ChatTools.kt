@@ -499,7 +499,9 @@ internal class ToolSession(
                 operationLabel=tool.label,policyDecision=ToolPolicyDecision.QuarantinedOutput).safe())
             return ToolOutcome(ExternalInstructionGuard.NOTICE,false,true)
         }
-        val excerpt = if (privateOutput && tool == ChatTool.TERMINAL) clean else if (tool == ChatTool.SKILL) clean else if (clean.length <= 5200) clean.ifBlank { "(empty)" }
+        val excerpt = if (privateOutput && tool == ChatTool.TERMINAL) clean else if (tool == ChatTool.SKILL) clean
+            // Whitespace-only exact RECALL tails are real source, not empty output.
+            else if (clean.length <= 5200) { if(tool==ChatTool.RECALL) clean else clean.ifBlank { "(empty)" } }
             else clean.take(2100) + "\n[…excerpt…]\n" + clean.takeLast(3000)
         return ToolOutcome(excerpt,ok,capture=if(captureTurnResults&&!privateOutput&&tool in pageableTurnTools)
             captureToolResult(clean) else null)

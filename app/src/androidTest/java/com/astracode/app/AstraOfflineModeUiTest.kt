@@ -74,6 +74,32 @@ class AstraOfflineModeUiTest{
         }finally{AstraOfflineNetwork.setOffline(context,false)}
     }
 
+    @Test fun localDocumentTreePublishesNewTextAndBinaryByExactIdentity(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prior=AstraOfflineNetwork.enabled
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"saf-new-publication").toFile()
+        val local=Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AAstraFixture")
+        try{
+            AstraOfflineNetwork.setOffline(context,true)
+            SafWorkspaceStorage(context,local,FileSystemOptions()){_,_->DocumentFile.fromFile(root)}.use{storage->
+                val created=storage.writeText("note.txt","offline document")
+                assertEquals("note.txt",created.path)
+                assertEquals("offline document",storage.readTextFresh("note.txt").text)
+                val data=byteArrayOf(0,1,-1,42)
+                storage.writeBytes("data.bin",data)
+                assertArrayEquals(data,storage.readBytes("data.bin"))
+                assertFalse(root.listFiles().orEmpty().any{it.name.startsWith(".astracode-tmp-")})
+                File(root,"other.txt.txt").writeText("outside bytes")
+                assertTrue(runCatching{storage.writeText("other.txt","new data")}.isFailure)
+                assertEquals("outside bytes",File(root,"other.txt.txt").readText())
+                assertFalse(File(root,"other.txt").exists())
+            }
+        }finally{
+            root.deleteRecursively()
+            AstraOfflineNetwork.setOffline(context,prior)
+        }
+    }
+
     @Test fun managedSafTreeOperationsGuardTheProviderBeforeMetadataReadOrMutation(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val network=AstraOfflineNetwork

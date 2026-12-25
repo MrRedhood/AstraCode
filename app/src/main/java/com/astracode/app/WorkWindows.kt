@@ -151,6 +151,8 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
     var readme by remember { mutableStateOf(false) }
     var ignore by remember { mutableStateOf(false) }
     val duplicate = existing.any { it.equals(name.trim(),ignoreCase = true) }
+    val nameProblem=projectNameProblem(name)
+    val invalidName=name.isNotEmpty()&&nameProblem!=null
     val context = LocalContext.current
     val selected = setup.starter
     val starterContents = remember(selected) {
@@ -161,7 +163,10 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                 val paths=context.assets.open("starters/$base.json").bufferedReader().use {
                     JSONObject(it.readText()).keys().asSequence().toList().sorted()
                 }.map{path->if(starter.activityTemplate!=null && path.endsWith("/MainActivity.kt"))path.substringBeforeLast('/')+"/"+starter.activityTemplate+".kt" else path}
-                return if(base=="android")paths+listOf("gradlew","gradlew.bat","gradle/wrapper/gradle-wrapper.jar","gradle/wrapper/gradle-wrapper.properties")+listOfNotNull(starter.activityTemplate?.let{"app/src/test/java/dev/astra/starter/"+it+"Test.kt"}) else paths
+                return if(base=="android")paths+listOf("gradlew","gradlew.bat","gradle/wrapper/gradle-wrapper.jar","gradle/wrapper/gradle-wrapper.properties")+
+                    listOfNotNull(starter.activityTemplate?.let{"app/src/test/java/dev/astra/starter/"+it+"Test.kt"})+
+                    (if(selected!=ProjectStarter.APP_FACTORY)listOf(PROJECT_LABEL_RESOURCE_PATH) else emptyList())
+                else paths
             }
             if(selected==ProjectStarter.APP_FACTORY)files(ProjectStarter.OFFLINE_NOTES).map{"products/notes/"+it}+
                 files(ProjectStarter.OFFLINE_TASKS).map{"products/tasks/"+it}+listOf("README.md","build-products.sh")
@@ -185,8 +190,9 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                     singleLine = true,placeholder = { Text("owner/repository") },isError = repository.isNotBlank() && remote == null)
                 PanelLabel(Icons.Outlined.Folder,"Project Name")
                 OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("clone-project-name"),
-                    singleLine = true,isError = duplicate,placeholder = { Text("my-app") })
+                    singleLine = true,isError = duplicate||invalidName,placeholder = { Text("my-app") })
                 if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
+                else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
                 Note("Clones Git history into a new private project. Choose a small repository without symlinks or submodules. Review its scripts before building.")
             } else if (tab == 2) {
                 PanelLabel(Icons.Outlined.FolderOpen,"Open an existing project")
@@ -203,9 +209,10 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
             } else {
                 PanelLabel(Icons.Outlined.Folder,"Project Name")
                 OutlinedTextField(name,rename,Modifier.fillMaxWidth().testTag("workspace-create-name"),
-                    placeholder = { Text("my-app") },singleLine = true,isError = duplicate,
+                    placeholder = { Text("my-app") },singleLine = true,isError = duplicate||invalidName,
                     shape = RoundedCornerShape(11.dp))
                 if (duplicate) Text("Choose a different name",color = MaterialTheme.colorScheme.error)
+                else if(invalidName)Text(requireNotNull(nameProblem),color=MaterialTheme.colorScheme.error)
                 PanelLabel(Icons.Outlined.FolderOpen,"Location")
                 Row(Modifier.fillMaxWidth().glass().clickable { tab = 2 }.padding(11.dp),verticalAlignment = Alignment.CenterVertically) {
                     Text("AstraCode / Private projects",Modifier.weight(1f),style = MaterialTheme.typography.bodyMedium)
@@ -264,7 +271,7 @@ internal fun ProjectWindow(name: String, rename: (String) -> Unit, setup: Projec
                 Checkbox(useChat, { useChat = it }, Modifier.testTag("create-with-chat"))
                 Text("Continue in AstraCode chat")
             }
-            val enabled = name.isNotBlank() && !duplicate && (if (tab == 3) remote != null else setup.valid)
+            val enabled = nameProblem==null && !duplicate && (if (tab == 3) remote != null else setup.valid)
             Row(Modifier.fillMaxWidth().padding(vertical = 9.dp).glass(true)
                 .clickable(enabled = enabled) { create(readme, ignore, if (tab == 3 && remote != null) CloneSource(remote, auth) else null, useChat) }.testTag("workspace-create-confirm")
                 .heightIn(min = 46.dp),verticalAlignment = Alignment.CenterVertically,

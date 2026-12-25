@@ -65,4 +65,69 @@ class ProjectSetupStorageUiTest {
         } finally { root.deleteRecursively() }
     }
 
+
+    @Test fun realNamedBundledScaffoldsPreserveDisplayAndBuildMetadata() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val name="@Astra & <Lab> \"Q\" 100%"
+        val slug=projectMachineSlug(name)
+        val parent=Files.createTempDirectory(context.cacheDir.toPath(),"named-bundled-projects").toFile()
+        try{
+            fun checkStack(framework:String,check:(FileManagementSystem)->Unit){
+                val root=parent.resolve(framework).apply{mkdir()}
+                FileManagementSystem(root.toPath()).use{storage->
+                    ProjectSetup().chooseFramework(framework).populate(storage,context.assets,name)
+                    val meta=org.json.JSONObject(storage.readText(PROJECT_META_PATH).text)
+                    assertEquals(name,meta.getString("initialProjectName"))
+                    assertTrue(meta.getBoolean("bundledStarter"))
+                    check(storage)
+                }
+            }
+            checkStack("android"){storage->
+                val manifest=storage.readText("app/src/main/AndroidManifest.xml").text
+                assertTrue(manifest.contains("android:label=\"@string/$PROJECT_LABEL_RESOURCE_NAME\""))
+                assertEquals(androidProjectLabelXml(name),storage.readText(PROJECT_LABEL_RESOURCE_PATH).text)
+                assertTrue(storage.readText("settings.gradle.kts").text.contains("rootProject.name = \"$slug\""))
+                assertTrue(storage.readText("app/build.gradle.kts").text.contains("applicationId = \"dev.astra.starter.p"))
+                assertTrue(storage.exists("app/src/main/java/dev/astra/starter/MainActivity.kt"))
+            }
+            checkStack("web"){storage->
+                val index=storage.readText("index.html").text
+                assertTrue(index.contains("<title>"+escapeProjectMarkup(name)+"</title>"))
+                assertTrue(index.contains("<p>01 / "+escapeProjectMarkup(name)+"</p>"))
+                assertTrue(index.contains("Hello from AstraCode"))
+                assertFalse(index.contains("<Lab>"))
+            }
+            checkStack("node"){storage->
+                val manifest=org.json.JSONObject(storage.readText("package.json").text)
+                val lock=org.json.JSONObject(storage.readText("package-lock.json").text)
+                assertEquals(slug,manifest.getString("name"))
+                assertEquals(slug,lock.getString("name"))
+                assertEquals(slug,lock.getJSONObject("packages").getJSONObject("").getString("name"))
+                assertEquals("node build.js",manifest.getJSONObject("scripts").getString("build"))
+                assertTrue(storage.exists("starter.test.js"))
+            }
+            checkStack("cpp"){storage->
+                val cmake=storage.readText("CMakeLists.txt").text
+                assertTrue(cmake.contains("project(astra_"+slug.replace('-','_')+" LANGUAGES CXX)"))
+                assertTrue(cmake.contains("add_executable(hello main.cpp)"))
+                assertTrue(cmake.contains("add_test(NAME hello_smoke COMMAND hello)"))
+            }
+
+            // Named planning-only and empty projects must keep the exact
+            // existing metadata/guard contract and not invent starter files.
+            val planning=parent.resolve("planning").apply{mkdir()}
+            FileManagementSystem(planning.toPath()).use{storage->
+                val setup=ProjectSetup().chooseFramework("flutter")
+                setup.populate(storage,context.assets,name)
+                assertEquals(setup.metaText(),storage.readText(PROJECT_META_PATH).text)
+                assertNotNull(frameworkStarterGuard(storage,DevProfile.FLUTTER))
+                assertFalse(storage.exists("lib/main.dart"))
+            }
+            FileManagementSystem(parent.resolve("empty").toPath()).use{storage->
+                ProjectSetup().populate(storage,context.assets,name)
+                assertTrue(storage.listDirectory().isEmpty())
+            }
+        }finally{parent.deleteRecursively()}
+    }
+
 }

@@ -159,4 +159,69 @@ class ManagedToolTransferTest{
             }
         }finally{root.deleteRecursively()}
     }
+
+    @Test fun measuredLowSpacePreservesMatchingPartialAndResumeNeedsOnlyRemainingBytes(){
+        val root=Files.createTempDirectory("astra-tool-space").toFile()
+        try{
+            val full=ByteArray(512){(it%251).toByte()}
+            val offset=128
+            val target=File(root,"sdk.zip")
+            val part=File(root,"sdk.zip.astra-part").apply{writeBytes(full.copyOfRange(0,offset))}
+            val validator=File(root,"sdk.zip.astra-etag").apply{writeText("\"same\"")}
+            val remaining=full.size-offset
+            val needed=remaining+toolArchiveSpaceReserve
+            fixture{server,url->
+                val action:(Socket,Map<String,String>)->Unit={socket,request->
+                    assertEquals("bytes=$offset-",request["range"])
+                    assertEquals("\"same\"",request["if-range"])
+                    respond(socket,"206 Partial Content",mapOf("ETag" to "\"same\"",
+                        "Content-Range" to "bytes $offset-${full.lastIndex}/${full.size}",
+                        "Content-Length" to remaining.toString()),full.copyOfRange(offset,full.size))
+                }
+                val worker=serve(server,listOf({socket,request->
+                    try{action(socket,request)}catch(_:java.net.SocketException){} // Client rejected storage before reading bytes.
+                },action))
+                val error=assertThrows(ToolArchiveSpaceException::class.java){
+                    downloadPinnedToolArchive(target,digest(full),url,{it.openConnection() as HttpURLConnection},
+                        {it.disconnect()},observe={},usableBytes={volume->assertEquals(root.canonicalFile,volume.canonicalFile);needed-1})
+                }
+                assertEquals(needed,error.requiredBytes)
+                assertEquals(needed-1,error.availableBytes)
+                assertFalse(target.exists())
+                assertArrayEquals(full.copyOfRange(0,offset),part.readBytes())
+                assertEquals("\"same\"",validator.readText())
+                // Exactly the remaining bytes plus reserve is sufficient; the
+                // existing partial is not counted as a new allocation.
+                downloadPinnedToolArchive(target,digest(full),url,{it.openConnection() as HttpURLConnection},
+                    {it.disconnect()},observe={},usableBytes={needed})
+                assertArrayEquals(full,target.readBytes())
+                assertFalse(part.exists())
+                assertFalse(validator.exists())
+                await(worker)
+            }
+        }finally{root.deleteRecursively()}
+    }
+
+    @Test fun insufficientFreshStorageDoesNotCreateAnUntrustedCacheEntry(){
+        val root=Files.createTempDirectory("astra-tool-space-fresh").toFile()
+        try{
+            val target=File(root,"sdk.zip")
+            val data=ByteArray(256){it.toByte()}
+            fixture{server,url->
+                val worker=serve(server,listOf({socket,_->
+                    try{respond(socket,"200 OK",mapOf("Content-Length" to data.size.toString(),"ETag" to "\"fresh\""),data)}
+                    catch(_:java.net.SocketException){} // Early measured-space rejection closes the body.
+                }))
+                assertThrows(ToolArchiveSpaceException::class.java){
+                    downloadPinnedToolArchive(target,digest(data),url,{it.openConnection() as HttpURLConnection},
+                        {it.disconnect()},observe={},usableBytes={toolArchiveSpaceReserve})
+                }
+                assertFalse(target.exists())
+                assertFalse(File(root,"sdk.zip.astra-part").exists())
+                assertFalse(File(root,"sdk.zip.astra-etag").exists())
+                await(worker)
+            }
+        }finally{root.deleteRecursively()}
+    }
+
 }
