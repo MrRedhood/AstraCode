@@ -375,6 +375,10 @@ internal fun AiChatScreen(
     }
     var showKeyDialog by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
+    // Network, terminal and durable chat operations use the Android Main
+    // dispatcher, while retaining the composition scope's parent Job. Do not
+    // run their cancellation/unwind continuations on a frame-deferring UI
+    // recomposition/test dispatcher.
     var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var workers by remember(activeWorkspaceId) { mutableStateOf(emptyList<ChatAgent>()) }
     var offerSynthesis by remember(activeWorkspaceId) { mutableStateOf(false) }
@@ -1790,7 +1794,7 @@ internal fun AiChatScreen(
                                     isSending||opening||!currentCommandScope()->chatError="Open the original conversation before reviewing this command."
                                     host == null -> open(message, code)
                                     ChatTool.TERMINAL !in enabledTools -> chatError = "Enable terminal requests in Tools first."
-                                    else -> sendJob = scope.launch {
+                                    else -> sendJob = scope.launch(Dispatchers.Main.immediate) {
                                         if(isSending||opening||!currentCommandScope())return@launch
                                         isSending = true
                                         activityStatus = "Review command"
@@ -1945,7 +1949,7 @@ internal fun AiChatScreen(
             if (confirmingFiles) AttachmentConsent(files,route,workers,{ confirmingFiles = false }) {
                 confirmingFiles = false
                 followReplies=true
-                sendJob = scope.launch { sendCurrentMessage() }
+                sendJob = scope.launch(Dispatchers.Main.immediate) { sendCurrentMessage() }
             }
             if (planning) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),verticalAlignment = Alignment.CenterVertically) {
@@ -1990,7 +1994,7 @@ internal fun AiChatScreen(
                 onSend = {
                     showAttachmentTray = false
                     if (files.isNotEmpty()) confirmingFiles = true
-                    else { followReplies=true;sendJob = scope.launch { sendCurrentMessage() } }
+                    else { followReplies=true;sendJob = scope.launch(Dispatchers.Main.immediate) { sendCurrentMessage() } }
                 },
                 onStop = {
                     // A stale touch from the previous frame must not cancel an already
@@ -2082,7 +2086,7 @@ internal fun AiChatScreen(
         val pairAction: ((Int,Int,String,String)->Unit)? = if(!eligible) null else { leftIndex,rightIndex,base,test ->
             showComparisonReview=false
             val target=visibleComparison
-            sendJob=scope.launch {
+            sendJob=scope.launch(Dispatchers.Main.immediate) {
                 isSending=true
                 activityStatus="Review isolated comparison tests"
                 try {

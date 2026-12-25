@@ -349,6 +349,7 @@ class ChatWorkbenchUiTest {
             compose.onNodeWithTag("chat-tool-action-0").performClick()
             compose.onNodeWithText("read_workspace_file · Failed").assertExists()
             compose.onNodeWithText("Duration · 17 ms",substring=true).assertExists()
+            compose.waitForIdle()
             // Invoke the actual enabled, visible button action and verify Stop reached the
             // request before releasing the blocked transport. A touch injection alone can
             // return while the scrolling timeline is still relaying its last layout update.
@@ -382,12 +383,21 @@ class ChatWorkbenchUiTest {
             finishTool.countDown();unblock.countDown()
             val quiet=runCatching{
                 compose.waitUntil(15_000){(entered.count!=0L||exited.count==0L)&&
-                    compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()}
+                    compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()&&
+                    compose.onAllNodesWithContentDescription("Send message").fetchSemanticsNodes().isNotEmpty()}
                 compose.waitForIdle()
             }.isSuccess
-            val disposed=runCatching{compose.runOnIdle{shown=false};compose.waitForIdle()}.isSuccess
-            if(quiet&&disposed){store.listThreads(workspace).forEach{store.deleteThread(it.id)}
-                store.close();prefs.edit().clear().commit()}
+            // Never explicitly dispose the active chat or close its SQLite store
+            // while an operation is still publishing its interrupted receipt.
+            if(quiet){
+                val disposed=runCatching{
+                    compose.runOnIdle{shown=false}
+                    compose.waitForIdle()
+                    compose.onNodeWithTag("chat-message-list").assertDoesNotExist()
+                }.isSuccess
+                if(disposed){store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+                    store.close();prefs.edit().clear().commit()}
+            }
         }
     }
 
