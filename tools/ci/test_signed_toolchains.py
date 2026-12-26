@@ -226,23 +226,66 @@ def command_outcome(nodes, marker=None, failure=None):
     return None
 
 
+def empty_command_field(node):
+    # Compose versions differ in whether an empty EditText exposes its hint.
+    return node.get("text", "") in ("", "Type a command…")
+
+
+def clear_quick_run_input():
+    def current():
+        return ui.edit_node(focused=True)
+
+    def key(*events):
+        ui.adb("shell", "input", "keyevent", *events)
+
+    if empty_command_field(current()):
+        return
+    # Android 13 input supports a simultaneous Ctrl+A key combination.
+    # Do not trust it blindly: some Compose/IME combinations ignore select-all.
+    try:
+        ui.adb("shell", "input", "keycombination", "113", "29")
+        key("KEYCODE_DEL")
+    except subprocess.SubprocessError:
+        pass
+    if empty_command_field(current()):
+        return
+
+    # MOVE_END can stop at a wrapped display line, not the end of the entire
+    # input. Batch both directions in small groups, read the actual focused
+    # field between groups, and require eventual empty state before typing.
+    stagnant = 0
+    for _ in range(80):
+        before = current()
+        if empty_command_field(before):
+            return
+        previous = before.get("text", "")
+        ui.require(0 < len(previous) <= 512, "Unexpected previous Quick Run input")
+        key("KEYCODE_MOVE_END")
+        key(*(["KEYCODE_DEL"] * min(8, len(previous))))
+        key(*(["KEYCODE_FORWARD_DEL"] * min(8, len(previous))))
+        after = current()
+        if empty_command_field(after):
+            return
+        remaining = after.get("text", "")
+        ui.require(len(remaining) <= len(previous), "Unexpected Quick Run input growth during clearing")
+        stagnant = stagnant + 1 if remaining == previous else 0
+        ui.require(stagnant < 4, "Unable to clear Quick Run input using observed key events")
+    raise RuntimeError("Quick Run input did not become empty")
+
+
 def run_command(text, marker=None, failure=None):
     # Android input text can lose trailing characters on a long injection.
     # Use bounded commands and still require the exact full EditText value.
     ui.require(0 < len(text) <= MAX_QUICK_RUN_INPUT, "Quick Run fixture command exceeds input bound")
     field = ui.wait_for(lambda nodes: ui.choose(nodes, ui.editable), "Quick Run command input")
     ui.tap_node(field)
-    focused = ui.edit_node(focused=True)
-    # A fresh Quick Run may contain its default pwd; replace explicitly.
-    ui.adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
-    previous = focused.get("text", "")
-    # UIAutomator exposes placeholder text as an EditText on some versions;
-    # 512 bounded deletes also clear that no-op case. Ctrl-A is not guaranteed
-    # on the emulator IME; use the deterministic long press/select-all when
-    # available, or key events for the bounded text.
-    if previous and previous != "Type a command…":
-        ui.require(len(previous) <= 512, "Unexpected previous Quick Run input")
-        ui.adb("shell", "input", "keyevent", *(["KEYCODE_DEL"] * len(previous)))
+    ui.edit_node(focused=True)
+    clear_quick_run_input()
+    # Never type into a partially cleared previous command, even when an
+    # Android key event reported success but only moved to the end of one
+    # wrapped line or deleted a subset of the text.
+    ui.require(empty_command_field(ui.edit_node(focused=True)),
+               "Quick Run input not empty before entering fixture")
     ui.adb("shell", text_entry(text))
     ui.wait_for(lambda nodes: ui.choose(nodes, lambda n: ui.editable(n) and n.get("text") == text),
                 "exact synthetic Quick Run command")
@@ -380,6 +423,32 @@ def selftest():
     ui.require(source == 'class F { public static void main(String[] a) { System.out.println("' +
                JDK_MARKER + '"); } }' and len({mark for _, mark in fixture + sdk}) == len(fixture + sdk),
                "Staged source or unique command evidence was lost")
+    # Reproduce the previous failure: MOVE_END reaches only a wrapped line
+    # and multi-key delivery drops some events. Ctrl+A is ignored. The
+    # clear routine must inspect real field state and remove the remainder.
+    prior = "echo old base64 > F.b64 && echo PART_0_OK"
+    state = {"text": prior, "cursor": 0}
+    def fake_node(*, focused=False):
+        return ET.Element("node", {"text": state["text"], "focused": str(focused).lower()})
+    def fake_adb(*args):
+        if "keycombination" in args:
+            return b""
+        for event in args[3:6]:
+            value, cursor = state["text"], state["cursor"]
+            if event == "KEYCODE_MOVE_END":
+                state["cursor"] = min(len(value), 16)
+            elif event == "KEYCODE_DEL" and cursor:
+                state.update(text=value[:cursor - 1] + value[cursor:], cursor=cursor - 1)
+            elif event == "KEYCODE_FORWARD_DEL" and cursor < len(value):
+                state["text"] = value[:cursor] + value[cursor + 1:]
+        return b""
+    original_edit_node, original_adb = ui.edit_node, ui.adb
+    try:
+        ui.edit_node, ui.adb = fake_node, fake_adb
+        clear_quick_run_input()
+        ui.require(state["text"] == "", "Partially dropped clear events left stale command text")
+    finally:
+        ui.edit_node, ui.adb = original_edit_node, original_adb
     print("Signed toolchain smoke selectors and adb argument quoting passed.")
 
 
