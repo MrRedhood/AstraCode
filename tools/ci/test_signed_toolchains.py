@@ -226,7 +226,9 @@ def clear_quick_run_console():
     # This is a disposable release fixture; the real Quick Run Clear action
     # resets only retained display output (not the independent command field
     # or fixture files). Wait for Ready so no in-flight output can repopulate it.
-    ui.hide_keyboard()
+    # The preceding command has already dismissed its IME before Run.
+    # Do not issue a second Back from stale input-method state: both release
+    # variants navigated to Home after an otherwise verified command.
     ui.find_label("Ready")
     ui.tap("Clear")
     ui.wait_for(lambda nodes: True if console_text(nodes) == "$" else None,
@@ -459,6 +461,26 @@ def selftest():
                                     "enabled": "true", "bounds": "[12,220][300,290]"}),
                 leaf("$", 240)]
     ui.require(console_text(console("$ ")) == "$", "Actual empty console not recognized")
+    # Regression: between commands the IME may still report stale visibility.
+    # Clearing the output must never send Back or otherwise leave Quick Run.
+    events = []
+    original_ui = ui.find_label, ui.tap, ui.wait_for, ui.hide_keyboard
+    try:
+        ui.find_label = lambda name: events.append(("find", name))
+        ui.tap = lambda name: events.append(("tap", name))
+        def fake_wait(predicate, description, timeout):
+            ui.require(predicate(console("$")) is True, "Expected verified cleared console")
+            events.append(("verified", description))
+        ui.wait_for = fake_wait
+        def unexpected_back():
+            raise AssertionError("Clear must not dismiss the IME or navigate back")
+        ui.hide_keyboard = unexpected_back
+        clear_quick_run_console()
+        ui.require(events[:2] == [("find", "Ready"), ("tap", "Clear")] and len(events) == 3,
+                   "Clear did not await Ready, tap the real control and verify empty output")
+    finally:
+        ui.find_label, ui.tap, ui.wait_for, ui.hide_keyboard = original_ui
+
     ui.require(console_text(console("$ echo old\nold\n[exit 0 · 1 ms]")) != "$",
                "Old console mistaken for clear based on input leading icon")
     ui.require(command_outcome(console("[exit 0 · 1 ms]\n$ echo "+SDK_PLATFORM_MARKER+"\n"+SDK_PLATFORM_MARKER),

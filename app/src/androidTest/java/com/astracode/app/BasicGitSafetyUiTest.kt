@@ -116,8 +116,13 @@ class BasicGitSafetyUiTest {
                 assertTrue(git.summary().staged.isEmpty())
 
                 compose.runOnIdle { allowed.value = true }
-                compose.onNodeWithContentDescription("Stage Main.kt").performScrollTo().assertIsEnabled().performClick()
-                compose.waitUntil(10_000) {
+                // The preceding denial adds a status row and can move the icon
+                // during layout on slower emulators. Invoke the exact enabled
+                // accessibility action, not a potentially shifted coordinate.
+                compose.onNodeWithContentDescription("Stage Main.kt").performScrollTo().assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                compose.runOnIdle { assertEquals("Stage action must acquire the gate",2,begins.get()) }
+                compose.waitUntil(25_000) {
                     finishes.get()==1 && compose.onAllNodesWithContentDescription("Unstage Main.kt").fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals(listOf("Main.kt"),git.summary().staged)
@@ -129,8 +134,10 @@ class BasicGitSafetyUiTest {
                 compose.onNodeWithText(savedSource).assertExists()
                 compose.onNodeWithText("Side by side").assertDoesNotExist()
                 compose.onNodeWithText("Close").performClick()
-                compose.onNodeWithContentDescription("Unstage Main.kt").performScrollTo().assertIsEnabled().performClick()
-                compose.waitUntil(10_000) {
+                compose.onNodeWithContentDescription("Unstage Main.kt").performScrollTo().assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                compose.runOnIdle { assertEquals("Unstage action must acquire the gate",3,begins.get()) }
+                compose.waitUntil(25_000) {
                     finishes.get()==2 && compose.onAllNodesWithContentDescription("Stage Main.kt").fetchSemanticsNodes().isNotEmpty()
                 }
                 assertTrue(git.summary().staged.isEmpty())
