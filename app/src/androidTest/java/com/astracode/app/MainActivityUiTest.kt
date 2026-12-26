@@ -2625,7 +2625,29 @@ class MainActivityUiTest {
 
         composeRule.onNodeWithTag("workspace-toggle-selection").performClick()
         composeRule.onNodeWithTag("workspace-select-README.txt").performClick()
-        composeRule.onNodeWithTag("workspace-bulk-delete").performClick()
+        composeRule.onNodeWithTag("workspace-selection-count",useUnmergedTree=true)
+            .assertTextEquals("1 selected")
+        // After hiding a focused editor the viewport can still be short
+        // (e.g. IME resizing). The independent Explorer control rail may
+        // clip this actual action until it is scrolled into view.
+        val delete=composeRule.onNodeWithTag("workspace-bulk-delete",useUnmergedTree=true)
+            .performScrollTo().assertIsDisplayed().assertIsEnabled().assertHasClickAction()
+        val node=delete.fetchSemanticsNode()
+        val visible=node.boundsInRoot
+        val minTouchPixels=48f*context.resources.displayMetrics.density
+        assertTrue("Visible bulk-delete target: $visible (minimum ${minTouchPixels}px)",
+            visible.width>=minTouchPixels&&visible.height>=minTouchPixels)
+        assertEquals(androidx.compose.ui.semantics.Role.Button,node.config[SemanticsProperties.Role])
+        // Confirm the actual button has its user-visible label within its
+        // measured hit bounds in either responsive layout. The compact
+        // Trash label additionally exposes the full accessible action name.
+        val labels=composeRule.onAllNodesWithText("Move to Trash",useUnmergedTree=true).fetchSemanticsNodes()+
+            composeRule.onAllNodesWithText("Trash",useUnmergedTree=true).fetchSemanticsNodes()
+        assertTrue("The visible destructive button must contain its label",labels.any{label->
+            val b=label.boundsInRoot
+            b.width>0&&b.height>0&&b.left>=visible.left&&b.right<=visible.right&&b.top>=visible.top&&b.bottom<=visible.bottom
+        })
+        delete.performTouchInput{click(center)}
         composeRule.onNodeWithTag("confirm-workspace-bulk-action").performClick()
 
         val trash = workspace.resolve(".astracode-trash/items")

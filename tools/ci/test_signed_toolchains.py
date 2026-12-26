@@ -9,7 +9,6 @@ also proves real authenticated native JDK/Android package installs and execution
 import base64
 from pathlib import Path
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -28,7 +27,8 @@ SDK_RECEIPT = "Pinned archive verified and cached. Restore it with the SDK manag
 APT_RECEIPT = "Installed and verified package status."
 JDK_MARKER = "ASTRA_OWNER_JDK_OK"
 SDK_PLATFORM_MARKER = "P_OK"
-AAPT_MARKER = "ASTRA_AAPT_OK"
+JAVAC_VERSION_MARKER = "J17_OK"
+AAPT_MARKER = "A2"
 MAX_QUICK_RUN_INPUT = 72
 APK_PATHS = {
     "direct": Path("owner-dist/AstraCode-direct-release.apk"),
@@ -318,14 +318,23 @@ def sdk_fixture_commands():
     yield ('test -s "$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" && echo B_OK', "B_OK")
 
 
+def native_version_commands():
+    # Quick Run may render stdout/stderr in separate accessibility nodes.
+    # Verify the actual process exit AND its version output in the shell
+    # rather than requiring an entire transcript in one visible UI node.
+    # V is an ordinary fixture file in this disposable private workspace.
+    yield ("javac -version>V 2>&1&&grep -Eq '^javac 17([.]|$)' V&&echo " +
+           JAVAC_VERSION_MARKER, JAVAC_VERSION_MARKER)
+    yield ("aapt2 version>V 2>&1&&grep -q 'Android Asset Packaging Tool' V&&echo " +
+           AAPT_MARKER, AAPT_MARKER)
+
+
 def verify_native_execution():
     for text, marker in native_fixture_commands():
         run_command(text, marker=marker)
-    lines = run_command("javac -version && javac F.java && java F", marker=JDK_MARKER)
-    ui.require(any(re.match(r"javac 17(?:\.|$)", x) for x in lines), "Installed compiler was not JDK 17")
-    lines = run_command("aapt2 version && echo " + AAPT_MARKER, marker=AAPT_MARKER)
-    ui.require(any("Android Asset Packaging Tool" in x for x in lines),
-               "Native AAPT2 version was not observed")
+    run_command("javac F.java && java F", marker=JDK_MARKER)
+    for text, marker in native_version_commands():
+        run_command(text, marker=marker)
 
 
 def smoke(variant):
@@ -416,13 +425,32 @@ def selftest():
                "adb text-entry quoting lost command content")
     fixture = list(native_fixture_commands())
     sdk = list(sdk_fixture_commands())
-    ui.require(all(len(cmd) <= MAX_QUICK_RUN_INPUT for cmd, _ in fixture + sdk),
+    versions = list(native_version_commands())
+    ui.require(all(len(cmd) <= MAX_QUICK_RUN_INPUT for cmd, _ in fixture + sdk + versions),
                "Fixture command cannot be entered safely")
     encoded = "".join(shlex.split(cmd)[1] for cmd, _ in fixture[:-1])
     source = base64.b64decode(encoded, validate=True).decode()
     ui.require(source == 'class F { public static void main(String[] a) { System.out.println("' +
-               JDK_MARKER + '"); } }' and len({mark for _, mark in fixture + sdk}) == len(fixture + sdk),
+               JDK_MARKER + '"); } }' and len({mark for _, mark in fixture + sdk + versions}) == len(fixture + sdk + versions),
                "Staged source or unique command evidence was lost")
+    # Assert shell predicates rather than a possibly folded/segmented UI
+    # transcript. Both a mismatching version and nonzero process status must
+    # refuse to emit the success marker, even if the latter printed a match.
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="astra-toolchain-smoke-") as work:
+        for (command, marker), executable, good, bad in zip(
+                versions, ("javac", "aapt2"), ("javac 17.0.15", "Android Asset Packaging Tool (aapt) 2.19"),
+                ("javac 170.0.1", "unrelated executable")):
+            for output, status, expected in ((good, 0, True), (bad, 0, False), (good, 1, False)):
+                # Function definitions replace only the process in this host
+                # fixture, not grep or the shell's real exit chaining.
+                setup = executable + "() { echo " + shlex.quote(output) + " >&2; return " + str(status) + "; }; "
+                result = subprocess.run(["sh", "-c", setup + command], cwd=work,
+                                        text=True, capture_output=True, timeout=5)
+                ui.require((result.returncode == 0 and result.stdout.splitlines() == [marker]) == expected,
+                           "Version command accepted incorrect output or failed process")
+                if not expected:
+                    ui.require(marker not in result.stdout.splitlines(), "False version receipt")
     # Reproduce the previous failure: MOVE_END reaches only a wrapped line
     # and multi-key delivery drops some events. Ctrl+A is ignored. The
     # clear routine must inspect real field state and remove the remainder.
