@@ -318,6 +318,7 @@ class TaskContextEfficiencyUiTest{
 
 
     @Test fun deselectingSkillsDuringAProviderReplyStopsBeforeToolResultLeavesWorkspace(){
+        val expectedNotice="No action taken. Workspace or tool scope changed; earlier completed actions remain. Review permissions and start a new request."
         val context=ApplicationProvider.getApplicationContext<Context>()
         val workspace="lean-skill-scope-"+java.util.UUID.randomUUID()
         val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
@@ -346,12 +347,12 @@ class TaskContextEfficiencyUiTest{
             mountChat(workspace,assistant,store,prefs,source,ChatAccess(null,"project",{error("Unexpected workspace call")},{},shelf=shelf),shelf)
             sendDraft("Inspect selected instructions for the project.")
             compose.waitUntil(15000){
-                store.listThreads(workspace).any{thread->store.loadMessages(thread.id).any{it.content==liveToolScopeNotice}}
+                store.listThreads(workspace).any{thread->store.loadMessages(thread.id).any{it.content==expectedNotice}}
             }
             awaitComposer()
             assertEquals(1,received.size)
             assertFalse(received[0].prompt.contains(requireNotNull(selected.skill)))
-            val reply=store.listThreads(workspace).flatMap{store.loadMessages(it.id)}.single{it.content==liveToolScopeNotice}
+            val reply=store.listThreads(workspace).flatMap{store.loadMessages(it.id)}.single{it.content==expectedNotice}
             assertTrue(reply.activity.any{it.policyDecision==ToolPolicyDecision.OutsideScope})
         }finally{
             disposeChat()

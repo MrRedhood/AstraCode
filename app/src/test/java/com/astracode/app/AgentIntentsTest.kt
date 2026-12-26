@@ -42,7 +42,8 @@ class AgentIntentsTest {
                         assertTrue(input.contains("Build an app for management"))
                         when (++turn) {
                             1 -> {
-                                assertTrue(input.contains("workspace-relative paths"))
+                                assertTrue(input.contains("All file paths are project-relative."))
+                                assertTrue(input.contains("Create file: relative/path"))
                                 "Create file: app/index.html\n```html\n<h1>Manager</h1>\n```"
                             }
                             2 -> { assertTrue(input.contains("Created app")); verify }
