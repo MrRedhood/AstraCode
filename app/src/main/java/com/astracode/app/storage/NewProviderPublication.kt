@@ -17,9 +17,11 @@ internal fun <D> publishNewProviderDocument(
     writeAndVerify:(String)->Unit,
     renameTemporary:(D)->Boolean,
     verify:(String)->Unit,
+    exactTargetRequired:Boolean=false,
+    additionalTargetAliases:Set<String> = emptySet(),
 ):String {
     fun names(name:String)=setOfNotNull(name,extension?.let{"$name.$it"})
-    val targets=names(requestedName)
+    val targets=names(requestedName)+additionalTargetAliases
     val stages=names(temporaryName)
     fun vacantTargets(){
         if(matchingChildren(targets).isNotEmpty())throw IOException("Destination appeared before publication; the existing item was kept: $requestedName")
@@ -45,6 +47,8 @@ internal fun <D> publishNewProviderDocument(
         verify(publishedUri)
         if(exactFile(matchingChildren(targets),targets,publishedUri,"published")!=published)
             throw IOException("The published document changed during verification.")
+        if(exactTargetRequired&&published.name!=requestedName)
+            throw IOException("Provider published a different verified name: ${published.name}. The exact requested name was not created; the document was retained.")
         return published.name!!
     }catch(error:Exception){
         val note="Inspect '$requestedName' and the temporary document '$temporaryName' before retrying. No document was deleted."

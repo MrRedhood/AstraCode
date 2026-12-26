@@ -55,4 +55,42 @@ class ChatDirectMutationSafetyTest {
             }
         } finally { root.toFile().deleteRecursively() }
     }
+    @Test fun competingFileAfterInitialCreateCheckIsNeverOverwrittenOrReportedAsCreated()=runBlocking{
+        val root=Files.createTempDirectory("chat-create-race")
+        val target="New.kt"
+        try{
+            FileManagementSystem(root).use{real->
+                var race=true
+                val wrapped=object:WorkspaceStorage by real{
+                    override fun exists(relativePath:String):Boolean{
+                        val observed=real.exists(relativePath)
+                        if(race&&relativePath==target&&!observed){
+                            Files.write(root.resolve(target),"competing private bytes".toByteArray())
+                            race=false
+                        }
+                        return observed
+                    }
+                }
+                val events=mutableListOf<MessageActivity>()
+                val previews=mutableListOf<String>()
+                val host=ChatAccess(null,root.toString(),{call->changeChatFile(wrapped,call)},{},
+                    executeTracked={call,preview->changeChatFile(wrapped,call){value->previews+=value;preview(value)}})
+                val session=ToolSession(setOf(ChatTool.CREATE),"Test",host,
+                    approve={_,_,_->error("Full Access fixture should not prompt")},
+                    record={events+=it},permissions=ChatPermissions(AccessLevel.FULL),progress={})
+                val refused=requireNotNull(session.run(ToolCall(ChatTool.CREATE,target,"must not overwrite")))
+                assertFalse(refused.ok)
+                assertEquals("competing private bytes",root.resolve(target).toFile().readText())
+                assertFalse(events.single().succeeded)
+                assertTrue(previews.isEmpty())
+                val created=requireNotNull(session.run(ToolCall(ChatTool.CREATE,"Dockerfile","FROM example")))
+                assertTrue(created.ok)
+                assertEquals("Created Dockerfile",created.text)
+                assertEquals("FROM example",root.resolve("Dockerfile").toFile().readText())
+                assertTrue(events.last().succeeded)
+                assertTrue(previews.single().contains("Dockerfile"))
+                assertEquals("competing private bytes",root.resolve(target).toFile().readText())
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
 }

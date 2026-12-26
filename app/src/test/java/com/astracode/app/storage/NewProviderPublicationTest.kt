@@ -26,7 +26,7 @@ class NewProviderPublicationTest {
         fun put(name:String,bytes:ByteArray){Files.write(root.resolve(name),bytes)}
         fun read(name:String)=Files.readAllBytes(root.resolve(name))
         fun names()=Files.list(root).use{paths->paths.map{it.fileName.toString()}.toArray().map{it.toString()}.toSet()}
-        fun publish()=publishNewProviderDocument(
+        fun publish(exact:Boolean=false,aliases:Set<String> = emptySet())=publishNewProviderDocument(
             requestedName=target,
             temporaryName=stage,
             extension="txt",
@@ -61,6 +61,7 @@ class NewProviderPublicationTest {
                 true
             },
             verify={uri->assertArrayEquals(content,Files.readAllBytes(java.nio.file.Paths.get(java.net.URI(uri))))},
+            exactTargetRequired=exact,additionalTargetAliases=aliases,
         )
     }
 
@@ -129,5 +130,37 @@ class NewProviderPublicationTest {
         assertEquals(f.target,f.publish())
         assertArrayEquals(f.content,f.read(f.target))
         assertArrayEquals(outside,f.read(f.stage))
+    }
+    @Test fun exactCreationRefusesPotentialNormalizedAliasBeforeStaging()=fixture{f->
+        val alias="canonical-note.txt"
+        val outside="existing normalized bytes".toByteArray()
+        f.put(alias,outside)
+        failure("Destination appeared"){f.publish(exact=true,aliases=setOf(alias))}
+        assertEquals(0,f.creates)
+        assertArrayEquals(outside,f.read(alias))
+        assertEquals(setOf(alias),f.names())
+    }
+
+    @Test fun exactCreationRefusesLateAliasAndRetainsStage()=fixture{f->
+        val alias="canonical-note.txt"
+        val outside="late competing bytes".toByteArray()
+        f.afterWrite={f.put(alias,outside)}
+        failure("Destination appeared"){f.publish(exact=true,aliases=setOf(alias))}
+        assertEquals(0,f.renames)
+        assertArrayEquals(outside,f.read(alias))
+        assertArrayEquals(f.content,f.read(f.stage))
+    }
+
+    @Test fun exactCreationNeverClaimsSuccessForProviderRenamedAlias()=fixture{f->
+        f.renamedName=f.target+".txt"
+        failure("exact requested name was not created"){f.publish(exact=true)}
+        assertArrayEquals(f.content,f.read(f.renamedName))
+        assertEquals(setOf(f.renamedName),f.names())
+    }
+
+    @Test fun exactCreationStillAcceptsVerifiedExactName()=fixture{f->
+        assertEquals(f.target,f.publish(exact=true))
+        assertArrayEquals(f.content,f.read(f.target))
+        assertEquals(setOf(f.target),f.names())
     }
 }

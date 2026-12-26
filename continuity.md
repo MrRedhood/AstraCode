@@ -1,6 +1,12 @@
 # AstraCode — Development Continuity
 
 Updated 2026-12-25 · AstraCode 1.2.1 patch candidate (versionCode 19; exact final release gate required)
+### Integrated compile and write-integrity follow-up (2026-12-26)
+
+The first 1.2.2 integration b357f4d792ad7d1b47eab74043585031cbeeb631 reached all five pipelines but they failed before Android tests with two conflicting local preview declarations and a missing exhaustive PublicReasoning branch in the existing structured proposal progress handler. The exact errors are corrected without weakening tests or treating public reasoning as executable output.
+
+Further confirmed data-integrity refinements: AI CREATE now uses an explicit no-replacement storage operation. Native same-directory staging uses atomic no-replace hard links and verifies bytes and identity; SAF refuses an observed extension alias, confirms exact requested publication, and retains uncertain results rather than claiming success or deleting foreign data. Existing ordinary writes retain their allowed normalization. Real Kotlin/JUnit core filesystem and provider publication tests passed 51/51 twice. Root identity replacement guard passed 37/37 host tests after reproducing prior stale read/external directory creation. Reviewed project-history writes now carry the same fresh raw digest into conditional save, recheck exact bytes just before Trash movement, and automatically roll back only verified applied revisions. Unattempted matching external text is not evidence of ownership; attempted uncertain changes retain an explicit recovery journal. Actual Android regression fixtures and all-five integration verification remain required.
+
 ## 1.2.2 — User-reported chat efficiency, editor and release improvements (2026-12-26)
 
 The prior delivered 1.2.1 (code 19) at ca8ac124b37b96b8f1eddb487a080112325a9190 passed all five workflows, 706 Android tests with one capability skip, four-variant clean install/launch and owner-signed Direct in-place upgrade.

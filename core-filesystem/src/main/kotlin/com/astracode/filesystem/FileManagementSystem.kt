@@ -206,6 +206,9 @@ class FileManagementSystem(
     override fun writeText(relativePath: String, text: String): TextFileWriteResult =
         writeTextInternal(relativePath,text,null)
 
+    override fun writeTextIfAbsent(relativePath:String,text:String):TextFileWriteResult =
+        writeTextInternal(relativePath,text,null,createOnly=true)
+
     override fun writeTextIfUnchanged(relativePath:String,text:String,expectedSourceSha256:String):TextFileWriteResult{
         require(expectedSourceSha256.matches(Regex("[a-f0-9]{64}")))
         return try{writeTextInternal(relativePath,text,expectedSourceSha256)}
@@ -246,12 +249,13 @@ class FileManagementSystem(
         if(actual!=expected)throw WorkspaceTextConflictException(path)
     }
 
-    private fun writeTextInternal(relativePath: String, text: String, expectedSourceSha256:String?): TextFileWriteResult {
+    private fun writeTextInternal(relativePath: String, text: String, expectedSourceSha256:String?,createOnly:Boolean=false): TextFileWriteResult {
         ensureOpen()
         val normalizedPath = normalizeRelative(relativePath)
         val target = resolve(normalizedPath)
         require(target != root) { "A file path is required, not the workspace root" }
         checkContainedAndNoSymlinks(target)
+        if(createOnly&&Files.exists(target,LinkOption.NOFOLLOW_LINKS))throw java.nio.file.FileAlreadyExistsException(normalizedPath)
         if(expectedSourceSha256!=null&&!Files.isRegularFile(target,LinkOption.NOFOLLOW_LINKS))
             throw WorkspaceTextConflictException(normalizedPath,"was removed or is no longer a regular file")
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) &&
@@ -276,8 +280,12 @@ class FileManagementSystem(
             throw IOException("Cannot write text to a non-regular file: $normalizedPath")
         }
         val existed = Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+        if(createOnly&&existed)throw java.nio.file.FileAlreadyExistsException(normalizedPath)
         val parent = target.parent ?: throw IOException("Target has no parent: $normalizedPath")
         val temporary = Files.createTempFile(parent, ".astracode-", ".tmp")
+        val temporaryKey=if(createOnly)fingerprint(temporary).fileKey else null
+        val digest=MessageDigest.getInstance("SHA-256").digest(bytes).hexDigest()
+        var publishedNew=false
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { channel ->
                 val buffer = ByteBuffer.wrap(bytes)
@@ -286,20 +294,46 @@ class FileManagementSystem(
             }
             checkContainedAndNoSymlinks(target)
             if(expectedSourceSha256!=null)requireCurrentTextDigest(target,normalizedPath,expectedSourceSha256)
-            try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (unsupported: AtomicMoveNotSupportedException) {
-                throw AtomicFileOperationNotSupportedException(normalizedPath, unsupported)
+            if(createOnly) {
+                // Publish the already-complete staged inode atomically at an
+                // absent name. Unlike ATOMIC_MOVE, link creation cannot replace
+                // an existing destination even if it appeared after our check.
+                checkContainedAndNoSymlinks(temporary)
+                if(temporaryKey!=null&&fingerprint(temporary).fileKey!=temporaryKey)throw IOException("New-file staging identity changed.")
+                requireCurrentTextDigest(temporary,normalizedPath,digest)
+                try{publishNewWorkspaceFile(temporary,target)}catch(occupied:java.nio.file.FileAlreadyExistsException){
+                    throw java.nio.file.FileAlreadyExistsException(normalizedPath)
+                }
+                publishedNew=true
+                requireCurrentTextDigest(target,normalizedPath,digest)
+            } else {
+                try {
+                    Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } catch (unsupported: AtomicMoveNotSupportedException) {
+                    throw AtomicFileOperationNotSupportedException(normalizedPath, unsupported)
+                }
             }
         } finally {
-            Files.deleteIfExists(temporary)
+            if(createOnly) {
+                // Never clean a stage through a replaced root or delete a new
+                // inode at the old temporary name. If its identity is unavailable
+                // or uncertain, leave the hidden stage for inspection.
+                runCatching {
+                    checkContainedAndNoSymlinks(temporary)
+                    val sameStage=temporaryKey!=null&&fingerprint(temporary).fileKey==temporaryKey
+                    val linkedStage=!sameStage&&publishedNew&&run{checkContainedAndNoSymlinks(target);Files.isSameFile(temporary,target)}
+                    if(sameStage||linkedStage){
+                        requireCurrentTextDigest(temporary,normalizedPath,digest)
+                        Files.deleteIfExists(temporary)
+                    }
+                }
+            } else Files.deleteIfExists(temporary)
         }
 
         checkContainedAndNoSymlinks(target)
         textCache.remove(normalizedPath)
         publish(FileChangeEvent(if (existed) FileChangeType.MODIFIED else FileChangeType.CREATED, normalizedPath))
-        return TextFileWriteResult(normalizedPath, bytes.size.toLong(), persistedText, replacedCount,
-            MessageDigest.getInstance("SHA-256").digest(bytes).hexDigest())
+        return TextFileWriteResult(normalizedPath, bytes.size.toLong(), persistedText, replacedCount,digest)
     }
 
     override fun readBytes(relativePath: String): ByteArray = readBytesBounded(relativePath, options.maxFileBytes)
@@ -639,4 +673,20 @@ class FileManagementSystem(
 
     private data class Fingerprint(val size: Long, val lastModified: FileTime, val fileKey: String?)
     private data class CachedText(val fingerprint: Fingerprint, val snapshot: TextFileSnapshot)
+}
+
+
+/** Same-directory staged publication with kernel no-replace semantics. */
+internal fun publishNewWorkspaceFile(staged:Path,target:Path) {
+    require(staged.parent==target.parent){"New-file staging must use the destination directory."}
+    if(!Files.isRegularFile(staged,LinkOption.NOFOLLOW_LINKS))throw IOException("New-file stage is not a regular file.")
+    try {
+        Files.createLink(target,staged)
+    } catch(occupied:java.nio.file.FileAlreadyExistsException){
+        throw occupied
+    } catch(error:UnsupportedOperationException){
+        throw IOException("This filesystem cannot safely publish new files without replacement.",error)
+    } catch(error:IOException){
+        throw IOException("Could not safely create the new file. Inspect the destination before retrying.",error)
+    }
 }

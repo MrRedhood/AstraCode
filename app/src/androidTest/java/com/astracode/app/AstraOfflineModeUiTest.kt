@@ -249,6 +249,45 @@ class AstraOfflineModeUiTest{
         }
     }
 
+    @Test fun aiCreateRefusesNormalizedExistingDocumentAndPublishesOnlyExactNewName(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prior=AstraOfflineNetwork.enabled
+        val root=Files.createTempDirectory(context.cacheDir.toPath(),"saf-exact-ai-create").toFile()
+        val local=Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AAstraFixture")
+        val sentinel=File(root,"README.txt").apply{writeText("existing private bytes")}
+        try{
+            AstraOfflineNetwork.setOffline(context,true)
+            SafWorkspaceStorage(context,local,FileSystemOptions()){_,_->DocumentFile.fromFile(root)}.use{storage->
+                assertFalse(storage.exists("README"))
+                val preview=mutableListOf<String>()
+                assertTrue(runCatching{
+                    changeChatFile(storage,ToolCall(ChatTool.CREATE,"README","must not overwrite"),preview::add)
+                }.exceptionOrNull() is java.nio.file.FileAlreadyExistsException)
+                assertEquals("existing private bytes",sentinel.readText())
+                assertEquals(setOf("README.txt"),root.listFiles().orEmpty().map{it.name}.toSet())
+                assertTrue(preview.isEmpty())
+                // The raw document fixture supports exact extensionless rename.
+                assertEquals("Created Dockerfile",changeChatFile(storage,
+                    ToolCall(ChatTool.CREATE,"Dockerfile","FROM example"),preview::add))
+                assertEquals("FROM example",File(root,"Dockerfile").readText())
+                assertEquals(1,preview.size)
+                assertTrue(preview.single().contains("Dockerfile"))
+                assertTrue(runCatching{
+                    changeChatFile(storage,ToolCall(ChatTool.CREATE,"Dockerfile","replace"),preview::add)
+                }.isFailure)
+                assertEquals("FROM example",File(root,"Dockerfile").readText())
+                assertEquals(1,preview.size)
+                // Existing manual new-file normalization is intentionally unchanged.
+                assertEquals("manual.txt",storage.writeText("manual","manual file").path)
+                assertEquals("manual file",File(root,"manual.txt").readText())
+                assertEquals(setOf("README.txt","Dockerfile","manual.txt"),root.listFiles().orEmpty().map{it.name}.toSet())
+            }
+        }finally{
+            root.deleteRecursively()
+            AstraOfflineNetwork.setOffline(context,prior)
+        }
+    }
+
     @Test fun localDocumentTreeExistingSaveRetainsRootRecoveryAndCanMoveEditedFolder(){
         val context=ApplicationProvider.getApplicationContext<Context>()
         val prior=AstraOfflineNetwork.enabled

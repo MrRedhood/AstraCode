@@ -269,6 +269,9 @@ class SafWorkspaceStorage internal constructor(
     override fun writeText(relativePath: String, text: String): TextFileWriteResult =
         writeTextInternal(relativePath,text,null)
 
+    override fun writeTextIfAbsent(relativePath:String,text:String):TextFileWriteResult =
+        writeTextInternal(relativePath,text,null,createOnly=true)
+
     override fun writeTextIfUnchanged(relativePath:String,text:String,expectedSourceSha256:String):TextFileWriteResult{
         require(expectedSourceSha256.matches(Regex("[a-f0-9]{64}")))
         return try{writeTextInternal(relativePath,text,expectedSourceSha256)}
@@ -278,7 +281,7 @@ class SafWorkspaceStorage internal constructor(
 
     private fun ByteArray.hexDigest()=joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
 
-    private fun writeTextInternal(relativePath: String, text: String, expectedSourceSha256:String?): TextFileWriteResult {
+    private fun writeTextInternal(relativePath: String, text: String, expectedSourceSha256:String?,createOnly:Boolean=false): TextFileWriteResult {
         return providerAccess{
             ensureOpen()
             val requestedParts = segments(relativePath)
@@ -299,9 +302,15 @@ class SafWorkspaceStorage internal constructor(
             } else {
                 null
             }
-            val name = if (exactExisting != null) requestedName else normalizedName
+            val name = if (createOnly || exactExisting != null) requestedName else normalizedName
             val existing = exactExisting ?: normalizedExisting
             val path = (requestedParts.dropLast(1) + name).joinToString("/")
+            // CREATE must not turn into an existing-document update when the
+            // provider's default extension aliases an already present name.
+            // New publication retains the adapter's existing exact identity,
+            // absence, byte verification and uncertain-result safeguards.
+            if(createOnly&&existing!=null)
+                throw java.nio.file.FileAlreadyExistsException((requestedParts.dropLast(1)+existing.name.orEmpty()).joinToString("/"))
             val (persistedText, replacedCount) = replaceUnpairedSurrogates(text)
             val bytes = persistedText.toByteArray(Charsets.UTF_8)
             if (bytes.size.toLong() > options.maxFileBytes) {
@@ -313,7 +322,8 @@ class SafWorkspaceStorage internal constructor(
             if (existing != null && !existing.canWrite()) {
                 throw SecurityException("The storage provider does not allow writing '$path'.")
             }
-            val actualName = writeDocumentSafely(parent, path, name, mimeTypeFor(name), existing, bytes,expectedSourceSha256)
+            val actualName = writeDocumentSafely(parent,path,name,mimeTypeFor(name),existing,bytes,expectedSourceSha256,
+                exactTargetRequired=createOnly,additionalTargetAliases=if(createOnly&&normalizedName.isNotEmpty()&&normalizedName!=name)setOf(normalizedName)else emptySet())
             val actualPath = (requestedParts.dropLast(1) + actualName).joinToString("/")
             publish(FileChangeEvent(if (existing != null) FileChangeType.MODIFIED else FileChangeType.CREATED, actualPath))
             return@providerAccess TextFileWriteResult(actualPath, bytes.size.toLong(), persistedText, replacedCount,MessageDigest.getInstance("SHA-256").digest(bytes).hexDigest())
@@ -386,6 +396,8 @@ class SafWorkspaceStorage internal constructor(
         original: DocumentFile?,
         bytes: ByteArray,
         expectedSourceSha256:String?=null,
+        exactTargetRequired:Boolean=false,
+        additionalTargetAliases:Set<String> = emptySet(),
     ): String {
         if (original != null) {
             return updateExistingDocumentSafely(parent, path, name, mimeType, original, bytes,expectedSourceSha256)
@@ -410,6 +422,8 @@ class SafWorkspaceStorage internal constructor(
             }},
             renameTemporary={it.renameTo(name)},
             verify={uri->verifyDocumentBytes(Uri.parse(uri),bytes)},
+            exactTargetRequired=exactTargetRequired,
+            additionalTargetAliases=additionalTargetAliases,
         )
     }
 

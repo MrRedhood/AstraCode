@@ -2141,11 +2141,13 @@ private fun FileManagementScreen(
         fun onAiStreamEvent(event: AiStreamEvent) {
             recording.accept(event)
             scope.launch(Dispatchers.Main.immediate) {
-                if (event is AiStreamEvent.ToolFinished || (event is AiStreamEvent.Status && event.publicSummary)) {
+                if (event is AiStreamEvent.ToolFinished || (event is AiStreamEvent.Status && event.publicSummary) ||
+                    (event is AiStreamEvent.PublicReasoning && event.completed)) {
                     runningActivity = recording.snapshot()
                 }
                 when (event) {
                     is AiStreamEvent.TextDelta -> Unit // structured proposals render after validation
+                    is AiStreamEvent.PublicReasoning -> Unit // only completed public receipts enter the proposal activity log
                     is AiStreamEvent.Status -> {
                         val source = event.agentId?.let { "Agent " + it + ": " }.orEmpty()
                         aiProgressEvents = (aiProgressEvents + (source + event.message)).takeLast(8)

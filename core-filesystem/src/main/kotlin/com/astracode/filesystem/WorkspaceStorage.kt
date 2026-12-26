@@ -24,6 +24,15 @@ interface WorkspaceStorage : AutoCloseable {
     fun readTextFresh(relativePath: String): TextFileSnapshot = readText(relativePath)
     fun writeText(relativePath: String, text: String): TextFileWriteResult
 
+    /** Create only at a new path. Reject observed occupied destinations and
+     * confirm the exact requested display name; a normalized alias is not
+     * success. The native adapter publishes atomically without replacing a
+     * competing writer. Document providers verify identity/bytes but cannot
+     * promise an OS-level no-replace race guarantee. Unsupported adapters fail
+     * closed rather than falling back to the ordinary overwrite method. */
+    fun writeTextIfAbsent(relativePath:String,text:String):TextFileWriteResult =
+        throw UnsupportedOperationException("This storage cannot safely create a file without replacing existing data.")
+
     /** Replace existing text only if its exact bytes still match the loaded
      * baseline. Concrete private/SAF adapters recheck near actual publication;
      * a custom adapter without a raw-byte receipt must fail closed. */

@@ -134,7 +134,14 @@ internal object WorkspaceSafety {
             val normalized = validatePath(path)
             val item = entry(storage, normalized) ?: throw IOException("Selected item no longer exists: $normalized")
             if (item.type != FileEntryType.FILE && item.type != FileEntryType.DIRECTORY) throw IOException("This item type cannot be moved to Trash.")
-            if(expectedBytes!=null)require(item.type==FileEntryType.FILE && item.sizeBytes==expectedBytes.size.toLong() && storage.readBytes(normalized).contentEquals(expectedBytes)){"File changed since review; nothing moved to Trash."}
+            fun requireReviewedBytes(){
+                if(expectedBytes!=null){
+                    val current=entry(storage,normalized)
+                    require(current!=null&&current.type==FileEntryType.FILE&&current.sizeBytes==expectedBytes.size.toLong()&&
+                        storage.readBytes(normalized).contentEquals(expectedBytes)){"File changed since review; nothing moved to Trash."}
+                }
+            }
+            requireReviewedBytes()
             ensureDirectory(storage, "$TRASH_DIRECTORY/items")
             val id = "$nowMillis-${UUID.randomUUID()}"
             val recordDir = "$TRASH_DIRECTORY/items/$id"
@@ -144,6 +151,9 @@ internal object WorkspaceSafety {
             val record=WorkspaceTrashRecord(id,normalized,nowMillis)
             try {
                 writeMetadata(storage,metadataPath,record)
+                // A writer can change the reviewed source while we stage its
+                // Trash receipt. Recheck exact bytes at the actual move gate.
+                requireReviewedBytes()
                 storage.move(normalized,payloadPath,replaceExisting=false)
                 recordOperation(storage,"delete-to-trash",listOf(normalized),"success")
                 record

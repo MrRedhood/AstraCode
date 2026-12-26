@@ -23,8 +23,8 @@ import kotlinx.coroutines.withContext
 
 /** Close the incomplete inline span only for the preview. Preserve the provider's original text. */
 internal fun previewMarkdown(input: String,allowPublicApproach:Boolean=false): String {
-    val visible=if(allowPublicApproach)ChatApproachProtocol.livePreview(input)else input
-    val source = ChatProtocol.visible(visible,streaming = true)
+    val projected=if(allowPublicApproach)ChatApproachProtocol.livePreview(input)else input
+    val source = ChatProtocol.visible(projected,streaming = true)
     if (source.isBlank()) return ""
     val line = source.substringAfterLast('\n')
     val before = source.dropLast(line.length)

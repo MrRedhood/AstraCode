@@ -7,6 +7,7 @@ import android.util.AtomicFile
 import com.astracode.app.storage.WorkspaceSafety
 import com.astracode.connectors.AiSecretRedactor
 import com.astracode.filesystem.WorkspaceStorage
+import com.astracode.filesystem.TextFileSnapshot
 import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -76,15 +77,17 @@ internal data class Revision(val path: String,val before: String?,val after: Str
     }
 }
 
-internal fun projectText(storage: WorkspaceStorage, path: String): String? {
+private fun projectTextSnapshot(storage:WorkspaceStorage,path:String):TextFileSnapshot? {
     WorkspaceSafety.validatePath(path)
     require(isAiWorkspaceTextFile(path)) { "Unsupported source path $path" }
     if (!storage.exists(path)) return null
     require((findWorkspaceEntry(storage,path)?.sizeBytes ?: -1L) in 0L..524288L) { "Source limit is 512 KiB per file" }
     val file = storage.readTextFresh(path)
+    require(file.sourceByteLength in 0L..524288L) { "Source limit is 512 KiB per file" }
     require(!file.wasRepaired && !file.hadLeadingBom && file.text == cleaned(file.text)) { "Protected file $path" }
-    return file.text
+    return file
 }
+internal fun projectText(storage:WorkspaceStorage,path:String):String? = projectTextSnapshot(storage,path)?.text
 
 internal suspend fun projectSources(storage: WorkspaceStorage): Map<String,String> {
     val files = requireNotNull(chatSnapshot(storage)) { "Could not scan the whole project" }
@@ -106,11 +109,18 @@ internal fun sourceChanges(old: Map<String,String>, new: Map<String,String>) =
 
 internal fun saveSource(storage: WorkspaceStorage, edit: Revision) {
     val path = edit.path
-    check(projectText(storage,path) == edit.before) { "$path changed. Review the latest version." }
+    val current=projectTextSnapshot(storage,path)
+    check(current?.text == edit.before) { "$path changed. Review the latest version." }
     when {
-        edit.after == null -> WorkspaceSafety.moveToTrash(storage,path)
+        edit.after == null -> WorkspaceSafety.moveToTrash(storage,path,expectedBytes=requireNotNull(current).text.toByteArray(Charsets.UTF_8))
         edit.before == null -> changeChatFile(storage,ToolCall(ChatTool.CREATE,path,edit.after))
-        else -> storage.writeText(path,edit.after)
+        else -> {
+            // The same validated fresh read supplies the exact raw-byte
+            // baseline. Do not check text and then perform an unconditional
+            // write that could erase a later outside edit.
+            val expected=checkNotNull(requireNotNull(current).sourceSha256){"Could not verify saved file bytes. Review the latest version."}
+            storage.writeTextIfUnchanged(path,edit.after,expected)
+        }
     }
 }
 
@@ -122,24 +132,34 @@ internal fun applyRevisions(storage: WorkspaceStorage, records: ProjectRecords, 
         check(projectText(storage,it.path) == it.before) { "Stale edit for " + it.path }
         require(it.after == null || (it.after == cleaned(it.after) && it.after.toByteArray().size <= 524288))
     }
-    records.save("pending", changes.associate { it.path to JSONObject()
-        .put("old",it.before ?: JSONObject.NULL).put("new",it.after ?: JSONObject.NULL).toString() })
+    fun journal(items:List<Revision>)=items.associate { it.path to JSONObject()
+        .put("old",it.before ?: JSONObject.NULL).put("new",it.after ?: JSONObject.NULL).toString() }
+    records.save("pending",journal(changes))
+    val attempted=mutableListOf<Revision>()
+    val verifiedApplied=mutableListOf<Revision>()
     try {
         changes.forEach {
+            attempted+=it
             saveSource(storage,it)
             check(projectText(storage,it.path) == it.after)
+            verifiedApplied+=it
         }
     } catch (error: Exception) {
-        val complete = changes.asReversed().map {
+        // Only undo edits whose actual publication was verified in this run.
+        // An unattempted revision with its proposed after-text on disk may
+        // belong to an outside writer; its equality proves no ownership.
+        verifiedApplied.asReversed().forEach {
             runCatching {
-                when (projectText(storage,it.path)) {
-                    it.before -> true
-                    it.after -> { saveSource(storage,it.reverse()); projectText(storage,it.path) == it.before }
-                    else -> false
-                }
-            }.getOrDefault(false)
-        }.all { it }
-        if (complete) records.save("pending",emptyMap())
+                if(projectText(storage,it.path)==it.after)saveSource(storage,it.reverse())
+            }
+        }
+        // Keep uncertain attempted files for explicit recovery. Never add an
+        // unrelated, unattempted file to the rollback list. The original
+        // atomic journal is retained if saving the reduced record fails.
+        val outstanding=attempted.filterNot{
+            runCatching{projectText(storage,it.path)==it.before}.getOrDefault(false)
+        }
+        runCatching{records.save("pending",journal(outstanding))}.onFailure{error.addSuppressed(it)}
         throw error
     }
     records.save("pending",emptyMap())

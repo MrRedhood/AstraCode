@@ -44,9 +44,9 @@ internal fun changeChatFile(storage: WorkspaceStorage, call: ToolCall, preview: 
     return when (call.tool) {
         ChatTool.CREATE -> {
             prepare(path)
-            val saved = storage.writeText(path, call.replacement)
-            if (preview != null) emitMutationPreview(path,null,saved.persistedText,false,preview)
-            "Created $path"
+            val saved = storage.writeTextIfAbsent(path, call.replacement)
+            if (preview != null) emitMutationPreview(saved.path,null,saved.persistedText,false,preview)
+            "Created ${saved.path}"
         }
         ChatTool.WRITE -> {
             require(isAiWorkspaceTextFile(path)) { "Choose a project text file" }

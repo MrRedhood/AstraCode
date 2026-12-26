@@ -379,6 +379,61 @@ class FileManagementSystemTest {
     }
 
     @Test
+    fun `create text is exact and never replaces an occupied destination`() {
+        FileManagementSystem(temporaryDirectory).use{storage->
+            val events=mutableListOf<FileChangeEvent>()
+            storage.addChangeListener(events::add).use{
+                val created=storage.writeTextIfAbsent("Dockerfile","FROM example")
+                assertEquals("Dockerfile",created.path)
+                assertEquals("FROM example",storage.readTextFresh("Dockerfile").text)
+                assertEquals(FileChangeType.CREATED,events.single().type)
+                assertFailsWith<java.nio.file.FileAlreadyExistsException>{
+                    storage.writeTextIfAbsent("Dockerfile","must not overwrite")
+                }
+                assertEquals("FROM example",Files.readString(temporaryDirectory.resolve("Dockerfile")))
+                assertEquals(listOf("Dockerfile"),storage.listDirectory().map{it.name})
+                assertEquals(1,events.size)
+            }
+        }
+    }
+
+    @Test
+    fun `new-file creation refuses a competing writer after initial absence`() {
+        FileManagementSystem(temporaryDirectory).use{storage->
+            val events=mutableListOf<FileChangeEvent>()
+            storage.addChangeListener{event->
+                events+=event
+                if(event.type==FileChangeType.DIRECTORY_CREATED&&event.path=="src")
+                    Files.writeString(temporaryDirectory.resolve("src/Main.kt"),"competing writer")
+            }.use{
+                assertFailsWith<java.nio.file.FileAlreadyExistsException>{
+                    storage.writeTextIfAbsent("src/Main.kt","must not overwrite")
+                }
+                assertEquals("competing writer",Files.readString(temporaryDirectory.resolve("src/Main.kt")))
+                assertEquals(listOf(FileChangeType.DIRECTORY_CREATED),events.map{it.type})
+                assertEquals(listOf("Main.kt"),storage.listDirectory("src").map{it.name})
+            }
+        }
+    }
+
+    @Test
+    fun `native no-replace publish refuses a target created after staging`() {
+        val stage=Files.createTempFile(temporaryDirectory,".stage-",".tmp")
+        Files.writeString(stage,"verified staged bytes")
+        val target=temporaryDirectory.resolve("target")
+        Files.writeString(target,"competing bytes")
+        assertFailsWith<java.nio.file.FileAlreadyExistsException>{publishNewWorkspaceFile(stage,target)}
+        assertEquals("competing bytes",Files.readString(target))
+        assertEquals("verified staged bytes",Files.readString(stage))
+        Files.delete(target)
+        publishNewWorkspaceFile(stage,target)
+        assertTrue(Files.isSameFile(stage,target))
+        assertEquals("verified staged bytes",Files.readString(target))
+        Files.delete(stage)
+        assertEquals("verified staged bytes",Files.readString(target))
+    }
+
+    @Test
     fun `enforces file size limits before returning content`() {
         val workspace = temporaryDirectory.resolve("workspace")
         Files.createDirectories(workspace)
