@@ -15,14 +15,21 @@ import subprocess
 import sys
 import time
 from xml.etree import ElementTree as ET
-import test_direct_upgrade as ui
+# The script runs both by path in APK jobs and as a package during Systems
+# unittest discovery. Choose the appropriate import without masking errors.
+if __package__:
+    from . import test_direct_upgrade as ui
+else:
+    import test_direct_upgrade as ui
 
 SDK_MANAGER = "Android SDK 36 manager"
 SDK_COMPONENTS = ("platforms/android-36", "build-tools/36.0.0")
 SDK_RECEIPT = "Pinned archive verified and cached. Restore it with the SDK manager when ready."
 APT_RECEIPT = "Installed and verified package status."
 JDK_MARKER = "ASTRA_OWNER_JDK_OK"
-SDK_MARKER = "ASTRA_OWNER_SDK_OK"
+SDK_PLATFORM_MARKER = "P_OK"
+AAPT_MARKER = "ASTRA_AAPT_OK"
+MAX_QUICK_RUN_INPUT = 72
 APK_PATHS = {
     "direct": Path("owner-dist/AstraCode-direct-release.apk"),
     "standard": Path("owner-dist/AstraCode-release.apk"),
@@ -220,6 +227,9 @@ def command_outcome(nodes, marker=None, failure=None):
 
 
 def run_command(text, marker=None, failure=None):
+    # Android input text can lose trailing characters on a long injection.
+    # Use bounded commands and still require the exact full EditText value.
+    ui.require(0 < len(text) <= MAX_QUICK_RUN_INPUT, "Quick Run fixture command exceeds input bound")
     field = ui.wait_for(lambda nodes: ui.choose(nodes, ui.editable), "Quick Run command input")
     ui.tap_node(field)
     focused = ui.edit_node(focused=True)
@@ -244,17 +254,34 @@ def run_command(text, marker=None, failure=None):
     return lines
 
 
-def verify_native_execution():
-    # Separate Java source encoded in a text argument; the marker never occurs
-    # literally in the editor. The ordinary Quick Run terminal must compile and
-    # execute it using actual installed JDK, then run compatible native AAPT2.
-    source = 'class ReleaseFixture { public static void main(String[] a) { System.out.println("' + JDK_MARKER + '"); } }'
+def native_fixture_commands():
+    # Stage base64 in short individually verified commands. The actual Java
+    # runtime marker never occurs literally in the editor. Each command is
+    # checked for its own distinct observed output and exit status.
+    source = 'class F { public static void main(String[] a) { System.out.println("' + JDK_MARKER + '"); } }'
     data = base64.b64encode(source.encode()).decode()
-    text = ("echo " + data + " | base64 -d > ReleaseFixture.java && javac -version && "
-            "javac ReleaseFixture.java && java ReleaseFixture && aapt2 version")
-    lines = run_command(text, marker=JDK_MARKER)
+    for index, offset in enumerate(range(0, len(data), 32)):
+        chunk = data[offset:offset + 32]
+        marker = "PART_" + str(index) + "_OK"
+        redirect = ">" if index == 0 else ">>"
+        yield f"echo {chunk} {redirect} F.b64 && echo {marker}", marker
+    yield "base64 -d F.b64 > F.java && echo SOURCE_OK", "SOURCE_OK"
+
+
+def sdk_fixture_commands():
+    # Separately establish each restored component from the ordinary shell.
+    # Each path stays below the bounded input length.
+    yield ('test -s "$ANDROID_HOME/platforms/android-36/android.jar" && echo P_OK', SDK_PLATFORM_MARKER)
+    yield ('test -s "$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" && echo B_OK', "B_OK")
+
+
+def verify_native_execution():
+    for text, marker in native_fixture_commands():
+        run_command(text, marker=marker)
+    lines = run_command("javac -version && javac F.java && java F", marker=JDK_MARKER)
     ui.require(any(re.match(r"javac 17(?:\.|$)", x) for x in lines), "Installed compiler was not JDK 17")
-    ui.require(any("Android Asset Packaging Tool" in x or "aapt2" in x.lower() and not x.startswith("$") for x in lines),
+    lines = run_command("aapt2 version && echo " + AAPT_MARKER, marker=AAPT_MARKER)
+    ui.require(any("Android Asset Packaging Tool" in x for x in lines),
                "Native AAPT2 version was not observed")
 
 
@@ -313,9 +340,8 @@ def smoke(variant):
                     failure="Online packages require the direct release in the primary Android profile.")
     # Verify real restored SDK proof files from the *ordinary* release terminal.
     # This is archive presence, not a claim Linux build-tools execute on Android.
-    run_command("test -s $ANDROID_HOME/platforms/android-36/android.jar && "
-                "test -s $ANDROID_HOME/build-tools/36.0.0/lib/d8.jar && echo " + SDK_MARKER,
-                marker=SDK_MARKER)
+    for text, marker in sdk_fixture_commands():
+        run_command(text, marker=marker)
     ui.require(ui.adb("shell", "pidof", ui.PACKAGE).strip(), "Release app is not alive")
     print("PASS: actual owner-signed " + variant + " release managed SDK archive acquisition/restore and "
           + ("JDK compile/run + native AAPT2 version" if direct else "intentional native-package restriction") + ".", flush=True)
@@ -336,16 +362,32 @@ def selftest():
                "Phase alone accepted as verified install")
     console = lambda value: ET.Element("node", {"text": value, "enabled": "true",
                                                 "bounds": "[0,0][400,400]"})
-    ui.require(command_outcome([console("[exit 0 · 1 ms]\n$ echo "+SDK_MARKER+"\n"+SDK_MARKER)],
-                               SDK_MARKER) is None, "Prior command exit accepted")
-    ui.require(command_outcome([console("$ echo "+SDK_MARKER+"\n[exit 0 · 1 ms]")],
-                               SDK_MARKER) is None, "Echoed command accepted as execution")
-    ui.require(command_outcome([console("$ echo marker\n"+SDK_MARKER+"\n[exit 0 · 1 ms]")],
-                               SDK_MARKER) is not None, "Actual command outcome not accepted")
+    ui.require(command_outcome([console("[exit 0 · 1 ms]\n$ echo "+SDK_PLATFORM_MARKER+"\n"+SDK_PLATFORM_MARKER)],
+                               SDK_PLATFORM_MARKER) is None, "Prior command exit accepted")
+    ui.require(command_outcome([console("$ echo "+SDK_PLATFORM_MARKER+"\n[exit 0 · 1 ms]")],
+                               SDK_PLATFORM_MARKER) is None, "Echoed command accepted as execution")
+    ui.require(command_outcome([console("$ echo marker\n"+SDK_PLATFORM_MARKER+"\n[exit 0 · 1 ms]")],
+                               SDK_PLATFORM_MARKER) is not None, "Actual command outcome not accepted")
     cmd = "echo x | base64 -d > X && echo 'safe'"
     ui.require(shlex.split(text_entry(cmd)) == ["input", "text", cmd.replace(" ", "%s")],
                "adb text-entry quoting lost command content")
+    fixture = list(native_fixture_commands())
+    sdk = list(sdk_fixture_commands())
+    ui.require(all(len(cmd) <= MAX_QUICK_RUN_INPUT for cmd, _ in fixture + sdk),
+               "Fixture command cannot be entered safely")
+    encoded = "".join(shlex.split(cmd)[1] for cmd, _ in fixture[:-1])
+    source = base64.b64decode(encoded, validate=True).decode()
+    ui.require(source == 'class F { public static void main(String[] a) { System.out.println("' +
+               JDK_MARKER + '"); } }' and len({mark for _, mark in fixture + sdk}) == len(fixture + sdk),
+               "Staged source or unique command evidence was lost")
     print("Signed toolchain smoke selectors and adb argument quoting passed.")
+
+
+# Systems' module unittest discovery exercises the same fixture validation.
+def load_tests(loader, tests, pattern):
+    import unittest
+    tests.addTest(unittest.FunctionTestCase(selftest))
+    return tests
 
 
 if __name__ == "__main__":

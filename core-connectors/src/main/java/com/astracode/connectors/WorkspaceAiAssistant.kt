@@ -103,13 +103,8 @@ class WorkspaceAiAssistant(context: Context) {
         summaryPreferences.edit().putBoolean("reasoning_summary_" + provider.id,enabled).apply()
     }
 
-    private fun includeSummary(body: JSONObject, provider: AiProvider) {
-        if (!summariesEnabled(provider)) return
-        when (provider) {
-            AiProvider.OPENAI -> body.put("reasoning",JSONObject().put("summary","auto"))
-            AiProvider.GOOGLE_GEMINI -> body.put("generation_config",JSONObject().put("thinking_summaries","auto"))
-            else -> Unit
-        }
+    private fun includeSummary(body: JSONObject, provider: AiProvider, model: String) {
+        addRequestedReasoningSummary(body,provider,model,summariesEnabled(provider))
     }
 
     /** Starts or resets cancellation for one top-level UI operation. */
@@ -985,7 +980,7 @@ class WorkspaceAiAssistant(context: Context) {
                     .put("name", "astracode_workspace_plan")
                     .put("strict", true)
                     .put("schema", proposalSchema())))
-            includeSummary(body, AiProvider.OPENAI)
+            includeSummary(body, AiProvider.OPENAI, model)
             if (enableTools) body.put("tools", openAiTools(registry))
             val response = transport.stream(
                 AiProviderAdapters.forProvider(AiProvider.OPENAI).streamingUrl(), key, AiProvider.OPENAI, body, onEvent,
@@ -1033,7 +1028,7 @@ class WorkspaceAiAssistant(context: Context) {
             val body = JSONObject().put("model", model)
                 .put("system_instruction", system)
                 .put("input", nextInput)
-            includeSummary(body, AiProvider.GOOGLE_GEMINI)
+            includeSummary(body, AiProvider.GOOGLE_GEMINI, model)
             // Gemini Interactions currently does not accept JSON response MIME mode
             // alongside function tools. Tool-enabled turns rely on the explicit
             // JSON contract in the system instruction and the common validator.
@@ -1228,7 +1223,7 @@ class WorkspaceAiAssistant(context: Context) {
                     ))
                     .put("max_output_tokens", maxOutputTokens)
                 if(promptCacheKey!=null)body.put("prompt_cache_key",promptCacheKey)
-                includeSummary(body, AiProvider.OPENAI)
+                includeSummary(body, AiProvider.OPENAI, model)
                 if (schema != null) body.put("text", JSONObject().put("format", JSONObject()
                     .put("type", "json_schema").put("name", "astracode_agent_plan")
                     .put("strict", true).put("schema", schema)))
@@ -1240,7 +1235,7 @@ class WorkspaceAiAssistant(context: Context) {
             AiProvider.GOOGLE_GEMINI -> {
                 val body = JSONObject().put("model", model).put("system_instruction", system)
                     .put("input", content)
-                includeSummary(body, provider)
+                includeSummary(body, provider, model)
                 if (schema != null) body.put("response_format", JSONObject()
                     .put("type", "text").put("mime_type", "application/json").put("schema", schema))
                 transport.stream(

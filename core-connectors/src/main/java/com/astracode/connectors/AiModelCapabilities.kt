@@ -145,3 +145,23 @@ internal fun providerDisclosesNativeThinking(provider:AiProvider,item:org.json.J
         AiProvider.ANTHROPIC->item.optJSONObject("capabilities")?.optJSONObject("thinking")?.opt("supported")==true
         else->false
     }
+
+/** Existing explicit opt-in is preserved for unknown models, but documented
+ * non-reasoning routes must not inherit an unsupported provider parameter.
+ * Exact known first-party names only, not arbitrary prefixes/aliases.
+ * developers.openai.com/api/docs/guides/reasoning; ai.google.dev/gemini-api/docs/thinking.
+ */
+internal fun addRequestedReasoningSummary(body:org.json.JSONObject,provider:AiProvider,model:String,enabled:Boolean){
+    if(!enabled)return
+    val unsupported=when(provider){
+        AiProvider.OPENAI->Regex("^gpt-(?:4o(?:-mini)?|4\\.1(?:-mini|-nano)?|3\\.5-turbo)(?:-[0-9]{4}-[0-9]{2}-[0-9]{2}|-0125|-1106)?$").matches(model)
+        AiProvider.GOOGLE_GEMINI->Regex("^gemini-(?:1\\.5-(?:pro|flash|flash-8b)|2\\.0-flash(?:-lite)?)(?:-00[12]|-latest)?$").matches(model.removePrefix("models/"))
+        else->false
+    }
+    if(unsupported)return
+    when(provider){
+        AiProvider.OPENAI->body.put("reasoning",org.json.JSONObject().put("summary","auto"))
+        AiProvider.GOOGLE_GEMINI->body.put("generation_config",org.json.JSONObject().put("thinking_summaries","auto"))
+        else->Unit
+    }
+}

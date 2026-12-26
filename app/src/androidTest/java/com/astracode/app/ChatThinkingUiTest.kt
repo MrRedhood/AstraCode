@@ -34,7 +34,10 @@ class ChatThinkingUiTest {
     }
 
     private fun selectModel(model:String){
-        compose.waitUntil(10_000){runCatching{compose.onNodeWithTag("chat-active-model").assertIsEnabled()}.isSuccess}
+        // Wait for the actual tile to become visible after submission dismisses
+        // the IME, not only for its semantics to be enabled.
+        compose.waitUntil(10_000){runCatching{compose.onNodeWithTag("chat-active-model")
+            .assertIsDisplayed().assertIsEnabled()}.isSuccess}
         compose.onNodeWithTag("chat-active-model").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         visible(compose.onNodeWithTag("ai-manual-model-toggle")).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         visible(compose.onNodeWithTag("ai-manual-model-input")).performTextReplacement(model)
@@ -88,7 +91,9 @@ class ChatThinkingUiTest {
         }
         fun send(text:String,reply:String){
             compose.waitUntil(10_000){runCatching{compose.onNodeWithTag("ai-chat-composer").assertIsEnabled()}.isSuccess}
-            compose.onNodeWithTag("ai-chat-composer").performTextReplacement(text)
+            // Explicitly focus the real input before sending, including on
+            // phones where text entry opens/pans for the software keyboard.
+            compose.onNodeWithTag("ai-chat-composer").performClick().performTextReplacement(text)
             compose.onNodeWithContentDescription("Send message").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(15_000){
                 store.listThreads(workspace).any{thread->store.loadMessages(thread.id).any{it.content==reply}}&&

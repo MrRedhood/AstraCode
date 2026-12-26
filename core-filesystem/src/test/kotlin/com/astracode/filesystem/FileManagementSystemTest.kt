@@ -422,15 +422,138 @@ class FileManagementSystemTest {
         Files.writeString(stage,"verified staged bytes")
         val target=temporaryDirectory.resolve("target")
         Files.writeString(target,"competing bytes")
-        assertFailsWith<java.nio.file.FileAlreadyExistsException>{publishNewWorkspaceFile(stage,target)}
+        assertFailsWith<java.nio.file.FileAlreadyExistsException>{publishNewWorkspaceFile(stage,target,"verified staged bytes".toByteArray())}
         assertEquals("competing bytes",Files.readString(target))
         assertEquals("verified staged bytes",Files.readString(stage))
         Files.delete(target)
-        publishNewWorkspaceFile(stage,target)
+        publishNewWorkspaceFile(stage,target,"verified staged bytes".toByteArray())
         assertTrue(Files.isSameFile(stage,target))
         assertEquals("verified staged bytes",Files.readString(target))
         Files.delete(stage)
         assertEquals("verified staged bytes",Files.readString(target))
+    }
+
+    @Test
+    fun `denied native hard link falls back to exclusive verified creation`() {
+        val content="line π😀\n".repeat(10000)
+        var denied=0
+        FileManagementSystem(temporaryDirectory,FileSystemOptions(),true,{stage,target,bytes,check->
+            publishNewWorkspaceFile(stage,target,bytes,check,createLink={_,_->denied++;throw java.nio.file.AccessDeniedException(target.toString())})
+        }).use{storage->
+            val events=mutableListOf<FileChangeEvent>()
+            storage.addChangeListener(events::add).use{
+                val result=storage.writeTextIfAbsent("Makefile",content)
+                assertEquals("Makefile",result.path)
+                assertEquals(content,storage.readTextFresh("Makefile").text)
+                assertContentEquals(content.toByteArray(Charsets.UTF_8),Files.readAllBytes(temporaryDirectory.resolve("Makefile")))
+                assertEquals(1,denied)
+                assertEquals(listOf("Makefile"),storage.listDirectory().map{it.path})
+                assertEquals(listOf(FileChangeType.CREATED),events.map{it.type})
+            }
+        }
+    }
+
+    @Test
+    fun `exclusive fallback refuses a file that appears after staging`() {
+        FileManagementSystem(temporaryDirectory,FileSystemOptions(),true,{stage,target,bytes,check->
+            publishNewWorkspaceFile(stage,target,bytes,check,createLink={_,_->
+                Files.writeString(target,"competing writer")
+                throw java.nio.file.AccessDeniedException(target.toString())
+            })
+        }).use{storage->
+            val events=mutableListOf<FileChangeEvent>()
+            storage.addChangeListener(events::add).use{
+                assertFailsWith<java.nio.file.FileAlreadyExistsException>{
+                    storage.writeTextIfAbsent("Main.kt","must not overwrite")
+                }
+                assertEquals("competing writer",Files.readString(temporaryDirectory.resolve("Main.kt")))
+                assertEquals(listOf("Main.kt"),storage.listDirectory().map{it.path})
+                assertTrue(events.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `uncertain exclusive reservation preserves full recovery stage and never emits success`() {
+        FileManagementSystem(temporaryDirectory,FileSystemOptions(),true,{stage,target,bytes,check->
+            publishNewWorkspaceFile(stage,target,bytes,check,createLink={_,_->throw java.nio.file.AccessDeniedException(target.toString())},
+                writeReserved={channel,_->
+                    channel.write(java.nio.ByteBuffer.wrap("partial".toByteArray()))
+                    throw IOException("injected write failure")
+                })
+        }).use{storage->
+            val events=mutableListOf<FileChangeEvent>()
+            storage.addChangeListener(events::add).use{
+                val error=assertFailsWith<IOException>{storage.writeTextIfAbsent("Main.kt","complete source")}
+                assertTrue(error.message.orEmpty().contains("recovery stage"))
+                assertEquals("partial",Files.readString(temporaryDirectory.resolve("Main.kt")))
+                val stage=storage.listDirectory().single{it.name.startsWith(".astracode-")&&it.name.endsWith(".tmp")}
+                assertEquals("complete source",Files.readString(temporaryDirectory.resolve(stage.path)))
+                assertTrue(events.isEmpty())
+                assertFailsWith<java.nio.file.FileAlreadyExistsException>{storage.writeTextIfAbsent("Main.kt","retry")}
+                assertEquals("partial",Files.readString(temporaryDirectory.resolve("Main.kt")))
+            }
+        }
+    }
+
+    @Test
+    fun `replacement during exclusive reservation survives and stage remains recoverable`() {
+        FileManagementSystem(temporaryDirectory,FileSystemOptions(),true,{stage,target,bytes,check->
+            publishNewWorkspaceFile(stage,target,bytes,check,createLink={_,_->throw java.nio.file.AccessDeniedException(target.toString())},
+                writeReserved={channel,contents->
+                    Files.move(target,target.resolveSibling("original-reservation"))
+                    Files.writeString(target,"independent replacement")
+                    val buffer=java.nio.ByteBuffer.wrap(contents)
+                    while(buffer.hasRemaining())channel.write(buffer)
+                })
+        }).use{storage->
+            val events=mutableListOf<FileChangeEvent>()
+            storage.addChangeListener(events::add).use{
+                assertFailsWith<IOException>{storage.writeTextIfAbsent("Main.kt","complete source")}
+                assertEquals("independent replacement",Files.readString(temporaryDirectory.resolve("Main.kt")))
+                assertEquals("complete source",Files.readString(temporaryDirectory.resolve("original-reservation")))
+                val stage=storage.listDirectory().single{it.name.startsWith(".astracode-")&&it.name.endsWith(".tmp")}
+                assertEquals("complete source",Files.readString(temporaryDirectory.resolve(stage.path)))
+                assertTrue(events.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `ambiguous link error never starts the exclusive fallback`() {
+        FileManagementSystem(temporaryDirectory,FileSystemOptions(),true,{stage,target,bytes,check->
+            publishNewWorkspaceFile(stage,target,bytes,check,createLink={_,_->throw IOException("ambiguous link failure")})
+        }).use{storage->
+            assertFailsWith<IOException>{storage.writeTextIfAbsent("Main.kt","complete source")}
+            assertFalse(storage.exists("Main.kt"))
+            val stage=storage.listDirectory().single{it.name.startsWith(".astracode-")&&it.name.endsWith(".tmp")}
+            assertEquals("complete source",Files.readString(temporaryDirectory.resolve(stage.path)))
+        }
+    }
+
+    @Test
+    fun `exclusive fallback rechecks replaced workspace root before reservation`() {
+        val root=Files.createDirectory(temporaryDirectory.resolve("root"))
+        val retained=temporaryDirectory.resolve("retained")
+        val unrelated=Files.createDirectory(temporaryDirectory.resolve("unrelated"))
+        Files.writeString(unrelated.resolve("sentinel"),"independent")
+        FileManagementSystem(root,FileSystemOptions(),true,{stage,target,bytes,check->
+            publishNewWorkspaceFile(stage,target,bytes,check,createLink={_,_->
+                Files.move(root,retained)
+                Files.createSymbolicLink(root,unrelated)
+                throw java.nio.file.AccessDeniedException(target.toString())
+            })
+        }).use{storage->
+            try{
+                assertFailsWith<SecurityException>{storage.writeTextIfAbsent("Main.kt","complete source")}
+                assertEquals(listOf("sentinel"),Files.newDirectoryStream(unrelated).use{it.map{path->path.fileName.toString()}})
+                assertEquals("independent",Files.readString(unrelated.resolve("sentinel")))
+                val stage=Files.newDirectoryStream(retained).use{it.single()}
+                assertEquals("complete source",Files.readString(stage))
+            }finally{
+                if(Files.isSymbolicLink(root))Files.delete(root)
+            }
+        }
     }
 
     @Test

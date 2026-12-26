@@ -24,13 +24,20 @@ import java.util.concurrent.CopyOnWriteArrayList
  * All public paths are workspace-relative. Symbolic links are deliberately not
  * followed, preventing a project entry from redirecting reads or writes outside
  * the selected workspace. Text is decoded as UTF-8 with WHATWG-compatible repair.
- * Writes use a sibling temp file and an atomic move; there is no unsafe fallback.
+ * Replacements use a sibling temp file and an atomic move. New files use
+ * atomic name reservation without replacement; a filesystem that forbids hard
+ * links can expose an incomplete new file until its reserved write is verified.
  */
-class FileManagementSystem(
+class FileManagementSystem internal constructor(
     rootDirectory: Path,
-    private val options: FileSystemOptions = FileSystemOptions(),
-    createRoot: Boolean = true,
+    private val options: FileSystemOptions,
+    createRoot: Boolean,
+    private val newFilePublisher:(Path,Path,ByteArray,()->Unit)->Unit,
 ) : WorkspaceStorage {
+    constructor(rootDirectory:Path,options:FileSystemOptions=FileSystemOptions(),createRoot:Boolean=true):
+        this(rootDirectory,options,createRoot,{staged,target,bytes,checkPaths->
+            publishNewWorkspaceFile(staged,target,bytes,checkPaths)
+        })
     private val root: Path
     private val rootFileKey: String?
     private val textCache = LruBufferCache<String, CachedText>(
@@ -282,10 +289,12 @@ class FileManagementSystem(
         val existed = Files.exists(target, LinkOption.NOFOLLOW_LINKS)
         if(createOnly&&existed)throw java.nio.file.FileAlreadyExistsException(normalizedPath)
         val parent = target.parent ?: throw IOException("Target has no parent: $normalizedPath")
+        val parentKey=if(createOnly)Files.readAttributes(parent,BasicFileAttributes::class.java,LinkOption.NOFOLLOW_LINKS).fileKey()?.toString() else null
         val temporary = Files.createTempFile(parent, ".astracode-", ".tmp")
         val temporaryKey=if(createOnly)fingerprint(temporary).fileKey else null
         val digest=MessageDigest.getInstance("SHA-256").digest(bytes).hexDigest()
         var publishedNew=false
+        var retainStage=false
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { channel ->
                 val buffer = ByteBuffer.wrap(bytes)
@@ -295,17 +304,28 @@ class FileManagementSystem(
             checkContainedAndNoSymlinks(target)
             if(expectedSourceSha256!=null)requireCurrentTextDigest(target,normalizedPath,expectedSourceSha256)
             if(createOnly) {
-                // Publish the already-complete staged inode atomically at an
-                // absent name. Unlike ATOMIC_MOVE, link creation cannot replace
-                // an existing destination even if it appeared after our check.
-                checkContainedAndNoSymlinks(temporary)
-                if(temporaryKey!=null&&fingerprint(temporary).fileKey!=temporaryKey)throw IOException("New-file staging identity changed.")
-                requireCurrentTextDigest(temporary,normalizedPath,digest)
-                try{publishNewWorkspaceFile(temporary,target)}catch(occupied:java.nio.file.FileAlreadyExistsException){
+                // Both hard-link publication and the Android-compatible
+                // exclusive reservation refuse an occupied target in the kernel.
+                // Retain the complete stage on any uncertain/partial result.
+                fun checkNewPaths(){
+                    checkContainedAndNoSymlinks(target)
+                    checkContainedAndNoSymlinks(temporary)
+                    if(parentKey!=null&&Files.readAttributes(parent,BasicFileAttributes::class.java,LinkOption.NOFOLLOW_LINKS).fileKey()?.toString()!=parentKey)
+                        throw IOException("New-file destination directory identity changed.")
+                    if(temporaryKey!=null&&fingerprint(temporary).fileKey!=temporaryKey)
+                        throw IOException("New-file staging identity changed.")
+                    requireCurrentTextDigest(temporary,normalizedPath,digest)
+                }
+                checkNewPaths()
+                retainStage=true
+                try{newFilePublisher(temporary,target,bytes,::checkNewPaths)}catch(occupied:java.nio.file.FileAlreadyExistsException){
+                    retainStage=false
                     throw java.nio.file.FileAlreadyExistsException(normalizedPath)
                 }
-                publishedNew=true
+                checkNewPaths()
                 requireCurrentTextDigest(target,normalizedPath,digest)
+                publishedNew=true
+                retainStage=false
             } else {
                 try {
                     Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
@@ -313,12 +333,16 @@ class FileManagementSystem(
                     throw AtomicFileOperationNotSupportedException(normalizedPath, unsupported)
                 }
             }
+        } catch(error:IOException) {
+            if(createOnly&&retainStage)
+                throw IOException("New file was not verified. Inspect the destination before retrying; recovery stage ${toWorkspacePath(temporary)} has been retained.",error)
+            throw error
         } finally {
             if(createOnly) {
                 // Never clean a stage through a replaced root or delete a new
                 // inode at the old temporary name. If its identity is unavailable
                 // or uncertain, leave the hidden stage for inspection.
-                runCatching {
+                if(!retainStage)runCatching {
                     checkContainedAndNoSymlinks(temporary)
                     val sameStage=temporaryKey!=null&&fingerprint(temporary).fileKey==temporaryKey
                     val linkedStage=!sameStage&&publishedNew&&run{checkContainedAndNoSymlinks(target);Files.isSameFile(temporary,target)}
@@ -676,17 +700,69 @@ class FileManagementSystem(
 }
 
 
-/** Same-directory staged publication with kernel no-replace semantics. */
-internal fun publishNewWorkspaceFile(staged:Path,target:Path) {
+/**
+ * Prefer a completed inode published through a hard link. Android app
+ * sandboxes and some filesystems deny links even in private directories.
+ * Only a known access/unsupported error permits the alternative: reserve
+ * an absent name atomically using CREATE_NEW, write through that descriptor
+ * and verify the path before the caller reports success.
+ *
+ * The reservation is visible while writing; a crash can leave partial bytes.
+ * Neither this helper nor its caller removes an uncertain destination, and the
+ * caller retains the already-forced recovery stage on uncertain publication.
+ */
+internal fun publishNewWorkspaceFile(
+    staged:Path,
+    target:Path,
+    bytes:ByteArray,
+    checkPaths:()->Unit={},
+    createLink:(Path,Path)->Unit={destination,source->Files.createLink(destination,source);Unit},
+    writeReserved:(FileChannel,ByteArray)->Unit={channel,contents->
+        val buffer=ByteBuffer.wrap(contents)
+        while(buffer.hasRemaining())channel.write(buffer)
+    },
+) {
     require(staged.parent==target.parent){"New-file staging must use the destination directory."}
     if(!Files.isRegularFile(staged,LinkOption.NOFOLLOW_LINKS))throw IOException("New-file stage is not a regular file.")
+    checkPaths()
     try {
-        Files.createLink(target,staged)
+        createLink(target,staged)
+        return
     } catch(occupied:java.nio.file.FileAlreadyExistsException){
         throw occupied
-    } catch(error:UnsupportedOperationException){
-        throw IOException("This filesystem cannot safely publish new files without replacement.",error)
+    } catch(_:UnsupportedOperationException){
+        // Links are unsupported, but exclusive reservation may be supported.
+    } catch(_:java.nio.file.AccessDeniedException){
+        // Android SELinux can prohibit links while allowing normal file writes.
+    } catch(error:java.nio.file.FileSystemException){
+        // Some NIO providers report the same explicit link denial as a generic
+        // FileSystemException. Do not retry unrelated or ambiguous I/O errors.
+        val reason=error.reason?.lowercase(java.util.Locale.ROOT)
+        if(reason !in setOf("operation not permitted","permission denied","operation not supported","not supported"))
+            throw IOException("Could not safely create the new file. Inspect the destination before retrying.",error)
     } catch(error:IOException){
         throw IOException("Could not safely create the new file. Inspect the destination before retrying.",error)
+    }
+    checkPaths()
+    // The NOFOLLOW and CREATE_NEW options are essential: this call must not
+    // open an existing destination, regardless of the earlier absence check.
+    val channel=FileChannel.open(target,StandardOpenOption.WRITE,StandardOpenOption.CREATE_NEW,LinkOption.NOFOLLOW_LINKS)
+    try{
+        channel.use {
+            checkPaths()
+            val original=Files.readAttributes(target,BasicFileAttributes::class.java,LinkOption.NOFOLLOW_LINKS)
+            if(!original.isRegularFile)throw IOException("New-file reservation is not a regular file.")
+            val key=original.fileKey()?.toString()
+            writeReserved(it,bytes)
+            it.force(true)
+            checkPaths()
+            val current=Files.readAttributes(target,BasicFileAttributes::class.java,LinkOption.NOFOLLOW_LINKS)
+            if(!current.isRegularFile||(key!=null&&current.fileKey()?.toString()!=key))
+                throw IOException("New-file reservation identity changed.")
+        }
+    }catch(error:IOException){
+        // A failure after CREATE_NEW may have left a visible reservation.
+        // It must not be mistaken for an ordinary occupied-name refusal.
+        throw IOException("New-file reservation was not completed or verified.",error)
     }
 }

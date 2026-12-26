@@ -91,4 +91,36 @@ class FileManagementSystemAndroidTest {
             Files.walk(workspace).use{paths->paths.sorted(Comparator.reverseOrder()).forEach{Files.deleteIfExists(it)}}
         }
     }
+    @Test
+    fun simultaneousNativeCreatesNeverOverwriteTheWinningBytesOnDevice() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val workspace=Files.createTempDirectory(context.cacheDir.toPath(),"astracode-create-race-")
+        val executor=java.util.concurrent.Executors.newFixedThreadPool(2)
+        try{
+            val ready=java.util.concurrent.CountDownLatch(2)
+            val start=java.util.concurrent.CountDownLatch(1)
+            val contents=listOf("alpha π😀\n".repeat(8192),"beta Ω😀\n".repeat(8192))
+            val attempts=contents.map{source->
+                executor.submit<Pair<String,Throwable?>>{
+                    FileManagementSystem(workspace).use{storage->
+                        ready.countDown()
+                        check(start.await(10,java.util.concurrent.TimeUnit.SECONDS))
+                        source to runCatching{storage.writeTextIfAbsent("Main.kt",source)}.exceptionOrNull()
+                    }
+                }
+            }
+            assertTrue(ready.await(10,java.util.concurrent.TimeUnit.SECONDS))
+            start.countDown()
+            val results=attempts.map{it.get(20,java.util.concurrent.TimeUnit.SECONDS)}
+            val winner=results.single{it.second==null}
+            assertTrue(results.single{it.second!=null}.second is java.nio.file.FileAlreadyExistsException)
+            assertArrayEquals(winner.first.toByteArray(Charsets.UTF_8),Files.readAllBytes(workspace.resolve("Main.kt")))
+            FileManagementSystem(workspace).use{storage->
+                assertEquals(listOf("Main.kt"),storage.listDirectory().map{it.path})
+            }
+        }finally{
+            executor.shutdownNow()
+            Files.walk(workspace).use{paths->paths.sorted(Comparator.reverseOrder()).forEach{Files.deleteIfExists(it)}}
+        }
+    }
 }

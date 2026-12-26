@@ -28,7 +28,12 @@ class WorkspaceGuideUiTest {
             assertEquals(DrawerAction.CreateWorkspace,action);visible=true
         }
         compose.onNodeWithText("Build an APK").performScrollTo().performClick()
-        compose.onNodeWithText("External Termux is optional",substring=true).assertExists()
+        // The release-specific guide must distinguish SDK archives from
+        // authenticated native tools, and retain the optional external route.
+        compose.onNodeWithText("Use Android SDK 36 manager to download and restore pinned Google platform/build-tools archives",substring=true).assertExists()
+        compose.onNodeWithText("For in-app native JDK, AAPT2 and other authenticated packages use the owner-signed Direct Release in the primary Android profile",substring=true).assertExists()
+        compose.onNodeWithText("Standard supports bundled commands and compatible SDK archives, but cannot execute newly downloaded native tools",substring=true).assertExists()
+        compose.onNodeWithText("an explicitly authorized compatible external Termux runtime is another option",substring=true).assertExists()
         compose.onNodeWithText("Toolchains").performClick()
         compose.runOnIdle{assertEquals(DrawerAction.Toolchains,action)}
     }

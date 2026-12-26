@@ -1898,8 +1898,15 @@ internal fun AiChatScreen(
                 chatError=localError
                 historyFocus.clearFocus(force=true)
                 historyKeyboard?.hide()
-            }else if (files.isNotEmpty()) confirmingFiles = true
-            else { followReplies=true;startChatOperation { sendCurrentMessage() } }
+            }else {
+                // Submitting the composer finishes text entry. On small screens
+                // the IME can otherwise pan the route bar out of view while
+                // a reply streams, or overlap the attachment consent dialog.
+                historyFocus.clearFocus(force=true)
+                historyKeyboard?.hide()
+                if(files.isNotEmpty()) confirmingFiles = true
+                else { followReplies=true;startChatOperation { sendCurrentMessage() } }
+            }
         }
     }
     LaunchedEffect(homeSendRequest,homeSendVisible,opening){

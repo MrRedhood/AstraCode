@@ -151,4 +151,21 @@ class AiModelCapabilitiesTest {
         assertFalse(providerDisclosesNativeThinking(AiProvider.OPENAI_COMPATIBLE,org.json.JSONObject("""{"thinking":true}""")))
     }
 
+    @Test fun summaryOptInDoesNotLeakUnsupportedProviderParametersAcrossModelSwitches(){
+        fun request(provider:AiProvider,model:String,enabled:Boolean)=org.json.JSONObject().put("model",model).also{
+            addRequestedReasoningSummary(it,provider,model,enabled)
+        }
+        for(model in listOf("gpt-4.1","gpt-4.1-mini-2025-04-14","gpt-4o-mini","gpt-3.5-turbo-0125"))
+            assertFalse(request(AiProvider.OPENAI,model,true).has("reasoning"))
+        for(model in listOf("gemini-2.0-flash","models/gemini-2.0-flash-lite-001","gemini-1.5-pro-002"))
+            assertFalse(request(AiProvider.GOOGLE_GEMINI,model,true).has("generation_config"))
+        assertFalse(request(AiProvider.OPENAI,"o3",false).has("reasoning"))
+        assertEquals("auto",request(AiProvider.OPENAI,"o3",true).getJSONObject("reasoning").getString("summary"))
+        assertEquals("auto",request(AiProvider.GOOGLE_GEMINI,"gemini-2.5-pro",true)
+            .getJSONObject("generation_config").getString("thinking_summaries"))
+        // A provider's opt-in remains explicit for unknown IDs, not inferred.
+        assertEquals("auto",request(AiProvider.OPENAI,"future-model",true).getJSONObject("reasoning").getString("summary"))
+        assertFalse(request(AiProvider.OPENAI_COMPATIBLE,"o3",true).has("reasoning"))
+    }
+
 }

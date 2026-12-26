@@ -133,17 +133,33 @@ class WorkspaceExitDraftUiTest {
         // test-side IME hiding could race a restored tab's caret focus and
         // mask the real navigation defect. Wait for the actual Activity
         // window and insets before dispatching a single hardware Back.
+        // A null root-insets snapshot is not evidence that the IME is gone.
+        // Observe the actual focused window with known, hidden IME insets
+        // across two Android frames (not just one transient pre-layout sample).
+        var consecutiveReadyFrames=0
+        var framePending=false
         try{
             composeRule.waitUntil(5_000){
                 var ready=false
                 composeRule.activityRule.scenario.onActivity{activity->
-                    val imeVisible=ViewCompat.getRootWindowInsets(activity.window.decorView)
-                        ?.isVisible(WindowInsetsCompat.Type.ime())==true
-                    ready=activity.hasWindowFocus()&&!imeVisible
+                    fun windowReady():Boolean=
+                        activity.hasWindowFocus() &&
+                            ViewCompat.getRootWindowInsets(activity.window.decorView)
+                                ?.isVisible(WindowInsetsCompat.Type.ime())==false
+                    if(!windowReady())consecutiveReadyFrames=0
+                    if(consecutiveReadyFrames<2&&!framePending){
+                        framePending=true
+                        android.view.Choreographer.getInstance().postFrameCallback {
+                            framePending=false
+                            consecutiveReadyFrames=if(windowReady())consecutiveReadyFrames+1 else 0
+                        }
+                    }
+                    ready=consecutiveReadyFrames>=2&&windowReady()
                 }
                 ready
             }
-        }catch(failure:Exception){
+        }catch(failure:Throwable){
+            if(failure !is AssertionError&&failure !is Exception)throw failure
             throw AssertionError("Back window was not ready: ${backState()}",failure)
         }
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
@@ -160,7 +176,8 @@ class WorkspaceExitDraftUiTest {
                     composeRule.onNodeWithText("Welcome back",substring=true).assertIsDisplayed()
                 }.isSuccess
             }
-        }catch(failure:Exception){
+        }catch(failure:Throwable){
+            if(failure !is AssertionError&&failure !is Exception)throw failure
             throw AssertionError("A single Back from Files did not reach Home: ${backState()}",failure)
         }
         composeRule.onNodeWithTag("workspace-files-screen").assertDoesNotExist()
