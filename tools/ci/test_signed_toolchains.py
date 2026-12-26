@@ -9,6 +9,7 @@ also proves real authenticated native JDK/Android package installs and execution
 import base64
 from pathlib import Path
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -27,8 +28,6 @@ SDK_RECEIPT = "Pinned archive verified and cached. Restore it with the SDK manag
 APT_RECEIPT = "Installed and verified package status."
 JDK_MARKER = "ASTRA_OWNER_JDK_OK"
 SDK_PLATFORM_MARKER = "P_OK"
-JAVAC_VERSION_MARKER = "J17_OK"
-AAPT_MARKER = "A2"
 MAX_QUICK_RUN_INPUT = 72
 APK_PATHS = {
     "direct": Path("owner-dist/AstraCode-direct-release.apk"),
@@ -203,27 +202,57 @@ def text_entry(text):
     return "input text " + shlex.quote(text.replace(" ", "%s"))
 
 
-def command_outcome(nodes, marker=None, failure=None):
-    # The actual console Text exposes a multiline transcript. Require the
-    # observed marker/failure followed by its own exit status, not a previous
-    # command's completion, an echoed command, or editable input.
-    wanted_exit = "[exit 0 " if marker else "[exit 1 "
-    for n in nodes:
-        if ui.editable(n):
-            continue
-        for text in ui.labels(n):
-            lines = [line.strip() for line in text.splitlines()]
-            observed = [i for i, line in enumerate(lines)
-                        if (marker is not None and line == marker) or
-                           (failure is not None and failure in line and not line.startswith("$ "))]
-            if not observed:
-                continue
-            index = observed[-1]
-            subsequent = next((line for line in lines[index + 1:]
-                               if line.startswith("[exit ") or line.startswith("$ ")), "")
-            if subsequent.startswith(wanted_exit):
-                return lines
-    return None
+def console_text(nodes):
+    # Quick Run presents one ConsoleText between Output and the command input.
+    # The input's leading "$" is NOT the empty console placeholder.
+    heading = label(nodes, "Output", enabled=False)
+    field = ui.choose(nodes, ui.editable)
+    if heading is None or field is None:
+        return None
+    upper, lower = ui.node_bounds(heading), ui.node_bounds(field)
+    if upper is None or lower is None:
+        return None
+    candidates = []
+    for node in nodes:
+        bounds = ui.node_bounds(node)
+        text = node.get("text", "").strip()
+        if (not ui.editable(node) and bounds and upper[3] <= bounds[1] < lower[1]
+                and (text == "$" or text.startswith("$ "))):
+            candidates.append(text)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def clear_quick_run_console():
+    # This is a disposable release fixture; the real Quick Run Clear action
+    # resets only retained display output (not the independent command field
+    # or fixture files). Wait for Ready so no in-flight output can repopulate it.
+    ui.hide_keyboard()
+    ui.find_label("Ready")
+    ui.tap("Clear")
+    ui.wait_for(lambda nodes: True if console_text(nodes) == "$" else None,
+                "verified empty Quick Run console after actual Clear", 60)
+
+
+def command_outcome(nodes, marker=None, failure=None, output_pattern=None, *, command=None):
+    # Require exact observed result followed by its own exit status, not an
+    # earlier command's completion, echoed instruction, or editable input.
+    wanted_exit = "[exit 1 " if failure else "[exit 0 "
+    transcript = console_text(nodes)
+    if transcript is None:
+        return None
+    lines = [line.strip() for line in transcript.splitlines()]
+    if command is not None and (not lines or lines[0] != "$ " + command):
+        return None
+    observed = [i for i, line in enumerate(lines)
+                if (marker is not None and line == marker) or
+                   (output_pattern is not None and re.fullmatch(output_pattern, line) is not None) or
+                   (failure is not None and failure in line and not line.startswith("$ "))]
+    if not observed:
+        return None
+    index = observed[-1]
+    subsequent = next((line for line in lines[index + 1:]
+                       if line.startswith("[exit ") or line.startswith("$ ")), "")
+    return lines if subsequent.startswith(wanted_exit) else None
 
 
 def empty_command_field(node):
@@ -273,10 +302,11 @@ def clear_quick_run_input():
     raise RuntimeError("Quick Run input did not become empty")
 
 
-def run_command(text, marker=None, failure=None):
+def run_command(text, marker=None, failure=None, output_pattern=None):
     # Android input text can lose trailing characters on a long injection.
     # Use bounded commands and still require the exact full EditText value.
     ui.require(0 < len(text) <= MAX_QUICK_RUN_INPUT, "Quick Run fixture command exceeds input bound")
+    clear_quick_run_console()
     field = ui.wait_for(lambda nodes: ui.choose(nodes, ui.editable), "Quick Run command input")
     ui.tap_node(field)
     ui.edit_node(focused=True)
@@ -291,9 +321,21 @@ def run_command(text, marker=None, failure=None):
                 "exact synthetic Quick Run command")
     ui.hide_keyboard()
     ui.tap("Run")
-    lines = ui.wait_for(lambda nodes: command_outcome(nodes, marker, failure),
-                        "actual Quick Run result and exit status", 180)
-    print("Verified Quick Run command outcome: " + (marker or failure), flush=True)
+    latest = None
+    def observed(nodes):
+        nonlocal latest
+        console = console_text(nodes)
+        if console is not None:
+            latest = console
+        return command_outcome(nodes, marker, failure, output_pattern, command=text)
+    try:
+        lines = ui.wait_for(observed, "actual Quick Run result and exit status", 180)
+    except RuntimeError:
+        # Contains only our bounded synthetic commands on a clean emulator.
+        print("Quick Run actual console on failure: " + repr((latest or "<unavailable>")[-800:]), flush=True)
+        raise
+    print("Verified Quick Run command outcome: " + (marker or failure or output_pattern) +
+          " · actual transcript " + repr("\n".join(lines)[-800:]), flush=True)
     return lines
 
 
@@ -319,22 +361,18 @@ def sdk_fixture_commands():
 
 
 def native_version_commands():
-    # Quick Run may render stdout/stderr in separate accessibility nodes.
-    # Verify the actual process exit AND its version output in the shell
-    # rather than requiring an entire transcript in one visible UI node.
-    # V is an ordinary fixture file in this disposable private workspace.
-    yield ("javac -version>V 2>&1&&grep -Eq '^javac 17([.]|$)' V&&echo " +
-           JAVAC_VERSION_MARKER, JAVAC_VERSION_MARKER)
-    yield ("aapt2 version>V 2>&1&&grep -q 'Android Asset Packaging Tool' V&&echo " +
-           AAPT_MARKER, AAPT_MARKER)
+    # Each command runs on a cleared console. Capture the real version output
+    # and require its own successful process exit (including stderr output).
+    yield ("javac -version 2>&1", r"javac 17(?:\.[0-9][^\r\n]*)?")
+    yield ("aapt2 version 2>&1", r".*Android Asset Packaging Tool.*")
 
 
 def verify_native_execution():
     for text, marker in native_fixture_commands():
         run_command(text, marker=marker)
     run_command("javac F.java && java F", marker=JDK_MARKER)
-    for text, marker in native_version_commands():
-        run_command(text, marker=marker)
+    for text, pattern in native_version_commands():
+        run_command(text, output_pattern=pattern)
 
 
 def smoke(variant):
@@ -412,14 +450,27 @@ def selftest():
                "Real transfer receipt not recognized")
     ui.require(card_target([old, phase], "JDK 17", "Completed", APT_RECEIPT) is None,
                "Phase alone accepted as verified install")
-    console = lambda value: ET.Element("node", {"text": value, "enabled": "true",
-                                                "bounds": "[0,0][400,400]"})
-    ui.require(command_outcome([console("[exit 0 · 1 ms]\n$ echo "+SDK_PLATFORM_MARKER+"\n"+SDK_PLATFORM_MARKER)],
+    # Actual output is anchored to its screen region. A leading icon, editor
+    # text, an old marker, or an exit from a different command cannot pass.
+    def console(value, input_text="$"):
+        return [leaf("Output", 20),
+                ET.Element("node", {"text": value, "enabled": "true", "bounds": "[12,65][300,165]"}),
+                ET.Element("node", {"text": input_text, "class": "android.widget.EditText",
+                                    "enabled": "true", "bounds": "[12,220][300,290]"}),
+                leaf("$", 240)]
+    ui.require(console_text(console("$ ")) == "$", "Actual empty console not recognized")
+    ui.require(console_text(console("$ echo old\nold\n[exit 0 · 1 ms]")) != "$",
+               "Old console mistaken for clear based on input leading icon")
+    ui.require(command_outcome(console("[exit 0 · 1 ms]\n$ echo "+SDK_PLATFORM_MARKER+"\n"+SDK_PLATFORM_MARKER),
                                SDK_PLATFORM_MARKER) is None, "Prior command exit accepted")
-    ui.require(command_outcome([console("$ echo "+SDK_PLATFORM_MARKER+"\n[exit 0 · 1 ms]")],
+    ui.require(command_outcome(console("$ echo "+SDK_PLATFORM_MARKER+"\n[exit 0 · 1 ms]"),
                                SDK_PLATFORM_MARKER) is None, "Echoed command accepted as execution")
-    ui.require(command_outcome([console("$ echo marker\n"+SDK_PLATFORM_MARKER+"\n[exit 0 · 1 ms]")],
-                               SDK_PLATFORM_MARKER) is not None, "Actual command outcome not accepted")
+    ui.require(command_outcome(console("$ echo marker\n"+SDK_PLATFORM_MARKER+"\n[exit 0 · 1 ms]"),
+                               SDK_PLATFORM_MARKER, command="echo marker") is not None,
+               "Actual command outcome not accepted")
+    ui.require(command_outcome(console("$ echo marker\n"+SDK_PLATFORM_MARKER+"\n[exit 0 · 1 ms]"),
+                               SDK_PLATFORM_MARKER, command="different command") is None,
+               "Wrong echoed command accepted")
     cmd = "echo x | base64 -d > X && echo 'safe'"
     ui.require(shlex.split(text_entry(cmd)) == ["input", "text", cmd.replace(" ", "%s")],
                "adb text-entry quoting lost command content")
@@ -433,24 +484,14 @@ def selftest():
     ui.require(source == 'class F { public static void main(String[] a) { System.out.println("' +
                JDK_MARKER + '"); } }' and len({mark for _, mark in fixture + sdk + versions}) == len(fixture + sdk + versions),
                "Staged source or unique command evidence was lost")
-    # Assert shell predicates rather than a possibly folded/segmented UI
-    # transcript. Both a mismatching version and nonzero process status must
-    # refuse to emit the success marker, even if the latter printed a match.
-    import tempfile
-    with tempfile.TemporaryDirectory(prefix="astra-toolchain-smoke-") as work:
-        for (command, marker), executable, good, bad in zip(
-                versions, ("javac", "aapt2"), ("javac 17.0.15", "Android Asset Packaging Tool (aapt) 2.19"),
-                ("javac 170.0.1", "unrelated executable")):
-            for output, status, expected in ((good, 0, True), (bad, 0, False), (good, 1, False)):
-                # Function definitions replace only the process in this host
-                # fixture, not grep or the shell's real exit chaining.
-                setup = executable + "() { echo " + shlex.quote(output) + " >&2; return " + str(status) + "; }; "
-                result = subprocess.run(["sh", "-c", setup + command], cwd=work,
-                                        text=True, capture_output=True, timeout=5)
-                ui.require((result.returncode == 0 and result.stdout.splitlines() == [marker]) == expected,
-                           "Version command accepted incorrect output or failed process")
-                if not expected:
-                    ui.require(marker not in result.stdout.splitlines(), "False version receipt")
+    # Verify the exact clean-console version evidence and its own exit status.
+    for (command, pattern), good, bad in zip(
+            versions, ("javac 17.0.15", "Android Asset Packaging Tool (aapt) 2.19"),
+            ("javac 170.0.1", "unrelated executable")):
+        for value, exit_code, expected in ((good, 0, True), (bad, 0, False), (good, 1, False)):
+            transcript = f"$ {command}\n{value}\n[exit {exit_code} · 1 ms]"
+            ui.require((command_outcome(console(transcript), output_pattern=pattern, command=command)
+                        is not None) == expected, "Version output or exit accepted incorrectly")
     # Reproduce the previous failure: MOVE_END reaches only a wrapped line
     # and multi-key delivery drops some events. Ctrl+A is ignored. The
     # clear routine must inspect real field state and remove the remainder.
