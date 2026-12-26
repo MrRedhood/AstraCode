@@ -83,9 +83,14 @@ internal fun aptToolInstallScript(packages:List<String>):String{
     val spec=ToolTransferSpec.apt(packages)
     val names=spec.packages.joinToString(" ")
     val check=spec.packages.joinToString("\n"){name->
-        val compiler=if(name in setOf("openjdk-17","openjdk-21"))
-            " && \"\$PREFIX/lib/jvm/java-"+name.substringAfter('-')+"-openjdk/bin/javac\" -version" else ""
-        "dpkg -s "+name+" | grep -qx 'Status: install ok installed' || exit 1\ndpkg-query -W "+name+compiler+" || exit 1"
+        val executableCheck=when(name){
+            "openjdk-17","openjdk-21"->" && \"\$PREFIX/lib/jvm/java-"+name.substringAfter('-')+"-openjdk/bin/javac\" -version"
+            // dpkg status alone cannot detect an incompatible C++ ABI or a
+            // failed dynamic link. Check the exact native tool before success.
+            "aapt2"->" && \"\$PREFIX/bin/aapt2\" version"
+            else->""
+        }
+        "dpkg -s "+name+" | grep -qx 'Status: install ok installed' || exit 1\ndpkg-query -W "+name+executableCheck+" || exit 1"
     }
     // Call the activated binary directly. Do not refresh or download between review and cached install.
     return "set -eo pipefail\nexport LC_ALL=C\n_astra_bootstrap && _astra_activate || exit 1\n"+

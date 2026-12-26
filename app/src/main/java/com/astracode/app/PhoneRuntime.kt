@@ -50,7 +50,10 @@ internal object PhoneRuntime {
         PackageGroup("Gradle", "gradle", "gradle --version"),
         PackageGroup("Kotlin", "kotlin", "kotlinc -version"),
         PackageGroup("C / C++", "clang cmake ninja make", "clang++ --version"),
-        PackageGroup("Android tools", "aapt2 apksigner", "aapt2 version"),
+        // Termux’s rolling repository can publish AAPT2 against a newer C++
+        // ABI than the bundled bootstrap. Explicitly request its runtime in the
+        // same authenticated APT transaction, not a global package upgrade.
+        PackageGroup("Android tools", "aapt2 apksigner libc++", "aapt2 version"),
         PackageGroup("Android SDK", "android-sdk", "test -d \"\$PREFIX/opt/android-sdk/platforms\""),
         PackageGroup("Flutter", "flutter", "flutter --version"),
         PackageGroup("Node.js", "nodejs-lts", "npm --version"),

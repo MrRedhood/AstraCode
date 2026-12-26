@@ -71,6 +71,20 @@ class ManagedToolTransferTest{
         assertNull(ToolTransferSpec.restore("sdk:other.zip"))
     }
 
+    @Test fun androidToolInstallRequestsCompatibleCppRuntimeAndVerifiesExecutable(){
+        val group=PhoneRuntime.packages.single{it.label=="Android tools"}
+        val names=group.packages.split(' ')
+        assertEquals(listOf("aapt2","apksigner","libc++"),names)
+        val acquisition=aptToolDownloadScript(names)
+        val install=aptToolInstallScript(names)
+        assertTrue(acquisition.contains("--download-only --no-remove -o APT::Status-Fd=3 aapt2 apksigner libc++"))
+        assertTrue(install.contains("--no-download --no-remove -o APT::Status-Fd=3 aapt2 apksigner libc++"))
+        assertTrue(install.contains("dpkg-query -W aapt2 && \"\$PREFIX/bin/aapt2\" version || exit 1"))
+        assertTrue(install.contains("dpkg-query -W libc++ || exit 1"))
+        assertFalse(install.contains("_astra_apt update"))
+        assertFalse(install.contains("--allow-unauthenticated"))
+    }
+
     @Test fun cancelledOrInterruptedBytesResumeWithStrongValidatorAndExactRange(){
         val root=Files.createTempDirectory("astra-tool-transfer").toFile()
         try{
