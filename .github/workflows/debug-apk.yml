@@ -48,13 +48,13 @@ jobs:
           echo "Owner private key access verified; public certificate SHA-256: $fingerprint"
 
   developer:
-    name: Direct release and on-device Java compilation
+    name: Direct release, native tools and signed upgrade
     runs-on: ubuntu-24.04
     if: github.event_name != 'pull_request'
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 50
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -93,6 +93,23 @@ jobs:
           ASTRA_KEY_ALIAS: ${{ secrets.ASTRA_KEY_ALIAS }}
           ASTRA_KEY_PASSWORD: ${{ secrets.ASTRA_KEY_PASSWORD }}
         run: bash tools/ci/sign_owner_release.sh app/build/outputs/apk/release/app-release-unsigned.apk owner-dist/AstraCode-direct-release.apk
+
+      - name: Validate signed-release UI smoke selectors
+        run: python3 tools/ci/test_signed_toolchains.py selftest
+
+      - name: Install verified JDK and SDK on the actual owner-signed Direct release
+        if: github.repository == 'MrRedhood/AstraCode' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          avd-name: astra-direct-toolchains
+          disk-size: 4096M
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 tools/ci/test_signed_toolchains.py direct
 
       - name: Upload direct owner-signed release APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -150,7 +167,7 @@ jobs:
     needs: detect
     if: ${{ needs.detect.outputs.has_app == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -230,6 +247,20 @@ jobs:
           emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: bash tools/ci/test_apk_installs.sh && bash tools/ci/airplane_journey_install.sh
+
+      - name: Verify SDK archive installation and native-package boundary on actual owner-signed Standard release
+        if: github.repository == 'MrRedhood/AstraCode' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          avd-name: astra-standard-toolchains
+          disk-size: 4096M
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 tools/ci/test_signed_toolchains.py standard
 
       - name: Upload standard owner-signed release APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

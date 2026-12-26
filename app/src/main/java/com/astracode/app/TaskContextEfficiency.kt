@@ -7,6 +7,8 @@ import java.util.Locale
 
 internal const val CHAT_OPTIONAL_MEMORY_BYTES=12*1024
 internal const val CHAT_CONTINUATION_MEMORY_BYTES=3*1024
+// Only the recent conversation and expressly shared, matching notes fit the ordinary chat wire.
+internal const val LEAN_CHAT_MEMORY_BYTES=2304
 internal const val DEVELOPMENT_OPTIONAL_MEMORY_BYTES=6*1024
 internal const val OPTIONAL_SKILL_BYTES=12*1024
 internal const val EXPLICIT_SKILL_BYTES=48*1024
@@ -177,13 +179,14 @@ private fun exactSkillMention(query:String,skill:DeveloperExtension):Boolean{
 /** Approved current-turn picks and task-named selected skills have priority and are never
  * silently shortened. Inherited workspace selections remain available via bounded catalog. */
 internal fun prepareEfficientSkillContext(task:String,query:String,skills:List<DeveloperExtension>,
-    explicitIds:Set<String> = emptySet(),canLookup:Boolean=true,explicitNameQuery:String=query):EfficientSkillContext{
+    explicitIds:Set<String> = emptySet(),canLookup:Boolean=true,explicitNameQuery:String=query,
+    onDemand:Boolean=false):EfficientSkillContext{
     if(skills.isEmpty())return EfficientSkillContext(task,"",if(explicitIds.isEmpty())emptyList()else listOf("No selected skills remain; "+explicitIds.size+" previously picked IDs were not sent."),emptySet(),0,0,0)
     val selected=skills.filter{it.skill!=null}.distinctBy{it.id}
-    require(selected.size<=256){"Too many selected skills; reduce the active skill set."}
+    require((if(onDemand)explicitIds.size else selected.size)<=256){"Too many explicitly supplied skills; reduce this turn's selected skills."}
     val noLongerSelected=explicitIds.count{id->selected.none{it.id==id}}
-    val mandatory=selected.filter{it.id in explicitIds||exactSkillMention(explicitNameQuery,it)}
-    val ranks=rankTaskSkills(query,selected).associate{it.extension.id to it.score}
+    val mandatory=selected.filter{it.id in explicitIds||!onDemand&&exactSkillMention(explicitNameQuery,it)}
+    val ranks=if(onDemand)emptyMap() else rankTaskSkills(query,selected).associate{it.extension.id to it.score}
     val references=mutableListOf<String>()
     val included=linkedSetOf<String>();val suppliedBodies=linkedSetOf<String>()
     val required=StringBuilder();val optional=StringBuilder();val catalog=StringBuilder()
@@ -217,7 +220,7 @@ internal fun prepareEfficientSkillContext(task:String,query:String,skills:List<D
     }
     val rest=selected.filter{it.id !in included}.sortedWith(compareByDescending<DeveloperExtension>{ranks[it.id]?:0}
         .thenBy{it.name.lowercase(Locale.ROOT)}.thenBy{it.id})
-    rest.forEach{skill->
+    if(onDemand)noMatch+=rest.size else rest.forEach{skill->
         val safe=contextExactKey(contextClean(skill.skill.orEmpty()))
         val value=body(skill)
         when{
@@ -228,7 +231,7 @@ internal fun prepareEfficientSkillContext(task:String,query:String,skills:List<D
         }
     }
     val unfilled=selected.filter{it.id !in included}
-    if(canLookup&&unfilled.isNotEmpty()){
+    if(!onDemand&&canLookup&&unfilled.isNotEmpty()){
         catalog.append("\nOther selected skill references. Request SKILL by ID if relevant; use CATALOG for further selected entries when available.\n")
         var shown=0
         unfilled.forEach{skill->
@@ -246,6 +249,7 @@ internal fun prepareEfficientSkillContext(task:String,query:String,skills:List<D
         contextUtf8(optional.toString())+" matched, "+contextUtf8(catalog.toString())+" catalog. "+
         noMatch+" unmatched/"+tooLarge+" budget/"+duplicate+" duplicate/"+noLongerSelected+" deselected."
     val lookup=if(canLookup)"Selected skills remain available via SKILL when permitted." else "SKILL lookup unavailable in this turn."
-    return EfficientSkillContext(task+augmentation,mandatoryReference,listOf(receipt,lookup)+references.take(32),included,contextUtf8(optional.toString()),
+    val demandNote=if(onDemand)"Inherited skill bodies/catalog not injected; discover them using CATALOG and SKILL as permitted." else ""
+    return EfficientSkillContext(task+augmentation,mandatoryReference,listOf(receipt,lookup,demandNote).filter{it.isNotBlank()}+references.take(32),included,contextUtf8(optional.toString()),
         contextUtf8(mandatoryReference),contextUtf8(catalog.toString()),contextUtf8(augmentation))
 }

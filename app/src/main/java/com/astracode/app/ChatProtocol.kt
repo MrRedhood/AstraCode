@@ -128,6 +128,7 @@ internal object ChatProtocol {
 
     /** Incomplete tool JSON must never flicker in the streaming Markdown renderer. */
     fun visible(text: String, streaming: Boolean): String {
+        ChatQuestionProtocol.projection(text,streaming)?.let { return it }
         val cut = markerCut(text,streaming) ?: return text
         val intro = intro(text,cut)
         if (streaming) return intro
@@ -138,6 +139,7 @@ internal object ChatProtocol {
     /** In-memory projection only: legacy raw assistant rows are never replayed
      * as tool requests or billed as giant unexecuted replacement payloads. */
     fun referenceText(text: String): String {
+        ChatQuestionProtocol.projection(text,false)?.let { return it }
         val cut = markerCut(text,false) ?: return text
         val intro = intro(text,cut)
         val note = "[Unprocessed tool request omitted; no action inferred.]"

@@ -1,7 +1,7 @@
 """Owner-signed Direct upgrade smoke, using only disposable Actions emulator data.
 
-The pinned fixture is the actual main-push 1.2.0 Direct artifact delivered before
-1.2.1. Seed real project/editor and encrypted unsent draft state using the old
+The pinned fixture is the actual main-push 1.2.1 Direct artifact delivered before
+1.2.2. Seed real project/editor and encrypted unsent draft state using the old
 UI, establish persistence on a cold restart, and upgrade in place. This is not
 a test of sent provider conversations or every user's device/migration.
 """
@@ -18,13 +18,13 @@ from xml.etree import ElementTree as ET
 
 PACKAGE = "com.astracode"
 REPO = "MrRedhood/AstraCode"
-RUN = 51691473582
-ARTIFACT = 17811997426
-HEAD = "f7a0b92b8f5d686c5467b6f4cb659701d0ea6355"
-DIGEST = "fc31c6ebc9d0f9468c8938b5734c07963b3e1fbb59ae53afcbd34a703f26be86"
-SIZE = 169314140
+RUN = 51837062570
+ARTIFACT = 17868479706
+HEAD = "ca8ac124b37b96b8f1eddb487a080112325a9190"
+DIGEST = "aa8ad10cf4145932193b263ebb9f1b90aa70dda6cb8511ad4fef6f0cd13ed966"
+SIZE = 169731932
 CERT = "603a3f9af8bd2ac924180e26709953e4438ecf781d289866d78264b230b6f3fa"
-EXPIRES = dt.datetime.fromisoformat("2027-01-08T00:21:46+00:00")
+EXPIRES = dt.datetime.fromisoformat("2027-01-08T19:48:20+00:00")
 PROJECT = "UpgradeFixture20261225"
 FILE_MARKER = "UpgradeFileMarker20261225"
 DRAFT_MARKER = "UpgradeDraftMarker20261225"
@@ -78,7 +78,7 @@ def fetch():
         if dt.datetime.now(dt.timezone.utc) >= EXPIRES:
             # This is a finite historical release regression, not a permanent
             # dependence on an expiring Actions artifact or a successful test.
-            print("::notice::Direct 1.2.0 -> 1.2.1 upgrade smoke NOT RUN: pinned artifact retention expired.")
+            print("::notice::Direct 1.2.1 -> 1.2.2 upgrade smoke NOT RUN: pinned artifact retention expired.")
             output.write("available=false\n")
             return
         endpoint = f"repos/{REPO}/actions/artifacts/{ARTIFACT}"
@@ -112,10 +112,10 @@ def fetch():
             path.unlink(missing_ok=True)
             raise
         output.write("available=true\n")
-    print("Verified exact 1.2.0 Direct artifact bytes; ready for in-place upgrade.")
+    print("Verified exact 1.2.1 Direct artifact bytes; ready for in-place upgrade.")
 
 
-def verify_apk(path, code, name):
+def verify_apk(path, code, name, target_sdk=28):
     tools = Path(os.environ["ANDROID_HOME"]) / "build-tools" / "36.0.0"
     result = command(tools / "apksigner", "verify", "--verbose", "--print-certs", path, timeout=90).decode()
     signer = re.findall(r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$", result, re.M)
@@ -124,8 +124,8 @@ def verify_apk(path, code, name):
     require(re.search(r"^package: name='com\.astracode' versionCode='" + str(code) +
                       r"' versionName='" + re.escape(name) + r"'", badging, re.M)
             and "application-debuggable" not in badging
-            and "targetSdkVersion:'28'" in badging,
-            "Expected non-debuggable Direct APK identity/version/targetSdk")
+            and f"targetSdkVersion:'{target_sdk}'" in badging,
+            "Expected non-debuggable release APK identity/version/targetSdk")
 
 
 def install(path, replace=False):
@@ -490,10 +490,9 @@ def create_old_project():
     hide_keyboard()
     tap("Create Project", last=True)
     find_label(PROJECT, contains=True)
-    project_file()
-    # The pinned 1.2.0 editor's large transformed source field did not accept
-    # the original center tap + immediate input-text. Seed through its real
-    # Find/Replace controls instead. This still makes a genuine editor edit,
+    project_file(new=True)
+    # Seed through the real Find/Replace controls rather than guessing an
+    # input coordinate in the transformed editor. This makes a genuine edit,
     # using the template's unique heading anchor and ordinary Save action.
     source_editor("Hello from AstraCode")
     tap("Find or replace")
@@ -579,7 +578,7 @@ def draft_recovery_switch(nodes, *, checked=False):
 
 
 def create_old_draft():
-    open_chat()
+    open_chat(new=True)
     tap("History")
     switch = wait_for(draft_recovery_switch, "encrypted draft recovery switch in History")
     if switch.get("checked") != "true":
@@ -653,8 +652,8 @@ def smoke(new):
     old = baseline_path()
     require(old.is_file() and old.stat().st_size == SIZE and file_digest(old) == DIGEST,
             "Pinned historical Direct APK is not available")
-    verify_apk(old, 18, "1.2.0")
-    verify_apk(new, 19, "1.2.1")
+    verify_apk(old, 19, "1.2.1")
+    verify_apk(new, 20, "1.2.2")
     adb("shell", "wm", "size", "864x1536")
     adb("shell", "wm", "density", "320")
     # No provider requests: the synthetic old conversation remains an unsent,
@@ -662,20 +661,20 @@ def smoke(new):
     adb("shell", "svc", "wifi", "disable")
     adb("shell", "svc", "data", "disable")
     install(old)
-    uid = installed_identity(18, "1.2.0")
+    uid = installed_identity(19, "1.2.1")
     launch()
     create_old_project()
     create_old_draft()
     restart()
-    check_persisted()
-    print("1.2.0 cold restart verified managed project, saved edit and encrypted unsent draft.")
+    check_persisted(new=True)
+    print("1.2.1 cold restart verified managed project, saved edit and encrypted unsent draft.")
     adb("shell", "am", "force-stop", PACKAGE)
     install(new, replace=True)
-    require(installed_identity(19, "1.2.1") == uid, "In-place upgrade changed the package UID")
+    require(installed_identity(20, "1.2.2") == uid, "In-place upgrade changed the package UID")
     launch()
     check_persisted(new=True)
     check_retired_routes()
-    print("PASS: actual owner-signed Direct 1.2.0 -> 1.2.1 in-place upgrade; project, saved edit, encrypted unsent draft and core drawer routes verified.")
+    print("PASS: actual owner-signed Direct 1.2.1 -> 1.2.2 in-place upgrade; project, saved edit, encrypted unsent draft and core drawer routes verified.")
     print("No provider requests sent. Sent conversation history and physical-phone migration were not exercised.")
 
 

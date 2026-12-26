@@ -6,6 +6,7 @@ import shutil
 import os
 from pathlib import Path
 import socket
+import signal
 import struct
 import subprocess
 import sys
@@ -230,6 +231,73 @@ printf built > app/build/outputs/apk/debug/app-debug.apk
         self.assertIn((b"A", b"built"), frames)
         self.assertIn(b"w: android/app/src/React.kt:3:2 A warning", b"".join(d for k, d in frames if k == b"L"))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"),
+                         "Native-vs-desktop ELF fixture uses the host's Linux Python executable")
+    def test_native_android_rejects_desktop_aapt2_but_preserves_host_and_native_selection(self):
+        worker = runpy.run_path(str(WORKER))
+        host = worker["elf_identity"](sys.executable)
+        self.assertIsNotNone(host, "Host Python ELF identity must be readable")
+        self.assertIsNotNone(host[2], "Host test requires dynamically linked Linux Python")
+        self.assertFalse(worker["bionic_linker"](host[2]))
+        runtime = (host[0], host[1], "/system/bin/linker64" if host[0] == 2 else "/system/bin/linker")
+        self.assertFalse(worker["android_aapt2_compatible"](sys.executable, runtime, True))
+        # Minimal bounded ELF metadata only: this fixture must never be
+        # executed while choosing an AAPT2 path.
+        def fake_bionic(path, machine):
+            wide = runtime[0] == 2
+            header_size, segment_size = (64, 56) if wide else (52, 32)
+            header = bytearray(header_size)
+            header[:6] = b"\x7fELF" + bytes([runtime[0], 1])
+            struct.pack_into("<H", header, 18, machine)
+            struct.pack_into("<Q" if wide else "<I", header, 32 if wide else 28, header_size)
+            struct.pack_into("<HH", header, 54 if wide else 42, segment_size, 1)
+            segment = bytearray(segment_size)
+            struct.pack_into("<I", segment, 0, 3)
+            interp = runtime[2].encode() + b"\0"
+            struct.pack_into("<Q" if wide else "<I", segment, 8 if wide else 4, header_size + segment_size)
+            struct.pack_into("<Q" if wide else "<I", segment, 32 if wide else 16, len(interp))
+            path.write_bytes(header + segment + interp)
+            path.chmod(0o700)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sdk = root / "sdk"
+            desktop = sdk / "build-tools/36.0.0/aapt2"
+            desktop.parent.mkdir(parents=True)
+            shutil.copyfile(sys.executable, desktop)
+            desktop.chmod(0o700)
+            env = {"PATH": str(root / "absent"), "ANDROID_HOME": str(sdk),
+                   "ANDROID_SDK_ROOT": str(root / "stale")}
+            self.assertEqual(worker["select_aapt2"](str(sdk), env, True, runtime), (None, True),
+                             "Desktop ELF must not become an Android override")
+            self.assertEqual(worker["select_aapt2"](str(sdk), env, False, host), (str(desktop), False))
+            native = root / "packages/bin/aapt2"
+            native.parent.mkdir(parents=True)
+            fake_bionic(native, runtime[1])
+            self.assertEqual(worker["elf_identity"](native), runtime)
+            self.assertEqual(worker["select_aapt2"](str(sdk), dict(env, PREFIX=str(native.parent.parent)),
+                                                   True, runtime), (str(native), False))
+            wrong = sdk / "build-tools/37.0.0/aapt2"
+            wrong.parent.mkdir(parents=True)
+            fake_bionic(wrong, (runtime[1] + 1) % 65536)
+            self.assertEqual(worker["select_aapt2"](str(sdk), env, True, runtime), (None, True),
+                             "Wrong-architecture Android ELF must not be selected")
+            wrong.unlink()
+            # Ensure the actual command builder rejects incompatible automatic
+            # overrides rather than handing Gradle a known desktop executable.
+            globals_ = worker["command"].__globals__
+            with mock.patch.dict(globals_, {"native_android": lambda *_: True,
+                                           "elf_identity": worker["elf_identity"]}):
+                # The real host interpreter identity here is glibc, but its
+                # architecture is the simulated Android process architecture.
+                with self.assertRaisesRegex(RuntimeError, "incompatible AAPT2"):
+                    worker["command"]("debug", root, env)
+                self.assertEqual(env["ANDROID_HOME"], env["ANDROID_SDK_ROOT"])
+                (root / "gradle.properties").write_text("android.aapt2FromMavenOverride=/reviewed/native/aapt2\n")
+                args = worker["command"]("debug", root, env)
+                self.assertFalse(any(x.startswith("-Pandroid.aapt2FromMavenOverride=") for x in args))
+            host_args = worker["command"]("debug", root, env)
+            self.assertIn("-Pandroid.aapt2FromMavenOverride=" + str(desktop), host_args)
+
     def test_compiler_path_split_across_writes_and_final_line_without_newline(self):
         frames = self.run_worker({"gradlew": """
 printf 'e: file://%s' "$(dirname "$PWD")"
@@ -340,13 +408,18 @@ exit 1
     @unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/stat").is_file(),
                          "Linux process state is needed to confirm the wrapper exited before cancellation")
     def test_cancel_cleans_group_after_leader_exits_while_child_holds_output(self):
-        # A wrapper can exit before its child does. The child keeps the pipe
-        # open, so the worker must still terminate the owned group on cancel.
-        # A finite, released fixture cannot leave a long-running process.
+        # Queue cancellation before the worker can observe the leader's exit.
+        # SIGSTOP targets only this disposable fixture worker, not its owned
+        # shell group. This keeps the original cancellation-after-real-exit
+        # assertion deterministic now that normal completion also cleans an
+        # exited leader whose descendants retain stdout.
         with tempfile.TemporaryDirectory() as folder:
             release = Path(folder, "release")
+            leader_release = Path(folder, "leader-release")
             marker = Path(folder, "unexpected-child-write")
-            env = dict(os.environ, ASTRA_CANCEL_RELEASE=str(release), ASTRA_CANCEL_MARKER=str(marker))
+            env = dict(os.environ, ASTRA_CANCEL_RELEASE=str(release),
+                       ASTRA_CANCEL_LEADER_RELEASE=str(leader_release),
+                       ASTRA_CANCEL_MARKER=str(marker))
             archive = io.BytesIO()
             with zipfile.ZipFile(archive, "w") as project:
                 project.writestr("gradlew", r"""
@@ -355,9 +428,20 @@ exit 1
     printf 'child survived' > "$ASTRA_CANCEL_MARKER"
 ) &
 printf 'leader:%s\n' "$$"
+while [ ! -e "$ASTRA_CANCEL_LEADER_RELEASE" ]; do sleep 0.02; done
 exit 0
 """)
             source = archive.getvalue()
+
+            def wait_state(pid, allowed):
+                stat = Path("/proc", str(pid), "stat")
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if stat.read_text().rsplit(")", 1)[1].strip().split()[0] in allowed:
+                        return
+                    time.sleep(0.02)
+                self.fail("Expected real process state: " + str(allowed))
+
             try:
                 with socket.socket() as listener:
                     listener.settimeout(5)
@@ -375,26 +459,29 @@ exit 0
                             kind, length = struct.unpack(">cI", response.read(5))
                             self.assertEqual(b"L", kind)
                             pid = int(response.read(length).strip().split(b":", 1)[1])
-                            stat = Path("/proc", str(pid), "stat")
-                            deadline = time.monotonic() + 5
-                            while time.monotonic() < deadline:
-                                if stat.read_text().rsplit(")", 1)[1].strip().split()[0] == "Z":
-                                    break
-                                time.sleep(0.02)
-                            else:
-                                self.fail("Build leader did not exit before cancellation")
-                            sock.sendall(b"cancel")
+                            os.kill(process.pid, signal.SIGSTOP)
+                            try:
+                                wait_state(process.pid, {"T", "t"})
+                                leader_release.touch()
+                                wait_state(pid, {"Z"})
+                                # Cancellation is readable before the worker
+                                # resumes and observes the unreaped leader.
+                                sock.sendall(b"cancel")
+                            finally:
+                                # Even an assertion failure must not leave a
+                                # stopped process or an unreleased wrapper.
+                                leader_release.touch()
+                                os.kill(process.pid, signal.SIGCONT)
                             kind, length = struct.unpack(">cI", response.read(5))
                             self.assertEqual((b"E", b"Build cancelled"), (kind, response.read(length)))
                         self.assertEqual(1, process.wait(timeout=5))
                 release.touch()
-                # Let any accidentally surviving child prove it was not
-                # killed; the old worker produces this marker immediately.
                 deadline = time.monotonic() + 1
                 while not marker.exists() and time.monotonic() < deadline:
                     time.sleep(0.02)
                 self.assertFalse(marker.exists(), "Cancelled build child survived its exited leader")
             finally:
+                leader_release.touch()
                 release.touch()
 
     def test_cancel_after_command_closes_output_but_keeps_running(self):
@@ -486,6 +573,46 @@ printf 'wrapper result\n'
                 while not marker.exists() and time.monotonic() < deadline:
                     time.sleep(0.02)
                 self.assertFalse(marker.exists(), "Build child survived its exited leader")
+
+    def test_normal_exit_cleans_group_while_child_keeps_output_open(self):
+        # Regression: an ordinary descendant inheriting stdout used to block
+        # completion until the full build timeout, even after the leader exited.
+        # Preserve all buffered/split UTF-8 and the real success/failure result.
+        for exit_code in (0, 9):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as folder:
+                ready = Path(folder, "ready")
+                release = Path(folder, "release")
+                marker = Path(folder, "unexpected-child-write")
+                env = dict(os.environ, ASTRA_HOLD_READY=str(ready),
+                           ASTRA_HOLD_RELEASE=str(release), ASTRA_HOLD_MARKER=str(marker))
+                script = r"""
+(
+    : > "$ASTRA_HOLD_READY"
+    i=0
+    while [ ! -e "$ASTRA_HOLD_RELEASE" ] && [ "$i" -lt 200 ]; do
+        sleep 0.05
+        i=$((i+1))
+    done
+    [ ! -e "$ASTRA_HOLD_RELEASE" ] || printf 'child survived' > "$ASTRA_HOLD_MARKER"
+) &
+while [ ! -e "$ASTRA_HOLD_READY" ]; do sleep 0.02; done
+printf 'wrapper result\nfinal \360'
+sleep 0.05
+printf '\237\214\215'
+""" + f"exit {exit_code}\n"
+                try:
+                    frames = self.run_worker({"gradlew": script}, profile="test", env=env, timeout=8)
+                    self.assertTrue(ready.exists(), "Child never started")
+                    logs = [data for kind, data in frames if kind == b"L"]
+                    self.assertEqual("wrapper result\nfinal 🌍", "".join(x.decode("utf-8") for x in logs))
+                    self.assertEqual(frames[-1], (b"D", b"") if exit_code == 0
+                                     else (b"E", b"Build exited with code 9"))
+                finally:
+                    release.touch()
+                deadline = time.monotonic() + 1
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertFalse(marker.exists(), "Exited leader left its pipe-holding child alive")
 
     def test_inherited_ignored_sigchld_preserves_real_exit_result(self):
         frames = self.run_worker({"gradlew": "printf 'real output\n'; exit 9"},

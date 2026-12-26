@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -18,6 +19,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.astracode.ui.components.AstraCodeBottomNav
+import com.astracode.app.ui.drawer.AstraEditorDrawer
+import com.astracode.app.ui.drawer.DrawerUiState
 import com.astracode.ui.components.Screen
 import com.astracode.ui.screens.Destination
 import com.astracode.ui.theme.AstraCodeTheme
@@ -26,7 +29,11 @@ import org.junit.Rule
 import org.junit.Test
 
 class CompactNavigationUiTest {
-    @get:Rule val compose=createComposeRule()
+    // CI disables Android window animation; explicitly control Compose's
+    // duration scale so the geometry test measures actual in-app motion.
+    @get:Rule val compose=createComposeRule(effectContext=object:MotionDurationScale{
+        override val scaleFactor:Float get()=1f
+    })
 
     @Test fun largeTextOnNarrowPhoneKeepsLabelsAndTouchTargets(){
         val opened=mutableListOf<Destination>()
@@ -131,5 +138,102 @@ class CompactNavigationUiTest {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.waitUntil(5000){compose.onAllNodesWithTag("editor-hamburger-drawer").fetchSemanticsNodes().isEmpty()}
         compose.runOnIdle{assertEquals(3,closed)}
+    }
+
+    @Test fun bothHamburgerDrawersSlideLeftAndDispatchCloseOnlyAfterExit(){
+        var shown by mutableStateOf(true)
+        var editorDrawer by mutableStateOf(false)
+        var closed=0
+        compose.mainClock.autoAdvance=false
+        try{
+            compose.setContent {
+                AstraCodeTheme{
+                    CompositionLocalProvider(LocalAstraMotionAllowed provides true){
+                        if(shown){
+                            val close={closed++;shown=false}
+                            if(editorDrawer)AstraEditorDrawer(DrawerUiState.Empty,{},close)
+                            else MainMenu("Local profile","Fixture",Screen.Files,{}, {}, {},close)
+                        }
+                    }
+                }
+            }
+            fun verifyPanel(panelTag:String,closeTag:String,scrimTag:String,expectedClosed:Int){
+                // Check actual translated panel bounds, not a fake progress tag.
+                compose.mainClock.advanceTimeBy(96)
+                val panel=compose.onNodeWithTag(panelTag)
+                val entry=panel.getUnclippedBoundsInRoot()
+                assertTrue("Opening panel must extend left of the viewport: $entry",entry.left<0.dp&&entry.right>0.dp)
+                compose.mainClock.advanceTimeBy(320)
+                val open=panel.assertIsDisplayed().getUnclippedBoundsInRoot()
+                assertTrue("Fully open is flush with the physical left edge: $open",kotlin.math.abs(open.left.value)<1f)
+                assertTrue("Panel must not change width during motion",kotlin.math.abs((open.right-open.left).value-(entry.right-entry.left).value)<1f)
+                val close=if(closeTag.isEmpty())compose.onNodeWithContentDescription("Close drawer")
+                    else compose.onNodeWithTag(closeTag)
+                close.assertIsDisplayed().performTouchInput{click(center)}
+                compose.mainClock.advanceTimeBy(80)
+                val leaving=panel.getUnclippedBoundsInRoot()
+                assertTrue("Closing travels back toward left at unchanged width: $leaving",leaving.left<open.left&&leaving.right>0.dp)
+                compose.runOnIdle{assertEquals(expectedClosed-1,closed)}
+                compose.onNodeWithTag(scrimTag).assertIsNotEnabled()
+                // A real second Back during the exit must not call close again.
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                compose.mainClock.advanceTimeBy(320)
+                compose.onNodeWithTag("editor-hamburger-drawer").assertDoesNotExist()
+                compose.runOnIdle{assertEquals(expectedClosed,closed)}
+            }
+            verifyPanel("menu-panel","menu-close","menu-scrim",1)
+            compose.runOnIdle{editorDrawer=true;shown=true}
+            verifyPanel("editor-drawer-panel","","editor-drawer-outside-dismiss",2)
+        }finally{compose.mainClock.autoAdvance=true}
+    }
+
+    @Test fun reducedMotionDrawerStartsAtLeftAndClosesWithoutSlideDelay(){
+        var shown by mutableStateOf(true)
+        var closed=0
+        compose.mainClock.autoAdvance=false
+        try{
+            compose.setContent{AstraCodeTheme{
+                CompositionLocalProvider(LocalAstraMotionAllowed provides false){
+                    if(shown)MainMenu("Local","Fixture",Screen.Editor,{}, {}, {},{closed++;shown=false})
+                }
+            }}
+            compose.mainClock.advanceTimeBy(32)
+            val open=compose.onNodeWithTag("menu-panel").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(kotlin.math.abs(open.left.value)<1f)
+            compose.onNodeWithTag("menu-close").assertIsDisplayed().performTouchInput{click(center)}
+            // Much shorter than the normal 180ms animation.
+            compose.mainClock.advanceTimeBy(64)
+            compose.onNodeWithTag("editor-hamburger-drawer").assertDoesNotExist()
+            compose.runOnIdle{assertEquals(1,closed)}
+        }finally{compose.mainClock.autoAdvance=true}
+    }
+
+    @Test fun historyControlsKeepBothActionsReachableOnNarrowLargeText(){
+        var action:Boolean?=null
+        var undo by mutableStateOf(true)
+        var redo by mutableStateOf(false)
+        compose.setContent{
+            val density=LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,2f)){
+                AstraCodeTheme{
+                    Box(Modifier.width(240.dp)){
+                        EditorHistoryControls(undo,redo,true,{action=it;undo=it;redo=!it},manageTabs={})
+                    }
+                }
+            }
+        }
+        val row=compose.onNodeWithTag("editor-history-row").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val u=compose.onNodeWithTag("editor-undo").assertIsDisplayed().assertIsEnabled()
+        val r=compose.onNodeWithTag("editor-redo").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithTag("editor-manage-tabs").assertIsDisplayed()
+        for(button in listOf(u,r)){
+            val bounds=button.getUnclippedBoundsInRoot()
+            assertTrue(bounds.right-bounds.left>=48.dp&&bounds.bottom-bounds.top>=48.dp)
+            assertTrue(bounds.left>=row.left&&bounds.right<=row.right)
+        }
+        u.performTouchInput{click(center)}
+        compose.runOnIdle{assertEquals(false,action)}
+        u.assertIsNotEnabled();r.assertIsEnabled().performTouchInput{click(center)}
+        compose.runOnIdle{assertEquals(true,action)}
     }
 }

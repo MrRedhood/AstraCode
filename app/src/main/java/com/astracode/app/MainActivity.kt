@@ -1435,6 +1435,13 @@ private fun FileManagementScreen(
     var returnToChat by remember(storage) { mutableStateOf(false) }
     var showAiChat by remember(storage) { mutableStateOf(false) }
     var homeText by remember(storage) { mutableStateOf("") }
+    var homeSendPreparing by remember(storage) { mutableStateOf(false) }
+    var homeSendRequest by remember(storage) { mutableStateOf<HomeChatSend?>(null) }
+    LaunchedEffect(showAiChat) {
+        // An outgoing animated chat surface must not consume a request after
+        // Back or navigation explicitly closed it. The staged draft remains.
+        if(!showAiChat)homeSendRequest=null
+    }
     var homeOverlay by remember(storage) { mutableStateOf<Destination?>(null) }
     var displayName by remember { mutableStateOf(aiPreferences.getString("display_name", "").orEmpty()) }
     var autoSave by remember { mutableStateOf(aiPreferences.getBoolean("editor_auto_save", true)) }
@@ -3515,7 +3522,7 @@ private fun FileManagementScreen(
     }
 
     fun workspaceSwitchBlocked(): Boolean = development.active || terminalBusy || gitMutationLease ||
-        bulkActionInProgress || buildBusy || aiBusy || changingWorkspacePath || creatingProject ||
+        bulkActionInProgress || buildBusy || aiBusy || homeSendPreparing || changingWorkspacePath || creatingProject ||
         workspaceSaveCount>0 || savingEditorPath!=null || autosaveInProgress || standaloneSaveInProgress || exitDrafts.saving || exitDrafts.closing
 
     fun workspaceSwitchProblem(): String? = when {
@@ -5165,7 +5172,7 @@ private fun FileManagementScreen(
     // must not finish the Activity before an unsaved draft can be recovered.
     BackHandler(enabled = showAiChat || (!hasModalUi && (canNavigateBack || dirtyWorkspaceBufferCount>0))) {
         when {
-            showAiChat -> if(changingWorkspacePath)notify("Wait for the file change to finish.") else if(!aiBusy)showAiChat=false
+            showAiChat -> if(changingWorkspacePath)notify("Wait for the file change to finish.") else if(!aiBusy){homeSendRequest=null;showAiChat=false}
             inspectorEntry != null -> inspectorEntry = null
             openedFile != null || selectedDocument != null -> {
                 if (selectedDocument != null) {
@@ -5331,7 +5338,7 @@ private fun FileManagementScreen(
     fun continueInChat(mode: String) {
         chatDrafts.select(homeThread)
         if (homeText.isNotBlank()) {
-            val extra = (if (mode == "Debug") "Help me debug this.\n" else "") + homeText
+            val extra = homeModePrompt(mode,homeText)
             chatDrafts.text.value = listOf(chatDrafts.text.value,extra).filter { it.isNotBlank() }.joinToString("\n")
             chatDrafts.edited()
             DraftRecovery(context, aiPreferences, activeWorkspaceId).save(homeThread, chatDrafts.text.value)
@@ -5339,6 +5346,59 @@ private fun FileManagementScreen(
         }
         studioPage = null
         navigate(Destination.CHAT)
+    }
+    // Only the explicit Home send action dispatches. Attachment picking, build
+    // repair and other navigation still use the draft-only continueInChat.
+    fun sendHomePrompt(mode:String){
+        if(homeSendPreparing||showAiChat||aiBusy)return
+        if(homeText.isBlank()){continueInChat(mode);return}
+        val requestText=homeText
+        val target=HomeAttachmentTarget(activeWorkspaceId,storage,homeThread,chatDrafts)
+        val originalSlot=chatDrafts.slotSnapshot(homeThread)
+        val expectedRoute=homeRoute
+        val expectedBase=homeDisplayBase
+        val expectedPlan=aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false)
+        val expectedPermissions=ChatPermissions.read(aiPreferences,activeWorkspaceId)
+        val expectedTools=aiPreferences.getStringSet("chat-tools-$activeWorkspaceId",null)?.toSet()
+        val recovery=DraftRecovery(context,aiPreferences,activeWorkspaceId)
+        homeSendPreparing=true
+        scope.launch(Dispatchers.Main.immediate){
+            try{
+                // A previously retained draft may not have been loaded by Chat
+                // yet. Never silently overwrite or transmit it.
+                if(homeThread!=null&&withContext(Dispatchers.IO){aiConversationStore.getThread(homeThread)?.workspaceId}!=activeWorkspaceId){
+                    notify("That conversation is no longer available. Open Chat and select another conversation.");return@launch
+                }
+                val recovered=if(originalSlot.first.isEmpty()&&recovery.enabled)recovery.load(homeThread)else null
+                if(recovery.failed){notify("Could not read the retained chat draft. Open Chat to review it.");return@launch}
+                if(currentSyncStorage!==target.storageIdentity||currentSyncWorkspace!=target.workspaceId||
+                    aiPreferences.getString("active_ai_thread_"+activeWorkspaceId,null)!=homeThread||
+                    activeMainScreen!=Screen.Editor||openedFile!=null||selectedDocument!=null||
+                    studioPage!=null||homeOverlay!=null||showAiChat||homeText!=requestText||
+                    chatDrafts.slotSnapshot(homeThread)!=originalSlot||
+                    ChatRoute.read(aiPreferences,homeThread)!=expectedRoute||
+                    (if(expectedRoute.cli==null)aiPreferences.getString("base_url_"+expectedRoute.provider.id,"").orEmpty()else "")!=expectedBase||
+                    aiPreferences.getBoolean("chat-plan-$activeWorkspaceId",false)!=expectedPlan||
+                    ChatPermissions.read(aiPreferences,activeWorkspaceId)!=expectedPermissions||
+                    aiPreferences.getStringSet("chat-tools-$activeWorkspaceId",null)?.toSet()!=expectedTools){
+                    notify("Home request changed before sending. Your draft was kept.");return@launch
+                }
+                val previous=originalSlot.first.ifEmpty{recovered.orEmpty()}
+                val prepared=prepareHomePrompt(mode,requestText,previous)
+                if(recovery.enabled&&prepared.text.length>65_536){
+                    notify("This request and retained draft are too long to recover together. Review the draft in Chat first.");return@launch
+                }
+                chatDrafts.select(homeThread)
+                chatDrafts.text.value=prepared.text
+                chatDrafts.edited()
+                recovery.save(homeThread,prepared.text)
+                homeSendRequest=HomeChatSend(activeWorkspaceId,homeThread,chatDrafts,expectedRoute,expectedBase,expectedPlan,
+                    prepared.text,originalSlot.second,prepared.needsReview,expectedPermissions,expectedTools)
+                homeText=""
+                clearMainNavigationFocus()
+                navigate(Destination.CHAT)
+            }finally{homeSendPreparing=false}
+        }
     }
     val exportStandaloneRecovery=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){destination->
         val request=standaloneExportRequest
@@ -5561,6 +5621,8 @@ private fun FileManagementScreen(
                         val panelDocumentId = selectedDocument?.id
                         val panelPath = selectedDocument?.name ?: openedFile.orEmpty()
                         val panelKey = panelDocumentId?.let { "document:$it" } ?: "workspace:$panelPath"
+                        val panelHistory = if (panelDocumentId == null && !replacingOldestTab &&
+                            openedFile == panelPath && activeEditorTab?.isLoading != true) editorBuffers[panelPath] else null
                         EditorFrame(panelPath, editorText, editorCaretTextIndex, selectedDocument != null,
                             terminalOutput, buildOutput, buildDiagnostics, ::openBuildProblem, ::navigate,
                             jump = { goToLineRequest = SourceJump(panelPath, it, documentId = panelDocumentId) },
@@ -5628,6 +5690,9 @@ private fun FileManagementScreen(
                                         null
                                     }
                                 },
+                                historyAvailable = panelDocumentId == null,
+                                canUndo = panelHistory?.canUndo == true,
+                                canRedo = panelHistory?.canRedo == true,
                                 onHistoryAction = { redo ->
                                     val sameDocument = if (panelDocumentId != null) {
                                         selectedDocument?.id == panelDocumentId
@@ -5694,7 +5759,7 @@ private fun FileManagementScreen(
                             displayName = displayName, model = homeModelLabel, providerLabel=homeRoute.label,
                             prompt = homeText, onPrompt = { homeText = it.take(96_000) },
                             onAttach = homeAttachment,
-                            onContinue = ::continueInChat,
+                            onContinue = ::sendHomePrompt,
                             navigate = ::navigate, projects = drawerWorkspaces,
                             onSelectProject = { item ->
                                 if (item.isActive) navigate(Destination.PROJECTS)
@@ -6197,7 +6262,7 @@ private fun FileManagementScreen(
                         returnToChat = true
                         showTerminalPanel = true
                     },
-                    onClose = { if(changingWorkspacePath)notify("Wait for the file change to finish.") else if (!aiBusy) showAiChat = false },
+                    onClose = { if(changingWorkspacePath)notify("Wait for the file change to finish.") else if (!aiBusy) {homeSendRequest=null;showAiChat = false} },
                     shelf = shelf,
                     onManageAgents = { showAiChat = false; returnToChat = true; studioPage = StudioPage.AGENTS },
                     onDesignShortcut={id->if(!aiBusy&&!changingWorkspacePath){
@@ -6210,6 +6275,9 @@ private fun FileManagementScreen(
                     }},
                     onExport = ::exportAiConversation,
                     replySource = chatReplySource,
+                    homeSendRequest=homeSendRequest,
+                    homeSendVisible=showAiChat,
+                    onHomeSendConsumed={if(homeSendRequest===it)homeSendRequest=null},
                 ) }
             }
         }
@@ -9675,6 +9743,9 @@ private fun EditorPanel(
     onTextChange: (String) -> Boolean,
     onTextEdit: (Int, Int, String) -> String?,
     onHistoryAction: (Boolean) -> String?,
+    historyAvailable: Boolean = false,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
     onCaretChanged: (Int) -> Unit,
     onLspAction: (Boolean) -> Unit,
     onLspPeek:()->Unit = {},
@@ -9886,13 +9957,27 @@ private fun EditorPanel(
         onGoToLineConsumed()
     }
 
+    fun restoreEditorHistory(redo: Boolean): Boolean {
+        if (readOnly || !historyAvailable) return false
+        val restored = onHistoryAction(redo) ?: return false
+        advancedEditor.resetSelections()
+        val selection = TextRange(
+            editorFieldValue.selection.start.coerceIn(0, restored.length),
+            editorFieldValue.selection.end.coerceIn(0, restored.length),
+        )
+        editorFieldValue = TextFieldValue(restored, selection)
+        editorToolMessage = if (redo) "Redid edit." else "Undid edit."
+        return true
+    }
     Column(
         modifier = Modifier.fillMaxSize(),
     ) {
-        if(smartTabActions!=null&&tabs.isNotEmpty()){
-            TextButton({showSmartTabManager=true},modifier=Modifier.testTag("editor-manage-tabs")){Text("Manage tabs")}
-            if(showSmartTabManager)SmartTabManagerDialog(tabs,smartTabActions){showSmartTabManager=false}
-        }
+        EditorHistoryControls(!readOnly && canUndo,!readOnly && canRedo,historyAvailable,
+            {redo->restoreEditorHistory(redo)},
+            manageTabs=if(smartTabActions!=null&&tabs.isNotEmpty())({showSmartTabManager=true}) else null)
+        if(smartTabActions!=null&&tabs.isNotEmpty()&&showSmartTabManager)
+            SmartTabManagerDialog(tabs,smartTabActions){showSmartTabManager=false}
+
         if (tabs.size > 1 || (expandedEditor && tabs.isNotEmpty())) {
             Row(
                 modifier = Modifier
@@ -9924,14 +10009,7 @@ private fun EditorPanel(
         if (LocalAppearance.current.tools && !showFindReplace) AdvancedEditorToolbar(
             path,editorFieldValue,advancedEditor,readOnly,!useVirtualizedEditor,::commitEditorValue,
             onSave,{showFindReplace=true},sourceTools,onLspAction,onLspPeek,gitBlameProvider!=null,::requestInlineBlame,{showOfflinePreview=!showOfflinePreview},editorNoteRecords,{onWordWrapChanged(!wordWrapEnabled)},
-            editorAppearance,{redo->
-                onHistoryAction(redo)?.let{restored->
-                    advancedEditor.resetSelections()
-                    val caret=editorFieldValue.selection.end.coerceIn(0,restored.length)
-                    editorFieldValue=TextFieldValue(restored,TextRange(caret))
-                    editorToolMessage=if(redo)"Redid edit." else "Undid edit."
-                }
-            },
+            editorAppearance,{redo->restoreEditorHistory(redo)},
             {runCatching{editorFocusRequester.requestFocus()}},{editorToolMessage=it},
         )
         if(blameLoading)Text("Reading committed line origins…",style=MaterialTheme.typography.labelSmall)
@@ -10200,22 +10278,7 @@ private fun EditorPanel(
                         } else if (!event.isCtrlPressed) {
                             false
                         } else if (event.key == Key.Z || event.key == Key.Y) {
-                            val redo = event.key == Key.Y || event.isShiftPressed
-                            val restoredText = onHistoryAction(redo)
-                            if (restoredText == null) {
-                                false
-                            } else {
-                                val selection = TextRange(
-                                    editorFieldValue.selection.start.coerceIn(0, restoredText.length),
-                                    editorFieldValue.selection.end.coerceIn(0, restoredText.length),
-                                )
-                                editorFieldValue = TextFieldValue(
-                                    text = restoredText,
-                                    selection = selection,
-                                )
-                                editorToolMessage = if (redo) "Redid edit." else "Undid edit."
-                                true
-                            }
+                            restoreEditorHistory(event.key == Key.Y || event.isShiftPressed)
                         } else {
                             false
                         }

@@ -41,22 +41,15 @@ internal object AgentIntents {
         return ToolCall(tool,target,code)
     }
 
+    // Short fallback for providers/models that emit complete directives.
+    // The executable parser and approval checks are unchanged.
     fun guide(tools: Set<ChatTool>) = buildString {
-        if (tools.isEmpty()) return@buildString
-        appendLine("For an implementation request, do the work with enabled tools. Inspect the existing workspace first. Never ask the user to paste code or run routine commands.")
-        appendLine("Choose exact workspace-relative paths, required skills and build/test commands yourself. Request ONE action at a time. Wait for the result, then choose the next action. Fix failed checks before declaring success.")
-        appendLine("Use ASTRA_TOOL as described above, or reply with only one of the following directives. For file and command directives put one complete fenced code block immediately below the directive.")
-        if (ChatTool.CREATE in tools) appendLine("Create file: relative/path.kt")
-        if (ChatTool.WRITE in tools) {
-            appendLine("Read first. Supply the complete new contents in the code block after this header:")
-            appendLine("Update file: relative/path.kt")
-        }
-        if (ChatTool.READ in tools) appendLine("Read file: relative/path.kt")
-        if (ChatTool.SKILL in tools) appendLine("Use skill: exact skill name")
-        if (ChatTool.TERMINAL in tools) {
-            appendLine("Put a bash code block on the line after this header:")
-            appendLine("Run this:")
-        }
-        appendLine("For explanations and examples, use ordinary prose. End with a short report of saved paths, checks, and any remaining failures. Never repeat a completed action.")
+        if(tools.isEmpty())return@buildString
+        appendLine("Or use exactly one standalone directive; write/command headers need a complete fenced code block.")
+        if(ChatTool.CREATE in tools)appendLine("Create file: relative/path")
+        if(ChatTool.WRITE in tools)appendLine("Update file: relative/path")
+        if(ChatTool.READ in tools)appendLine("Read file: relative/path")
+        if(ChatTool.SKILL in tools)appendLine("Use skill: exact name")
+        if(ChatTool.TERMINAL in tools)appendLine("Run this:")
     }
 }

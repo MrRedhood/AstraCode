@@ -123,7 +123,9 @@ internal fun ToolTransferCard(state:ToolTransferState,progress:ToolTransferProgr
                     style=MaterialTheme.typography.bodySmall)
             }
         }
-        if(state.message.isNotBlank())Note(state.message)
+        // Bind settled receipts to the exact tool in the visible text, so a
+        // previous completed install is never mistaken for a later operation.
+        if(state.message.isNotBlank())Note(if(state.active)state.message else state.spec.label+" · "+state.message)
         when(state.phase){
             ToolTransferPhase.DOWNLOADING->TransferActions(onPause,onCancel,false)
             ToolTransferPhase.PAUSED,ToolTransferPhase.FAILED->{

@@ -44,6 +44,136 @@ def unpack(reader, workspace):
                     shutil.copyfileobj(src, dst)
 
 
+def elf_identity(executable):
+    """Read only the bounded ELF header/program table; never execute a probe."""
+    try:
+        with open(executable, "rb") as file:
+            length = os.fstat(file.fileno()).st_size
+            header = file.read(64)
+            if len(header) < 52 or header[:4] != b"\x7fELF" or header[4] not in (1, 2) or header[5] not in (1, 2):
+                return None
+            wide = header[4] == 2
+            order = "<" if header[5] == 1 else ">"
+            machine = struct.unpack_from(order + "H", header, 18)[0]
+            if wide:
+                phoff = struct.unpack_from(order + "Q", header, 32)[0]
+                phsize, phnum = struct.unpack_from(order + "HH", header, 54)
+                minimum = 56
+            else:
+                phoff = struct.unpack_from(order + "I", header, 28)[0]
+                phsize, phnum = struct.unpack_from(order + "HH", header, 42)
+                minimum = 32
+            if not (minimum <= phsize <= 256 and 0 < phnum <= 512
+                    and phoff <= length and phsize * phnum <= length - phoff):
+                return None
+            interpreter = None
+            for i in range(phnum):
+                file.seek(phoff + i * phsize)
+                segment = file.read(phsize)
+                if len(segment) != phsize:
+                    return None
+                if struct.unpack_from(order + "I", segment)[0] != 3:  # PT_INTERP
+                    continue
+                if interpreter is not None:
+                    return None
+                if wide:
+                    offset = struct.unpack_from(order + "Q", segment, 8)[0]
+                    size = struct.unpack_from(order + "Q", segment, 32)[0]
+                else:
+                    offset = struct.unpack_from(order + "I", segment, 4)[0]
+                    size = struct.unpack_from(order + "I", segment, 16)[0]
+                if not (2 <= size <= 4096 and offset <= length and size <= length - offset):
+                    return None
+                file.seek(offset)
+                raw = file.read(size)
+                if len(raw) != size or raw[-1:] != b"\0" or b"\0" in raw[:-1]:
+                    return None
+                interpreter = raw[:-1].decode("ascii")
+            return (header[4], machine, interpreter)
+    except (OSError, ValueError, struct.error):
+        return None
+
+
+def bionic_linker(interpreter):
+    return interpreter in ("/system/bin/linker", "/system/bin/linker64",
+                           "/apex/com.android.runtime/bin/linker",
+                           "/apex/com.android.runtime/bin/linker64")
+
+
+def native_android(env, runtime):
+    # A glibc/musl environment (including an actual Linux userspace) may
+    # legitimately run its desktop SDK tools. Native Termux uses Bionic.
+    # Prefer the interpreter's observed link ABI over inherited env variables.
+    if sys.platform == "android":
+        return True
+    if runtime is not None and runtime[2] is not None:
+        return bionic_linker(runtime[2])
+    return env.get("ANDROID_ROOT") == "/system" and Path("/system/bin").is_dir()
+
+
+def android_aapt2_compatible(tool, runtime, explicit_path):
+    identity = elf_identity(tool)
+    if identity is not None:
+        if runtime is None or identity[:2] != runtime[:2]:
+            return False
+        # Static same-architecture Android packages are possible. A confirmed
+        # dynamic glibc/musl linker is never a native Android executable.
+        return identity[2] is None or bionic_linker(identity[2])
+    if explicit_path:
+        # Preserve an explicitly installed PATH wrapper (for example a
+        # compatible runtime shim) but never treat a non-ELF arbitrary SDK
+        # archive member as an automatically discovered native AAPT2.
+        try:
+            with open(tool, "rb") as file:
+                return file.read(2) == b"#!"
+        except OSError:
+            return False
+    return False
+
+
+def select_aapt2(sdk, env, android, runtime):
+    """Return a compatible AAPT2 and whether an incompatible candidate was seen."""
+    incompatible = False
+    aapt = shutil.which("aapt2", path=env.get("PATH", os.defpath))
+    if aapt:
+        if not android or android_aapt2_compatible(aapt, runtime, True):
+            return aapt, False
+        incompatible = True
+    if android and env.get("PREFIX"):
+        # Native package installs normally publish this exact launcher, even
+        # when an inherited PATH accidentally omits the package bin directory.
+        candidate = Path(env["PREFIX"]) / "bin/aapt2"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            if android_aapt2_compatible(candidate, runtime, True):
+                return str(candidate), incompatible
+            incompatible = True
+    if sdk:
+        binaries = sorted(Path(sdk, "build-tools").glob("*/aapt2"), reverse=True)
+        for tool in binaries:
+            if not (tool.is_file() and os.access(tool, os.X_OK)):
+                continue
+            if not android or android_aapt2_compatible(tool, runtime, False):
+                return str(tool), incompatible
+            incompatible = True
+    return None, incompatible
+
+
+def has_project_aapt_override(workspace, profile):
+    # Respect an explicit reviewed project tool choice rather than rejecting
+    # an otherwise working wrapper merely because a desktop SDK also exists.
+    path = workspace / ("android/gradle.properties" if profile == "flutter" else "gradle.properties")
+    try:
+        if not path.is_file() or path.stat().st_size > 128 * 1024:
+            return False
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            key, separator, value = line.partition("=")
+            if separator and key.strip() == "android.aapt2FromMavenOverride" and value.strip():
+                return True
+    except OSError:
+        pass
+    return False
+
+
 def command(profile, workspace, env):
     sdk = env.get("ANDROID_HOME") or env.get("ANDROID_SDK_ROOT")
     if not sdk and env.get("PREFIX"):
@@ -51,11 +181,16 @@ def command(profile, workspace, env):
         if candidate.is_dir():
             sdk = str(candidate)
     if sdk:
+        # Gradle can reject contradictory variables. Use the SDK actually
+        # selected by this worker for both conventional locations.
         env["ANDROID_HOME"] = sdk
-    aapt = shutil.which("aapt2")
-    if sdk and not aapt:
-        binaries = sorted(Path(sdk, "build-tools").glob("*/aapt2"), reverse=True)
-        aapt = next((str(tool) for tool in binaries if os.access(tool, os.X_OK)), None)
+        env["ANDROID_SDK_ROOT"] = sdk
+    runtime = elf_identity(sys.executable)
+    android = native_android(env, runtime)
+    aapt, incompatible = select_aapt2(sdk, env, android, runtime)
+    if (android and incompatible and not aapt and profile in ("debug", "bundle", "flutter")
+            and not has_project_aapt_override(workspace, profile)):
+        raise RuntimeError("Found an incompatible AAPT2 (for example desktop Linux build-tools). Install Android-native AAPT2 in Toolchains or configure a compatible project override.")
     if profile == "flutter":
         if aapt:
             props = workspace / "android/gradle.properties"
@@ -106,49 +241,80 @@ def execute(sock, args, directory, env, workspace):
     wait_options = os.WEXITED | os.WNOHANG | os.WNOWAIT
     process = subprocess.Popen(args, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    group_signalled = False
+
+    def stop_owned_group():
+        nonlocal group_signalled
+        if group_signalled:
+            return
+        # waitid(WNOWAIT) left the leader unreaped; the numeric group ID
+        # cannot be reused while its leader anchors the dedicated session.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        group_signalled = True
+
     try:
         deadline = time.monotonic() + 1800
         output_open = True
+        leader_exited = False
+        drain_deadline = None
         while time.monotonic() < deadline:
-            # Closing stdout does not mean the command has exited. Continue
-            # watching cancellation while a silent command is still running.
+            if drain_deadline is not None and time.monotonic() >= drain_deadline:
+                raise RuntimeError("Build output did not close after command completion; a detached process may still hold it")
+            # A closed pipe does not mean the command exited, and an open pipe
+            # does not mean the leader is still alive. Monitor both conditions
+            # independently while watching the real cancellation socket.
+            timeout = 1 if output_open else 0.1
+            if drain_deadline is not None:
+                timeout = max(0, min(timeout, drain_deadline - time.monotonic()))
             ready, _, _ = select.select([sock, process.stdout] if output_open else [sock],
-                                        [], [], 1 if output_open else 0.1)
+                                        [], [], timeout)
             if sock in ready:
                 raise InterruptedError("Build cancelled")
-            if not output_open:
-                observed = os.waitid(os.P_PID, process.pid, wait_options)
-                if observed is not None and observed.si_pid == process.pid:
-                    break
-                continue
-            if process.stdout in ready:
+            if output_open and process.stdout in ready:
                 data = os.read(process.stdout.fileno(), 8192)
                 if not data:
                     publish(pending, final=True)
                     output_open = False
-                    continue
-                # A pipe read may end halfway through the temporary directory name.
-                data = pending + data
-                # CLI progress often updates a line using carriage returns rather than
-                # newlines. Deliver those records immediately as plain log text too.
-                cut = max(data.rfind(b"\n"), data.rfind(b"\r")) + 1
-                if len(data) - cut > 8192:
-                    # Long compiler lines must stream too, but an unfinished
-                    # workspace prefix must stay with the next pipe read.
-                    # A complete path at the end takes precedence over its
-                    # own trailing slash matching the start of another path.
-                    markers = (uri, path)
-                    last_complete = max((i + len(marker) for marker in markers
-                                         if (i := data.rfind(marker)) >= 0), default=0)
-                    carry = 0
-                    for marker in markers:
-                        for size in range(min(len(marker) - 1, len(data) - last_complete), 0, -1):
-                            if data.endswith(marker[:size]):
-                                carry = max(carry, size)
-                                break
-                    cut = len(data) - carry
-                publish(data[:cut])
-                pending = data[cut:]
+                else:
+                    # A pipe read may end halfway through the temporary directory name.
+                    data = pending + data
+                    # CLI progress often updates a line using carriage returns rather than
+                    # newlines. Deliver those records immediately as plain log text too.
+                    cut = max(data.rfind(b"\n"), data.rfind(b"\r")) + 1
+                    if len(data) - cut > 8192:
+                        # Long compiler lines must stream too, but an unfinished
+                        # workspace prefix must stay with the next pipe read.
+                        # A complete path at the end takes precedence over its
+                        # own trailing slash matching the start of another path.
+                        markers = (uri, path)
+                        last_complete = max((i + len(marker) for marker in markers
+                                             if (i := data.rfind(marker)) >= 0), default=0)
+                        carry = 0
+                        for marker in markers:
+                            for size in range(min(len(marker) - 1, len(data) - last_complete), 0, -1):
+                                if data.endswith(marker[:size]):
+                                    carry = max(carry, size)
+                                    break
+                        cut = len(data) - carry
+                    publish(data[:cut])
+                    pending = data[cut:]
+            if not leader_exited:
+                observed = os.waitid(os.P_PID, process.pid, wait_options)
+                if observed is not None and observed.si_pid == process.pid:
+                    leader_exited = True
+                    if output_open:
+                        # A seemingly completed shell/Gradle launcher can leave
+                        # an ordinary descendant holding stdout indefinitely.
+                        # Stop the still-owned group before waiting for pipe EOF.
+                        # Buffered diagnostics remain readable and are drained
+                        # for at most the same five-second cleanup budget.
+                        stop_owned_group()
+                        drain_deadline = time.monotonic() + 5
+            if leader_exited and not output_open:
+                break
         else:
             raise TimeoutError("Build timed out")
     finally:
@@ -156,10 +322,7 @@ def execute(sock, args, directory, env, workspace):
         # survive even a successful leader exit. Signal the still-owned group
         # on every path BEFORE wait() reaps the leader.
         try:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            stop_owned_group()
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired as error:

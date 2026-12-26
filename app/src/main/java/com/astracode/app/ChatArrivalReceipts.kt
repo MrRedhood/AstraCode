@@ -36,6 +36,8 @@ internal class ChatArrivalReceipts(initialUsage:AiTokenUsage?=null){
         is AiStreamEvent.ToolFinished,is AiStreamEvent.Usage->observeReceipt(event)
         is AiStreamEvent.Status->if(event.publicSummary&&event.message.isNotBlank())observeReceipt(event)
             else ChatStreamArrival(event,null)
+        is AiStreamEvent.PublicReasoning->if(event.completed&&event.text.isNotBlank())observeReceipt(event)
+            else ChatStreamArrival(event,null)
         else->ChatStreamArrival(event,null)
     }
 

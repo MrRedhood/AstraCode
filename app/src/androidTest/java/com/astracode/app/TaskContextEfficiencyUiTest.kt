@@ -22,12 +22,12 @@ class TaskContextEfficiencyUiTest{
     private var mounted=false
 
     private fun mountChat(workspace:String,assistant:WorkspaceAiAssistant,store:AiConversationStore,prefs:SharedPreferences,
-                          source:ChatReplySource,access:ChatAccess){
+                          source:ChatReplySource,access:ChatAccess,shelf:ExtensionShelf?=null){
         mounted=true
         // A retained assistant is the production lifetime. Creating an SDK/
         // credential instance inside recomposition cancels the previous one.
         compose.setContent{AstraCodeTheme{if(visible.value){
-            AiChatScreen(workspace,assistant=assistant,conversationStore=store,preferences=prefs,replySource=source,access=access)
+            AiChatScreen(workspace,assistant=assistant,conversationStore=store,preferences=prefs,replySource=source,access=access,shelf=shelf)
         }}}
     }
 
@@ -188,6 +188,215 @@ class TaskContextEfficiencyUiTest{
             disposeChat()
             store.listThreads(workspace).forEach{store.deleteThread(it.id)}
             rules.save(ProjectAiRules());store.close();prefs.edit().clear().commit()
+        }
+    }
+
+
+    @Test fun planCompletesPersistsAcrossReopenAndRequiresSeparateImplementationSend(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="lean-plan-"+java.util.UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val thread=store.createThread(workspace,"Plan fixture")
+        // A relevant but old oversized user note is not automatically re-fed.
+        store.appendMessage(thread.id,AiConversationRole.USER,
+            "AUTOMATIC_OLDER_SENTINEL invoice Android parser. "+"invoice Android old context ".repeat(450))
+        repeat(4){index->store.appendMessage(thread.id,if(index%2==0)AiConversationRole.USER else AiConversationRole.ASSISTANT,
+            "Recent dialogue "+index+"."+(if(index==3)""else " "+"ordinary reference ".repeat(100)))}
+        val shelf=ExtensionShelf(context,workspace)
+        shelf.setProjectSkills(shelf.installed.filter{it.skill!=null}.map{it.id}.toSet())
+        assertTrue(shelf.skills.size>20)
+        prefs.edit().putString("active_ai_thread_"+workspace,thread.id).putString("chat_route","openai")
+            .putString("model_openai","fixture-model").putStringSet("chat-tools-"+workspace,
+                setOf(ChatTool.READ.name,ChatTool.RECALL.name,ChatTool.CREATE.name,ChatTool.CATALOG.name,ChatTool.SKILL.name)).commit()
+        ChatPermissions(AccessLevel.FULL).save(prefs,workspace)
+        val captured=CopyOnWriteArrayList<Captured>()
+        val writes=AtomicInteger()
+        val planId=java.util.concurrent.atomic.AtomicLong()
+        val question="""ASTRA_QUESTION {"question":"Which target should the plan use?","options":["Android","Web"]}"""
+        val planBody="1. Preserve the selected invoice parser.\n2. Create Main.kt and run its tests."
+        val followup="The chosen parser remains suitable for Android."
+        val source=object:ChatReplySource{
+            override fun configured(provider:AiProvider)=true
+            override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,media:List<ChatMedia>,
+                cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                captured+=Captured(history,prompt,literalOnly)
+                val reply=when(captured.size){
+                    1->question
+                    2->"$planBody\n$PLAN_COMPLETE_MARKER"
+                    3->"$followup\n$PLAN_RETAINED_MARKER"
+                    4->"""ASTRA_TOOL {"name":"RECALL","input":"#${planId.get()}@0"}"""
+                    5->"""ASTRA_TOOL {"name":"CREATE","input":"Main.kt","replacement":"fun main() = Unit"}"""
+                    6->"Implemented the selected plan."
+                    else->error("Unexpected repeated plan or tool request")
+                }
+                onEvent(AiStreamEvent.TextDelta(reply));return reply
+            }
+        }
+        val assistant=WorkspaceAiAssistant(context)
+        try{
+            mountChat(workspace,assistant,store,prefs,source,
+                ChatAccess(null,"project",{call->require(call.tool==ChatTool.CREATE);writes.incrementAndGet();"Created Main.kt"}, {},shelf=shelf),shelf)
+            compose.waitUntil(10000){compose.onAllNodesWithText("Recent dialogue 3.").fetchSemanticsNodes().isNotEmpty()}
+            awaitComposer()
+            val planChip=compose.onNodeWithText("Plan")
+            if(runCatching{planChip.assertIsDisplayed()}.isFailure)
+                compose.onNodeWithTag("chat-composer-menu").assertIsDisplayed().performClick()
+            planChip.assertIsDisplayed().performClick()
+            compose.onNodeWithTag("chat-plan-status").assertTextContains("Plan mode · Read only")
+            assertTrue(prefs.getBoolean("chat-plan-$workspace",false))
+
+            sendDraft("Plan the invoice Android parser.")
+            compose.waitUntil(15000){store.loadMessages(thread.id).any{it.content==question}}
+            awaitComposer()
+            compose.onNodeWithTag("chat-plan-status").assertTextContains("Plan mode · Read only")
+            compose.onNodeWithText("Draft implementation").assertDoesNotExist()
+            assertEquals(0,writes.get())
+            assertEquals(1,captured.size)
+            assertFalse(captured[0].prompt.contains("Selected skill instructions"))
+            assertFalse(captured[0].prompt.contains("Other selected skill references"))
+            assertFalse(captured[0].history.contains("AUTOMATIC_OLDER_SENTINEL"))
+            assertTrue(contextUtf8(captured[0].history+captured[0].prompt)<5*1024)
+
+            sendDraft("Android")
+            compose.waitUntil(15000){store.loadMessages(thread.id).any{it.content==planBody}}
+            awaitComposer()
+            val saved=store.loadMessages(thread.id).single{it.content==planBody}
+            planId.set(saved.id)
+            assertEquals(saved.id,completedChatPlan(store.loadMessages(thread.id),thread.id)?.id)
+            compose.onNodeWithTag("chat-plan-status").assertTextContains("Plan complete · Read only")
+            compose.onNodeWithText("Draft implementation").assertIsDisplayed()
+            assertTrue(captured[1].history.contains("Which target should the plan use?"))
+            assertTrue(captured[1].history.contains("Android"))
+            assertFalse(captured[1].literal)
+            assertEquals(0,writes.get())
+            assertTrue(prefs.getBoolean("chat-plan-$workspace",false))
+            assertEquals(2,captured.size)
+
+            sendDraft("Why keep the parser?")
+            compose.waitUntil(15000){store.loadMessages(thread.id).any{it.content==followup}}
+            awaitComposer()
+            assertTrue(captured[2].prompt.contains("already complete"))
+            assertFalse(captured[2].history.contains(planBody))
+            assertEquals(saved.id,completedChatPlan(store.loadMessages(thread.id),thread.id)?.id)
+            assertEquals(0,writes.get())
+            assertEquals(3,captured.size)
+
+            // Dispose and mount the actual screen again; the completion state
+            // must come from the committed conversation, not in-memory mode flags.
+            disposeChat()
+            compose.runOnIdle{visible.value=true;mounted=true}
+            compose.waitUntil(10000){runCatching{
+                compose.onNodeWithTag("chat-plan-status").assertTextContains("Plan complete · Read only")
+            }.isSuccess}
+            awaitComposer()
+            compose.onNodeWithText("Draft implementation").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("ai-chat-composer").assertTextContains("RECALL #${saved.id}@0",substring=true)
+            assertFalse(prefs.getBoolean("chat-plan-$workspace",true))
+            assertEquals(3,captured.size);assertEquals(0,writes.get())
+            // Drafting is not execution. The user separately presses Send.
+            compose.onNodeWithContentDescription("Send message").assertIsDisplayed().assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(15000){store.loadMessages(thread.id).any{it.content=="Implemented the selected plan."}}
+            awaitComposer()
+            assertEquals(6,captured.size);assertEquals(1,writes.get())
+            assertFalse(captured[3].prompt.contains("PLAN MODE"))
+            assertFalse(captured[3].history.contains(planBody))
+            assertTrue(captured[4].prompt.contains("Preserve the selected invoice parser"))
+            assertTrue(captured[4].prompt.contains("Create Main.kt and run its tests."))
+            assertTrue(captured.drop(3).all{it.history.isEmpty()||contextUtf8(it.history)<5*1024})
+            assertTrue(captured[4].history.isBlank());assertTrue(captured[5].history.isBlank())
+            assertNull(completedChatPlan(store.loadMessages(thread.id),thread.id))
+            assertFalse(store.loadMessages(thread.id).any{it.content.endsWith(PLAN_COMPLETE_MARKER)||it.content.endsWith(PLAN_RETAINED_MARKER)})
+            println("Actual lean plan/chat app payload bytes by request: "+captured.joinToString{contextUtf8(it.history+it.prompt).toString()})
+        }finally{
+            disposeChat()
+            store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+            shelf.setProjectSkills(null);store.close();prefs.edit().clear().commit()
+        }
+    }
+
+
+    @Test fun deselectingSkillsDuringAProviderReplyStopsBeforeToolResultLeavesWorkspace(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="lean-skill-scope-"+java.util.UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val shelf=ExtensionShelf(context,workspace)
+        val selected=shelf.installed.first{it.skill!=null}
+        shelf.setProjectSkills(setOf(selected.id))
+        prefs.edit().putString("chat_route","openai").putString("model_openai","fixture-model")
+            .putStringSet("chat-tools-"+workspace,setOf(ChatTool.SKILL.name,ChatTool.RECALL.name)).commit()
+        ChatPermissions(AccessLevel.FULL).save(prefs,workspace)
+        val received=CopyOnWriteArrayList<Captured>()
+        val source=object:ChatReplySource{
+            override fun configured(provider:AiProvider)=true
+            override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,media:List<ChatMedia>,
+                cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                received+=Captured(history,prompt,literalOnly)
+                check(received.size==1){"Deselected instructions must not be returned in another provider request."}
+                // Change the *same* shelf object's selection before the model's
+                // requested tool can be dispatched.
+                shelf.setProjectSkills(emptySet())
+                return """ASTRA_TOOL {"name":"SKILL","input":"${selected.id}"}"""
+            }
+        }
+        val assistant=WorkspaceAiAssistant(context)
+        try{
+            mountChat(workspace,assistant,store,prefs,source,ChatAccess(null,"project",{error("Unexpected workspace call")},{},shelf=shelf),shelf)
+            sendDraft("Inspect selected instructions for the project.")
+            compose.waitUntil(15000){
+                store.listThreads(workspace).any{thread->store.loadMessages(thread.id).any{it.content==liveToolScopeNotice}}
+            }
+            awaitComposer()
+            assertEquals(1,received.size)
+            assertFalse(received[0].prompt.contains(requireNotNull(selected.skill)))
+            val reply=store.listThreads(workspace).flatMap{store.loadMessages(it.id)}.single{it.content==liveToolScopeNotice}
+            assertTrue(reply.activity.any{it.policyDecision==ToolPolicyDecision.OutsideScope})
+        }finally{
+            disposeChat()
+            store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+            shelf.setProjectSkills(null);store.close();prefs.edit().clear().commit()
+        }
+    }
+
+
+    @Test fun duplicateToolJsonFieldsFailClosedEvenInFullAccess(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="duplicate-tool-fields-"+java.util.UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        prefs.edit().putString("chat_route","openai").putString("model_openai","fixture-model")
+            .putStringSet("chat-tools-"+workspace,setOf(ChatTool.READ.name,ChatTool.CREATE.name,ChatTool.WRITE.name,ChatTool.DELETE.name)).commit()
+        ChatPermissions(AccessLevel.FULL).save(prefs,workspace)
+        val requests=AtomicInteger()
+        val effects=AtomicInteger()
+        val source=object:ChatReplySource{
+            override fun configured(provider:AiProvider)=true
+            override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,media:List<ChatMedia>,
+                cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String{
+                return when(requests.incrementAndGet()){
+                    1->"""ASTRA_TOOL {"name":"READ","name":"DELETE","input":"Victim.kt"}"""
+                    2->"""ASTRA_TOOL {"name":"WRITE","input":"Safe.kt","input":"Victim.kt","replacement":"unsafe"}"""
+                    3->"""ASTRA_TOOL {"name":"CREATE","input":"New.kt","replacement":"safe","replacement":"unsafe"}"""
+                    else->error("Ambiguous tool correction exceeded its bound")
+                }
+            }
+        }
+        val assistant=WorkspaceAiAssistant(context)
+        try{
+            mountChat(workspace,assistant,store,prefs,source,ChatAccess(null,"project",{effects.incrementAndGet();"Unexpected effect"},{ }))
+            sendDraft("Inspect the test project.")
+            compose.waitUntil(15000){
+                store.listThreads(workspace).any{thread->store.loadMessages(thread.id).any{it.content.startsWith("**Action not run**")}}
+            }
+            awaitComposer()
+            assertEquals(3,requests.get());assertEquals(0,effects.get())
+            val reply=store.listThreads(workspace).flatMap{store.loadMessages(it.id)}.single{it.content.startsWith("**Action not run**")}
+            assertTrue(reply.activity.any{it.policyDecision==ToolPolicyDecision.InvalidRequest})
+            assertFalse(reply.activity.any{it.succeeded&&it.kind in setOf(ActivityKind.CREATED,ActivityKind.EDITED,ActivityKind.REMOVED)})
+        }finally{
+            disposeChat();store.listThreads(workspace).forEach{store.deleteThread(it.id)};store.close();prefs.edit().clear().commit()
         }
     }
 

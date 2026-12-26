@@ -382,9 +382,11 @@ internal fun StudioPanel(
                                 CoreLocalBuildTools(run,owner,access,toolchain=false) { page=StudioPage.SOURCE }
                             }
                             StudioPage.TOOLS -> {
+                                // One shared transfer card, visible even with SDK or other tool managers collapsed.
+                                ManagedToolTransferPanel()
+                                CoreLocalBuildTools(run,owner,access,toolchain=true) { page=StudioPage.SOURCE }
                                 BuildWorkspace(run,owner,true)
                                 BundledTools(!run.active&&job==null)
-                                CoreLocalBuildTools(run,owner,access,toolchain=true) { page=StudioPage.SOURCE }
                                 if (granted) {
                                     SectionHeading("Optional external toolchains")
                                     Note("The interactive terminal above works offline. Third-party runtimes and vendor CLIs below require the separate Termux package service.")
@@ -749,7 +751,6 @@ private fun DeveloperPackages(shell:TermuxShell,allowInstall:Boolean){
     else if(!allowInstall)Note("Finish the running project task before installing new tools.")
     else if(!ToolTransfers.canStartApt())Note("Finish, resume or cancel the existing transfer first.")
     if(notice.isNotBlank())Note(notice)
-    ManagedToolTransferPanel()
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
         for(pkg in listOf("openjdk-17","openjdk-21","git","python","make","nodejs-lts","gradle")){
             FilterChip(selected=name==pkg,onClick={name=pkg},label={Text(pkg)})
@@ -763,7 +764,10 @@ private fun DeveloperPackages(shell:TermuxShell,allowInstall:Boolean){
     }
     Note("Acquire from the configured authenticated APT repository before installing. Pause and cancel are available during the download stage only. Returning to Chat does not automatically cancel the download.")
     SectionHeading("Toolchains")
-    for(group in PhoneRuntime.packages){
+    // Android SDK is not a generic native package: the reviewed pinned
+    // platform/build-tools archives are installed in the SDK manager above.
+    Note("Android SDK 36: use the Android SDK 36 manager above to download and restore the platform and build-tools archives. Android tools below installs compatible native AAPT2 and signing utilities.")
+    for(group in PhoneRuntime.packages.filterNot{it.packages=="android-sdk"}){
         Row(Modifier.fillMaxWidth().glass(radius=8).padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             ToolIcon(group.label)
             Column(Modifier.weight(1f)){Text(group.label,fontWeight=FontWeight.Medium);Note(group.packages)}

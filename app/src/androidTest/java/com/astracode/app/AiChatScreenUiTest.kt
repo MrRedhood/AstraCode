@@ -943,8 +943,8 @@ class AiChatScreenUiTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("work-timeline").assertExists()
-            composeRule.onNodeWithText("Updated").assertExists()
-            composeRule.onNodeWithText("AI Thoughts").assertExists()
+            composeRule.onNodeWithText("Modified").assertExists()
+            composeRule.onNodeWithText("Activity notes").assertExists()
             composeRule.onNodeWithText("Input 218  ·  Output 94 tokens").assertExists()
             composeRule.onNodeWithTag("chat-tool-action-0").performSemanticsAction(SemanticsActions.OnClick)
             composeRule.onNodeWithTag("chat-tool-detail-0").assertExists()

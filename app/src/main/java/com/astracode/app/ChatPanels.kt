@@ -147,7 +147,7 @@ internal fun ChatBar(
 
 @Composable
 private fun Foldout(title: String, icon: ImageVector, tag: String, caption: String = "", initial: Boolean = true,
-    body: @Composable () -> Unit) {
+    summary: String = "", body: @Composable () -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(initial) }
     Column(Modifier.fillMaxWidth().chatPane(14)) {
         Row(Modifier.fillMaxWidth().testTag(tag).semantics{stateDescription=if(expanded)"Expanded" else "Collapsed"}.clickable { expanded = !expanded }
@@ -160,6 +160,8 @@ private fun Foldout(title: String, icon: ImageVector, tag: String, caption: Stri
             Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                 if (expanded) "Collapse" else "Expand", Modifier.size(18.dp))
         }
+        if(summary.isNotBlank())Text(summary,Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=7.dp)
+            .testTag("$tag-summary"),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)
         if (expanded) body()
     }
 }
@@ -170,7 +172,7 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
         val changes = remember(events) {
             val latest = linkedMapOf<String, MessageActivity>()
             for (event in events) {
-                if (!event.succeeded) continue
+                if (!event.succeeded || event.policyDecision != null) continue
                 if (event.kind == ActivityKind.MOVED) event.previousPath?.let { latest.remove(it) }
                 when (event.kind) {
                     ActivityKind.CREATED, ActivityKind.EDITED, ActivityKind.REMOVED, ActivityKind.MOVED,
@@ -180,7 +182,8 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
             }
             latest.values.toList()
         }
-        if (changes.isNotEmpty()) Foldout("Files changed (${changes.size})",Icons.Outlined.Layers,"chat-changes",initial = false) {
+        if (changes.isNotEmpty()) Foldout("Files changed (${changes.size})",Icons.Outlined.Layers,"chat-changes",initial = false,
+            summary=verifiedActionSummary(changes)) {
             var limit by rememberSaveable { mutableIntStateOf(30) }
             changes.take(limit).forEachIndexed { index, item ->
                 val safePath = recordedActionPath(item)
@@ -193,7 +196,7 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(item.detail, fontSize = 13.sp)
-                        Text(item.kind.label, color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
+                        Text(recordedActionLabel(item), color = MaterialTheme.colorScheme.secondary, fontSize = 11.sp)
                     }
                     if (available) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
                 }
@@ -202,16 +205,17 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
         }
         return
     }
-    val summaries = remember(events) { events.filter { it.kind == ActivityKind.SUMMARY } }
+    val summaries = remember(events) { events.filter { it.kind == ActivityKind.SUMMARY && !isPublicReasoningReceipt(it) } }
     val actions = remember(events) { events.filter { it.kind != ActivityKind.SUMMARY } }
-    if (summaries.isNotEmpty()) Foldout("AI Thoughts",Icons.Outlined.Psychology,"chat-thoughts","Summary ") {
+    if (summaries.isNotEmpty()) Foldout("Activity notes",Icons.Outlined.Psychology,"chat-thoughts","Summary ") {
         summaries.forEach { item ->
             Text(item.detail, Modifier.padding(horizontal = 13.dp, vertical = 6.dp), fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
     if (actions.isNotEmpty()) Foldout(if (live) "Live actions" else "Actions",Icons.Outlined.Bolt,
         if (live) "live-work-timeline" else "work-timeline",
-        if (actions.size == 1) "1 action " else "${actions.size} actions ", initial = !live) {
+        if (actions.size == 1) "1 action " else "${actions.size} actions ", initial = !live,
+        summary=verifiedActionSummary(actions)) {
         var limit by rememberSaveable { mutableIntStateOf(30) }
         var expandedAction by rememberSaveable { mutableIntStateOf(-1) }
         var attentionOnly by rememberSaveable { mutableStateOf(false) }
@@ -232,19 +236,17 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
             val item = indexed.value
             val icon = when (item.kind) {
                 ActivityKind.COMMAND -> Icons.Outlined.Terminal
+                ActivityKind.LIST -> Icons.Outlined.Folder
+                ActivityKind.CREATED -> Icons.Outlined.NoteAdd
+                ActivityKind.EDITED -> Icons.Outlined.Edit
+                ActivityKind.REMOVED, ActivityKind.DELETED -> Icons.Outlined.DeleteOutline
+                ActivityKind.MOVED -> Icons.Outlined.ArrowForward
                 ActivityKind.SEARCH, ActivityKind.READ -> Icons.Outlined.Search
                 ActivityKind.OTHER -> Icons.Outlined.Language
                 ActivityKind.TASK -> Icons.Outlined.Group
                 else -> Icons.Outlined.Description
             }
-            val label = when (item.kind) {
-                ActivityKind.EDITED -> "Updated"
-                ActivityKind.CREATED -> "Created"
-                ActivityKind.READ -> "Read"
-                ActivityKind.COMMAND -> "Ran"
-                ActivityKind.OTHER -> "Tool"
-                else -> item.kind.label
-            }
+            val label = recordedActionLabel(item)
             val openDetails = expandedAction == index
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min)
                 .clickable(onClickLabel = if (openDetails) "Collapse action details" else "Expand action details") {
@@ -256,16 +258,19 @@ internal fun ChatTrace(events: List<MessageActivity>, files: Boolean = false, op
                     Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary,CircleShape))
                 }
                 Icon(icon, null, Modifier.size(15.dp))
-                Text(item.policyDecision?.label ?: if (item.succeeded) label else "Failed", fontSize = 11.sp, lineHeight = 15.sp,
-                    color = when {
-                        item.policyDecision != null -> MaterialTheme.colorScheme.tertiary
-                        !item.succeeded -> MaterialTheme.colorScheme.error
-                        item.kind in setOf(ActivityKind.CREATED, ActivityKind.EDITED) -> MaterialTheme.colorScheme.secondary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    })
-                Text(if (item.policyDecision != null) item.operationLabel.orEmpty() else item.detail,
-                    Modifier.weight(1f).padding(vertical = 5.dp),
-                    fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f).padding(vertical=5.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                    Text(item.policyDecision?.label ?: if(item.succeeded)label else "Failed · ${item.operationLabel ?: item.kind.label}",
+                        style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold,
+                        color=when{
+                            item.policyDecision!=null->MaterialTheme.colorScheme.tertiary
+                            !item.succeeded->MaterialTheme.colorScheme.error
+                            item.kind in setOf(ActivityKind.CREATED,ActivityKind.EDITED,ActivityKind.MOVED,
+                                ActivityKind.REMOVED,ActivityKind.DELETED)->MaterialTheme.colorScheme.secondary
+                            else->MaterialTheme.colorScheme.onSurfaceVariant
+                        })
+                    Text(if(item.policyDecision!=null)item.operationLabel.orEmpty()else item.detail,
+                        style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
                 Icon(if (openDetails) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     null, Modifier.size(16.dp))
             }

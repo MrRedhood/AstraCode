@@ -6,7 +6,7 @@ import android.system.Os
 import com.astracode.terminal.TerminalCommandRunner
 import java.io.File
 
-/** Binaries stay in the signed APK installation. Only links and data live in the private prefix. */
+/** Standard keeps executables in the signed APK. Direct can additionally install authenticated native packages. */
 internal class TermuxShell private constructor(val prefix: File, val home: File, val tmp: File, val archive: String, val abi: String) {
     val developer get() = archive.isNotEmpty()
     val bash = File(prefix,"bin/bash").absolutePath
@@ -79,7 +79,11 @@ internal class TermuxShell private constructor(val prefix: File, val home: File,
             val data = assets.list("shell/$abi").orEmpty()
             if ("xterm-256color" in data) copy("shell/$abi/xterm-256color","terminfo/x/xterm-256color")
             if ("cert.pem" in data) copy("shell/$abi/cert.pem","cert.pem")
-            val archive = if ("usr.tgz" in data && context.packageName == "com.astracode" &&
+            // Android 10+ applies the execute-from-writable-data restriction to
+            // apps targeting API 29+. Never present native package acquisition
+            // as supported merely because an archive exists in such a build.
+            val archive = if ("usr.tgz" in data && context.applicationInfo.targetSdkVersion < 29 &&
+                context.packageName == "com.astracode" &&
                 runCatching { java.nio.file.Files.isSameFile(context.dataDir.toPath(), File("/data/data/com.astracode").toPath()) }.getOrDefault(false))
                 context.applicationInfo.sourceDir else ""
             return TermuxShell(prefix,home,tmp,archive,abi).also { current = it }

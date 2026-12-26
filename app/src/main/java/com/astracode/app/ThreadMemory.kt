@@ -30,6 +30,13 @@ private fun exactReferencePage(text:String,requested:Int,prefix:String,nextKey:S
     }
 }
 
+
+internal const val LEAN_CONTINUATION_REFERENCE_BYTES=900
+private val bareContinuation=Regex("""(?i)^\s*(?:continue|resume|carry on)(?:\s+(?:the\s+)?(?:(?:previous|last|prior|earlier)\s+)?(?:task|work|plan|implementation|reply|answer))?\s*[.!?]*\s*$""")
+private val explicitPriorReference=Regex("""(?i)^\s*(?:please\s+)?(?:(?:continue|resume|finish|implement|apply|revise|update|explain|summarize|repeat|use|follow|review|fix|change|expand|based on|using|following|refer to|what about)\s+(?:with\s+)?(?:(?:the|our|your|my)\s+)?(?:(?:previous|prior|earlier|last|above)\s+(?:assistant\s+)?(?:reply|answer|plan|message|task|request|work)|(?:plan|reply|answer|message|task|request)\s+(?:above|from before))\b|(?:do|use|keep|make)\s+(?:the\s+)?same as (?:before|above|previously)\b)""")
+internal fun explicitChatContinuation(query:String):Boolean =
+    bareContinuation.matches(query.take(3000))||explicitPriorReference.containsMatchIn(query.take(3000))
+
 /** Index only the active local transcript. Never index tool output, images or file attachments. */
 internal class ThreadMemory(private val thread: String) {
     private data class Entry(val id: Long, val role: AiConversationRole, val text: String, val keys: Set<String>)
@@ -196,6 +203,49 @@ internal class ThreadMemory(private val thread: String) {
             val label=line(selected.entry,value)+if(value!=selected.entry.text)"\n[Local excerpt; use RECALL #${selected.entry.id}@0 when available for more.]" else ""
             TaskContextRecord(TaskContextLayer.RECENT,selected.layer.label+":",label,value,priority,score)
         }
+    }
+
+
+    /** Just a small recent dialogue window, never an auto-generated older
+     * digest or project analysis. The existing RECALL tool remains the exact
+     * on-demand history path. Referenced plans and a separately supplied
+     * pending question are omitted from this optional duplicate window. */
+    fun leanChatRecords(query:String,omitIds:Set<Long> = emptySet(),includePlanId:Long?=null):List<TaskContextRecord>{
+        val recent=(entries.takeLast(4)+listOfNotNull(entries.lastOrNull{it.id==includePlanId})).distinctBy{it.id}
+            .filter{it.id !in omitIds}.sortedBy{it.id}
+        val terms=taskContextTerms(query)
+        return recent.mapIndexedNotNull{index,entry->
+            val budget=if(entry.id==includePlanId)1200 else if(index>=recent.size-2)if(entry.role==AiConversationRole.USER)700 else 1000 else 360
+            val value=byteExcerpt(entry.text,budget)
+            if(value.isBlank())return@mapIndexedNotNull null
+            val text=line(entry,value)+if(value!=entry.text)" [excerpt; RECALL #${entry.id}@0 for more when available]" else ""
+            TaskContextRecord(TaskContextLayer.RECENT,"Recent dialogue:",text,value,
+                if(entry.id==includePlanId)140 else if(index>=recent.size-2)130 else 115,taskContextScore(terms,value))
+        }
+    }
+
+
+    /** Preserve a very small direct reference on stateless tool follow-ups only
+     * when the user explicitly refers back and the conversation recall tool is
+     * unavailable. This never substitutes an unmarked partial plan for a whole one. */
+    fun necessaryContinuationReference(query:String,canRecall:Boolean,planId:Long?=null,
+        omitIds:Set<Long> = emptySet()):String{
+        if(canRecall||!explicitChatContinuation(query))return ""
+        val context=entries.lastOrNull{it.id==planId&&it.id !in omitIds}?.let{listOf(it)}
+            ?: entries.takeLast(2).filter{it.id !in omitIds}
+        if(context.isEmpty())return ""
+        val result=StringBuilder("Prior referenced dialogue (bounded; incomplete when marked excerpt):\n")
+        context.forEachIndexed{index,entry->
+            val label="[${entry.role.wireValue} #${entry.id}] "
+            val allowance=(LEAN_CONTINUATION_REFERENCE_BYTES-contextUtf8(result.toString()))/(context.size-index)
+            val bodyBudget=allowance-contextUtf8(label+" [excerpt]\n")
+            if(bodyBudget<32)return@forEachIndexed
+            val excerpt=byteExcerpt(entry.text,bodyBudget)
+            result.append(label).append(excerpt)
+            if(excerpt!=entry.text)result.append(" [excerpt]")
+            result.append('\n')
+        }
+        return result.toString().also{check(contextUtf8(it)<=LEAN_CONTINUATION_REFERENCE_BYTES)}
     }
 
     private fun byteExcerpt(text:String,budget:Int):String{

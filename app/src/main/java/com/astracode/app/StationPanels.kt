@@ -60,13 +60,10 @@ internal fun StudioWindow(title: String, subtitle: String, icon: ImageVector, cl
 @Composable
 internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Destination) -> Unit,
     manage: () -> Unit, tools: () -> Unit, close: () -> Unit,experience:(()->Unit)?=null) {
-    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(.44f)).testTag("editor-hamburger-drawer")) {
-            // Leave a real scrim target on phone-sized windows while using the
-            // available width for long workspace names and larger text.
-            val drawerWidth=if(maxWidth>=240.dp)minOf(maxWidth-48.dp,360.dp)else maxWidth*.82f
-            Row(Modifier.fillMaxSize()){
-                Surface(Modifier.width(drawerWidth).fillMaxHeight().testTag("menu-panel"),
+    SlidingDrawerDialog(close,
+        widthFor={width->if(width>=240.dp)minOf(width-48.dp,360.dp)else width*.82f},
+        scrimColor=Color.Black.copy(.44f),scrimTag="menu-scrim") { panel, exit, exiting ->
+                Surface(panel.testTag("menu-panel"),
                     color=MaterialTheme.colorScheme.surfaceContainerLow,
                     shape=RoundedCornerShape(topEnd=24.dp,bottomEnd=24.dp)){
                     Box(Modifier.fillMaxSize()){
@@ -74,7 +71,7 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=12.dp)){
                             Row(Modifier.fillMaxWidth().padding(top=5.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
                                 Brand(Modifier.weight(1f))
-                                IconButton(close,Modifier.size(48.dp).testTag("menu-close")){Icon(Icons.Outlined.Close,"Close drawer")}
+                                IconButton({exit(close)},Modifier.size(48.dp).testTag("menu-close"),enabled=!exiting){Icon(Icons.Outlined.Close,"Close drawer")}
                             }
                             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
                                 // Keep the common Settings/Help routes stationary on
@@ -88,7 +85,7 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                                     Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
                                         .then(if(active)Modifier.glass(true,radius=12)else Modifier)
                                         .testTag(if(action==tools)"menu-developer-tools" else "menu-"+label)
-                                        .selectable(selected=active,role=Role.Button,onClick={if(dest!=null)go(dest)else action?.invoke()})
+                                        .selectable(selected=active,enabled=!exiting,role=Role.Button,onClick={exit{if(dest!=null)go(dest)else action?.invoke()}})
                                         .padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
                                         horizontalArrangement=Arrangement.spacedBy(9.dp)){
                                         Box(Modifier.width(3.dp).height(22.dp)
@@ -143,10 +140,6 @@ internal fun MainMenu(name: String, workspace: String, current: Screen, go: (Des
                         }
                     }
                 }
-                Spacer(Modifier.fillMaxHeight().weight(1f).clickable(role=Role.Button,onClick=close)
-                    .semantics{contentDescription="Dismiss menu"}.testTag("menu-scrim"))
-            }
-        }
     }
 }
 

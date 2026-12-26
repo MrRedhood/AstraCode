@@ -75,6 +75,8 @@ data class MessageActivity(
 internal fun activityFromEvent(event: AiStreamEvent): MessageActivity? = when (event) {
     is AiStreamEvent.Status -> if (event.publicSummary && event.message.isNotBlank())
         MessageActivity(ActivityKind.SUMMARY,event.message).safe() else null
+    is AiStreamEvent.PublicReasoning -> if(event.completed&&event.text.isNotBlank())
+        MessageActivity(ActivityKind.SUMMARY,event.text,operationLabel=event.source.label).safe() else null
     is AiStreamEvent.ToolFinished -> {
         val kind = when (event.name) {
             "read_workspace_file" -> ActivityKind.READ

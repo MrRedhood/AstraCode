@@ -31,6 +31,29 @@ internal fun CoreLocalBuildTools(run:DevelopmentRun,owner:CoroutineScope,access:
     val b=remember(run,toolchain){Bench(run,owner)}
     val saved=run.benchSettings.filterKeys{it in pocketToolKeys}
     var staged by remember(run.workspace,saved){mutableStateOf(saved)}
+    var sdkExpanded by remember(run.workspace){mutableStateOf(false)}
+    if(toolchain){
+        OutlinedButton({sdkExpanded=!sdkExpanded},enabled=!run.active&&!run.pending,
+            shape=MaterialTheme.shapes.large,
+            modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)
+                .semantics{stateDescription=if(sdkExpanded)"Expanded" else "Collapsed"}
+                .testTag("core-toolchain-sdk")){
+            Icon(Icons.Outlined.Build,null,Modifier.size(20.dp))
+            Text(if(sdkExpanded)"Hide Android SDK 36 manager" else "Android SDK 36 manager",
+                Modifier.weight(1f).padding(horizontal=10.dp),style=MaterialTheme.typography.titleSmall)
+            Icon(if(sdkExpanded)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null)
+        }
+        if(sdkExpanded&&!run.pending){
+            b.pocketSdkPanel({path->staged=staged+("sdk" to path)},showTransfer=false)
+        }
+        if(staged!=saved){
+            Note("Selected tool locations are a draft until saved. They will be checked before use.")
+            b.task("Save selected local tool paths"){
+                configureBench(staged)
+                "Saved tool locations for this project. Verify readiness before building."
+            }
+        }
+    }
     val title=if(toolchain)"Offline toolchains" else "Offline builds and tests"
     OutlinedButton({expanded=!expanded},enabled=!run.active,shape=MaterialTheme.shapes.large,
         modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)
@@ -41,7 +64,7 @@ internal fun CoreLocalBuildTools(run:DevelopmentRun,owner:CoroutineScope,access:
             style=MaterialTheme.typography.titleSmall)
         Icon(if(expanded)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null)
     }
-    if(!expanded)return
+    if(!expanded&&!sdkExpanded)return
     if(run.pending){
         Note("Recover interrupted changes before running another task.")
         OutlinedButton(onRecovery,enabled=!run.active){Text("Open project recovery")}
@@ -52,16 +75,11 @@ internal fun CoreLocalBuildTools(run:DevelopmentRun,owner:CoroutineScope,access:
         if(!toolchain)TextButton(run::cancel){Text("Stop local task")}
     }
     if(toolchain){
-        b.pocketToolchainPanel(staged,{path->staged=staged+("gradle" to path)},
-            {path->staged=staged+("sdk" to path)})
-        if(staged!=saved) {
-            Note("Selected tool locations are a draft until saved. They will be checked before use.")
-            b.task("Save selected local tool paths"){
-                configureBench(staged)
-                "Saved tool locations for this project. Verify readiness before building."
-            }
+        if(expanded){
+            b.pocketToolchainPanel(staged,{path->staged=staged+("gradle" to path)},
+                {path->staged=staged+("sdk" to path)},includeSdk=false)
+            b.offlinePackPanel()
         }
-        b.offlinePackPanel()
     }else{
         b.pocketOfflineBuildPanel(saved)
         var diagnostics by remember(run.workspace){mutableStateOf("")}

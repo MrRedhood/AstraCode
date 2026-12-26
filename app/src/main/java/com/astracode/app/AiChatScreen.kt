@@ -135,6 +135,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -330,6 +331,9 @@ internal fun AiChatScreen(
     onClose: () -> Unit = {},
     onDesignShortcut:((String)->Unit)?=null,
     replySource: ChatReplySource?=null,
+    homeSendRequest:HomeChatSend?=null,
+    homeSendVisible:Boolean=true,
+    onHomeSendConsumed:(HomeChatSend)->Unit={},
 ) {
     val context = LocalContext.current
     val historyFocus = LocalFocusManager.current
@@ -372,7 +376,6 @@ internal fun AiChatScreen(
         expected!=null&&latestComparisonWorkspace==activeWorkspaceId&&latestShelf===expected
     val gate = remember(activeWorkspaceId) { ToolGate(InterventionLedger(ProjectRecords(context,activeWorkspaceId),"Chat")) }
     val planKey = "chat-plan-$activeWorkspaceId"
-    var plannedReply by remember(planKey) { mutableStateOf(preferences.getLong("$planKey-reply",-1L)) }
     var planning by remember(planKey) { mutableStateOf(preferences.getBoolean(planKey,false)) }
     fun setPlanMode(value: Boolean) {
         planning = value
@@ -423,6 +426,39 @@ internal fun AiChatScreen(
     var rememberRoomTeam by remember(activeWorkspaceId) { mutableStateOf(false) }
     var roomNeedsReview by remember(activeWorkspaceId) { mutableStateOf(false) }
     val compare = workers.isNotEmpty()
+    // Local, route-bound capability evidence only. Opening this control must
+    // never refresh the provider catalogue or initiate a metered request.
+    var thinkingEvidence by remember(route,routeDisplayBase,routeDisplayRevision,showModelSheet) {
+        mutableStateOf<AiModelCapabilities?>(null)
+    }
+    var thinkingEvidenceReady by remember(route,routeDisplayBase,routeDisplayRevision,showModelSheet) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(route,routeDisplayBase,routeDisplayRevision,showModelSheet,routeDisplaySafe){
+        val selected=route
+        val revision=routeDisplayRevision
+        if(selected.cli!=null||selected.model.isBlank()){thinkingEvidenceReady=true;return@LaunchedEffect}
+        if(revision.changing||routeDisplaySafe!=true)return@LaunchedEffect
+        val evidence=withContext(Dispatchers.IO){
+            runCatching{assistant.cachedModelCatalog(selected.provider,routeDisplayBase)?.takeIf{it.isFresh()}
+                ?.models?.singleOrNull{it.modelId==selected.model}}.getOrNull()
+        }
+        if(route==selected&&assistant.modelSafetyDisplayEpoch()==revision){
+            thinkingEvidence=evidence
+            thinkingEvidenceReady=true
+        }
+    }
+    val thinkingAvailability=chatThinkingAvailability(route,thinkingEvidence,
+        checked=thinkingEvidenceReady&&routeDisplaySafe==true,comparing=compare)
+    val thinkingKey=remember(route,routeDisplayBase){chatThinkingPreferenceKey(route,routeDisplayBase)}
+    var thinkingRequested by remember(preferences,thinkingKey){mutableStateOf(preferences.getBoolean(thinkingKey,false))}
+    val thinkingModeSelected=thinkingRequested&&thinkingAvailability.canToggle
+    LaunchedEffect(thinkingKey,thinkingAvailability){
+        if(thinkingAvailability==ChatThinkingAvailability.NATIVE&&thinkingRequested){
+            thinkingRequested=false
+            preferences.edit().remove(thinkingKey).apply()
+        }
+    }
     var showTeam by remember { mutableStateOf(false) }
     var deleting by remember(activeWorkspaceId) { mutableStateOf<AiConversationMessage?>(null) }
     var showAttachmentTray by remember { mutableStateOf(false) }
@@ -509,8 +545,16 @@ internal fun AiChatScreen(
     val disk = remember(activeWorkspaceId, preferences) { DraftRecovery(context, preferences, activeWorkspaceId) }
     val draft by drafts.text
     val files = drafts.attachments[drafts.current].orEmpty()
-    val draftScope = remember(draft,files.size,planning,compare,route.cli) {
-        chatDraftScope(draft,files.size,planning,compare,route.cli!=null)
+    val pendingQuestionRow=messages.lastOrNull{it.threadId==currentThread?.id&&it.role==AiConversationRole.ASSISTANT&&
+        !(it.content==INTERRUPTED_USAGE_NOTICE&&it.activity.isEmpty())}?.takeIf{ChatQuestionProtocol.parse(it.content)!=null}
+    val completedPlan=remember(messages,currentThread?.id){completedChatPlan(messages,currentThread?.id)}
+    val draftScope = remember(draft,files.size,planning,compare,route.cli,pendingQuestionRow?.id,thinkingModeSelected) {
+        val proposed=chatDraftScope(draft,files.size,planning,compare,route.cli!=null)
+        when{
+            pendingQuestionRow!=null&&proposed==ChatDraftScope.Literal->ChatDraftScope.Development
+            proposed==ChatDraftScope.Literal&&thinkingModeSelected->ChatDraftScope.GuidedLiteral
+            else->proposed
+        }
     }
     var confirmingFiles by remember(drafts.current) { mutableStateOf(false) }
     var pickingFor by remember { mutableStateOf<String?>(null) }
@@ -536,7 +580,7 @@ internal fun AiChatScreen(
     }
     // The response occupies one conversation item from preparation through its
     // last real delta. Separate local operations never masquerade as AI replies.
-    var activeReply by remember(activeWorkspaceId) { mutableStateOf(false) }
+    var replySlots by remember(activeWorkspaceId) { mutableStateOf(ChatReplySlots()) }
     var pendingUserText by remember(activeWorkspaceId) { mutableStateOf<String?>(null) }
     var finishingReplyId by remember(activeWorkspaceId) { mutableStateOf<Long?>(null) }
     var committingReply by remember(activeWorkspaceId) { mutableStateOf(false) }
@@ -545,6 +589,7 @@ internal fun AiChatScreen(
     var streamedText by remember { mutableStateOf("") }
     var activityStatus by remember { mutableStateOf("") }
     val liveActions = remember(activeWorkspaceId) { androidx.compose.runtime.mutableStateListOf<MessageActivity>() }
+    var reasoningPreviews by remember(activeWorkspaceId) { mutableStateOf(emptyList<AiStreamEvent.PublicReasoning>()) }
     var activityEvents by remember { mutableStateOf(emptyList<String>()) }
     var agentProgress by remember(activeWorkspaceId) { mutableStateOf(emptyList<ComparisonAgentProgress>()) }
     var usage by remember { mutableStateOf<AiTokenUsage?>(null) }
@@ -628,6 +673,7 @@ internal fun AiChatScreen(
         contextReceipt = null
         commandReport = null
         messages = loaded
+        replySlots = ChatReplySlots()
         typing.reset(); streamedText = ""
         chatError = if (roomNeedsReview) "Saved room team configuration changed. Review the team before sending." else null
         preferences.edit().putString("active_ai_thread_" + activeWorkspaceId, thread.id).apply()
@@ -738,6 +784,7 @@ internal fun AiChatScreen(
         contextReceipt = null
         commandReport = null
         messages = emptyList()
+        replySlots = ChatReplySlots()
         typing.reset(); streamedText = ""
         usage = null
         chatError = null
@@ -938,7 +985,9 @@ internal fun AiChatScreen(
     val renderedMessages=messages.toList()
     val renderedWelcome=renderedMessages.isEmpty()&&!isSending&&chatError==null
     val renderedPendingUser=pendingUserText
-    val renderedReply=isSending&&activeReply
+    val renderedReplySlots=replySlots
+    val renderedReplyKey=renderedReplySlots.activeKey.takeIf { isSending }
+    val renderedReply=renderedReplyKey!=null
     val renderedFinishing=finishingReplyId.takeIf { isSending }
     val renderedLocalStatus=isSending&&!renderedReply&&renderedFinishing==null
     val renderedLiveActionCount=if(renderedReply)liveActions.size else 0
@@ -1091,6 +1140,7 @@ internal fun AiChatScreen(
         val model = selected.model
         val local = selected.cli
         val readOnly = planning
+        val thinkingForTurn=thinkingModeSelected
         if (savingRoom) { chatError = "Wait for the room team settings to save."; return }
         if (roomNeedsReview) { chatError = "Review the saved room team or choose one model before sending."; showTeam = true; return }
         val team = if (compare) workers else emptyList()
@@ -1183,13 +1233,26 @@ internal fun AiChatScreen(
             return
         }
         fileProblem(attached,selected,team.isNotEmpty())?.let { chatError = it; return }
-        val literalOnly = team.isEmpty() && local == null && !readOnly && attached.isEmpty() &&
+        // A short reply to a concrete model question must not lose that
+        // question on the standalone greeting path.
+        val previousQuestion=messages.lastOrNull{it.threadId==currentThread?.id&&it.role==AiConversationRole.ASSISTANT&&
+            !(it.content==INTERRUPTED_USAGE_NOTICE&&it.activity.isEmpty())}?.takeIf{ChatQuestionProtocol.parse(it.content)!=null}
+        val priorPlan=if(readOnly)completedChatPlan(messages,currentThread?.id)else null
+        val recallAvailable=currentProjectUiAccess()!=null&&ChatTool.RECALL in enabledTools
+        val standalonePrompt = team.isEmpty() && local == null && !readOnly && attached.isEmpty() && previousQuestion==null &&
             com.astracode.connectors.isStandaloneLiteralPrompt(raw)
+        val literalOnly=standalonePrompt&&!thinkingForTurn
         val names = attached.joinToString("") { "\n📎 " + attachmentLabel(it.name) }
-        val safePrompt = if(literalOnly)raw else AiSecretRedactor.redact(requestPrompt + names).content
+        val safePrompt = if(standalonePrompt)raw else AiSecretRedactor.redact(requestPrompt + names).content
         val prepared = mutableListOf<com.astracode.connectors.ChatMedia>()
         val pickedForTurn=explicitlyPickedSkillIds.toSet()
-        val selectedTurnSkills=boundShelf?.skills.orEmpty().toList()
+        val turnSkillShelf=boundShelf?:boundAccess?.shelf
+        val selectedTurnSkills=turnSkillShelf?.skills.orEmpty().toList()
+        val selectedSkillSet=selectedTurnSkills.toSet()
+        fun skillSelectionCurrent():Boolean{
+            val current=latestShelf?:latestAccess?.shelf
+            return current===turnSkillShelf&&current?.skills.orEmpty().toSet()==selectedSkillSet
+        }
         val actualId = if (team.isEmpty()) selected.id else "team"
         val actualModel = if (team.isEmpty()) selected.modelLabel else team.joinToString { it.role }.take(200)
         val workspaceId = activeWorkspaceId
@@ -1197,7 +1260,7 @@ internal fun AiChatScreen(
         queuedVoice = null
         offlineVoice.stop()
         isSending = true
-        activeReply = true
+        replySlots = replySlots.begin("chat-reply-"+java.util.UUID.randomUUID().toString())
         finishingReplyId = null
         committingReply=false
         providerStopRequested=false
@@ -1216,6 +1279,7 @@ internal fun AiChatScreen(
         usage = null
         updateDraft("")
         liveActions.clear()
+        reasoningPreviews=emptyList()
         val completed = liveActions
         var recordingThread: String? = null
         var responseCommitted=false
@@ -1246,13 +1310,13 @@ internal fun AiChatScreen(
                     }
                 }
             }
-            val preparedSkills=if(literalOnly)EfficientSkillContext(safePrompt,"",emptyList(),emptySet(),0,0,0)
+            val preparedSkills=if(standalonePrompt)EfficientSkillContext(safePrompt,"",emptyList(),emptySet(),0,0,0)
             else withContext(Dispatchers.Default){
                 prepareEfficientSkillContext(safePrompt+excerpts,safePrompt,selectedTurnSkills,pickedForTurn,
-                    canLookup=ChatTool.SKILL in toolsForTurn(enabledTools,readOnly,comparison=team.isNotEmpty()))
+                    canLookup=ChatTool.SKILL in toolsForTurn(enabledTools,readOnly,comparison=team.isNotEmpty()),onDemand=true)
             }
-            val question=if(readOnly)planRequest(preparedSkills.text) else preparedSkills.text
-            val requiredQuestion=if(readOnly)planRequest(safePrompt+preparedSkills.mandatoryReference) else safePrompt+preparedSkills.mandatoryReference
+            val question=if(readOnly)chatPlanRequest(preparedSkills.text,priorPlan?.id,recallAvailable) else preparedSkills.text
+            val requiredQuestion=if(readOnly)chatPlanRequest(safePrompt+preparedSkills.mandatoryReference,priorPlan?.id,recallAvailable) else safePrompt+preparedSkills.mandatoryReference
             // The explicit custom endpoint must remain the reviewed exact destination through
             // asynchronous attachment preparation, before retaining any new conversation data.
             if((team.isEmpty()||synthesize)&&(!customEndpointStillMatches(selected,baseUrl)||
@@ -1261,6 +1325,9 @@ internal fun AiChatScreen(
                 chatError="A custom provider destination or API key binding changed during preparation. Review it before sending."
                 if(team.isEmpty()||synthesize)openModelsPicker() else showTeam=true
                 return null
+            }
+            if(!skillSelectionCurrent()){
+                updateDraft(originalDraft);chatError="Selected skills changed during preparation. Review the draft before sending.";return null
             }
             val unsafePreparedModel=unsafeModelTarget()
             if(unsafePreparedModel!=null){updateDraft(originalDraft);showUnsafeModel(unsafePreparedModel);return null}
@@ -1300,7 +1367,7 @@ internal fun AiChatScreen(
             val contextLayers:ChatContextLayers
             val continuation:String
             val contextReferences:List<String>
-            if(literalOnly){
+            if(standalonePrompt){
                 contextLayers=ChatContextLayers("","","","")
                 continuation=""
                 contextReferences=emptyList()
@@ -1314,7 +1381,7 @@ internal fun AiChatScreen(
                 val projectCorrections=if(includeCorrections)withContext(Dispatchers.IO){
                     runCatching{correctionMemory.list()}.getOrDefault(emptyList())
                 } else emptyList()
-                val (architectureContext,twinSnapshot,archived)=withContext(Dispatchers.IO){
+                val (architectureContext,twinSnapshot)=withContext(Dispatchers.IO){
                     val architecture=if(ui.shareArchitectureMemory)
                         projectArchitectureContext(runCatching{architectureMemory.read()}.getOrNull(),safePrompt)else ""
                     val twin=if(ChatTool.READ in enabledTools)runCatching{
@@ -1322,26 +1389,35 @@ internal fun AiChatScreen(
                         if(records.read("workbench")["digitalTwinShare"]=="on")records.read(digitalTwinSlot)["snapshot"]?.let{DigitalTwinSnapshot.decode(it)}
                         else null
                     }.getOrNull()else null
-                    val older=runCatching{
-                        if(conversationStore.keepsOlderUserExcerpts(workspaceId))conversationStore.olderUserExcerpts(workspaceId,thread.id)
-                        else emptyList()
-                    }.getOrDefault(emptyList())
-                    Triple(architecture,twin,older)
+                    architecture to twin
                 }
-                val (first,followUp)=withContext(Dispatchers.Default){
+                // Keep just enough direct dialogue for a coherent conversation.
+                // No auto-injected older summaries, inherited skills/catalogs or
+                // repeated optional project notes on each stateless tool step.
+                val (first,followUp,necessaryReferences)=withContext(Dispatchers.Default){
                     cache.sync(transcript,retry?.id)
-                    val project=projectMemoryRecords(safePrompt,projectDecisions,projectCorrections,architectureContext,archived)
-                    // No live workspace bytes are read here. Saved twin labels are specifically
-                    // opt-in and marked unverified; no file contents, current hash claim or leak.
+                    val project=projectMemoryRecords(safePrompt,projectDecisions,projectCorrections,architectureContext,emptyList())
                     val twin=taskProjectMetadata(safePrompt,null,twinSnapshot,null)
-                    val initial=selectTaskContext(cache.taskContextRecords(safePrompt)+project.records+twin.records,
-                        rulesContext,safePrompt,CHAT_OPTIONAL_MEMORY_BYTES,project.excluded)
-                    val repeated=selectTaskContext(cache.taskContextRecords(safePrompt,followUp=true)+
-                        project.records.filter{it.layer==TaskContextLayer.DECISIONS},rulesContext,safePrompt,CHAT_CONTINUATION_MEMORY_BYTES)
-                    initial to repeated
+                    val referencedPlan=if(recallAvailable)priorPlan?.id?:Regex("""(?i)RECALL #([0-9]{1,19})@0""")
+                        .find(safePrompt)?.groupValues?.get(1)?.toLongOrNull()else null
+                    val omitIds=setOfNotNull(previousQuestion?.id,referencedPlan)
+                    val initial=selectTaskContext(cache.leanChatRecords(safePrompt,omitIds,priorPlan?.id.takeUnless{recallAvailable})+project.records+twin.records,
+                        rulesContext,safePrompt,LEAN_CHAT_MEMORY_BYTES,project.excluded)
+                    // Share-enabled explicit project rules are necessary even on a
+                    // stateless continuation. All optional initial dialogue/notes
+                    // are omitted; the model can use RECALL or tools if needed.
+                    val repeated=selectTaskContext(emptyList(),rulesContext,safePrompt,0)
+                    val exactQuestion=previousQuestion?.takeIf{it.threadId==thread.id}?.let{
+                        "Previous question being answered:\n"+AiSecretRedactor.redact(ChatProtocol.referenceText(it.content)).content+"\n"
+                    }.orEmpty()
+                    val referencedDialogue=cache.necessaryContinuationReference(raw,recallAvailable,priorPlan?.id,omitIds)
+                    Triple(initial,repeated,exactQuestion to referencedDialogue)
                 }
-                contextLayers=first.layers;continuation=followUp.layers.wireText()
-                contextReferences=(listOf(first.receipt("Initial context"),followUp.receipt("Continuation context if used"))+
+                val (questionReference,continuationReference)=necessaryReferences
+                contextLayers=first.layers.copy(recent=questionReference+first.layers.recent)
+                continuation=questionReference+continuationReference+followUp.layers.wireText()
+                contextReferences=(listOf(first.receipt("Initial context"),followUp.receipt("Continuation context if used"),
+                    "No automatic older dialogue summaries or repeated optional context. Prior model question: "+contextUtf8(questionReference)+" UTF-8 bytes; explicit prior reference without recall: "+contextUtf8(continuationReference)+" UTF-8 bytes.")+
                     preparedReferences+preparedSkills.references).take(64)
             }
             if((team.isEmpty()||synthesize)&&(!customEndpointStillMatches(selected,baseUrl)||
@@ -1350,7 +1426,7 @@ internal fun AiChatScreen(
                 if(team.isEmpty()||synthesize)openModelsPicker() else showTeam=true
                 return null
             }
-            val providerCacheEnabled=!literalOnly && withContext(Dispatchers.IO){runCatching{ProjectRecords(context,workspaceId).read("workbench")["providerCacheShare"]=="on"}.getOrDefault(false)}
+            val providerCacheEnabled=!standalonePrompt && withContext(Dispatchers.IO){runCatching{ProjectRecords(context,workspaceId).read("workbench")["providerCacheShare"]=="on"}.getOrDefault(false)}
             val historyContext = contextLayers.wireText()
             val unsafeStoredModel=unsafeModelTarget()
             if(unsafeStoredModel!=null){updateDraft(originalDraft);showUnsafeModel(unsafeStoredModel);return null}
@@ -1403,7 +1479,7 @@ internal fun AiChatScreen(
                 val soloPublicRefusal=mayDisplayPublicRefusal(team.isEmpty(),comparisonRole,readOnly,destination.cli==null)
                 val startingHost=currentProjectUiAccess()
                 check(boundAccess==null||startingHost!=null){"Project changed. Open the active project and send again."}
-                check(boundShelf==null||currentProjectShelf(boundShelf)){"Project skills changed. Review the active project and send again."}
+                check(skillSelectionCurrent()){"Selected skills changed. Review the active project and send again."}
                 val scopedTools=enabledTools.filterTo(linkedSetOf()){startingHost!=null||it in setOf(ChatTool.WEB,ChatTool.SEARCH)}
                 val tools = toolsForTurn(scopedTools,readOnly,comparison = comparisonRole != null)
                 val startingPermissions=permissions
@@ -1411,7 +1487,7 @@ internal fun AiChatScreen(
                 val startingAccessId=startingHost?.workspaceId
                 val startingOffline=com.astracode.connectors.AstraOfflineNetwork.enabled
                 fun resultScopeCurrent(tool:ChatTool):Boolean=
-                    latestComparisonWorkspace==workspaceId&&currentThread?.id==thread.id&&
+                    latestComparisonWorkspace==workspaceId&&currentThread?.id==thread.id&&skillSelectionCurrent()&&
                     latestAccess?.workspaceId==startingAccessId&&latestAccess?.directory==startingDirectory&&
                     (startingDirectory!=null||tool in setOf(ChatTool.SEARCH,ChatTool.WEB))&&
                     permissions==startingPermissions&&ChatPermissions.read(preferences,workspaceId)==startingPermissions&&
@@ -1441,11 +1517,13 @@ internal fun AiChatScreen(
                     })
                 }
                 var firstCall = true
-                val ask:suspend(String)->String = { prompt ->
+                val ask:suspend(String)->String = { taskPrompt ->
+                    val prompt=withChatThinkingGuidance(taskPrompt,thinkingForTurn&&firstCall)
                     check(customEndpointStillMatches(destination,endpoint)&&customCredentialStillMatches(destination,endpoint)&&(comparisonRole!=null||
                         !chatRouteEndpointReviewRequired(preferences,thread.id,destination))){"Custom provider destination or credential binding changed; review before retrying."}
                     val followUp=!firstCall
                     fun requireCurrentResultScope(){
+                        check(skillSelectionCurrent()){"Selected skills changed. Review the active project before sending or resuming results."}
                         if(followUp){
                             val scopedTool=tools.firstOrNull{it==ChatTool.RECALL}?:tools.firstOrNull{
                                 !startingOffline||it !in setOf(ChatTool.SEARCH,ChatTool.WEB,ChatTool.INSTALL,ChatTool.DELEGATE,ChatTool.IMPORT_SKILLS)
@@ -1483,14 +1561,17 @@ internal fun AiChatScreen(
                             requireNotNull(comparisonRole),inputEstimate) { comparedUsage.add(it) }
                     } else kotlinx.coroutines.coroutineScope {
                         typing.reset(); streamedText = ""
+                        typing.allowPublicApproach=thinkingForTurn&&!readOnly&&team.isEmpty()
+                        reasoningPreviews=emptyList()
                         val arrivals=ChatArrivalReceipts(usage)
                         val channel = Channel<ChatStreamArrival>(64)
                         val collector = launch {
                             // Real SSE deltas originate on IO. Batch only visual snapshots; never
                             // simulate tokens, block the collector on a frame, or discard usage/tools.
                             collectChatReply(channel, onText = { received ->
-                                streamedText = received
-                                typing.raw = received
+                                val visible=if(readOnly)visibleChatPlanStream(received)else received
+                                streamedText = visible
+                                typing.raw = visible
                             }, onEvent = { arrival ->
                                 arrivals.claim(arrival)?.let(::recordLive)
                                 when (val event=arrival.event) {
@@ -1498,6 +1579,12 @@ internal fun AiChatScreen(
                                         if(event.text.isNotEmpty())activityStatus="Replying…"
                                     }
                                     is AiStreamEvent.Status -> activityStatus = if(event.message.startsWith("Connecting to ",ignoreCase=true))"Preparing response…" else event.message
+                                    is AiStreamEvent.PublicReasoning -> {
+                                        // A full public snapshot replaces that part, not answer text.
+                                        // The independent arrival ledger records only completed parts.
+                                        reasoningPreviews=reasoningPreviews.filter{it.part!=event.part}+
+                                            listOfNotNull(event.takeUnless{it.completed||it.text.isBlank()})
+                                    }
                                     is AiStreamEvent.ToolStarted -> {
                                         activityStatus = "Using " + AiSecretRedactor.redact(event.name).content.take(60)
                                         activityEvents = (activityEvents + activityStatus).takeLast(8)
@@ -1558,7 +1645,9 @@ internal fun AiChatScreen(
                         response
                     }
                 }
-                if(literalOnly)return ask(task)
+                // A standalone prompt with Thinking explicitly selected still
+                // has no tools or history. Only its one opt-in guidance is sent.
+                if(standalonePrompt)return displayPublicRefusal(soloPublicRefusal){ask(task)}
                 return displayPublicRefusal(soloPublicRefusal) { toolTurn(task, tools, label, host, { title, body, action ->
                     typing.reset(); streamedText = ""
                     activityStatus = title
@@ -1579,9 +1668,12 @@ internal fun AiChatScreen(
                     typing.reset()
                     streamedText = ""
                     activityStatus = status
-                }, requiredCurrentRequest=requiredTask,resultScopeCurrent=::resultScopeCurrent,ask=ask) }
+                }, requiredCurrentRequest=requiredTask,resultScopeCurrent=::resultScopeCurrent,
+                    askQuestions=team.isEmpty()&&comparisonRole==null,
+                    remindPublicApproach=thinkingForTurn&&!readOnly&&team.isEmpty()&&comparisonRole==null&&destination.cli==null,ask=ask) }
             }
             val teamReplies = mutableMapOf<ChatAgent,String>()
+            val teamPlanStatuses = mutableMapOf<ChatAgent,ChatPlanStatus>()
             val comparison = if (team.isEmpty()) reply(selected, baseUrl, question, true) else {
                 activityStatus = "Comparing " + team.size + " agents"
                 try {
@@ -1591,15 +1683,17 @@ internal fun AiChatScreen(
                         activityEvents = changed.map(ComparisonAgentProgress::wireLine)
                     },parallel = deviceComparisonWorkerLimit(context,if(pocketLowMemoryEnabled(preferences,activeWorkspaceId)||experienceProfileLow(AstraExperienceStore.read(context).profile))1 else ui.parallelComparisonLimit)) { worker ->
                         val independent="Respond independently as "+worker.role+". Inspect read-only. Propose changes without applying them, running commands or delegating.\n"
-                        reply(worker.route,worker.baseUrl,independent+question,false,worker.role,independent+requiredQuestion)
-                            .also { teamReplies[worker] = it }
+                        val raw=reply(worker.route,worker.baseUrl,independent+question,false,worker.role,independent+requiredQuestion)
+                        val result=if(readOnly)parseChatPlanReply(raw,priorPlan?.id)else null
+                        if(result!=null)teamPlanStatuses[worker]=result.status
+                        (result?.text?:raw).also{teamReplies[worker]=it}
                     }
                 } finally {
                     agentLedger?.finishComparison()
                 }
             }
 
-            val response = if (synthesize && teamReplies.size >= 2 && selected.cli == null &&
+            val rawResponse = if (synthesize && teamReplies.size >= 2 && selected.cli == null &&
                 selected.model.isNotBlank() && runCatching { assistant.isConfigured(selected.provider) }.getOrDefault(false)) {
                 val excerpt = comparisonReviewExcerpt(safePrompt,team.mapNotNull { worker ->
                     teamReplies[worker]?.let { worker.role + " · " + worker.label to it }
@@ -1622,6 +1716,17 @@ internal fun AiChatScreen(
                     }
                 }
             } else comparison
+            val planResult=if(!readOnly)null else if(team.isEmpty())parseChatPlanReply(rawResponse,priorPlan?.id)else{
+                val status=when{
+                    teamPlanStatuses.size==team.size&&teamPlanStatuses.values.all{it==ChatPlanStatus.Complete}->ChatPlanStatus.Complete
+                    priorPlan!=null&&teamPlanStatuses.size==team.size&&teamPlanStatuses.values.all{it==ChatPlanStatus.Retained}->ChatPlanStatus.Retained
+                    else->ChatPlanStatus.Pending
+                }
+                ChatPlanReply(rawResponse,status)
+            }
+            val approach=if(thinkingForTurn&&!readOnly&&team.isEmpty())ChatApproachProtocol.extract(rawResponse)else null
+            val response=planResult?.text?:approach?.answer?:rawResponse
+            val verifiedPlanReceipt=planResult?.let{chatPlanReceipt(it.status,priorPlan?.id)}
             val comparisonReplies = team.mapNotNull { worker ->
                 teamReplies[worker]?.let { AiComparisonReply(worker.role + " · " + worker.label, it) }
             }
@@ -1641,10 +1746,10 @@ internal fun AiChatScreen(
                         contextReceipt = AiContextReceipt(contextLayers.recent,contextLayers.decisions,contextLayers.architecture,contextLayers.archived,
                             continuation.takeIf { includedFollowUp }, attached.count { it.kind == "text" },
                             if (team.isEmpty()) prepared.size else 0, readOnly, contextReferences),
-                        activity = completed.toList() + if (team.isEmpty()) emptyList() else agentProgress.map {
+                        activity = completed.toList() + (if (team.isEmpty()) emptyList() else agentProgress.map {
                             MessageActivity(ActivityKind.TASK, it.wireLine(),
                                 succeeded = it.stage == ComparisonAgentStage.Replied, operationLabel = "Comparison agent")
-                        },
+                        }) + listOfNotNull(approach?.receipt) + listOfNotNull(verifiedPlanReceipt),
                         providerId = actualId,
                         modelId = actualModel,
                         durationMillis = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
@@ -1657,25 +1762,30 @@ internal fun AiChatScreen(
                     // result into an interrupted notice or restore its answered draft.
                     responseCommitted=true
                     recordingThread=null
-                    typing.raw=saved.content
-                    typing.finalId=saved.id
-                    streamedText=""
-                    activityStatus="Response complete"
-                    finishingReplyId=saved.id
-                    committingReply=false
-                    activeReply=false
-                    messages=messages+saved
-                    drafts.attachments.remove(thread.id)
-                    if(readOnly){
-                        plannedReply=saved.id
-                        preferences.edit().putLong("$planKey-reply",plannedReply).apply()
+                    // Transfer the existing response slot to the durable message in
+                    // one Compose snapshot. The lazy list never sees the new saved
+                    // item alongside the old live item, even during redraw.
+                    androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                        // A local completion/decline or a provider's final body can
+                        // differ from the last streamed preview. Never render its
+                        // stale blocks as though they were the saved answer.
+                        if(typing.raw!=saved.content)typing.reset()
+                        typing.raw=saved.content
+                        typing.finalId=saved.id
+                        streamedText=""
+                        activityStatus="Response complete"
+                        finishingReplyId=saved.id
+                        committingReply=false
+                        replySlots=replySlots.finish(saved.id)
+                        messages=publishChatMessage(messages,saved)
                     }
+                    drafts.attachments.remove(thread.id)
                     if(shouldReadVoiceConversation(voiceConversation,voiceForeground,voiceConversationThread,thread.id,voiceDictating))
                         queuedVoice=saved
                     contextReceipt=ChatContextReceipt(workspaceId,thread.id,saved.id,contextLayers,
                         continuation.takeIf{includedFollowUp},attached.count{it.kind=="text"},
                         if(team.isEmpty())prepared.size else 0,readOnly,contextReferences)
-                    if(!literalOnly)explicitlyPickedSkillIds=explicitlyPickedSkillIds-pickedForTurn
+                    if(!standalonePrompt)explicitlyPickedSkillIds=explicitlyPickedSkillIds-pickedForTurn
                 }
             )
             if (comparisonReplies.size >= 2) {
@@ -1733,7 +1843,15 @@ internal fun AiChatScreen(
                                     durationMillis=(System.currentTimeMillis()-startedAt).coerceAtLeast(0L),
                                     providerId = actualId, modelId = actualModel)
                             }
-                            if (currentThread?.id == id) messages = messages + partial
+                            if (currentThread?.id == id) {
+                                // Interrupted receipts also become the sole response
+                                // item; do not publish beside a still-active live card.
+                                androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                                    replySlots=replySlots.finish(partial.id)
+                                    finishingReplyId=partial.id
+                                    messages=publishChatMessage(messages,partial)
+                                }
+                            }
                         }.onFailure { chatError = "Could not save the completed actions. Check the project files." }
                     }
                 }
@@ -1741,8 +1859,9 @@ internal fun AiChatScreen(
                 // Even a failed/cancelled receipt persistence or dispatcher return must not
                 // strand a disabled composer or a stale inline activity indicator.
                 liveActions.clear()
+                reasoningPreviews=emptyList()
                 pendingUserText=null
-                activeReply=false
+                replySlots=replySlots.stop()
                 finishingReplyId=null
                 committingReply=false
                 stopTransportChild=null
@@ -1766,6 +1885,47 @@ internal fun AiChatScreen(
                 }
             }
         }
+    }
+
+    // Both the explicit composer button and a consumed Home request use
+    // this exact permission/attachment-consent/operation-owner path.
+    fun requestComposerSend(){
+        if(!isSending&&!operationOwner.isBusy&&!opening&&!savingRoom&&!deletingThread){
+            showAttachmentTray = false
+            val (command,arguments)=chatSlashParts(draft)
+            val localError=localChatCommandDraftError(command,arguments,files.isNotEmpty())
+            if(localError!=null){
+                chatError=localError
+                historyFocus.clearFocus(force=true)
+                historyKeyboard?.hide()
+            }else if (files.isNotEmpty()) confirmingFiles = true
+            else { followReplies=true;startChatOperation { sendCurrentMessage() } }
+        }
+    }
+    LaunchedEffect(homeSendRequest,homeSendVisible,opening){
+        val request=homeSendRequest?:return@LaunchedEffect
+        if(opening&&homeSendVisible)return@LaunchedEffect
+        // Claim before invoking even a suspending preflight. No recomposition,
+        // failed provider connection, interrupted send, or reopening can replay.
+        if(!request.claim())return@LaunchedEffect
+        onHomeSendConsumed(request)
+        if(!homeSendVisible)return@LaunchedEffect
+        val currentBase=if(route.cli==null)preferences.getString("base_url_"+route.provider.id,"").orEmpty()else ""
+        if(!request.matches(activeWorkspaceId,currentThread?.id,drafts,route,currentBase,planning)||
+            preferences.getString("active_ai_thread_"+activeWorkspaceId,null)!=request.thread||
+            preferences.getBoolean(planKey,false)!=request.planning||
+            permissions!=request.permissions||ChatPermissions.read(preferences,activeWorkspaceId)!=request.permissions||
+            preferences.getStringSet(toolKey,null)?.toSet()!=request.tools||
+            ChatRoute.read(preferences,request.thread)!=request.route||
+            isSending||operationOwner.isBusy||savingRoom||deletingThread){
+            chatError="The conversation or model changed. Review your Home draft before sending."
+            return@LaunchedEffect
+        }
+        if(request.needsReview||workers.isNotEmpty()||roomNeedsReview){
+            chatError="Review your retained draft or saved model team before sending."
+            return@LaunchedEffect
+        }
+        requestComposerSend()
     }
 
     /** Exactly one local room write at a time in this chat. A recreated screen
@@ -1931,7 +2091,7 @@ internal fun AiChatScreen(
                         }
                     }
                 }
-                items(renderedMessages, key = { it.id }) { message ->
+                items(renderedMessages, key = { renderedReplySlots.keyFor(it.id) }) { message ->
                     ChatMessageItem(
                         message = message,
                         latest = !isSending && message.id == messages.lastOrNull()?.id,
@@ -1960,6 +2120,22 @@ internal fun AiChatScreen(
                         },
                         onShare = { shareText(context, message.displayText()) },
                         onReadOffline = { offlineVoice.read(message.displayText()) },
+                        onAnswerQuestion = if(!isSending&&!opening&&!message.inherited&&
+                            message.role==AiConversationRole.ASSISTANT&&message.id==messages.lastOrNull()?.id) ({ answer ->
+                            // A stale choice may not write into a different workspace or thread.
+                            if(isSending||opening||latestComparisonWorkspace!=activeWorkspaceId||
+                                currentThread?.id!=message.threadId||drafts.current!=message.threadId||
+                                messages.lastOrNull()?.id!=message.id||(access!=null&&currentProjectUiAccess()==null)){
+                                chatError="Open the original conversation before answering."
+                                false
+                            }else{
+                                val next=appendChatQuestionAnswer(draft,answer)
+                                if(next==null){
+                                    chatError="The answer would exceed the draft limit. Shorten the draft first."
+                                    false
+                                }else{if(next!=draft)updateDraft(next);true}
+                            }
+                        })else null,
                         onFollowUp = if(!isSending&&!opening&&message.role==AiConversationRole.ASSISTANT) ({pendingFollowUp=message}) else null,
                         onInspectContext = if(contextReceipt?.let { it.workspaceId==activeWorkspaceId&&it.threadId==message.threadId&&it.replyId==message.id }==true) ({showContextInspector=true}) else null,
                         review = onReviewCommand?.takeIf { !message.inherited && !planning && !isSending && !opening &&
@@ -2047,7 +2223,7 @@ internal fun AiChatScreen(
                 if(renderedPendingUser!=null) item(key="pending-user-message"){
                     PendingChatUserBubble(renderedPendingUser)
                 }
-                if(renderedReply) item(key="streaming-response"){
+                if(renderedReplyKey!=null) item(key=renderedReplyKey){
                     val rawPreview=streamedText.take(1300)
                     val protocolDraft=ChatProtocol.hasRequest(rawPreview)
                     LiveAssistantReplyCard(
@@ -2059,6 +2235,7 @@ internal fun AiChatScreen(
                         status=activityStatus,waitingForPermission=gate.pending!=null,
                         allowMotion=allowDecorativeMotion,actions=liveActions.toList(),
                         eventLabels=activityEvents,usage=usage,agentProgress=agentProgress,
+                        reasoningPreview=reasoningPreviews,
                     )
                 }
                 if(renderedLocalStatus) item(key="local-chat-operation"){
@@ -2144,11 +2321,22 @@ internal fun AiChatScreen(
             }
             if (planning) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),verticalAlignment = Alignment.CenterVertically) {
-                    Text("Plan mode · Read only",Modifier.weight(1f),color = MaterialTheme.colorScheme.onSurfaceVariant,fontSize = 13.sp)
-                    if (draft.isBlank() && messages.lastOrNull()?.id == plannedReply && messages.lastOrNull()?.role == AiConversationRole.ASSISTANT)
+                    Text(if(completedPlan!=null)"Plan complete · Read only"else "Plan mode · Read only",
+                        Modifier.weight(1f).testTag("chat-plan-status"),color = MaterialTheme.colorScheme.onSurfaceVariant,fontSize = 13.sp)
+                    if (draft.isBlank() && files.isEmpty() && completedPlan!=null)
                         TextButton({
-                            updateDraft("Implement the plan from the previous reply. Verify each change and report the results.")
-                            setPlanMode(false)
+                            val current=completedChatPlan(messages,currentThread?.id)
+                            if(current==null||current.id!=completedPlan.id||!planning||isSending||opening||draft.isNotBlank()||
+                                drafts.attachments[drafts.current].orEmpty().isNotEmpty()){
+                                chatError="The completed plan changed. Review it first."
+                            }else{
+                                val implementation=implementationPlanDraft(current,currentProjectUiAccess()!=null&&ChatTool.RECALL in enabledTools)
+                                if(implementation==null)chatError="Enable chat recall or shorten the plan before drafting implementation."
+                                else{
+                                    updateDraft(implementation)
+                                    setPlanMode(false)
+                                }
+                            }
                         },enabled = !isSending && !opening) { Text("Draft implementation") }
                 }
             }
@@ -2168,6 +2356,16 @@ internal fun AiChatScreen(
                 },
                 planning = planning,
                 togglePlan = { setPlanMode(!planning) },
+                thinkingAvailability=thinkingAvailability,
+                thinkingSelected=thinkingModeSelected,
+                toggleThinking={
+                    val currentBase=if(route.cli==null)preferences.getString("base_url_"+route.provider.id,"").orEmpty()else ""
+                    if(!isSending&&!opening&&!operationOwner.isBusy&&!savingRoom&&!deletingThread&&
+                        thinkingAvailability.canToggle&&chatThinkingPreferenceKey(route,currentBase)==thinkingKey){
+                        thinkingRequested=!thinkingModeSelected
+                        preferences.edit().putBoolean(thinkingKey,thinkingRequested).apply()
+                    }
+                },
                 value = draft,
                 enabled = !isSending && !opening && !savingRoom && !deletingThread,
                 onValueChange = ::updateDraft,
@@ -2195,19 +2393,7 @@ internal fun AiChatScreen(
                 onPromptRecipes={showPromptRecipes=true},
                 toolsEnabled = enabledTools.isNotEmpty(),
                 onAgents = { if(!savingRoom&&!deletingThread)showTeam = true },
-                onSend = {
-                    if(!isSending&&!operationOwner.isBusy&&!opening&&!savingRoom&&!deletingThread){
-                        showAttachmentTray = false
-                        val (command,arguments)=chatSlashParts(draft)
-                        val localError=localChatCommandDraftError(command,arguments,files.isNotEmpty())
-                        if(localError!=null){
-                            chatError=localError
-                            historyFocus.clearFocus(force=true)
-                            historyKeyboard?.hide()
-                        }else if (files.isNotEmpty()) confirmingFiles = true
-                        else { followReplies=true;startChatOperation { sendCurrentMessage() } }
-                    }
-                },
+                onSend = ::requestComposerSend,
                 onStop = {
                     // A stale touch from the previous frame must not cancel an already
                     // returned reply's SQLite commit or its local history publication.
@@ -2970,6 +3156,7 @@ private fun LiveAssistantReplyCard(
     modelLabel:String,typing:ReplyTyping,streamStarted:Boolean,protocolDraft:Boolean,codeDraft:Boolean,
     status:String,waitingForPermission:Boolean,allowMotion:Boolean,actions:List<MessageActivity>,
     eventLabels:List<String>,usage:AiTokenUsage?,agentProgress:List<ComparisonAgentProgress>,
+    reasoningPreview:List<AiStreamEvent.PublicReasoning>,
 ){
     val preparation=status.isBlank()||status in setOf("Preparing request…","Preparing response…","Thinking…")
     // Non-text provider or tool events have priority until actual new text resumes.
@@ -2989,6 +3176,7 @@ private fun LiveAssistantReplyCard(
         }
         InlineReplyStatus(label,running=!waitingForPermission&&!terminal,allowMotion=allowMotion,
             visualOnly=preparation&&!streamStarted&&!waitingForPermission)
+        ChatThinkingDisclosure(actions,reasoningPreview)
         val records=remember(actions){actions.filterNot{it.kind==ActivityKind.SUMMARY}}
         ChatTrace(records,live=true)
         if(streamStarted)TypedBody(typing)
@@ -3048,6 +3236,7 @@ private fun ChatMessageItem(
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onReadOffline: () -> Unit,
+    onAnswerQuestion:((String)->Boolean)?,
     onFollowUp:(()->Unit)?,
     onInspectContext:(()->Unit)?,
     onEdit: () -> Unit,
@@ -3076,11 +3265,13 @@ private fun ChatMessageItem(
 
         }
     } else {
+        val question=remember(message.content){ChatQuestionProtocol.parse(message.content)}
         AssistantReplyCard {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AssistantReplyIdentity(providerName + " · " + message.modelId.orEmpty())
                 message.durationMillis?.let {
                     if(message.content==INTERRUPTED_USAGE_NOTICE)Text("Interrupted",color=MaterialTheme.colorScheme.error,fontSize=11.sp)
+                    else if(question!=null)Text("Question",color=MaterialTheme.colorScheme.primary,fontSize=11.sp)
                     else if (!ChatProtocol.hasRequest(message.content) && message.activity.none { action -> !action.succeeded })
                         Icon(Icons.Filled.Check, "Response received", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
                     else Text("Review", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
@@ -3099,8 +3290,10 @@ private fun ChatMessageItem(
                     }
                 }
             }
+            ChatThinkingDisclosure(message.activity)
             ChatTrace(message.activity, openFile = openFile)
-            if (typing != null) TypedBody(typing,review)
+            if(question!=null)ChatUserQuestionCard(question,onAnswerQuestion)
+            else if (typing != null) TypedBody(typing,review)
             else MessageBody(remember(message.content) { message.displayText() },review)
             ChatTrace(message.activity, files = true, openFile = openFile)
             if(finishing) InlineReplyStatus("Updating conversation…",running=false,allowMotion=false)
@@ -3220,6 +3413,9 @@ internal fun ChatComposer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     sending: Boolean,
+    thinkingAvailability:ChatThinkingAvailability?=null,
+    thinkingSelected:Boolean=false,
+    toggleThinking:()->Unit={},
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).chatPane(22).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3261,6 +3457,7 @@ internal fun ChatComposer(
             // to each other. Reserve a second row instead of losing a touch target.
             val stackActions=maxWidth<270.dp||(fontScale>=1.7f&&maxWidth<340.dp)
             val showDirectModes=!stackActions&&maxWidth>=302.dp&&fontScale<1.35f
+            val showDirectThinking=showDirectModes&&maxWidth>=430.dp&&fontScale<1.2f
             val showDirectIcons=maxWidth>=396.dp&&fontScale<1.2f
             var commandsOpen by remember { mutableStateOf(false) }
             val focus=LocalFocusManager.current
@@ -3298,6 +3495,9 @@ internal fun ChatComposer(
                         tag="chat-composer-permissions")
                     if(showDirectModes){
                         chip(if(planning)"Plan ✓"else"Plan",Icons.Filled.List,togglePlan,Modifier.weight(1f),active=planning)
+                        if(showDirectThinking&&thinkingAvailability!=null)
+                            ChatThinkingControl(thinkingAvailability,thinkingSelected,enabled,toggleThinking,
+                                Modifier.weight(1.15f),compact=true)
                         chip("Tools",Icons.Outlined.ViewInAr,onActions,Modifier.weight(1f),active=toolsEnabled)
                     }
                 }
@@ -3326,6 +3526,17 @@ internal fun ChatComposer(
                         // Only expose primary modes here when they cannot fit the direct strip.
                         if(!showDirectModes){
                             command(if(planning)"Plan ✓"else"Plan",Icons.Filled.List,togglePlan)
+                            if(thinkingAvailability!=null)DropdownMenuItem(
+                                text={Column{
+                                    Text(if(thinkingSelected&&thinkingAvailability.canToggle)"Thinking ✓"else"Thinking")
+                                    Text(thinkingAvailability.shortReason,style=MaterialTheme.typography.labelSmall)
+                                }},
+                                onClick={commandsOpen=false;toggleThinking()},
+                                leadingIcon={Icon(Icons.Outlined.Psychology,null)},
+                                enabled=enabled&&thinkingAvailability.canToggle,
+                                modifier=Modifier.testTag("chat-composer-thinking").semantics{
+                                    stateDescription=thinkingAvailability.explanation
+                                })
                             command("Tools",Icons.Outlined.ViewInAr,onActions)
                             Divider()
                         }
@@ -3348,11 +3559,18 @@ internal fun ChatComposer(
                     }
                     commandsTarget(Modifier.fillMaxWidth(),wide=true)
                 }
-            }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                contextTarget(Modifier.widthIn(min=56.dp))
-                primaryControls(Modifier.weight(1f))
-                commandsTarget(Modifier)
+            }else Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    contextTarget(Modifier.widthIn(min=56.dp))
+                    primaryControls(Modifier.weight(1f))
+                    commandsTarget(Modifier)
+                }
+                // Keep the existing Plan/Tools touch targets full-sized on phones.
+                // On very narrow windows all modes remain in Actions; on wider
+                // phones expose the thinking switch and its actual capability.
+                if(showDirectModes&&!showDirectThinking&&thinkingAvailability!=null)
+                    ChatThinkingControl(thinkingAvailability,thinkingSelected,enabled,toggleThinking,Modifier.fillMaxWidth())
             }
         }
     }

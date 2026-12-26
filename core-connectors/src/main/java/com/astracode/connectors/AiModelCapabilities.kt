@@ -137,3 +137,11 @@ data class AiCapabilityRequirements(
     val requiredInputModalities: Set<String> = emptySet(),
     val requiredOutputModalities: Set<String> = emptySet(),
 )
+
+/** Positive, exact provider model metadata only; absent/null/malformed is unknown. */
+internal fun providerDisclosesNativeThinking(provider:AiProvider,item:org.json.JSONObject):Boolean =
+    when(provider){
+        AiProvider.GOOGLE_GEMINI->item.opt("thinking")==true
+        AiProvider.ANTHROPIC->item.optJSONObject("capabilities")?.optJSONObject("thinking")?.opt("supported")==true
+        else->false
+    }

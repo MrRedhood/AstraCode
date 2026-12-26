@@ -43,4 +43,35 @@ class FileManagementSystemAndroidTest {
             }
         }
     }
+    @Test
+    fun replacedPrivateWorkspaceRootNeverPublishesIntoAnotherDirectory() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture=Files.createTempDirectory(context.cacheDir.toPath(),"astracode-root-guard-")
+        val root=Files.createDirectory(fixture.resolve("project"))
+        val retained=fixture.resolve("retained")
+        val outside=Files.createDirectory(fixture.resolve("other"))
+        Files.write(root.resolve("original.txt"),"original".toByteArray())
+        Files.write(outside.resolve("sentinel.txt"),"unrelated".toByteArray())
+        try {
+            FileManagementSystem(root).use{storage->
+                assertEquals("original",storage.readTextFresh("original.txt").text)
+                Files.move(root,retained)
+                org.junit.Assume.assumeTrue("Symbolic links must be supported for this fixture",
+                    runCatching{Files.createSymbolicLink(root,outside)}.isSuccess)
+                assertTrue(runCatching{storage.writeText("different.txt","must not publish")}.exceptionOrNull() is SecurityException)
+                assertTrue(runCatching{storage.writeBytes("different.bin",byteArrayOf(1,2))}.exceptionOrNull() is SecurityException)
+                assertTrue(runCatching{storage.createDirectory("different-folder")}.exceptionOrNull() is SecurityException)
+                assertEquals(listOf("sentinel.txt"),Files.newDirectoryStream(outside).use{dir->dir.map{it.fileName.toString()}.sorted()})
+                assertEquals("unrelated",String(Files.readAllBytes(outside.resolve("sentinel.txt")),Charsets.UTF_8))
+                assertEquals("original",String(Files.readAllBytes(retained.resolve("original.txt")),Charsets.UTF_8))
+                Files.delete(root)
+                Files.move(retained,root)
+                storage.writeText("different.txt","inside original")
+                assertEquals("inside original",storage.readTextFresh("different.txt").text)
+            }
+        }finally{
+            // Files.walk does not follow symlinks; remove only the disposable fixture.
+            Files.walk(fixture).use{paths->paths.sorted(Comparator.reverseOrder()).forEach{Files.deleteIfExists(it)}}
+        }
+    }
 }

@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import com.astracode.connectors.AstraOfflineNetwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,7 +24,7 @@ import java.io.File
 import java.nio.file.Files
 
 @Composable
-internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:(String)->Unit,stageSdk:(String)->Unit){
+internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:(String)->Unit,stageSdk:(String)->Unit,includeSdk:Boolean=true){
     val context=androidx.compose.ui.platform.LocalContext.current
     var opened by remember{mutableStateOf(false)}
     var archive by remember(run.workspace){mutableStateOf<Uri?>(null)}
@@ -88,10 +89,17 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
             "Local archive verified and installed; selected as Gradle profile draft. Exact local version and actual build still need a readiness check."
         }finally{withContext(Dispatchers.IO){staged.delete()}}
     }
+    if(includeSdk)pocketSdkPanel(stageSdk)
+}
+
+/** Shared SDK archive manager, exposed directly on Toolchains in both release variants. */
+@Composable
+internal fun Bench.pocketSdkPanel(stageSdk:(String)->Unit,showTransfer:Boolean=true){
+    val context=androidx.compose.ui.platform.LocalContext.current
     SectionHeading("Android SDK 36 downloads & cache")
-    Note("Acquire the two known Google SDK 36 archives with pinned SHA-256 verification. An explicit Android SDK license approval is required. Downloaded files stay in private cache; restoring them is separately reviewed. Host Linux native executables may not run on Android: compatible native tools/JDK are checked separately.")
+    Note("Download each pinned Google SDK component, then choose Restore cached component to install it. Standard and Direct APKs can restore these archives after explicit SDK license approval. Linux host binaries inside build-tools may not run on Android: install compatible Android-native JDK and AAPT2 packages in Direct, or use an explicitly authorized compatible runtime.")
     LaunchedEffect(context){ToolTransfers.initialize(context)}
-    ManagedToolTransferPanel()
+    if(showTransfer)ManagedToolTransferPanel()
     var download by remember{mutableStateOf<PocketSdkComponent?>(null)}
     var downloadNotice by remember{mutableStateOf("")}
     if(AstraOfflineNetwork.enabled)Note("AstraOffline is on. Cached SDK components can still be restored; reconnect explicitly before downloading.")
@@ -107,8 +115,8 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
                     Note("Google repository · SHA-256 pinned")
                 }
             }
-            OutlinedButton({download=component},Modifier.fillMaxWidth().heightIn(min=48.dp),
-                enabled=idle&&!AstraOfflineNetwork.enabled&&ToolTransfers.canStart()){Text("Download")}
+            OutlinedButton({download=component},Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("sdk-download-"+component.destination),
+                enabled=idle&&!AstraOfflineNetwork.enabled&&ToolTransfers.canStart()){Text("Download "+component.destination)}
         }
     }
     download?.let{component->
@@ -137,14 +145,14 @@ internal fun Bench.pocketToolchainPanel(settings:Map<String,String>,stageGradle:
         }
     }
     pocketSdkComponents.forEach{component->
-        task("Restore cached "+component.destination){
+        task("Restore cached "+component.destination,allowed=ToolTransfers.state?.active!=true){
             val home=withContext(Dispatchers.IO){pocketPrivateDirectory(app.filesDir.canonicalFile,"terminal/home",true)}
             val source=withContext(Dispatchers.IO){cachedPocketSdkArchive(home,component).also{require(it.inputStream().use{cacheDigest(it)}==component.sha){"Cached SDK ZIP checksum mismatch."}}}
             check(gate.review("Restore verified cached Android SDK component?",component.destination+"\n"+source.length()+" bytes · SHA-256 "+component.sha+
                 "\nConfirm you accept the applicable Android SDK license. Restore the exact local cached archive to a new component directory; no network or overwrite.","Accept and restore locally"))
-            val installed=withContext(Dispatchers.IO){installPocketSdkArchive(home,component)}
+            withContext(Dispatchers.IO){installPocketSdkArchive(home,component)}
             stageSdk(File(home,"android-sdk").absolutePath)
-            "Restored local "+installed.name+". Android SDK home staged. Check real compiler compatibility and build before use."
+            "Restored local "+component.destination+". Android SDK home staged. Check real compiler compatibility and build before use."
         }
     }
 }

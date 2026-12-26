@@ -292,6 +292,93 @@ class FileManagementSystemTest {
     }
 
     @Test
+    fun `a workspace root replaced by a symbolic link refuses every new publication`() {
+        val workspace=Files.createDirectory(temporaryDirectory.resolve("root"))
+        val moved=temporaryDirectory.resolve("retained-original")
+        val outside=Files.createDirectory(temporaryDirectory.resolve("unrelated"))
+        Files.writeString(workspace.resolve("original.txt"),"original bytes")
+        Files.writeString(outside.resolve("untouched.txt"),"unrelated private bytes")
+        FileManagementSystem(workspace).use { storage ->
+            val originalDigest=checkNotNull(storage.readTextFresh("original.txt").sourceSha256)
+            val events=mutableListOf<FileChangeEvent>()
+            storage.addChangeListener(events::add).use {
+                Files.move(workspace,moved)
+                assumeTrue(runCatching{Files.createSymbolicLink(workspace,outside)}.isSuccess,
+                    "Symbolic links unavailable")
+                // A post-publication exception alone is not enough: the
+                // original adapter creates nested parent paths below a
+                // redirected root before rejecting the resulting path.
+                assertFailsWith<SecurityException>{storage.createDirectory("newfolder/deep")}
+                assertEquals(listOf("untouched.txt"),Files.newDirectoryStream(outside).use{s->s.map{it.fileName.toString()}.sorted()})
+                assertFailsWith<SecurityException>{storage.writeText("new.txt","would escape")}
+                assertFailsWith<SecurityException>{storage.writeBytes("new.bin",byteArrayOf(1,2))}
+                assertFailsWith<SecurityException>{storage.createDirectory("newfolder")}
+                assertFailsWith<SecurityException>{storage.exists("")}
+                assertFailsWith<SecurityException>{storage.listDirectory()}
+                assertFailsWith<SecurityException>{storage.scanTree(0)}
+                assertFailsWith<WorkspaceTextConflictException>{
+                    storage.writeTextIfUnchanged("original.txt","would escape",originalDigest)
+                }
+                assertFailsWith<SecurityException>{storage.delete("untouched.txt")}
+                assertEquals(listOf("untouched.txt"),Files.newDirectoryStream(outside).use{s->s.map{it.fileName.toString()}.sorted()})
+                assertEquals("unrelated private bytes",Files.readString(outside.resolve("untouched.txt")))
+                assertEquals("original bytes",Files.readString(moved.resolve("original.txt")))
+                assertTrue(events.isEmpty())
+                // Restoring the identical opened directory is safe. The normal
+                // adapter still reads, writes and publishes change events.
+                Files.delete(workspace)
+                Files.move(moved,workspace)
+                assertEquals("original bytes",storage.readTextFresh("original.txt").text)
+                storage.writeText("new.txt","inside original")
+                assertEquals("inside original",Files.readString(workspace.resolve("new.txt")))
+                assertEquals("new.txt",events.single().path)
+                assertEquals(listOf("untouched.txt"),Files.newDirectoryStream(outside).use{s->s.map{it.fileName.toString()}.sorted()})
+            }
+        }
+    }
+
+    @Test
+    fun `a workspace root renamed and replaced by another directory refuses stale access`() {
+        val workspace=Files.createDirectory(temporaryDirectory.resolve("root"))
+        val retained=temporaryDirectory.resolve("retained")
+        val key=Files.readAttributes(workspace,java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
+        assumeTrue(key!=null,"Filesystem does not expose a root identity")
+        Files.writeString(workspace.resolve("original.txt"),"original")
+        FileManagementSystem(workspace).use { storage ->
+            Files.move(workspace,retained)
+            Files.createDirectory(workspace)
+            Files.writeString(workspace.resolve("other.txt"),"unrelated")
+            val newKey=Files.readAttributes(workspace,java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
+            assumeTrue(newKey!=null&&newKey!=key,"Distinct directory identity not available")
+            assertFailsWith<SecurityException>{storage.readText("other.txt")}
+            assertFailsWith<SecurityException>{storage.writeText("new.txt","stale")}
+            assertFailsWith<SecurityException>{storage.writeBytes("new.bin",byteArrayOf(1))}
+            assertFailsWith<SecurityException>{storage.delete("other.txt")}
+            assertEquals("unrelated",Files.readString(workspace.resolve("other.txt")))
+            assertEquals(listOf("other.txt"),Files.newDirectoryStream(workspace).use{s->s.map{it.fileName.toString()}.sorted()})
+            assertEquals("original",Files.readString(retained.resolve("original.txt")))
+        }
+    }
+
+    @Test
+    fun `a redirected ancestor also blocks the pinned workspace root`() {
+        val parent=Files.createDirectory(temporaryDirectory.resolve("parent"))
+        val workspace=Files.createDirectory(parent.resolve("root"))
+        val retained=temporaryDirectory.resolve("retained")
+        val outside=Files.createDirectories(temporaryDirectory.resolve("outside/root"))
+        Files.writeString(outside.resolve("sentinel.txt"),"unchanged")
+        FileManagementSystem(workspace).use { storage ->
+            Files.move(parent,retained)
+            assumeTrue(runCatching{Files.createSymbolicLink(parent,outside.parent)}.isSuccess,
+                "Symbolic links unavailable")
+            assertFailsWith<SecurityException>{storage.listDirectory()}
+            assertFailsWith<SecurityException>{storage.writeText("new.txt","would escape")}
+            assertEquals("unchanged",Files.readString(outside.resolve("sentinel.txt")))
+            assertEquals(listOf("sentinel.txt"),Files.newDirectoryStream(outside).use{s->s.map{it.fileName.toString()}.sorted()})
+        }
+    }
+
+    @Test
     fun `enforces file size limits before returning content`() {
         val workspace = temporaryDirectory.resolve("workspace")
         Files.createDirectories(workspace)

@@ -18,7 +18,39 @@ class AiStreamingTest {
         stream.accept("""{"type":"response.reasoning_summary_text.done","text":"Compared two layouts."}""",events::accept)
         stream.accept("""{"type":"response.output_text.delta","delta":"Answer"}""",events::accept)
         assertEquals("Answer",stream.result().text)
-        assertEquals(listOf(MessageActivity(ActivityKind.SUMMARY,"Compared two layouts.")),events.snapshot())
+        assertEquals(listOf(MessageActivity(ActivityKind.SUMMARY,"Compared two layouts.",operationLabel=PublicReasoningSource.ProviderSummary.label)),events.snapshot())
+    }
+
+    @Test
+    fun exactNumberedResponsesReplayIsConsumedOnceWithoutDroppingGenuineRepeatedText(){
+        val first="""{"type":"response.output_text.delta","sequence_number":5,"item_id":"msg-1","output_index":0,"content_index":0,"delta":"Repeat. "}"""
+        val second="""{"type":"response.output_text.delta","sequence_number":6,"item_id":"msg-1","output_index":0,"content_index":0,"delta":"Repeat. "}"""
+        // Done and completed are snapshots, not new deltas.
+        val done="""{"type":"response.output_text.done","sequence_number":7,"item_id":"msg-1","output_index":0,"content_index":0,"text":"Repeat. Repeat. "}"""
+        val completed="""{"type":"response.completed","sequence_number":8,"response":{"status":"completed","output":[{"id":"msg-1","type":"message","role":"assistant","content":[{"type":"output_text","text":"Repeat. Repeat. "}]}]}}"""
+        val wire=listOf(first,first,second,done,completed).joinToString("\n\n",postfix="\n\n"){"data: "+it}
+        val stream=AiStreamAccumulator(AiProvider.OPENAI)
+        val events=mutableListOf<AiStreamEvent>()
+        AiSseReader.read(BufferedReader(StringReader(wire)),stream){events+=it}
+        assertEquals("Repeat. Repeat. ",stream.completedResult().text)
+        assertEquals(listOf("Repeat. ","Repeat. "),events.filterIsInstance<AiStreamEvent.TextDelta>().map{it.text})
+    }
+
+    @Test
+    fun conflictingOrBackwardNumberedResponsesAreRejectedWithoutAppendingAgain(){
+        val first="""{"type":"response.output_text.delta","sequence_number":5,"delta":"answer"}"""
+        val conflict="""{"type":"response.output_text.delta","sequence_number":5,"delta":"other"}"""
+        val older="""{"type":"response.output_text.delta","sequence_number":4,"delta":"older"}"""
+        for(replay in listOf(conflict,older)){
+            val stream=AiStreamAccumulator(AiProvider.OPENAI)
+            stream.accept(first)
+            kotlin.test.assertFailsWith<AiProviderProtocolException>{stream.accept(replay)}
+            assertEquals("answer",stream.result().text)
+        }
+        val legacy=AiStreamAccumulator(AiProvider.OPENAI)
+        val unnumbered="""{"type":"response.output_text.delta","delta":"same"}"""
+        legacy.accept(unnumbered);legacy.accept(unnumbered)
+        assertEquals("samesame",legacy.result().text)
     }
 
     @Test
@@ -76,7 +108,7 @@ class AiStreamingTest {
         stream.accept("""{"event_type":"step.delta","delta":{"type":"text","text":"Done"}}""",events::accept)
         stream.accept("""{"event_type":"interaction.completed","interaction":{"id":"test","status":"completed"}}""",events::accept)
         assertEquals("Done",stream.result().text)
-        assertEquals(listOf(MessageActivity(ActivityKind.SUMMARY,"Checked layout")),events.snapshot())
+        assertEquals(listOf(MessageActivity(ActivityKind.SUMMARY,"Checked layout",operationLabel=PublicReasoningSource.ProviderSummary.label)),events.snapshot())
     }
 
     @Test

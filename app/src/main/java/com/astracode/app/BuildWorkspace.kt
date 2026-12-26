@@ -85,10 +85,12 @@ internal fun BuildWorkspace(run: DevelopmentRun, owner: CoroutineScope, tools: B
         },enabled=idle) { Text("Inspect managed runtime inventory") }
         if (inventory.isNotBlank()) Note(inventory)
         Note("Offline JDK selection changes the shared local runtime preference, not project source. Install actions may need internet.")
-        Note("The commands below are compatibility setup scripts and may include installations. For resumable managed package downloads, use Install packages in Toolchains. For pinned SDK archive downloads, use Local compiler & SDK manager.")
+        Note("The commands below are compatibility setup scripts and may include installations. For resumable managed package downloads, use Install packages in Toolchains. For pinned SDK archive downloads and restore on either release APK, use the Android SDK 36 manager above.")
         if(AstraOfflineNetwork.enabled)Note("AstraOffline is on. Installed runtime probes and JDK selections work; reconnect explicitly for downloads or wrapper setup.")
         if(ToolTransfers.state?.recoveryRequired==true)Note("Inspect the interrupted native installation in Toolchains before starting another package setup.")
-        environments.keys.forEach { name ->
+        // Keep the old script entry for authorized mission compatibility, but do not
+        // route manual SDK setup through a separate unmanaged shell download.
+        environments.keys.filterNot{it=="Android SDK 36"}.forEach { name ->
             val localOnly=name=="Check environment"||name.startsWith("Use installed JDK")
             val enabled=idle&&(name=="Check environment"||run.latest?.invoke()?.developer==true)&&
                 (localOnly||!AstraOfflineNetwork.enabled)&&

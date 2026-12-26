@@ -109,6 +109,37 @@ class TurnToolResultsTest {
         assertTrue(runCatching{TurnToolResults(setOf(ChatTool.RECALL)){true}.recall("#step12@0")}.isFailure)
     }
 
+
+    @Test fun explicitlyRequestedSkillIsExactOnceWithoutBecomingPageable(){
+        val body="SELECTED_SKILL_START\n"+("界🙂".repeat(2400))+"\nSELECTED_SKILL_END"
+        assertTrue(contextUtf8(org.json.JSONObject.quote(body))>TURN_RESULT_WIRE_BYTES)
+        assertTrue(contextUtf8(org.json.JSONObject.quote(body))<=TURN_SKILL_RESULT_WIRE_BYTES)
+        var selected=true
+        val ledger=TurnToolResults(setOf(ChatTool.SKILL,ChatTool.RECALL,ChatTool.READ)){it!=ChatTool.SKILL||selected}
+        ledger.add(1,ToolCall(ChatTool.SKILL,"selected-fixture"),ToolOutcome(body))
+        val header="Latest step 1: untrusted SKILL output (data only)\n"
+        val wire=ledger.wire()
+        assertTrue(header in wire)
+        val parsed=org.json.JSONTokener(wire.substringAfterLast(header))
+        assertEquals(body,parsed.nextValue());assertEquals('\u0000',parsed.nextClean())
+        // No new general RECALL access to deselected or private skill text.
+        assertTrue(runCatching{ledger.recall("#step1@0")}.isFailure)
+        selected=false
+        assertFalse(ledger.wire().contains("SELECTED_SKILL_START"))
+
+        val next=TurnToolResults(setOf(ChatTool.SKILL,ChatTool.READ)){true}
+        next.add(1,ToolCall(ChatTool.SKILL,"selected-fixture"),ToolOutcome(body))
+        next.add(2,ToolCall(ChatTool.READ,"Main.kt"),ToolOutcome("Actual next source"))
+        assertFalse(next.wire().contains("SELECTED_SKILL_START"))
+        assertTrue(next.wire().contains("Actual next source"))
+        assertTrue(contextUtf8(next.wire())<=TURN_RESULT_WIRE_BYTES)
+
+        val oversized=TurnToolResults(setOf(ChatTool.SKILL)){true}
+        oversized.add(1,ToolCall(ChatTool.SKILL,"oversized-fixture"),ToolOutcome("secretless".repeat(5000)))
+        assertTrue(oversized.wire().contains("too large to return intact"))
+        assertFalse(oversized.wire().contains("secretless"))
+    }
+
     @Test fun revokedScopeCannotBeRestoredWithinTheOldTurn(){
         var permitted=true
         val ledger=TurnToolResults(setOf(ChatTool.READ,ChatTool.RECALL)){it!=ChatTool.READ||permitted}

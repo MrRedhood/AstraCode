@@ -188,6 +188,43 @@ class ChatProtocolTest {
         assertEquals("Final",blocks.last().text.text)
     }
 
+
+    @Test fun duplicateDecodedToolFieldsNeverChooseAPathOrAction()=runBlocking{
+        val malformed=listOf(
+            """ASTRA_TOOL {"name":"READ","name":"DELETE","input":"Victim.kt"}""",
+            """ASTRA_TOOL {"name":"WRITE","input":"Safe.kt","input":"Victim.kt","replacement":"unsafe"}""",
+            """ASTRA_TOOL {"name":"CREATE","input":"New.kt","replacement":"safe","replacement":"unsafe"}""",
+            """ASTRA_TOOL {"name":"READ","na\u006de":"DELETE","input":"Victim.kt"}""",
+            """ASTRA_TOOL {"name":"WRITE","input":"Main.kt","replace\u006dent":"first","replacement":"second"}""",
+            """ASTRA_TOOL {"name":"READ","input":"Main.kt",}""",
+            """ASTRA_TOOL {'name':'DELETE','input':'Victim.kt'}"""
+        )
+        malformed.forEach{assertNull(it,ToolCall.parse(it))}
+        val valid="""ASTRA_TOOL {"na\u006de":"CREA\u0054E","input":"src\/Main.kt","replacement":"Exact\n\uD83D\uDE00"}"""
+        assertEquals(ToolCall(ChatTool.CREATE,"src/Main.kt","Exact\n😀"),ToolCall.parse(valid))
+        val root=Files.createTempDirectory("ambiguous-tool-fields")
+        try{
+            FileManagementSystem(root).use{storage->
+                storage.writeText("Victim.kt","Original")
+                storage.writeText("Safe.kt","Safe original")
+                var calls=0;var approvals=0;var effects=0
+                val blocked=mutableListOf<MessageActivity>()
+                val host=ChatAccess(null,root.toString(),{call->effects++;changeChatFile(storage,call)},{})
+                val answer=toolTurn("Review existing sources.",setOf(ChatTool.READ,ChatTool.CREATE,ChatTool.WRITE,ChatTool.DELETE),
+                    "Fixture",host,{_,_,_->approvals++;true},{error("Malformed request executed")},
+                    permissions=ChatPermissions(AccessLevel.FULL),recordPolicy={blocked+=it}){
+                    malformed[calls++]
+                }
+                assertTrue(answer.startsWith("**Action not run**"))
+                assertEquals(3,calls);assertEquals(0,approvals);assertEquals(0,effects)
+                assertEquals("Original",storage.readText("Victim.kt").text)
+                assertEquals("Safe original",storage.readText("Safe.kt").text)
+                assertFalse(Files.exists(root.resolve("New.kt")))
+                assertEquals(com.astracode.connectors.ToolPolicyDecision.InvalidRequest,blocked.single().policyDecision)
+            }
+        }finally{root.toFile().deleteRecursively()}
+    }
+
     @Test fun unsafeOrAmbiguousRequestsAreNeverExecuted() {
         for (reply in listOf("$create\n$list","$create trailing", "Example:\n$create",
             "Do not run this.\n$create","> $list","$intro\nASTRA_TOOL {","$intro\nASTRA_TOOL {\"name\":\"TERMINAL\",\"input\":\"pwd\"}",

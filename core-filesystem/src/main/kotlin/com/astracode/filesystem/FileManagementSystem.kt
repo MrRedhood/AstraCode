@@ -32,6 +32,7 @@ class FileManagementSystem(
     createRoot: Boolean = true,
 ) : WorkspaceStorage {
     private val root: Path
+    private val rootFileKey: String?
     private val textCache = LruBufferCache<String, CachedText>(
         capacity = options.cacheCapacity,
         maxWeight = options.maxCachedTextBytes,
@@ -52,6 +53,8 @@ class FileManagementSystem(
         if(!Files.isDirectory(normalized,LinkOption.NOFOLLOW_LINKS))
             throw IOException("Workspace root does not exist or is not a directory")
         root = normalized.toRealPath()
+        rootFileKey = Files.readAttributes(root,BasicFileAttributes::class.java,LinkOption.NOFOLLOW_LINKS).fileKey()?.toString()
+        requireCurrentRoot()
     }
 
     val rootDirectory: Path get() = root
@@ -89,6 +92,7 @@ class FileManagementSystem(
 
     override fun scanTree(maxDepth: Int): List<FileEntry> {
         ensureOpen()
+        requireCurrentRoot()
         require(maxDepth >= 0) { "maxDepth must be zero or greater" }
         val output = mutableListOf<FileEntry>()
         fun visit(directory: Path, depth: Int) {
@@ -482,7 +486,27 @@ class FileManagementSystem(
         return candidate
     }
 
+    /** The workspace's canonical root is pinned at open. Checking only its
+     * descendants is insufficient: a terminal can rename the entire root and
+     * replace it with a link. A missing child then has no real path to check,
+     * and staging or creating it would write into a different project. Check
+     * the root itself before every adapter path operation and before publish.
+     * A file key further rejects replacement by a different ordinary directory
+     * on providers that expose it. This is not an OS-level race-proof sandbox. */
+    private fun requireCurrentRoot() {
+        try {
+            val attributes=Files.readAttributes(root,BasicFileAttributes::class.java,LinkOption.NOFOLLOW_LINKS)
+            if(!attributes.isDirectory||attributes.isSymbolicLink||root.toRealPath()!=root||
+                (rootFileKey!=null&&attributes.fileKey()?.toString()!=rootFileKey)) {
+                throw SecurityException("Workspace root changed. Reopen the workspace before using its files.")
+            }
+        } catch (error:IOException) {
+            throw SecurityException("Workspace root is no longer accessible. Reopen the workspace before using its files.",error)
+        }
+    }
+
     private fun checkContainedAndNoSymlinks(path: Path) {
+        requireCurrentRoot()
         if (!path.toAbsolutePath().normalize().startsWith(root)) {
             throw SecurityException("Path escapes the workspace: $path")
         }
@@ -499,6 +523,7 @@ class FileManagementSystem(
     }
 
     private fun createSafeParents(parent: Path?) {
+        requireCurrentRoot()
         if (parent == null) throw IOException("Target has no parent")
         if (!parent.toAbsolutePath().normalize().startsWith(root)) {
             throw SecurityException("Parent directory escapes the workspace: $parent")

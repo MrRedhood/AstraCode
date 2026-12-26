@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.*
@@ -30,11 +31,16 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -123,6 +129,7 @@ internal fun folderView(items: List<AtelierFileItem>, search: String, order: Fil
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FilesScreen(
     navigate: (Destination) -> Unit,
@@ -215,21 +222,29 @@ internal fun FilesScreen(
         }
     }
     var createMenuExpanded by remember { mutableStateOf(false) }
-    Column(
-        modifier = modifier.fillMaxSize(),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=design.spacing.gap.dp)
-                .glass(radius=16).padding(horizontal=10.dp,vertical=4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+      // The wrapped controls can be taller than a short/IME-resized viewport.
+      // Limit their own scroll area instead of giving the actual file list
+      // zero height. On a regular phone these remain stationary when they fit.
+      val minimumFilePane=minOf(144.dp,maxHeight*.36f)
+      val headerMax=(maxHeight-minimumFilePane).coerceAtLeast(0.dp)
+      val controlsScroll=key(revision.first,currentDirectory){rememberScrollState()}
+      Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().heightIn(max=headerMax)
+            .verticalScroll(controlsScroll)
+            .testTag("workspace-file-controls-scroll")) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=design.spacing.gap.dp)
+            .glass(radius=16).padding(horizontal=10.dp,vertical=4.dp)) {
+            @Composable fun heading(modifier:Modifier){
+                Column(modifier,verticalArrangement=Arrangement.spacedBy(3.dp)) {
                 Text("Explorer",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
                 Text(if (currentDirectory.isNotEmpty()) "$rootName / $currentDirectory"
                     else if (savedWorkspaceCount > 0) "$rootName · $savedWorkspaceCount saved" else rootName,
                     style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
             }
+            @Composable fun workspaceActions(){
             IconButton(onClick = onAddWorkspace, modifier = Modifier.testTag("add-workspace-button")) {
                 Icon(Icons.Outlined.FolderOpen, contentDescription = "Add workspace folder", tint = MaterialTheme.colorScheme.primary)
             }
@@ -276,6 +291,17 @@ internal fun FilesScreen(
                     if(onOpenAdvancedFiles!=null)DropdownMenuItem(text={Text("Dual-pane file manager")},onClick={createMenuExpanded=false;onOpenAdvancedFiles()},modifier=Modifier.testTag("workspace-dual-pane-files"))
                 }
             }
+            }
+            // Reserve enough width for a readable heading when three fixed
+            // workspace buttons are competing with system-scaled text.
+            val compact=maxWidth<(144+120*LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+            if(compact)Column(Modifier.fillMaxWidth()){
+                heading(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){workspaceActions()}
+            }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                heading(Modifier.weight(1f))
+                workspaceActions()
+            }
         }
 
         // Keep common file actions in one compact launch deck rather than
@@ -313,53 +339,74 @@ internal fun FilesScreen(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp).glass(radius=14).padding(horizontal=10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    when(listingStatus){
-                        ExplorerDirectoryStatus.LOADING->"LOADING"
-                        ExplorerDirectoryStatus.FAILED->"UNAVAILABLE"
-                        ExplorerDirectoryStatus.READY->visible.size.toString()+if(visible.size==1)" ITEM" else " ITEMS"
-                    },
-                    color = MaterialTheme.colorScheme.secondary,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight=FontWeight.SemiBold,
-                )
-            }
-            if (!selectionMode && currentItems.isNotEmpty()) {
-                if (open.isNotEmpty()) IconButton({ setExpanded(emptySet()) }) {
-                    Icon(Icons.Filled.UnfoldLess, "Collapse all folders")
+        // Measure this actual card, not the screen width. When icons and
+        // large labels no longer fit in one Row, let them wrap instead of
+        // measuring the Up/Select/Cancel actions to a clipped zero width.
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp)
+            .glass(radius=14).padding(horizontal=10.dp).testTag("workspace-folder-controls")) {
+            val fontScale=LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val iconCount=if(!selectionMode&&currentItems.isNotEmpty()) (2+if(open.isNotEmpty())1 else 0) else 0
+            val textWidth=(96f+(if(currentDirectory.isNotBlank())76f else 0f)+
+                (if(selectionMode)88f else 80f))*fontScale
+            val compact=maxWidth<(50f*iconCount+textWidth).dp
+            @Composable fun count(modifier:Modifier=Modifier){
+                Box(modifier,contentAlignment=Alignment.CenterStart) {
+                    Text(
+                        when(listingStatus){
+                            ExplorerDirectoryStatus.LOADING->"LOADING"
+                            ExplorerDirectoryStatus.FAILED->"UNAVAILABLE"
+                            ExplorerDirectoryStatus.READY->visible.size.toString()+if(visible.size==1)" ITEM" else " ITEMS"
+                        },
+                        color = MaterialTheme.colorScheme.secondary,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight=FontWeight.SemiBold,
+                    )
                 }
-                IconButton({
-                    searching = !searching
-                    if (!searching) filter = ""
-                }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search,
-                    if (searching) "Close filter" else "Filter this folder") }
-                Box {
-                    IconButton({ orderMenu = true }) { Icon(Icons.Outlined.Sort, "Sort files") }
-                    DropdownMenu(orderMenu, { orderMenu = false }) {
-                        FileOrder.entries.forEach { option ->
-                            DropdownMenuItem(text = { Text(option.label) }, onClick = { order = option; orderMenu = false },
-                                trailingIcon = { if (order == option) Icon(Icons.Outlined.Check, "Selected") })
+            }
+            @Composable fun actions(){
+                if (!selectionMode && currentItems.isNotEmpty()) {
+                    if (open.isNotEmpty()) IconButton({ setExpanded(emptySet()) },Modifier.size(50.dp)) {
+                        Icon(Icons.Filled.UnfoldLess, "Collapse all folders")
+                    }
+                    IconButton({
+                        searching = !searching
+                        if (!searching) filter = ""
+                    },Modifier.size(50.dp)) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search,
+                        if (searching) "Close filter" else "Filter this folder") }
+                    Box {
+                        IconButton({ orderMenu = true },Modifier.size(50.dp)) { Icon(Icons.Outlined.Sort, "Sort files") }
+                        DropdownMenu(orderMenu, { orderMenu = false }) {
+                            FileOrder.entries.forEach { option ->
+                                DropdownMenuItem(text = { Text(option.label) }, onClick = { order = option; orderMenu = false },
+                                    trailingIcon = { if (order == option) Icon(Icons.Outlined.Check, "Selected") })
+                            }
                         }
                     }
                 }
-            }
-            if (currentDirectory.isNotBlank()) {
-                TextButton(onClick = onGoUp, enabled = !selectionMode, modifier = Modifier.testTag("workspace-go-up")) {
-                    Icon(Icons.Outlined.ArrowBack, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Up")
+                if (currentDirectory.isNotBlank()) {
+                    TextButton(onClick = onGoUp, enabled = !selectionMode,
+                        modifier = Modifier.heightIn(min=50.dp).testTag("workspace-go-up")) {
+                        Icon(Icons.Outlined.ArrowBack, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Up")
+                    }
                 }
+                TextButton(
+                    onClick = { if(selectionMode||listingStillCurrent())onSelectionModeChanged(!selectionMode) },
+                    enabled=selectionMode||listingStatus==ExplorerDirectoryStatus.READY,
+                    modifier = Modifier.heightIn(min=50.dp).testTag("workspace-toggle-selection"),
+                ) { Text(if (selectionMode) "Cancel" else "Select") }
             }
-            TextButton(
-                onClick = { if(selectionMode||listingStillCurrent())onSelectionModeChanged(!selectionMode) },
-                enabled=selectionMode||listingStatus==ExplorerDirectoryStatus.READY,
-                modifier = Modifier.testTag("workspace-toggle-selection"),
-            ) { Text(if (selectionMode) "Cancel" else "Select") }
+            if(compact){
+                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp),
+                    verticalArrangement=Arrangement.spacedBy(2.dp)){
+                    count(Modifier.heightIn(min=50.dp))
+                    actions()
+                }
+            }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                count(Modifier.weight(1f))
+                actions()
+            }
         }
 
         if(navigator!=null&&onNavigateFolder!=null){
@@ -378,31 +425,59 @@ internal fun FilesScreen(
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                // Keep every action visible on a narrow pane. At larger text
+                // scales two equal columns also avoid starving the file list
+                // vertically with four separate full-width buttons.
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("workspace-bulk-actions")) {
+                    val compact=maxWidth<(310*LocalDensity.current.fontScale.coerceAtLeast(1f)).dp&&maxWidth>=104.dp
+                    @Composable fun selectionCount(){
                         Text(
                             selectedPaths.size.toString() + " selected",
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f).testTag("workspace-selection-count"),
+                            modifier = Modifier.testTag("workspace-selection-count"),
                         )
-                        TextButton(
-                            onClick = { if(listingStillCurrent())onBulkAction("zip") },
-                            enabled = selectedPaths.isNotEmpty(),
-                            modifier = Modifier.testTag("workspace-bulk-zip"),
-                        ) { Text("Create ZIP") }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { if(listingStillCurrent())onBulkAction("copy") }, enabled = selectedPaths.isNotEmpty(), modifier = Modifier.testTag("workspace-bulk-copy")) { Text("Copy") }
-                        TextButton(onClick = { if(listingStillCurrent())onBulkAction("move") }, enabled = selectedPaths.isNotEmpty(), modifier = Modifier.testTag("workspace-bulk-move")) { Text("Move") }
-                        TextButton(onClick = { if(listingStillCurrent())onBulkAction("delete") }, enabled = selectedPaths.isNotEmpty(), modifier = Modifier.testTag("workspace-bulk-delete")) { Text("Move to Trash", color = MaterialTheme.colorScheme.error) }
+                    @Composable fun bulkButton(id:String,label:String,shortLabel:String=label,
+                        modifier:Modifier=Modifier,compactLabel:Boolean=false){
+                        TextButton(onClick={if(listingStillCurrent())onBulkAction(id)},
+                            enabled=selectedPaths.isNotEmpty(),
+                            modifier=modifier.heightIn(min=50.dp).testTag("workspace-bulk-"+id)
+                                .then(if(compactLabel&&shortLabel!=label)Modifier.semantics{
+                                    contentDescription=label
+                                }else Modifier),
+                            contentPadding=if(compactLabel)PaddingValues(horizontal=4.dp,vertical=6.dp)
+                                else PaddingValues(horizontal=12.dp,vertical=8.dp)){
+                            Text(if(compactLabel)shortLabel else label,
+                                color=if(id=="delete")MaterialTheme.colorScheme.error else Color.Unspecified)
+                        }
+                    }
+                    if(compact)Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+                        selectionCount()
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                            bulkButton("zip","Create ZIP","ZIP",Modifier.weight(1f),true)
+                            bulkButton("copy","Copy","Copy",Modifier.weight(1f),true)
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                            bulkButton("move","Move","Move",Modifier.weight(1f),true)
+                            bulkButton("delete","Move to Trash","Trash",Modifier.weight(1f),true)
+                        }
+                    }else FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp),
+                        verticalArrangement=Arrangement.spacedBy(2.dp)){
+                        selectionCount()
+                        bulkButton("zip","Create ZIP")
+                        bulkButton("copy","Copy")
+                        bulkButton("move","Move")
+                        bulkButton("delete","Move to Trash")
                     }
                 }
             }
         }
 
+        }
         Divider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp,vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -516,6 +591,7 @@ internal fun FilesScreen(
             }
             }
         }
+      }
     }
     if(showNavigator&&navigator!=null)ExplorerNavigatorDialog(
         access=navigator,git=git,includeDotfiles=showDotfiles,onRefreshGit={gitRefresh++},

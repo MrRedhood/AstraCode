@@ -6,6 +6,10 @@ import java.io.BufferedReader
 sealed interface AiStreamEvent {
     data class TextDelta(val text: String, val agentId: String? = null) : AiStreamEvent
     data class Status(val message: String, val agentId: String? = null, val publicSummary: Boolean = false) : AiStreamEvent
+    /** Redacted bounded snapshot of documented public provider reasoning. A
+     * completed part may be saved as presentation metadata; previews never are. */
+    data class PublicReasoning(val text:String,val source:PublicReasoningSource,val completed:Boolean,
+        val part:Int=0,val agentId:String?=null) : AiStreamEvent
     data class ToolStarted(val name: String, val agentId: String? = null) : AiStreamEvent
     data class ToolFinished(
         val name: String,
@@ -116,11 +120,15 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
     private var finalPayload: JSONObject? = null
     private var nativeTerminal:String?=null
     private var chatFinishReason:String?=null
+    private var lastOpenAiSequence:Long?=null
+    private var lastOpenAiEventDigest:ByteArray?=null
     private val nativeProtocol=provider in setOf(AiProvider.OPENAI,AiProvider.GOOGLE_GEMINI,AiProvider.ANTHROPIC)
     internal var terminalFrameReceived=false
         private set
     private var geminiInteractionId = ""
-    private val publicSummary = StringBuilder()
+    private val publicReasoning=PublicReasoningBuffer()
+    private val geminiThoughts=linkedSetOf<String>()
+    private val anthropicThinking=linkedSetOf<String>()
     private val deepSeekContinuation=StringBuilder()
     private var observedDeepSeekContinuation=false
     private var inputTokens: Long? = null
@@ -143,6 +151,10 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
                 provider.displayName + " stream returned malformed JSON",
             )
         }
+        // Responses event sequences identify a wire event, not its text. An
+        // exact replay must not emit the same delta, summary or tool twice.
+        // Legacy frames without a sequence retain normal provider semantics.
+        if(provider==AiProvider.OPENAI&&!acceptOpenAiSequence(json,data))return
         // All error envelopes share one classifier, and usage may be delivered in
         // this same failing event. A stream error is never an initial HTTP failure.
         if((json.has("error")&&!json.isNull("error"))||json.optString("type")=="error"||json.optString("event_type")=="error"){
@@ -160,6 +172,25 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
             AiProvider.CEREBRAS, AiProvider.NVIDIA,
             AiProvider.OPENROUTER, AiProvider.OPENAI_COMPATIBLE -> acceptChatCompletion(json, onEvent)
         }
+    }
+
+    private fun acceptOpenAiSequence(json:JSONObject,data:String):Boolean{
+        if(!json.has("sequence_number"))return true
+        val sequence=(json.opt("sequence_number") as? Number)?.toString()?.toLongOrNull()
+            ?.takeIf{it>=0L}?:throw AiProviderProtocolException("Invalid Responses event sequence")
+        val previous=lastOpenAiSequence
+        protocol(previous==null||sequence>=previous,"Responses event sequence moved backwards")
+        val digest=java.security.MessageDigest.getInstance("SHA-256").digest(data.toByteArray(Charsets.UTF_8))
+        if(sequence==previous){
+            // Keep only the last event digest, not private raw response data.
+            // Contradictory or out-of-order frames are a protocol failure, never
+            // silently treated as another executable output.
+            protocol(lastOpenAiEventDigest?.contentEquals(digest)==true,"Contradictory Responses event replay")
+            return false
+        }
+        lastOpenAiSequence=sequence
+        lastOpenAiEventDigest=digest
+        return true
     }
 
     /** Parser snapshots are useful for display/tests only. The transport uses
@@ -326,9 +357,18 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
 
     private fun acceptOpenAi(json: JSONObject, onEvent: (AiStreamEvent) -> Unit) {
         when (json.optString("type")) {
-            "response.reasoning_summary_text.done" -> {
-                val summary = json.optString("text").trim()
-                if (summary.isNotEmpty()) onEvent(AiStreamEvent.Status(summary.take(1800), publicSummary = true))
+            "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done" -> {
+                // Only the documented public summary events, never reasoning_text
+                // deltas or encrypted reasoning items, belong in this disclosure.
+                val index=json.optInt("summary_index",0)
+                if(index !in 0..4096)return
+                val part="openai:${json.optString("item_id").take(256)}:$index"
+                if(json.optString("type")=="response.reasoning_summary_text.delta"){
+                    (json.opt("delta") as? String)?.let{
+                        publicReasoning.delta(part,PublicReasoningSource.ProviderSummary,it,onEvent)
+                    }
+                }else publicReasoning.complete(part,PublicReasoningSource.ProviderSummary,
+                    json.opt("text") as? String,onEvent)
             }
             "response.output_text.delta" -> appendText(json.optString("delta"), onEvent)
             "response.refusal.delta", "response.refusal.done" -> acceptOpenAiRefusal(json,onEvent)
@@ -441,8 +481,15 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
                     "text" -> appendText(delta.optString("text"), onEvent)
                     "thought_summary" -> {
                         val part = delta.optJSONObject("content") ?: return
-                        if (part.optString("type") == "text" && publicSummary.length < 1800) {
-                            publicSummary.append(part.optString("text").take(1800 - publicSummary.length))
+                        if(part.optString("type")=="text"){
+                            val index=json.optInt("index",-1)
+                            val key="gemini:$index"
+                            if(index in -1..4096 && (key in geminiThoughts||geminiThoughts.size<16)){
+                                geminiThoughts+=key
+                                (part.opt("text") as? String)?.let{
+                                    publicReasoning.delta(key,PublicReasoningSource.ProviderSummary,it,onEvent)
+                                }
+                            }
                         }
                     }
                     "arguments_delta" -> {
@@ -454,6 +501,8 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
                 }
             }
             "step.stop"->{
+                val thoughtKey="gemini:${json.optInt("index",-1)}"
+                if(thoughtKey in geminiThoughts)publicReasoning.complete(thoughtKey,PublicReasoningSource.ProviderSummary,onEvent=onEvent)
                 val key=nativeIndex(json,"index")
                 tools[key]?.let{tool->
                     protocol(tool.nativeStarted&&!tool.nativeFinished,"Unmatched Gemini tool stop")
@@ -463,9 +512,8 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
             "interaction.completed" -> {
                 terminalFrameReceived=true
                 nativeTerminal="interaction.completed"
-                if (publicSummary.isNotBlank()) {
-                    onEvent(AiStreamEvent.Status(publicSummary.toString(),publicSummary = true))
-                    publicSummary.clear()
+                geminiThoughts.forEach{
+                    publicReasoning.complete(it,PublicReasoningSource.ProviderSummary,onEvent=onEvent)
                 }
                 finalPayload = json.optJSONObject("interaction")
                 captureGeminiUsage(finalPayload?.optJSONObject("usage")?:json.optJSONObject("usage"))
@@ -484,7 +532,16 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
             "message_start" -> captureAnthropicUsage(json.optJSONObject("message")?.optJSONObject("usage"))
             "content_block_start" -> {
                 val block = json.optJSONObject("content_block") ?: return
-                if (block.optString("type") == "tool_use") {
+                if(block.optString("type")=="thinking"){
+                    val index=json.optInt("index",-1)
+                    val key="anthropic:$index"
+                    if(index in 0..4096&&(key in anthropicThinking||anthropicThinking.size<16)){
+                        anthropicThinking+=key
+                        (block.opt("thinking") as? String)?.let{
+                            publicReasoning.delta(key,PublicReasoningSource.ProviderOutput,it,onEvent)
+                        }
+                    }
+                }else if (block.optString("type") == "tool_use") {
                     val tool=toolFor(nativeIndex(json,"index"))
                     beginNativeTool(tool,block.optString("id"),block.optString("name"))
                     block.optJSONObject("input")?.let{
@@ -499,6 +556,12 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
                 val delta = json.optJSONObject("delta") ?: return
                 when (delta.optString("type")) {
                     "text_delta" -> appendText(delta.optString("text"), onEvent)
+                    "thinking_delta" -> {
+                        val key="anthropic:${json.optInt("index",-1)}"
+                        if(key in anthropicThinking)(delta.opt("thinking") as? String)?.let{
+                            publicReasoning.delta(key,PublicReasoningSource.ProviderOutput,it,onEvent)
+                        }
+                    }
                     "input_json_delta" -> {
                         val tool=toolFor(nativeIndex(json,"index"))
                         protocol(tool.nativeStarted,"Anthropic arguments arrived before tool start")
@@ -507,6 +570,8 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
                 }
             }
             "content_block_stop"->{
+                val thinkingKey="anthropic:${json.optInt("index",-1)}"
+                if(thinkingKey in anthropicThinking)publicReasoning.complete(thinkingKey,PublicReasoningSource.ProviderOutput,onEvent=onEvent)
                 val key=json.optInt("index",-1).toString()
                 tools[key]?.let{tool->
                     protocol(tool.nativeStarted&&!tool.nativeFinished,"Unmatched Anthropic tool stop")
@@ -559,13 +624,21 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
         val delta=choice.optJSONObject("delta")?:return
         val content=delta.opt("content")
         val reasonText=delta.opt("reasoning_content")
+        // These official APIs deliberately expose a distinct readable reasoning
+        // output field. Do not interpret arbitrary compatible-route fields or
+        // inline <think> tags, and never expose the exact continuation object.
+        val exposedReasoning=when(provider){
+            AiProvider.DEEPSEEK,AiProvider.QWEN->reasonText as? String
+            AiProvider.GROQ->delta.opt("reasoning") as? String
+            else->null
+        }
         val calls=delta.optJSONArray("tool_calls")
         protocol(!delta.has("tool_calls")||delta.isNull("tool_calls")||calls!=null,"Invalid chat tool call list")
         if(previous!=null){
             // OpenRouter may repeat the same finish_reason on a final usage-only
             // chunk. No provider may append text/tool data after the finish.
             protocol(!(content is String&&content.isNotEmpty())&&!(content is org.json.JSONArray&&content.length()>0)&&
-                !(reasonText is String&&reasonText.isNotEmpty())&&(calls==null||calls.length()==0)&&
+                !(reasonText is String&&reasonText.isNotEmpty())&&exposedReasoning.isNullOrEmpty()&&(calls==null||calls.length()==0)&&
                 (!delta.has("function_call")||delta.isNull("function_call")),
                 "Provider sent new output after its chat finish reason")
             return
@@ -574,6 +647,12 @@ class AiStreamAccumulator(private val provider: AiProvider,private val retainToo
         if(provider==AiProvider.DEEPSEEK&&retainToolContinuation&&reasonText is String){
             if(deepSeekContinuation.length+reasonText.length>512*1024)throw AiProviderProtocolException("DeepSeek tool continuation exceeds the bounded protocol limit")
             observedDeepSeekContinuation=true;deepSeekContinuation.append(reasonText)
+        }
+        if(!exposedReasoning.isNullOrEmpty()){
+            publicReasoning.delta("chat",PublicReasoningSource.ProviderOutput,exposedReasoning,onEvent)
+        }
+        if(chatFinishReason!=null){
+            publicReasoning.complete("chat",PublicReasoningSource.ProviderOutput,onEvent=onEvent)
         }
         when(content){
             is String->appendText(content,onEvent)

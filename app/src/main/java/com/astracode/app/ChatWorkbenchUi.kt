@@ -29,9 +29,10 @@ import java.util.Locale
 internal enum class ChatDraftScope(val label:String,val explanation:String) {
     Empty("Context","Enter a draft to see how it would be handled."),
     Literal("Prompt only","This standalone greeting or capability question is eligible for the literal API path, without AstraCode-added chat/project memory, skill instructions or tools. The provider still has its required request envelope and may bill tokens."),
+    GuidedLiteral("Thinking prompt","This standalone message includes one explicit thinking instruction; no chat/project history, skills or tools are added."),
     LocalCommand("Local command","This command opens a local AstraCode action or panel; it does not itself post a chat request."),
-    Development("Development context","A development request can include relevant recent context, approved project memory, selected skills and enabled tools. Actual selection and permissions are evaluated when sending."),
-    Plan("Read-only plan","Plan instructions and relevant permitted context may be included. Plan mode does not authorize source mutations."),
+    Development("Development context","A small recent dialogue window, explicitly shared project rules or notes, chosen skills and enabled tools may be sent. Older dialogue and inherited skills are retrieved only on demand when available."),
+    Plan("Read-only plan","Read-only planning uses a small dialogue window and permitted inspection tools. Completion does not authorize implementation; choose Draft implementation and Send separately."),
     Team("Team context","Selected agents receive reviewed role-specific requests. Multiple provider requests can incur additional usage."),
     Cli("CLI context","This request uses your configured CLI; local command tools and provider billing depend on that CLI."),
 }

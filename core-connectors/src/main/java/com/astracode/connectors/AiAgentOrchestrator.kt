@@ -490,6 +490,7 @@ class AiAgentOrchestrator internal constructor(private val backend: AgentBackend
     private fun withAgentId(event: AiStreamEvent, agentId: String): AiStreamEvent = when (event) {
         is AiStreamEvent.TextDelta -> event.copy(agentId = agentId)
         is AiStreamEvent.Status -> event.copy(agentId = agentId)
+        is AiStreamEvent.PublicReasoning -> event.copy(agentId = agentId)
         is AiStreamEvent.ToolStarted -> event.copy(agentId = agentId)
         is AiStreamEvent.ToolFinished -> event.copy(agentId = agentId)
         is AiStreamEvent.Usage -> event.copy(agentId = agentId)

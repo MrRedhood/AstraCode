@@ -1,20 +1,10 @@
 package com.astracode.app.ui.drawer
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.astracode.app.SlidingDrawerDialog
 
 /**
  * Full-window editor navigation drawer. The existing workspace tree remains a separate view;
@@ -26,41 +16,44 @@ fun AstraEditorDrawer(
     onEvent: (DrawerEvent) -> Unit,
     onClose: () -> Unit,
 ) {
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        BoxWithConstraints(
-            Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.72f))
-                .testTag("editor-hamburger-drawer"),
-        ) {
-            val drawerWidth = (maxWidth * 0.86f).coerceAtMost(340.dp)
-            Row(Modifier.fillMaxSize()) {
-                AstraDrawerContent(
-                    state = state,
-                    onEvent = onEvent,
-                    onClose = onClose,
-                    modifier = Modifier.width(drawerWidth).fillMaxHeight(),
-                )
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable(onClick = onClose)
-                        .testTag("editor-drawer-outside-dismiss"),
-                )
-            }
-            state.optionsTarget?.let { target ->
-                WorkspaceOptionsOverlay(
-                    workspaceName = target.name,
-                    onAction = { action ->
-                        onEvent(DrawerEvent.WorkspaceOptionSelected(target.id, action))
-                    },
-                    onDismiss = { onEvent(DrawerEvent.WorkspaceOptionsDismissed) },
-                )
+    SlidingDrawerDialog(onClose,
+        widthFor = { (it * 0.86f).coerceAtMost(340.dp) },
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.72f),
+        scrimTag = "editor-drawer-outside-dismiss") { panel, exit, exiting ->
+        val dispatch: (DrawerEvent) -> Unit = { event ->
+            if (!exiting) {
+                if (event.leavesDrawer()) exit { onEvent(event) } else onEvent(event)
             }
         }
+        AstraDrawerContent(
+            state = state,
+            onEvent = dispatch,
+            onClose = { exit(onClose) },
+            modifier = panel.testTag("editor-drawer-panel"),
+        )
+        if (!exiting) state.optionsTarget?.let { target ->
+            WorkspaceOptionsOverlay(
+                workspaceName = target.name,
+                onAction = { action ->
+                    dispatch(DrawerEvent.WorkspaceOptionSelected(target.id, action))
+                },
+                onDismiss = { dispatch(DrawerEvent.WorkspaceOptionsDismissed) },
+            )
+        }
     }
+}
+
+/** These events already close the editor drawer at the actual workspace host.
+ * Keep local section changes, options, settings adjustments and LSP controls open.
+ */
+private fun DrawerEvent.leavesDrawer(): Boolean = when (this) {
+    is DrawerEvent.WorkspaceClicked, is DrawerEvent.BufferClicked, is DrawerEvent.BufferClosed -> true
+    is DrawerEvent.WorkspaceOptionSelected -> action != WorkspaceAction.Cancel
+    is DrawerEvent.Action -> when (action) {
+        DrawerAction.ConfigureLanguageServer, DrawerAction.ConnectLanguageServer,
+        DrawerAction.DisconnectLanguageServer, DrawerAction.GoToDefinition,
+        DrawerAction.FindReferences, DrawerAction.Hover -> false
+        else -> true
+    }
+    else -> false
 }

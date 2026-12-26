@@ -286,8 +286,10 @@ class ChatWorkbenchUiTest {
             }.isSuccess}
             compose.onNodeWithTag("chat-live-code-page").assertDoesNotExist()
             compose.onNodeWithContentDescription("Copy code").assertExists()
-            assertTrue(store.listThreads(workspace).any{thread->
-                store.loadMessages(thread.id).any{it.role==AiConversationRole.ASSISTANT&&it.content==full}
+            compose.onAllNodesWithTag("assistant-reply-card",useUnmergedTree=true).assertCountEquals(1)
+            compose.onAllNodes(enclosedText,useUnmergedTree=true).assertCountEquals(1)
+            assertEquals(listOf(full),store.listThreads(workspace).flatMap{thread->
+                store.loadMessages(thread.id).filter{it.role==AiConversationRole.ASSISTANT}.map{it.content}
             })
         }finally{
             startText.countDown();showCode.countDown();moreCode.countDown();finish.countDown()
@@ -400,6 +402,7 @@ class ChatWorkbenchUiTest {
                 it.role==AiConversationRole.ASSISTANT&&it.content==INTERRUPTED_USAGE_NOTICE
             }
             assertEquals(1,interrupted.size)
+            compose.onAllNodesWithTag("assistant-reply-card",useUnmergedTree=true).assertCountEquals(1)
             val receipt=interrupted.single()
             assertEquals(1,receipt.activity.count{it.detail=="Main.kt"&&!it.succeeded})
             assertEquals(19L,receipt.inputTokens)
@@ -546,6 +549,8 @@ class ChatWorkbenchUiTest {
                 compose.onAllNodesWithText("Saving response…").fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithContentDescription("Stop response").assertDoesNotExist()
             compose.onNodeWithContentDescription("Send message").assertIsNotEnabled()
+            compose.onAllNodesWithTag("assistant-reply-card",useUnmergedTree=true).assertCountEquals(1)
+            compose.onAllNodesWithText(answer).assertCountEquals(1)
             releaseDatabase.countDown()
             writer.join(5_000)
             assertFalse(writer.isAlive)
@@ -553,6 +558,8 @@ class ChatWorkbenchUiTest {
             compose.waitUntil(15_000){compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()&&
                 compose.onAllNodesWithContentDescription("Response received").fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithTag("ai-chat-composer").assert(!hasText(prompt,substring=true))
+            compose.onAllNodesWithTag("assistant-reply-card",useUnmergedTree=true).assertCountEquals(1)
+            compose.onAllNodesWithText(answer).assertCountEquals(1)
             assertEquals(listOf(prompt,answer),store.listThreads(workspace).single().let{thread->
                 store.loadMessages(thread.id).map{it.content}
             })
@@ -570,4 +577,83 @@ class ChatWorkbenchUiTest {
                 store.close();prefs.edit().clear().commit()}
         }
     }
+    @Test fun toolContinuationPublishesOneReplyAndReopensWithoutDuplicatingIt(){
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val workspace="chat-one-reply-"+UUID.randomUUID()
+        val prefs=context.getSharedPreferences(workspace,Context.MODE_PRIVATE)
+        val store=AiConversationStore(context)
+        val assistant=WorkspaceAiAssistant(context)
+        prefs.edit().putString("chat_route","openai").putString("model_openai","fixture")
+            .putStringSet("chat-tools-"+workspace,setOf(ChatTool.READ.name)).commit()
+        ChatPermissions(AccessLevel.FULL).save(prefs,workspace)
+        val calls=java.util.concurrent.atomic.AtomicInteger()
+        val reads=java.util.concurrent.atomic.AtomicInteger()
+        val finalStarted=java.util.concurrent.CountDownLatch(1)
+        val finish=java.util.concurrent.CountDownLatch(1)
+        val finalExited=java.util.concurrent.CountDownLatch(1)
+        val prompt="Inspect Main.kt and report the contents."
+        val phrase="Read complete."
+        val answer="$phrase $phrase" // Real repetition must not be discarded.
+        val access=ChatAccess("Main.kt","project",{call->
+            check(call.tool==ChatTool.READ&&call.input=="Main.kt")
+            reads.incrementAndGet();"class Main"
+        },{})
+        var shown by mutableStateOf(true)
+        val source=object:ChatReplySource{
+            override fun configured(provider:AiProvider)=true
+            override fun send(provider:AiProvider,model:String,baseUrl:String,history:String,prompt:String,
+                media:List<ChatMedia>,cacheScope:String?,literalOnly:Boolean,onEvent:(AiStreamEvent)->Unit):String =
+                when(calls.incrementAndGet()){
+                    1->"""ASTRA_TOOL {"name":"READ","input":"Main.kt"}""".also{
+                        check(!literalOnly);onEvent(AiStreamEvent.TextDelta(it))
+                    }
+                    2->try{
+                        check(reads.get()==1)
+                        onEvent(AiStreamEvent.TextDelta(phrase))
+                        finalStarted.countDown()
+                        check(finish.await(25,java.util.concurrent.TimeUnit.SECONDS))
+                        onEvent(AiStreamEvent.TextDelta(" "+phrase))
+                        answer
+                    }finally{finalExited.countDown()}
+                    else->error("Unexpected additional model request")
+                }
+        }
+        try{
+            compose.setContent{AstraCodeTheme{if(shown)AiChatScreen(workspace,initialPrompt=prompt,assistant=assistant,
+                access=access,preferences=prefs,conversationStore=store,replySource=source)}}
+            compose.onNodeWithContentDescription("Send message").performClick()
+            compose.waitUntil(15_000){finalStarted.count==0L&&
+                compose.onAllNodesWithText(phrase).fetchSemanticsNodes().size==1}
+            compose.onAllNodesWithTag("assistant-reply-card",useUnmergedTree=true).assertCountEquals(1)
+            assertEquals(2,calls.get());assertEquals(1,reads.get())
+            val thread=store.listThreads(workspace).single()
+            assertEquals(listOf(prompt),store.loadMessages(thread.id).map{it.content})
+            finish.countDown()
+            compose.waitUntil(15_000){finalExited.count==0L&&
+                compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()&&
+                compose.onAllNodesWithText(answer).fetchSemanticsNodes().size==1}
+            compose.onAllNodesWithTag("assistant-reply-card",useUnmergedTree=true).assertCountEquals(1)
+            compose.onAllNodesWithText(answer).assertCountEquals(1)
+            assertEquals(listOf(prompt,answer),store.loadMessages(thread.id).map{it.content})
+            // The actual re-created Chat screen must restore just the one database
+            // message without issuing a new provider request or replaying tool rounds.
+            compose.runOnIdle{shown=false};compose.waitForIdle()
+            compose.runOnIdle{shown=true}
+            compose.waitUntil(15_000){compose.onAllNodesWithText(answer).fetchSemanticsNodes().size==1}
+            compose.onAllNodesWithTag("assistant-reply-card",useUnmergedTree=true).assertCountEquals(1)
+            assertEquals(listOf(prompt,answer),store.loadMessages(thread.id).map{it.content})
+            assertEquals(2,calls.get());assertEquals(1,reads.get())
+        }finally{
+            finish.countDown()
+            val quiet=runCatching{
+                compose.waitUntil(15_000){(calls.get()<2||finalExited.count==0L)&&
+                    compose.onAllNodesWithTag("streaming-status").fetchSemanticsNodes().isEmpty()}
+                compose.waitForIdle()
+            }.isSuccess
+            val disposed=runCatching{compose.runOnIdle{shown=false};compose.waitForIdle()}.isSuccess
+            if(quiet&&disposed){store.listThreads(workspace).forEach{store.deleteThread(it.id)}
+                store.close();prefs.edit().clear().commit()}
+        }
+    }
+
 }

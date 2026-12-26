@@ -5,6 +5,8 @@ import com.astracode.buildengine.BuildProcessRunner
 import com.astracode.buildengine.BuildRuntimeArchitecture
 import com.astracode.buildengine.BuildTaskKind
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import org.junit.Assert.*
 import org.junit.Test
@@ -102,6 +104,69 @@ printf 'SDK:%s\nJDK:%s\nARG:%s\n' "$d{ANDROID_HOME}" "$d{JAVA_HOME}" "$d{3}"
             installed.deleteRecursively()
             val legacy=sdk(File(root,"runtimes/android-sdk"))
             assertEquals(legacy,resolveManualLocalGradleTools(root,home,null,emptyMap(),BuildRuntimeArchitecture.X86_64).sdk)
+        }finally{root.deleteRecursively()}
+    }
+
+    private fun fixtureElf64(file:File,machine:Int,interpreter:String){
+        // Binary identity metadata, not executable machine instructions. The
+        // resolver must not launch these fixtures while selecting a tool.
+        val raw=(interpreter+"\u0000").toByteArray(Charsets.US_ASCII)
+        val header=ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+        header.put(0,0x7f.toByte());header.put(1,69.toByte());header.put(2,76.toByte());header.put(3,70.toByte())
+        header.put(4,2.toByte());header.put(5,1.toByte());header.put(6,1.toByte())
+        header.putShort(16,3.toShort());header.putShort(18,machine.toShort());header.putInt(20,1)
+        header.putLong(32,64L);header.putShort(52,64.toShort());header.putShort(54,56.toShort());header.putShort(56,1.toShort())
+        val segment=ByteBuffer.allocate(56).order(ByteOrder.LITTLE_ENDIAN)
+        segment.putInt(0,3);segment.putLong(8,120L);segment.putLong(32,raw.size.toLong())
+        file.parentFile!!.mkdirs()
+        file.writeBytes(header.array()+segment.array()+raw)
+        assertTrue(file.setExecutable(true))
+    }
+
+    @Test fun androidResolverRejectsSameCpuDesktopJdkAndKeepsVerifiedNativeSelection(){
+        val root=Files.createTempDirectory("astra-android-native-jdk").toFile().canonicalFile
+        try{
+            val files=File(root,"files").apply{mkdirs()}
+            val home=File(files,"terminal/home").apply{mkdirs()}
+            val packages=File(root,"tx/usr")
+            val legacy=jdk(File(files,"runtimes/jdks/desktop-linux"),21)
+            val native=jdk(File(packages,"lib/jvm/java-17-openjdk"),17)
+            for(name in listOf("java","javac")){
+                fixtureElf64(File(legacy,"bin/$name"),62,"/lib64/ld-linux-x86-64.so.2")
+                fixtureElf64(File(native,"bin/$name"),62,"/system/bin/linker64")
+            }
+            val aapt=File(packages,"bin/aapt2")
+            fixtureElf64(aapt,62,"/lib64/ld-linux-x86-64.so.2")
+            val installed=sdk(File(home,"android-sdk"))
+            val arch=BuildRuntimeArchitecture.X86_64
+            // Host path remains unchanged: the old registry's matching-CPU
+            // check would pick desktop Linux Java before authenticated native Java.
+            assertEquals(legacy,resolveManualLocalGradleTools(files,home,packages,emptyMap(),arch,
+                androidNativeRequired=false).jdk!!.home)
+            val tools=resolveManualLocalGradleTools(files,home,packages,emptyMap(),arch,androidNativeRequired=true)
+            assertEquals(native,tools.jdk!!.home)
+            assertEquals(installed,tools.sdk)
+            assertNull(tools.aapt2)
+            fixtureElf64(aapt,62,"/system/bin/linker64")
+            assertEquals(aapt,resolveManualLocalGradleTools(files,home,packages,emptyMap(),arch,
+                androidNativeRequired=true).aapt2)
+            assertThrows(IllegalArgumentException::class.java){
+                resolveManualLocalGradleTools(files,home,packages,mapOf("jdk" to legacy.path),arch,
+                    androidNativeRequired=true)
+            }
+            val standard=resolveManualLocalGradleTools(files,home,null,emptyMap(),arch,androidNativeRequired=true)
+            assertNull(standard.jdk) // target 29+ cannot execute downloaded writable native binaries.
+            assertEquals(installed,standard.sdk) // verified SDK archive data is a separate capability.
+            fixtureElf64(File(native,"bin/javac"),183,"/system/bin/linker64")
+            assertNull(resolveManualLocalGradleTools(files,home,packages,emptyMap(),arch,
+                androidNativeRequired=true).jdk)
+            // Do not accept a launcher symlink redirect outside both private roots.
+            val outside=File(root,"external-java");fixtureElf64(outside,62,"/system/bin/linker64")
+            File(native,"bin/java").delete()
+            Files.createSymbolicLink(File(native,"bin/java").toPath(),outside.toPath())
+            fixtureElf64(File(native,"bin/javac"),62,"/system/bin/linker64")
+            assertNull(resolveManualLocalGradleTools(files,home,packages,emptyMap(),arch,
+                androidNativeRequired=true).jdk)
         }finally{root.deleteRecursively()}
     }
 

@@ -4,6 +4,11 @@ import android.content.Context
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -236,4 +241,63 @@ class WorkspaceExitDraftUiTest {
         assertEquals("saved B",b.readText())
     }
 
+
+    @Test
+    fun visibleHistoryButtonsUseOnlyActiveWorkspaceBufferAndKeepSavedBytes()=withFreshWorkspace{root,id,name->
+        val a=File(root,"HistoryA.txt").apply{writeText("original A")}
+        val b=File(root,"HistoryB.txt").apply{writeText("original B")}
+        recreateToFiles(id,name)
+        fun open(file:File,expected:String){
+            val entry=composeRule.onNodeWithTag("entry-"+file.name)
+            composeRule.waitUntil(10_000){runCatching{entry.assertIsDisplayed()}.isSuccess}
+            entry.performClick()
+            composeRule.waitUntil(10_000){runCatching{currentEditableEditorText()==expected}.getOrDefault(false)}
+        }
+        fun expectText(value:String){
+            composeRule.waitUntil(5_000){runCatching{currentEditableEditorText()==value}.getOrDefault(false)}
+            assertEquals(value,currentEditableEditorText())
+        }
+        val undo=composeRule.onNodeWithTag("editor-undo")
+        val redo=composeRule.onNodeWithTag("editor-redo")
+        val save=composeRule.onNodeWithTag("save-file-button")
+        fun tapHistory(redoAction:Boolean){
+            (if(redoAction)redo else undo).assertIsDisplayed().assertIsEnabled().performTouchInput{click(center)}
+        }
+
+        open(a,"original A")
+        undo.assertIsDisplayed().assertIsNotEnabled()
+        redo.assertIsDisplayed().assertIsNotEnabled()
+        for(button in listOf(undo,redo)){
+            val bounds=button.getUnclippedBoundsInRoot()
+            assertTrue("History controls need real accessible targets",bounds.right-bounds.left>=48.dp&&bounds.bottom-bounds.top>=48.dp)
+        }
+        composeRule.onNodeWithTag("file-editor-input").performTextReplacement("new A")
+        expectText("new A")
+        undo.assertIsEnabled();redo.assertIsNotEnabled()
+        assertEquals("original A",a.readText())
+        tapHistory(false);expectText("original A")
+        undo.assertIsNotEnabled();redo.assertIsEnabled();save.assertIsNotEnabled()
+        tapHistory(true);expectText("new A")
+        undo.assertIsEnabled();redo.assertIsNotEnabled()
+        save.assertIsEnabled().performClick()
+        composeRule.waitUntil(10_000){a.readText()=="new A"&&runCatching{save.assertIsNotEnabled()}.isSuccess}
+        // Undo remains useful after saving, but cannot silently change disk bytes.
+        tapHistory(false);expectText("original A")
+        assertEquals("new A",a.readText());save.assertIsEnabled()
+        tapHistory(true);expectText("new A")
+        assertEquals("new A",a.readText());save.assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("editor-back").assertIsDisplayed().performClick()
+        assertFilesWithoutEditor()
+        open(b,"original B")
+        undo.assertIsNotEnabled();redo.assertIsNotEnabled()
+        composeRule.onNodeWithTag("file-editor-input").performTextReplacement("new B")
+        expectText("new B");tapHistory(false);expectText("original B")
+        assertEquals("new A",a.readText());assertEquals("original B",b.readText())
+        composeRule.onNodeWithTag("editor-back").assertIsDisplayed().performClick()
+        assertFilesWithoutEditor()
+        open(a,"new A")
+        undo.assertIsEnabled();redo.assertIsNotEnabled();save.assertIsNotEnabled()
+        assertEquals("new A",a.readText());assertEquals("original B",b.readText())
+    }
 }

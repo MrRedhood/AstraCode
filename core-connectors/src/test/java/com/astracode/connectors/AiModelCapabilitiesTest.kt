@@ -138,4 +138,17 @@ class AiModelCapabilitiesTest {
             ),
         )
     }
+    @Test fun documentedNativeThinkingMetadataRequiresActualBooleanSupport(){
+        val gemini=AiProvider.GOOGLE_GEMINI
+        val claude=AiProvider.ANTHROPIC
+        assertTrue(providerDisclosesNativeThinking(gemini,org.json.JSONObject("""{"thinking":true}""")))
+        assertTrue(providerDisclosesNativeThinking(claude,org.json.JSONObject("""{"capabilities":{"thinking":{"supported":true}}}""")))
+        for(raw in listOf("{}", """{"thinking":false}""", """{"thinking":"true"}""", """{"thinking":null}"""))
+            assertFalse(providerDisclosesNativeThinking(gemini,org.json.JSONObject(raw)))
+        for(raw in listOf("{}", """{"capabilities":{"thinking":{"supported":false}}}""",
+            """{"capabilities":{"thinking":{"supported":"true"}}}""", """{"capabilities":{"thinking":true}}"""))
+            assertFalse(providerDisclosesNativeThinking(claude,org.json.JSONObject(raw)))
+        assertFalse(providerDisclosesNativeThinking(AiProvider.OPENAI_COMPATIBLE,org.json.JSONObject("""{"thinking":true}""")))
+    }
+
 }

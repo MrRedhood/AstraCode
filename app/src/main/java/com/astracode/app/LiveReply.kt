@@ -22,8 +22,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Close the incomplete inline span only for the preview. Preserve the provider's original text. */
-internal fun previewMarkdown(input: String): String {
-    val source = ChatProtocol.visible(input,streaming = true)
+internal fun previewMarkdown(input: String,allowPublicApproach:Boolean=false): String {
+    val visible=if(allowPublicApproach)ChatApproachProtocol.livePreview(input)else input
+    val source = ChatProtocol.visible(visible,streaming = true)
     if (source.isBlank()) return ""
     val line = source.substringAfterLast('\n')
     val before = source.dropLast(line.length)
@@ -112,10 +113,11 @@ internal class ReplyTyping {
     var generation by mutableIntStateOf(0)
         private set
     var limited by mutableStateOf(false)
-    fun reset() { generation++;raw = ""; finalId = null; finalParsed = false; blocks = emptyList(); shown = 0; limited=false }
+    var allowPublicApproach by mutableStateOf(false)
+    fun reset() { generation++;raw = ""; finalId = null; finalParsed = false; blocks = emptyList(); shown = 0; limited=false;allowPublicApproach=false }
 }
 
-private data class ReplySnapshot(val raw:String,val id:Long?,val generation:Int)
+private data class ReplySnapshot(val raw:String,val id:Long?,val generation:Int,val allowPublicApproach:Boolean)
 private const val LIVE_PREVIEW_LIMIT=48_000
 private val LIVE_FENCE_LINE=Regex("(?m)^ {0,3}(`{3,}|~{3,})([^\\n\\r]*)$")
 private data class LiveFence(val marker:String,val info:String)
@@ -161,10 +163,10 @@ internal fun AnimateReply(typing: ReplyTyping) {
     LaunchedEffect(typing) {
         // A single background parser at a time, with snapshotFlow conflating arrivals.
         // No per-character or per-frame full-response reconstruction on the UI thread.
-        snapshotFlow { ReplySnapshot(typing.raw,typing.finalId,typing.generation) }.collect { snapshot ->
+        snapshotFlow { ReplySnapshot(typing.raw,typing.finalId,typing.generation,typing.allowPublicApproach) }.collect { snapshot ->
             if(snapshot.raw.isBlank())return@collect
             val (parsed,limited)=withContext(Dispatchers.Default){
-                val source=if(snapshot.id==null)previewMarkdown(snapshot.raw) else ChatProtocol.visible(snapshot.raw,false)
+                val source=if(snapshot.id==null)previewMarkdown(snapshot.raw,snapshot.allowPublicApproach) else ChatProtocol.visible(snapshot.raw,false)
                 val limit=snapshot.id==null && source.length>LIVE_PREVIEW_LIMIT
                 val blocks=if(limit){
                     // Keep the active rendering bounded, but don't lose text or allow raw

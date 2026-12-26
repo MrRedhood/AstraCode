@@ -170,7 +170,7 @@ private fun Bench.advancedPackagesPanel(){
         OutlinedTextField(packageName,{packageName=it.trim().take(66)},Modifier.weight(1f),label={Text("APT package name")},enabled=idle,singleLine=true)
         Button({pendingSpec=ToolTransferSpec.apt(listOf(packageName))},enabled=idle&&allowed&&ToolTransfers.canStartApt()&&ToolTransferSpec.validPackage(packageName)){Text("Install")}
     }
-    PhoneRuntime.packages.filter{it.packages!="tur-repo"}.forEach{group->
+    PhoneRuntime.packages.filter{it.packages !in setOf("tur-repo","android-sdk")}.forEach{group->
         Row(Modifier.fillMaxWidth().glass(radius=8).padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             ToolIcon(group.label);Column(Modifier.weight(1f)){Text(group.label);Note(group.packages)}
             IconButton({pendingSpec=ToolTransferSpec.apt(group.packages.split(' '))},enabled=idle&&allowed&&ToolTransfers.canStartApt()){Icon(Icons.Outlined.Download,"Download "+group.label)}
