@@ -362,17 +362,26 @@ def sdk_fixture_commands():
     yield ('test -s "$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" && echo B_OK', "B_OK")
 
 
+def installed_jdk17_commands():
+    # Both JDKs can coexist, and Android tools dependencies can select 21
+    # for the unqualified PATH command. Exercise the installed 17 binaries
+    # directly, rather than treating the unrelated default as an install error.
+    yield ('"$PREFIX/lib/jvm/java-17-openjdk/bin/javac" F.java && echo J17_OK', "J17_OK")
+    yield ('"$PREFIX/lib/jvm/java-17-openjdk/bin/java" F', JDK_MARKER)
+
+
 def native_version_commands():
-    # Each command runs on a cleared console. Capture the real version output
-    # and require its own successful process exit (including stderr output).
-    yield ("javac -version 2>&1", r"javac 17(?:\.[0-9][^\r\n]*)?")
+    # Match the real version of the installed package, not an alternative.
+    # Each command runs on a cleared console and must have its own exit 0.
+    yield ('"$PREFIX/lib/jvm/java-17-openjdk/bin/javac" -version 2>&1', r"javac 17(?:\.[0-9][^\r\n]*)?")
     yield ("aapt2 version 2>&1", r".*Android Asset Packaging Tool.*")
 
 
 def verify_native_execution():
     for text, marker in native_fixture_commands():
         run_command(text, marker=marker)
-    run_command("javac F.java && java F", marker=JDK_MARKER)
+    for text, marker in installed_jdk17_commands():
+        run_command(text, marker=marker)
     for text, pattern in native_version_commands():
         run_command(text, output_pattern=pattern)
 
@@ -499,7 +508,8 @@ def selftest():
     fixture = list(native_fixture_commands())
     sdk = list(sdk_fixture_commands())
     versions = list(native_version_commands())
-    ui.require(all(len(cmd) <= MAX_QUICK_RUN_INPUT for cmd, _ in fixture + sdk + versions),
+    jdk = list(installed_jdk17_commands())
+    ui.require(all(len(cmd) <= MAX_QUICK_RUN_INPUT for cmd, _ in fixture + sdk + versions + jdk),
                "Fixture command cannot be entered safely")
     encoded = "".join(shlex.split(cmd)[1] for cmd, _ in fixture[:-1])
     source = base64.b64decode(encoded, validate=True).decode()
@@ -509,7 +519,7 @@ def selftest():
     # Verify the exact clean-console version evidence and its own exit status.
     for (command, pattern), good, bad in zip(
             versions, ("javac 17.0.15", "Android Asset Packaging Tool (aapt) 2.19"),
-            ("javac 170.0.1", "unrelated executable")):
+            ("javac 21.0.13.1", "unrelated executable")):
         for value, exit_code, expected in ((good, 0, True), (bad, 0, False), (good, 1, False)):
             transcript = f"$ {command}\n{value}\n[exit {exit_code} · 1 ms]"
             ui.require((command_outcome(console(transcript), output_pattern=pattern, command=command)
