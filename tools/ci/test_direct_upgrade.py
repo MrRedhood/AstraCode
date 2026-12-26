@@ -342,6 +342,25 @@ def verify_selector_contract():
             "Actual opt-in switch and status were not accepted")
     require(draft_recovery_switch([recover, switch_on, encrypted], checked=True) is None,
             "Recovery switch outside History was accepted")
+    # The historical empty Find field may have a visible floating label but
+    # omit the placeholder and EditText until it is focused.
+    find_label_node = ET.fromstring('<node text="Find" enabled="true" bounds="[20,40][100,80]"/>')
+    replace_label_node = ET.fromstring('<node text="Replace with" enabled="true" bounds="[20,90][140,130]"/>')
+    close_find = ET.fromstring('<node content-desc="Close find and replace" enabled="true" bounds="[200,40][248,88]"/>')
+    html = ET.fromstring('<node class="android.widget.EditText" enabled="true" focused="true" text="&lt;!doctype html&gt; Hello from AstraCode" bounds="[0,180][300,600]"/>')
+    search = ET.fromstring('<node class="android.widget.EditText" enabled="true" focused="true" text="AstraCode" bounds="[20,40][180,80]"/>')
+    require(choose_find_input([html, find_label_node, close_find], "Find") is find_label_node,
+            "Visible historical Find label was rejected")
+    require(choose_find_input([html, replace_label_node, close_find], "Replace with") is replace_label_node,
+            "Visible historical replacement label was rejected")
+    require(choose_find_input([html, find_label_node], "Find") is None,
+            "Unrelated Find label was accepted")
+    require(choose_focused_find_field([html, close_find]) is None,
+            "HTML source was accepted as a focused Find field")
+    require(choose_focused_find_field([html, close_find, search], "AstraCode") is search,
+            "Focused exact Find input not accepted")
+    require(choose_focused_find_field([html, close_find, search], "Astra") is None,
+            "Partial Find fixture was accepted")
     print("Verified UI selectors handle XML leaves, exact clean/dirty source state, editor drawer Chat action, encrypted opt-in and composer identity.", flush=True)
 
 
@@ -441,6 +460,43 @@ def enter_fixture(node, value):
     edit_node(value, focused=True)
 
 
+def choose_find_input(nodes, label):
+    # Historical 1.2.1 may expose the empty field's label rather than its
+    # placeholder/EditText in UIAutomator. Use only the actual visible
+    # Find/Replace panel above the HTML buffer, never an unrelated search.
+    source = choose_source_editor(nodes)
+    if source is None or choose_label(nodes, "Close find and replace") is None:
+        return None
+    anchor = choose_label(nodes, label)
+    if anchor is None or node_bounds(anchor)[3] > node_bounds(source)[1]:
+        return None
+    if label == "Find":
+        placeholder = choose_label(nodes, "Find word, symbol, or line")
+        if placeholder is not None and node_bounds(placeholder)[3] <= node_bounds(source)[1]:
+            return placeholder
+    return anchor
+
+
+def choose_focused_find_field(nodes, marker=None):
+    source = choose_source_editor(nodes)
+    if source is None or choose_label(nodes, "Close find and replace") is None:
+        return None
+    fields = [n for n in nodes if editable(n) and n is not source
+              and n.get("focused") == "true"
+              and node_bounds(n)[3] <= node_bounds(source)[1]
+              and (marker is None or named(n, marker))]
+    return fields[0] if len(fields) == 1 else None
+
+
+def enter_find_fixture(label, value):
+    tap_node(wait_for(lambda nodes: choose_find_input(nodes, label),
+                      "actual editor " + label + " input"))
+    wait_for(choose_focused_find_field, "focused find/replace field, not source")
+    type_fixture(value)
+    wait_for(lambda nodes: choose_focused_find_field(nodes, value),
+             "exact fixture in focused find/replace field")
+
+
 def type_fixture(value):
     # Only our fixed alphanumeric sentinel strings, no generated shell text.
     require(re.fullmatch("[A-Za-z0-9]+", value) is not None, "Unsafe fixture input")
@@ -496,10 +552,10 @@ def create_old_project():
     # using the template's unique heading anchor and ordinary Save action.
     source_editor("Hello from AstraCode")
     tap("Find or replace")
-    enter_fixture(find_label("Find word, symbol, or line"), "AstraCode")
+    enter_find_fixture("Find", "AstraCode")
     hide_keyboard()
     find_label("1 matches")
-    enter_fixture(find_label("Replace with"), FILE_MARKER)
+    enter_find_fixture("Replace with", FILE_MARKER)
     hide_keyboard()
     find_label("1 matches")
     tap("Replace all")
